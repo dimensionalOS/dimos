@@ -28,7 +28,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.core.core import rpc
 from dimos.core.stream import Out
-from dimos.m20_sim2.constants import AIRY_IMU_HZ, MIN_COS_INCIDENCE
+from dimos.m20_sim2.constants import AIRY_IMU_HZ
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
@@ -40,6 +40,7 @@ from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import ANGULAR_VELOCITY, BODY_WIDTH, LINEAR_ACCELERATION, ORIENTATION
 from dimos.simulation.sensors.airy import pattern as airy
 from dimos.simulation.sensors.airy.lidar import RETURNS
+from dimos.simulation.sensors.constants import MIN_COS_INCIDENCE
 from dimos.simulation.sensors.lidar import ReturnModel
 
 
