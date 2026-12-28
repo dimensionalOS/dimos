@@ -317,6 +317,30 @@ def test_distance_from_an_open_edge(
     assert 3 - closest == pytest.approx(distance)
 
 
+def test_starts_from_all_the_floor_around_a_blind_spot(rig: Rig) -> None:
+    """The nearest floor can be a tiny pocket."""
+    explorer, _, _ = rig
+    grid = np.full((100, 100), -1, dtype=np.int8)
+    grid[10:90, 10:90] = 0
+    rows, columns = np.indices(grid.shape)
+    grid[np.hypot(rows - 50, columns - 50) < 9.5] = -1
+    grid[50, 58] = 0
+    assert explorer.detect_frontiers(
+        Vector3(2.5, 2.5, 0), OccupancyGrid(grid=grid, resolution=0.05)
+    )
+
+
+def test_does_not_start_from_the_floor_across_a_drop(rig: Rig) -> None:
+    explorer, _, _ = rig
+    grid = np.zeros((100, 100), dtype=np.int8)
+    grid[[0, -1]] = grid[:, [0, -1]] = 100
+    grid[:, 50:56] = -1
+    goals = explorer.detect_frontiers(
+        Vector3(2.3, 2.5, 0), OccupancyGrid(grid=grid, resolution=0.05)
+    )
+    assert all(goal.x < 2.5 for goal in goals)
+
+
 def test_no_goal_when_unseen_floor_is_close_everywhere(rig: Rig) -> None:
     explorer, _, _ = rig
     costmap = OccupancyGrid(width=100, height=100, resolution=0.05)

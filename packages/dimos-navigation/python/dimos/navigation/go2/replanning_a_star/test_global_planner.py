@@ -183,7 +183,7 @@ def test_takes_the_detour_around_unseen_floor(planner: GlobalPlanner, radius: in
 
 @pytest.mark.parametrize(
     ("width", "radius"),
-    [(10, 0), (10, 6), (18, 10)],
+    [(10, 0), (10, 6), (12, 10)],
     ids=["all-seen", "blind-spot", "large-blind-spot"],
 )
 def test_only_crosses_unseen_floor_if_there_is_no_way_around(
@@ -241,6 +241,51 @@ def test_does_not_follow_a_thin_strip_of_unseen_floor(
     assert path is not None
     cells = [(round(pose.y / 0.05), round(pose.x / 0.05)) for pose in path.poses if pose.x > 1.2]
     assert not any(grid[cell] == CostValues.UNKNOWN for cell in cells)
+
+
+def _hallways_in_a_ring() -> NDArray[np.int8]:
+    grid = np.zeros((160, 160), dtype=np.int8)
+    grid[[0, -1]] = grid[:, [0, -1]] = CostValues.OCCUPIED
+    grid[41:119, 41:119] = CostValues.OCCUPIED  # The hallways are 2 m wide.
+    return grid
+
+
+@pytest.mark.parametrize("row", [13, 17])
+def test_goes_past_a_gap_instead_of_all_the_way_around(planner: GlobalPlanner, row: int) -> None:
+    grid = _hallways_in_a_ring()
+    grid[row : row + 3, 79:82] = CostValues.UNKNOWN  # Near the middle of a hallway.
+    planner.handle_global_costmap(OccupancyGrid(grid=grid, resolution=0.05, origin=Pose()))
+
+    path = planner._find_wide_path(Vector3(5.525, 1.025, 0), Vector3(2.525, 1.025, 0))
+
+    assert path is not None
+    assert max(pose.y for pose in path.poses) < 2
+
+
+def test_goes_around_the_next_corner_as_usual_after_a_gap(planner: GlobalPlanner) -> None:
+    closest = []
+    for floor in (CostValues.FREE, CostValues.UNKNOWN):
+        grid = _hallways_in_a_ring()
+        grid[13:16, 79:82] = floor
+        planner.handle_global_costmap(OccupancyGrid(grid=grid, resolution=0.05, origin=Pose()))
+        path = planner._find_wide_path(Vector3(6.975, 4.025, 0), Vector3(2.525, 1.025, 0))
+        assert path is not None
+        closest.append(min(np.hypot(pose.x - 5.925, pose.y - 2.075) for pose in path.poses))
+    assert closest[0] == pytest.approx(closest[1], abs=0.05)
+
+
+@pytest.mark.parametrize("radius", [0, 5], ids=["all-seen", "blind-spot"])
+def test_takes_the_door_instead_of_a_long_detour(planner: GlobalPlanner, radius: int) -> None:
+    grid = np.zeros((200, 160), dtype=np.int8)
+    grid[:120, 80] = CostValues.OCCUPIED  # The way around this wall is 13 m long.
+    grid[30:50, 80] = CostValues.FREE
+    _add_blind_spot(grid, 40, 40, radius)
+    planner.handle_global_costmap(OccupancyGrid(grid=grid, resolution=0.05, origin=Pose()))
+
+    path = planner._find_wide_path(Vector3(6.025, 2.025, 0), Vector3(2.025, 2.025, 0))
+
+    assert path is not None
+    assert max(pose.y for pose in path.poses) < 2.5
 
 
 def test_unseen_floor_farther_away_does_not_change_the_way(planner: GlobalPlanner) -> None:

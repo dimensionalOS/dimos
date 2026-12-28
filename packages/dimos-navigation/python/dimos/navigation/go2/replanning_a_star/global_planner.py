@@ -45,6 +45,7 @@ logger = setup_logger()
 
 # Unseen floor can be a drop, and the robot takes a moment to stop.
 _UNSEEN_FLOOR_CLEARANCE = 0.4  # Meters.
+_NEARBY = 2.0  # Meters.
 
 
 class _GoalStatus(NamedTuple):
@@ -484,47 +485,74 @@ class GlobalPlanner(Resource):
             distance = _planar_distance(robot_pos, goal)
             navigation_map = self._navigation_map if distance > 1.5 else self._navigation_map_near
             costmap = navigation_map.make_gradient_costmap(size)
-            # Only go near unseen floor if there's no other way, and only cross it if there's
-            # none at all, for example because the robot starts on it.
-            for clearance in (_UNSEEN_FLOOR_CLEARANCE, costmap.resolution, 0.0):
-                careful = self._keep_off_unseen_floor(costmap, clearance)
-                self._clear_robot_footprint(careful, navigation_map.binary_costmap, robot_pos)
-                path = min_cost_astar(careful, goal, robot_pos)
-                if path and path.poses:
-                    logger.info(
-                        f"Found path {size}x robot width.", unseen_floor_clearance=clearance
-                    )
-                    return path
+            self._clear_robot_footprint(costmap, navigation_map.binary_costmap, robot_pos)
+            path = min_cost_astar(costmap, goal, robot_pos)
+            if path and path.poses:
+                logger.info(f"Found path {size}x robot width.")
+                return self._keep_off_unseen_floor(
+                    path, costmap, navigation_map.binary_costmap, goal, robot_pos
+                )
 
         return None
 
-    @staticmethod
-    def _keep_off_unseen_floor(costmap: OccupancyGrid, clearance: float) -> OccupancyGrid:
-        """Return a copy where everything that's closer to unseen floor than this is blocked.
+    def _keep_off_unseen_floor(
+        self,
+        usual: Path,
+        costmap: OccupancyGrid,
+        binary: OccupancyGrid,
+        goal: Vector3,
+        robot_pos: Vector3,
+    ) -> Path:
+        """Find another way if the usual one goes near unseen floor, because it can be a drop.
 
-        The cost only falls with the distance to obstacles. So without this, the best
-        way past a cabinet can be right along an open edge.
+        The cost only falls with the distance to obstacles. So the usual way past a
+        cabinet can be right along an open edge.
         """
-        grid = costmap.grid.copy()
         # Ignore small gaps between the lidar's points.
-        unseen = ndimage.binary_opening(grid == CostValues.UNKNOWN, structure=np.ones((3, 3)))
-        if unseen.any():
-            distance = ndimage.distance_transform_edt(~unseen) * costmap.resolution
+        unseen = ndimage.binary_opening(
+            costmap.grid == CostValues.UNKNOWN, structure=np.ones((3, 3))
+        )
+        if not unseen.any():
+            return usual
+        to_unseen = ndimage.distance_transform_edt(~unseen) * costmap.resolution
+        on_it = np.zeros_like(unseen)
+        for pose in usual.poses:
+            cell = costmap.world_to_grid(pose.position)
+            on_it[round(cell.y), round(cell.x)] = True
+        if to_unseen[on_it].min() >= _UNSEEN_FLOOR_CLEARANCE:
+            return usual
+        far = ndimage.distance_transform_edt(~on_it) * costmap.resolution > _NEARBY
+
+        # First look near the usual way, or else it could be a detour through the whole
+        # building. Then rather take that detour than go closer. Only cross unseen floor if
+        # there's no way around, for example because the robot starts on it.
+        for clearance, blocked in (
+            (_UNSEEN_FLOOR_CLEARANCE, far),
+            (_UNSEEN_FLOOR_CLEARANCE, False),
+            (costmap.resolution, False),
+            (0.0, False),
+        ):
+            grid = costmap.grid.copy()
             if clearance < _UNSEEN_FLOOR_CLEARANCE:
                 # Almost any detour is better than a way across, or right along the edge.
-                seen = (grid >= CostValues.FREE) & (grid < CostValues.OCCUPIED)
-                close = seen & (distance < _UNSEEN_FLOOR_CLEARANCE)
-                grid[seen] //= 10
-                grid[close] = 10 + 50 * (1 - distance[close] / _UNSEEN_FLOOR_CLEARANCE) ** 2
+                seen = (grid >= CostValues.FREE) & (grid < CostValues.OCCUPIED - 1)
+                close = seen & (to_unseen < _UNSEEN_FLOOR_CLEARANCE)
+                grid[seen] = grid[seen] // 20 + 1  # Not 0, or a detour would be free.
+                grid[close] = 10 + 50 * (1 - to_unseen[close] / _UNSEEN_FLOOR_CLEARANCE) ** 2
                 grid[unseen] = CostValues.OCCUPIED - 1
-            grid[distance < clearance] = CostValues.OCCUPIED
-        return OccupancyGrid(
-            grid=grid,
-            resolution=costmap.resolution,
-            origin=costmap.origin,
-            frame_id=costmap.frame_id,
-            ts=costmap.ts,
-        )
+            grid[(to_unseen < clearance) | blocked] = CostValues.OCCUPIED
+            careful = OccupancyGrid(
+                grid=grid,
+                resolution=costmap.resolution,
+                origin=costmap.origin,
+                frame_id=costmap.frame_id,
+                ts=costmap.ts,
+            )
+            self._clear_robot_footprint(careful, binary, robot_pos)
+            path = min_cost_astar(careful, goal, robot_pos)
+            if path and path.poses:
+                return path
+        return usual
 
     def _clear_robot_footprint(
         self, costmap: OccupancyGrid, binary: OccupancyGrid, robot_pos: Vector3

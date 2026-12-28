@@ -230,9 +230,10 @@ class WavefrontFrontierExplorer(Module):
         # The robot's own cell can be unknown, because the lidar doesn't see the floor
         # under the robot, or too close to an obstacle. So start from the nearest safe one.
         rows, cols = np.nonzero(safe)
-        nearest = np.argmin((rows - robot.y) ** 2 + (cols - robot.x) ** 2)
+        away = np.hypot(rows - robot.y, cols - robot.x) * resolution
+        around = away <= away.min() + 0.1  # The nearest one can be in a tiny pocket.
         areas, _ = ndimage.label(safe, structure=diagonal)
-        reachable = areas == areas[rows[nearest], cols[nearest]]
+        reachable = np.isin(areas, areas[rows[around], cols[around]])
 
         # Match the planner's turning clearance at stops, not in transit.
         turning = simple_inflate(costmap, self.config.g.robot_rotation_diameter / 2)
