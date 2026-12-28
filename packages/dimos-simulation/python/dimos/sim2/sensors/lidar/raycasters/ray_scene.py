@@ -14,8 +14,7 @@
 
 """Sensor rays cast in Rust (the sim2_ray_scene extension, from jeff/feat/m20_sim2's sim2): static triangles in one Embree BVH, each moving body's in its own frame, and MuJoCo's planes and rounded geoms as mj_ray casts them (mj_multiRay over office 555's 4150 geoms costs ~60 ms a scan)."""
 
-from collections.abc import Callable, Collection
-from typing import Any
+from collections.abc import Collection
 
 import mujoco
 import numpy as np
@@ -58,9 +57,8 @@ class RayScene:
         data: mujoco.MjData,
         groups: Collection[int],
         blind_to: Collection[int] = (),
-        native_scene: Callable[..., Any] | None = None,
     ) -> None:
-        """A cast of what `model`'s geoms in `groups` show, posed from `data`, without the bodies in `blind_to`, by `native_scene` (sim2_ray_scene.Scene's constructor, Embree's when None)."""
+        """A cast of what `model`'s geoms in `groups` show, posed from `data`, without the bodies in `blind_to`."""
         self._data = data
         seen = [g for g in range(model.ngeom) if _seen(model, g, groups, blind_to)]
         unsupported = {int(model.geom_type[g]) for g in seen} - _CASTABLE
@@ -88,7 +86,7 @@ class RayScene:
             [g for g in seen if kind[g] not in _TRIANGULATED and kind[g] != _PLANE], dtype=np.int64
         )
         # Open3D's RaycastingScene took float32 triangles, and the Rust scene takes them as it did.
-        self.native = (native_scene or ray_scene_native().Scene)(
+        self.native = ray_scene_native().Scene(
             (fixed_vertices.astype(np.float32), fixed_faces.astype(np.uint32)),
             # Each body's triangles with the radius about its origin that holds them.
             [
@@ -191,16 +189,10 @@ class RaySceneRaycaster:
         mujoco.mj_kinematics(model, self.geometry.data)
         blind = {model.body(name).id for name in excluded_bodies}
         # group 0 only, as MujocoRaycaster casts: the surfaces a camera sees, never the hidden colliders
-        self._scene = RayScene(
-            model, self.geometry.data, groups=(0,), blind_to=blind, native_scene=self.native_scene()
-        )
+        self._scene = RayScene(model, self.geometry.data, groups=(0,), blind_to=blind)
         self._seen_bodies = {
             int(model.geom_bodyid[g]) for g in range(model.ngeom) if _seen(model, g, (0,), blind)
         }
-
-    def native_scene(self) -> Callable[..., Any] | None:
-        """The native scene's constructor: Embree's."""
-        return None
 
     def set_poses(self, sample: WorldState) -> None:
         self.geometry.set_poses(sample)
