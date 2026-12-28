@@ -278,9 +278,11 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> None:
     This adapter uses the classic renderer's RGB light strengths; it is not a
     photometric renderer. Light transforms remain attached to their rigid body.
     """
-    # USD is optional during blueprint discovery; load it only for a camera scene.
     pxr = load_pxr()
-    Gf, UsdGeom, UsdLux, UsdPhysics = pxr.Gf, pxr.UsdGeom, pxr.UsdLux, pxr.UsdPhysics
+    # Imported here, after load_pxr() registers MuJoCo's schemas, so USD stays optional elsewhere.
+    from pxr import UsdLux
+
+    Gf, UsdGeom, UsdPhysics = pxr.Gf, pxr.UsdGeom, pxr.UsdPhysics
 
     root = scene.source_path.parent if scene.source_path else None
     stage = pxr.Usd.Stage.Open(layer_from(pxr, scene.usd, "camera lights", root))

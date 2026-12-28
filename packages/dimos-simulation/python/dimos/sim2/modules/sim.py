@@ -55,6 +55,10 @@ class SimConfig(SceneConfig):
     speed: float = 1.0
     # Most sim time one catch-up covers; past it the excess is dropped and stamps rebased, rather than spiralling.
     max_burst_seconds: float = 0.1
+    # Wall seconds each real-time-factor measurement spans; longer smooths it, shorter reacts sooner.
+    report_window_s: float = 1.0
+    # Below this share of the target speed it warns; lower it on a machine known to run a little slow.
+    slow_warning_factor: float = 0.9
     pace_to_wall_time: bool = True
     observation_hz: float = 500
     # The local observations stream stays complete, even for LATEST mailboxes.
@@ -430,11 +434,13 @@ class SimModule(Module):
 
     def _report(self, report_at: float, report_sim_ns: int) -> tuple[float, int]:
         now = time.monotonic()
-        if now - report_at < 1.0:
+        if now - report_at < self.config.report_window_s:
             return report_at, report_sim_ns
         factor = (self._sim_ns - report_sim_ns) / 1e9 / (now - report_at)
         self._set_status(real_time_factor=factor)
-        if factor < 0.9 * (self.config.speed if self.config.wall_time else 1.0):
+        if factor < self.config.slow_warning_factor * (
+            self.config.speed if self.config.wall_time else 1.0
+        ):
             self._warn("Simulation is running below real time", real_time_factor=factor)
         return now, self._sim_ns
 
