@@ -23,6 +23,8 @@ from typing import Protocol
 import numpy as np
 from numpy.typing import NDArray
 
+from dimos.simulation.sensors.constants import DATASHEET_REFLECTIVITY
+
 
 class Raycaster(Protocol):
     def cast(
@@ -55,9 +57,9 @@ class ReturnModel:
     incidence_p_return: tuple[float, ...]
     # The detection range (m) on a target of reference_reflectivity; None: every target is seen out to max_range.
     reference_range_m: float | None = None
-    reference_reflectivity: float = 0.1
-    # The reflectivity of a surface the scene gives none.
-    default_reflectivity: float = 0.1
+    reference_reflectivity: float = DATASHEET_REFLECTIVITY
+    # The reflectivity of a surface the scene gives none: by default the datasheet's target.
+    default_reflectivity: float = DATASHEET_REFLECTIVITY
 
     def detection_range(self, reflectivity: float | NDArray[np.float64]) -> NDArray[np.float64]:
         """How far a target of ``reflectivity`` returns: received power goes as reflectivity / range^2, so the range as sqrt(reflectivity), up to max_range."""

@@ -67,6 +67,10 @@ class M20H264EncoderSimConfig(ModuleConfig):
     gop: int = Field(default=30, ge=1)
     # Encoder threads (0: the codec's own choice; libx264 starts 1.5 per core, mostly idle at this size and rate).
     threads: int = Field(default=1, ge=0)
+    # libx264's speed preset: a slower one makes smaller packets for the same quality, at more CPU per frame.
+    preset: str = "veryfast"
+    # libx264's tuning: zerolatency sends each frame's packet as it is encoded, as a live stream needs; "" for none.
+    tune: str = "zerolatency"
 
 
 class M20H264EncoderSim(Module):
@@ -80,7 +84,9 @@ class M20H264EncoderSim(Module):
         super().__init__(**kwargs)
         self._lock = threading.Lock()
         self._codec: Any = None
-        self._frames = 0
+        # The first frame's stamp and the last pts (set when the codec opens), so each frame's pts is its time since the first.
+        self._start_ts: float
+        self._last_pts: int
 
     def _open(self, image: Image) -> Any:
         codec = av.CodecContext.create("libx264", "w")
@@ -88,9 +94,13 @@ class M20H264EncoderSim(Module):
         codec.pix_fmt = "yuv420p"
         codec.bit_rate = self.config.bitrate_bps
         codec.gop_size = self.config.gop
-        codec.time_base = Fraction(1, 1000)
+        # Nanoseconds, the unit of the frames' stamps, so each pts is its frame's time.
+        codec.time_base = Fraction(1, 1_000_000_000)
         codec.thread_count = self.config.threads
-        codec.options = {"tune": "zerolatency", "preset": "veryfast", "repeat-headers": "1"}
+        # repeat-headers: every keyframe carries the stream's headers, so a viewer that joins late can decode it.
+        options = {"preset": self.config.preset, "repeat-headers": "1"}
+        codec.options = {**options, "tune": self.config.tune} if self.config.tune else options
+        self._start_ts, self._last_pts = image.ts, -1
         return codec
 
     async def handle_image(self, image: Image) -> None:
@@ -101,8 +111,9 @@ class M20H264EncoderSim(Module):
             ):
                 self._codec = self._open(image)
             frame = av.VideoFrame.from_ndarray(image.to_rgb().as_numpy(), format="rgb24")
-            frame.pts = self._frames
-            self._frames += 1
+            # A frame stamped no later than the last still gets a later pts, as the encoder needs.
+            frame.pts = max(self._last_pts + 1, round((image.ts - self._start_ts) * 1e9))
+            self._last_pts = frame.pts
             for packet in self._codec.encode(frame):
                 self.video.publish(
                     CompressedVideo(

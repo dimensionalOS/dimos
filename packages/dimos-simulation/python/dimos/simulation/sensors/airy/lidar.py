@@ -17,6 +17,12 @@
 from __future__ import annotations
 
 from dimos.simulation.sensors.airy.pattern import AiryPattern
+from dimos.simulation.sensors.constants import (
+    AIRY_DATASHEET_RANGE_M,
+    AIRY_MAX_RANGE_M,
+    DATASHEET_REFLECTIVITY,
+    TYPICAL_SURFACE_REFLECTIVITY,
+)
 from dimos.simulation.sensors.lidar import Raycaster, ReturnModel, SimLidar
 
 HOUSING_HALF_EXTENTS = (0.03, 0.03, 0.0315)
@@ -24,12 +30,11 @@ LENS_HEIGHT = 0.04532
 
 RETURNS = ReturnModel(
     blind_range=0.1,
-    # RoboSense's spec: 30 m on a 10% target, up to 120 m across (60 m on bright ones).
-    max_range=60.0,
-    reference_range_m=30.0,
-    reference_reflectivity=0.1,
-    # Concrete, asphalt and painted walls at 905 nm, between 10% and 40%: about 42 m.
-    default_reflectivity=0.2,
+    max_range=AIRY_MAX_RANGE_M,
+    reference_range_m=AIRY_DATASHEET_RANGE_M,
+    reference_reflectivity=DATASHEET_REFLECTIVITY,
+    # About 42 m on the Airy.
+    default_reflectivity=TYPICAL_SURFACE_REFLECTIVITY,
     noise_floor_m=0.01,
     noise_per_m=0.0005,
     incidence_exponent=0.5,
