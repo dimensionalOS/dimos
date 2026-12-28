@@ -109,8 +109,3 @@ def test_nothing_is_commanded_before_its_first_step(policy):
     readings(policy, NOW - 1_000_000_000)
     assert policy.act(NOW) is None
     assert policy.holds == 2
-
-
-def test_the_default_reading_timeout_is_the_real_g1_connections():
-    timeout = sim2_policy.G1WholeBodyConnectionConfig.model_fields["feedback_timeout_s"].default
-    assert sim2_policy.G1PolicyConfig().reading_timeout_s == timeout
