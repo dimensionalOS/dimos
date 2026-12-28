@@ -22,9 +22,7 @@ import threading
 import time
 from typing import Any
 
-# <sys/event.h>: a timer's data is in nanoseconds; a critical timer is never coalesced.
-_NOTE_NSECONDS = 0x4
-_NOTE_CRITICAL = 0x20
+from dimos.sim2.constants import KQ_NOTE_CRITICAL, KQ_NOTE_NSECONDS
 
 
 class Waker:
@@ -45,7 +43,7 @@ class Waker:
                 0,
                 filter=select.KQ_FILTER_TIMER,
                 flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
-                fflags=_NOTE_NSECONDS | _NOTE_CRITICAL,
+                fflags=KQ_NOTE_NSECONDS | KQ_NOTE_CRITICAL,
                 data=max(1, round(seconds * 1e9)),
             )
             self._kqueue.control([timer], 1, None)
