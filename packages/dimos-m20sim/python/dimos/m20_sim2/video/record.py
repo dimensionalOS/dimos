@@ -30,7 +30,7 @@ from scipy.spatial.transform import Rotation
 import tomllib
 
 from dimos.core.transport_factory import make_transport
-from dimos.m20_sim2.scenes.aic_loop import AicLoop
+from dimos.m20_sim2.scenes.modules.aic_loop import AicLoop
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3

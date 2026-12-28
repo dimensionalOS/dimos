@@ -19,7 +19,7 @@ import pytest
 pytest.importorskip("pxr")
 
 from dimos.hardware.hardware_module import hardware_frame_ids
-from dimos.m20_sim2.robot import (
+from dimos.m20_sim2.modules.robot import (
     M20_LOOK,
     M20_MOUNTS,
     STAND_HEIGHT_M,

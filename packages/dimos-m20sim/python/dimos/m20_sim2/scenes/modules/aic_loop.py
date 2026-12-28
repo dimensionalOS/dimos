@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The AIC loop (the city block of recording aic_loop1, rebuilt as a sim scene) as sim2 scene hardware. The scene is built once from the checkpoint ``.usdz`` with ``python -m dimos.m20_sim2.scenes.aic_loop`` (see ``simplify.py`` for what is kept): MuJoCo's USD reader cannot load the whole block. The result lives in dimos's generated data folder, never in git."""
+"""The AIC loop (the city block of recording aic_loop1, rebuilt as a sim scene) as sim2 scene hardware. The scene is built once from the checkpoint ``.usdz`` with ``python -m dimos.m20_sim2.scenes.modules.aic_loop`` (see ``simplify.py`` for what is kept): MuJoCo's USD reader cannot load the whole block. The result lives in dimos's generated data folder, never in git."""
 
 from __future__ import annotations
 
@@ -32,10 +32,10 @@ from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
+# The aic_loop1 recording's dataset folder, which the scene and its walk come from.
+AIC_LOOP_DATASET = Path("~/datasets/lite_recorder/aic_loop1")
 # The recording's sim scene checkpoint (IcyGrouse, 2026-12-20): 65k prims, 5.5k materials, 300 textures.
-AIC_LOOP_SOURCE = Path(
-    "~/datasets/lite_recorder/aic_loop1/checkpoints/aic_loop1_v3189_2026-12-20.usdz"
-)
+AIC_LOOP_SOURCE = AIC_LOOP_DATASET / "checkpoints" / "aic_loop1_v3189_2026-12-20.usdz"
 AIC_LOOP_DIR = "m20_sim2/aic_loop1_v3189"
 
 # Jeff's sim test spawn, robot_open (spawns.v3241): on the sidewalk at (51.4, -29.7), its floor at z -4.014, facing -115 deg. A robot's USD stands on its own origin (the M20's body link is authored at its standing height), so the spawn point is on the floor, its volume the space above it the M20 takes; the M20's USD as authored has its legs straight, its wheels 4 cm under its origin, so the volume reaches 0.1 m under the floor.
@@ -63,7 +63,7 @@ def aic_loop_usd() -> UsdModel:
     path = get_generated_data_dir(AIC_LOOP_DIR) / SCENE
     if not path.exists():
         raise FileNotFoundError(
-            f"{path} is not built: run `python -m dimos.m20_sim2.scenes.aic_loop` "
+            f"{path} is not built: run `python -m dimos.m20_sim2.scenes.modules.aic_loop` "
             f"(it reads {AIC_LOOP_SOURCE})"
         )
     return scene_usd(path).with_hashes()

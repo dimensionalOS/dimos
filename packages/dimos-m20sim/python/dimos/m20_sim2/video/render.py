@@ -21,15 +21,14 @@ import pickle
 import subprocess
 from typing import Any
 
-import cv2
 import mujoco
 import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
 from dimos.m20_sim2.blueprints.m20_sim2 import M20CamerasConfig
-from dimos.m20_sim2.robot import M20_LOOK
-from dimos.m20_sim2.scenes.aic_loop import AicLoop
+from dimos.m20_sim2.modules.robot import M20_LOOK
+from dimos.m20_sim2.scenes.modules.aic_loop import AicLoop
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.deeprobotics.m20 import constants
@@ -70,6 +69,8 @@ class ChaseRenderer(mujoco_native._NativeMujocoRenderer):
 
 
 def _caption(frame: NDArray[np.uint8], lines: list[str]) -> None:
+    import cv2
+
     for k, text in enumerate(lines):
         y = 26 + 26 * k
         cv2.putText(frame, text, (10, y), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 0), 4, cv2.LINE_AA)
@@ -79,6 +80,8 @@ def _caption(frame: NDArray[np.uint8], lines: list[str]) -> None:
 
 
 def main() -> None:
+    import cv2
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("recording")
     parser.add_argument("out")
