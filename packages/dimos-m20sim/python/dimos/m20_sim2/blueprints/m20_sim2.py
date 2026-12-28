@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from functools import partial
 import math
 from pathlib import Path
 
@@ -113,6 +114,10 @@ def _airy(mount: Mount, spawn: Mount) -> Blueprint:
     )
 
 
+# The image-based light a USD dome of intensity 1 lights the AIC scene with: Filament's default indirect light (Filament ignores a dome's ambient light).
+DOME_LUX = 30_000.0
+
+
 def m20_cameras(spawn: Mount) -> Blueprint:
     """Both camera twins on ``spawn``'s M20 onto the topics the real ones use (``<mount>``, ``<mount>_info``), their renderer and encoders."""
     raws = {mount.name: f"_{mount.name}_raw" for mount in CAMERA_MOUNTS}
@@ -140,7 +145,7 @@ def m20_cameras(spawn: Mount) -> Blueprint:
             shared={*raws.values(), *(f"{name}_info" for name in raws)},
         ),
         CameraRenderModule.blueprint(
-            renderer=MujocoRenderer,
+            renderer=partial(MujocoRenderer, dome_lux=DOME_LUX),
             cameras=tuple(
                 f"{spawn.name}/{mount.name}/{M20CameraSim.name}" for mount in CAMERA_MOUNTS
             ),
