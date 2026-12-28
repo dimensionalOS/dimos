@@ -368,3 +368,46 @@ def test_explorer_stop_does_not_wait_for_a_dead_planner(
 
     cancel.call_with_timeout.assert_called_once_with(DEFAULT_THREAD_JOIN_TIMEOUT)
     assert [math.isnan(goal.x) for goal in sent] == [True]
+
+
+@pytest.mark.parametrize("operator", [False, True])
+def test_explorer_ends_a_drive_that_ran_out_of_time(
+    explorer: WavefrontFrontierExplorer,
+    service: ReplanningAStarPlanner,
+    mocker: MockerFixture,
+    operator: bool,
+) -> None:
+    explorer._planner = service
+    explorer.latest_costmap = OccupancyGrid(width=41, height=41, resolution=0.1)
+    explorer.latest_odometry = PoseStamped(position=[0.5, 2.05, 0.3])
+    mocker.patch("dimos.agents.mcp.tool_stream.ToolStream")
+    planner = service._planner
+    mocker.patch.object(planner, "_plan_path")  # The robot is still on its way.
+    clicked = PoseStamped(position=[1.0, 1.0, 0.3])
+    goals = iter([Vector3(1.5, 2.05, 0)])
+
+    def choose(*_: object) -> Vector3 | None:
+        goal = next(goals, None)
+        if goal is None and operator:
+            service.set_goal(clicked)
+        return goal
+
+    mocker.patch.object(explorer, "get_exploration_goal", side_effect=choose)
+    _finish_run(explorer)
+    assert planner._current_goal is (clicked if operator else None)
+
+
+def test_explorer_does_not_start_without_an_answer_from_the_planner(
+    explorer: WavefrontFrontierExplorer, mocker: MockerFixture
+) -> None:
+    generation = mocker.Mock(side_effect=AssertionError)
+    generation.call_with_timeout.side_effect = TimeoutError
+    explorer._planner = mocker.Mock(exploration_generation=generation)
+    stream = mocker.patch("dimos.agents.mcp.tool_stream.ToolStream")
+
+    with pytest.raises(TimeoutError):
+        explorer.begin_exploration()
+
+    generation.call_with_timeout.assert_called_once_with(DEFAULT_THREAD_JOIN_TIMEOUT)
+    assert not explorer.is_exploration_active()
+    stream.return_value.stop.assert_called_once_with()

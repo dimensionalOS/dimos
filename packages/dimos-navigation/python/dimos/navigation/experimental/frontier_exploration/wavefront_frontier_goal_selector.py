@@ -19,10 +19,11 @@ This module provides frontier detection and exploration goal selection
 for autonomous navigation using the dimos Costmap and Vector types.
 """
 
+from collections.abc import Callable
 import math
 import threading
 import time
-from typing import Any
+from typing import Any, TypeVar, cast
 
 import numpy as np
 from reactivex.disposable import Disposable
@@ -46,6 +47,8 @@ from dimos.utils.transform_utils import get_distance
 
 logger = setup_logger()
 
+_Answer = TypeVar("_Answer")
+
 _FRONTIER_CLEARANCE = 0.25
 _MIN_PASSAGE_WIDTH = 0.36
 _RETRY_RADIUS = 0.5
@@ -63,10 +66,12 @@ class WavefrontConfig(ModuleConfig):
     goal_timeout: float = 15.0
 
 
-def _cancel(planner: ExplorationPlannerSpec) -> bool:
+def _ask(method: Callable[..., _Answer], *args: Any) -> _Answer:
     # A planner whose process is gone never answers, and a stop can't wait for that.
-    bounded = getattr(planner.cancel_goal, "call_with_timeout", None)
-    return bool(bounded(DEFAULT_THREAD_JOIN_TIMEOUT) if bounded else planner.cancel_goal())
+    bounded = getattr(method, "call_with_timeout", None)
+    if bounded is None:
+        return method(*args)
+    return cast("_Answer", bounded(DEFAULT_THREAD_JOIN_TIMEOUT, *args))
 
 
 class WavefrontFrontierExplorer(Module):
@@ -604,7 +609,7 @@ class WavefrontFrontierExplorer(Module):
             if self.exploration_active:
                 return False
             self._generation = (
-                self._planner.exploration_generation() if self._planner is not None else 0
+                0 if self._planner is None else _ask(self._planner.exploration_generation)
             )
             self.reset_exploration_session()
             self.exploration_active = True
@@ -632,22 +637,23 @@ class WavefrontFrontierExplorer(Module):
             self.no_gain_counter = 0
             self.goal_reached_event.set()
             if self.latest_odometry is not None:
-                # Finish the cancellation before a restart reads the generation.
-                try:
-                    stopped = self._planner is not None and _cancel(self._planner)
-                except Exception:
-                    logger.exception(
-                        "Planner cancellation failed, sending a stop on the goal topic"
-                    )
-                    stopped = False
-                if not stopped:
-                    self.goal_request.publish(cancel_goal("world"), cancelled=lambda: False)
+                self._cancel_drive()
 
         if thread and thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
 
         logger.info("Stopped autonomous frontier exploration")
         return True
+
+    def _cancel_drive(self) -> None:
+        # Finish the cancellation before a restart reads the generation.
+        try:
+            stopped = self._planner is not None and _ask(self._planner.cancel_goal)
+        except Exception:
+            logger.exception("Planner cancellation failed, sending a stop on the goal topic")
+            stopped = False
+        if not stopped:
+            self.goal_request.publish(cancel_goal("world"), cancelled=lambda: False)
 
     @rpc
     def is_exploration_active(self) -> bool:
@@ -702,6 +708,7 @@ class WavefrontFrontierExplorer(Module):
         goals_published = 0
         consecutive_failures = 0
         max_consecutive_failures = 10  # Allow more attempts before giving up
+        late: tuple[int, int] | None = None  # A drive that ran out of time can still be going.
 
         def cancelled() -> bool:
             # Publishing can call this under the send lock, so never take _goal_lock here.
@@ -756,6 +763,9 @@ class WavefrontFrontierExplorer(Module):
                 consecutive_failures = 0  # Reset failure counter on success
 
                 result = self._wait_for_drive(goal_id, generation)
+                late = None
+                if result == "timeout" and goal_id is not None:
+                    late = goal_id, generation
                 with self._goal_lock:
                     if cancelled() or result == "cancelled":
                         return
@@ -783,6 +793,12 @@ class WavefrontFrontierExplorer(Module):
                             summary = "Exploration complete. Everything in the map has been seen."
                         logger.info(summary, goals=goals_published)
                         self.tool_update("begin_exploration", summary)
+                        if (
+                            late is not None
+                            and self._planner is not None
+                            and _ask(self._planner.get_exploration_status, *late) == "active"
+                        ):
+                            self._cancel_drive()
                         self.exploration_active = False
                     break
                 self.stop_event.wait(2.0)
@@ -798,7 +814,11 @@ class WavefrontFrontierExplorer(Module):
         # the stream exists.
         with self._goal_lock:
             self.start_tool("begin_exploration")
-            started = self.explore()
+            try:
+                started = self.explore()
+            except Exception:
+                self.stop_tool("begin_exploration")
+                raise
         if not started:
             return "Exploration skill is already active. Use end_exploration to stop before starting again."
         return (
