@@ -14,11 +14,10 @@
 
 """Sensor rays cast in Rust (the sim2_ray_scene extension, from jeff/feat/m20_sim2's sim2): static triangles in one Embree BVH, each moving body's in its own frame, and MuJoCo's planes and rounded geoms as mj_ray casts them (mj_multiRay over office 555's 4150 geoms costs ~60 ms a scan)."""
 
-from collections.abc import Callable, Collection
+from collections.abc import Collection
 import ctypes
 import gc
 import sys
-from typing import Any
 
 import mujoco
 import numpy as np
@@ -31,7 +30,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.geometry.query import MujocoGeometry
-from dimos.sim2.state import ORIENTATION, body_rows
+from dimos.sim2.state import ORIENTATION, UNIT_QUATERNION_TOLERANCE, body_rows
 from dimos.simulation.sim_world.body import COLLISION_GROUP
 
 _BOX_CORNERS = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float)
@@ -68,10 +67,9 @@ class RayScene:
         data: mujoco.MjData,
         groups: Collection[int],
         blind_to: Collection[int] = (),
-        native_scene: Callable[..., Any] | None = None,
         world_triangles: Triangles | None = None,
     ) -> None:
-        """A cast of what `model`'s geoms in `groups` show (and `world_triangles`, static triangles in world coordinates that were never compiled into it), posed from `data`, without the bodies in `blind_to`, by `native_scene` (sim2_ray_scene.Scene's constructor, Embree's when None). It keeps no reference to `model` or `data`: set_poses poses what moves from body poses."""
+        """A cast of what `model`'s geoms in `groups` show (and `world_triangles`, static triangles in world coordinates that were never compiled into it), posed from `data`, without the bodies in `blind_to`. It keeps no reference to `model` or `data`: set_poses poses what moves from body poses."""
         seen = [g for g in range(model.ngeom) if _seen(model, g, groups, blind_to)]
         unsupported = {int(model.geom_type[g]) for g in seen} - _CASTABLE
         if unsupported:
@@ -97,7 +95,7 @@ class RayScene:
         rounded = np.array(
             [g for g in seen if kind[g] not in _TRIANGULATED and kind[g] != _PLANE], dtype=np.int64
         )
-        self.native = (native_scene or ray_scene_native().Scene)(
+        self.native = ray_scene_native().Scene(
             (fixed_vertices, fixed_faces),
             # Each body's triangles with the radius about its origin that holds them.
             [
@@ -120,8 +118,6 @@ class RayScene:
         self._shape_rows = np.where(model.body_weldid[shape_bodies] != 0, shape_bodies - 1, -1)
         self._shape_pos = model.geom_pos[shapes].copy()
         self._shape_mat = _matrices(model.geom_quat[shapes][:, [1, 2, 3, 0]])
-        # Whether anything the rays see moves (a moving body's triangles, or a plane or rounded geom on one), so the GPU sweep can skip re-posing a still scene.
-        self.moves = bool(len(bodies)) or bool(np.any(self._shape_rows >= 0))
         self._plane_count = len(planes)
         # Where the data poses them now, until set_poses.
         self._poses: Poses = tuple(
@@ -159,10 +155,6 @@ class RayScene:
             shape_pos[n:],
             shape_mat[n:],
         )
-
-    def poses(self) -> Poses:
-        """Where the moving bodies, planes and rounded geoms are now, for the GPU sweep, which casts in another scene."""
-        return self._poses
 
     def cast(
         self, origin: NDArray[np.float64], directions: NDArray[np.float64], max_range: float
@@ -304,10 +296,6 @@ def take_world_meshes(spec: mujoco.MjSpec) -> Triangles:
 class RaySceneRaycaster:
     """sim2's lidar raycaster (its Raycaster protocol) on the Rust ray scene: the composed world compiled for queries (as MujocoRaycaster compiles it), posed from each WorldState, its rays cast by Embree."""
 
-    def __init__(self, native_scene: Callable[..., Any] | None = None) -> None:
-        # The native scene's constructor (sim2_ray_scene.Scene's signature); None: Embree's.
-        self.native_scene = native_scene
-
     def load(self, scene: UsdModel, excluded_bodies: tuple[str, ...] = ()) -> None:
         spec = build_scene(scene, kinematic=True)
         world_triangles = take_world_meshes(spec)
@@ -324,7 +312,6 @@ class RaySceneRaycaster:
             geometry.data,
             groups=(0,),
             blind_to=blind,
-            native_scene=self.native_scene,
             world_triangles=world_triangles,
         )
         del world_triangles
@@ -353,7 +340,7 @@ class RaySceneRaycaster:
             self._layout = layout
         rows = body_rows(sample)[self._order, :7]
         if not np.isfinite(rows).all() or not np.allclose(
-            np.linalg.norm(rows[:, ORIENTATION], axis=1), 1, atol=1e-6
+            np.linalg.norm(rows[:, ORIENTATION], axis=1), 1, atol=UNIT_QUATERNION_TOLERANCE
         ):
             raise ValueError("invalid body pose")
         self._scene.set_poses(rows)
