@@ -317,6 +317,14 @@ def test_distance_from_an_open_edge(
     assert 3 - closest == pytest.approx(distance)
 
 
+def test_no_goal_when_unseen_floor_is_close_everywhere(rig: Rig) -> None:
+    explorer, _, _ = rig
+    costmap = OccupancyGrid(width=100, height=100, resolution=0.05)
+    costmap.grid[10:90, 10:90] = 0
+    costmap.grid[15:90:10, 15:90:10] = -1
+    assert explorer.detect_frontiers(Vector3(2.5, 2.5, 0), costmap) == []
+
+
 @pytest.mark.parametrize("flipped", [False, True], ids=["ahead", "sideways"])
 def test_a_passage_is_between_two_obstacles(flipped: bool) -> None:
     blocked = np.zeros((20, 20), dtype=np.bool_)

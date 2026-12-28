@@ -255,6 +255,8 @@ class WavefrontFrontierExplorer(Module):
             )
             if places.any()
         ]
+        if not options:
+            return []
 
         # How much floor is still unseen around each cell, in square meters.
         lookahead = self.config.lookahead_distance

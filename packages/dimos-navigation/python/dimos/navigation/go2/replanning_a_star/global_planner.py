@@ -43,8 +43,8 @@ from dimos.utils.trigonometry import angle_diff
 
 logger = setup_logger()
 
-# In meters, tried in this order. The last one is for goals on or beyond unseen floor.
-_UNSEEN_FLOOR_CLEARANCES = (0.4, 0.2, 0.0)
+# Unseen floor can be a drop, and the robot takes a moment to stop.
+_UNSEEN_FLOOR_CLEARANCE = 0.4  # Meters.
 
 
 class _GoalStatus(NamedTuple):
@@ -484,24 +484,20 @@ class GlobalPlanner(Resource):
             distance = _planar_distance(robot_pos, goal)
             navigation_map = self._navigation_map if distance > 1.5 else self._navigation_map_near
             costmap = navigation_map.make_gradient_costmap(size)
-            # Unseen floor can be a drop. So first look for a way that keeps its distance.
-            for clearance in _UNSEEN_FLOOR_CLEARANCES:
-                careful = self._keep_off_unseen_floor(costmap, goal, clearance)
+            # Only go near unseen floor if there's no other way.
+            for strict in (True, False):
+                careful = self._keep_off_unseen_floor(costmap, strict)
                 self._clear_robot_footprint(careful, navigation_map.binary_costmap, robot_pos)
                 path = min_cost_astar(careful, goal, robot_pos)
                 if path and path.poses:
-                    logger.info(
-                        f"Found path {size}x robot width.", unseen_floor_clearance=clearance
-                    )
+                    logger.info(f"Found path {size}x robot width.", off_unseen_floor=strict)
                     return path
 
         return None
 
     @staticmethod
-    def _keep_off_unseen_floor(
-        costmap: OccupancyGrid, goal: Vector3, clearance: float
-    ) -> OccupancyGrid:
-        """Return a copy with the floor around unseen floor expensive, and blocked if it's closer.
+    def _keep_off_unseen_floor(costmap: OccupancyGrid, strict: bool) -> OccupancyGrid:
+        """Return a copy with the floor around unseen floor blocked, or else just expensive.
 
         The cost only falls with the distance to obstacles. So without this, the best
         way past a cabinet can be right along an open edge.
@@ -511,13 +507,15 @@ class GlobalPlanner(Resource):
         unseen = ndimage.binary_opening(grid == CostValues.UNKNOWN, structure=np.ones((3, 3)))
         if unseen.any():
             distance = ndimage.distance_transform_edt(~unseen) * costmap.resolution
-            close = (distance < _UNSEEN_FLOOR_CLEARANCES[0]) & (grid < CostValues.OCCUPIED)
-            grid[close] = CostValues.OCCUPIED - 1
-            rows, columns = np.ogrid[: costmap.height, : costmap.width]
-            center = costmap.world_to_grid(goal)
-            to_goal = np.hypot(rows - int(center.y), columns - int(center.x))
-            blocked = (distance < clearance) & (to_goal * costmap.resolution > clearance)
-            grid[blocked] = CostValues.OCCUPIED
+            passable = grid < CostValues.OCCUPIED
+            close = passable & (distance < _UNSEEN_FLOOR_CLEARANCE)
+            if strict:
+                grid[close] = CostValues.OCCUPIED
+            else:
+                # Almost any detour is better than a way across, or right along the edge.
+                grid[passable] = grid[passable].clip(min=0) // 10
+                grid[close] = 10 + 50 * (1 - distance[close] / _UNSEEN_FLOOR_CLEARANCE) ** 2
+                grid[unseen] = CostValues.OCCUPIED - 1
         return OccupancyGrid(
             grid=grid,
             resolution=costmap.resolution,

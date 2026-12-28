@@ -21,6 +21,7 @@ import time
 from unittest.mock import MagicMock
 
 import numpy as np
+from numpy.typing import NDArray
 import pytest
 from pytest_mock import MockerFixture
 from reactivex import operators as ops
@@ -110,51 +111,74 @@ def planner() -> Iterator[GlobalPlanner]:
 
 
 @pytest.mark.parametrize(
-    ("other_way", "goal_x", "distance"),
-    [(True, 2.0, 0.4), (True, 2.8, 0.4), (False, 2.0, 0.2)],
-    ids=["other-way", "goal-by-the-edge", "only-way"],
+    ("edge", "other_way", "start", "goal", "distance"),
+    [
+        pytest.param(3, True, 1.0, 1.0, 0.4, id="other-way"),
+        pytest.param(3, True, 1.0, 0.2, 0.4, id="goal-by-the-edge"),
+        pytest.param(11, True, 0.5, 0.5, 0.4, id="long-other-way"),
+        pytest.param(3, False, 1.0, 1.0, 0.2, id="only-way"),
+    ],
 )
 def test_keeps_off_unseen_floor_where_it_can(
-    planner: GlobalPlanner, other_way: bool, goal_x: float, distance: float
+    planner: GlobalPlanner, edge: int, other_way: bool, start: float, goal: float, distance: float
 ) -> None:
     """Unseen floor can be a drop, and an open edge is the farthest from every obstacle."""
-    grid = np.zeros((80, 80), dtype=np.int8)
-    grid[:, 60:] = CostValues.UNKNOWN  # The edge is at x = 3 m.
-    grid[30:50, 15 if other_way else 0 : 50] = CostValues.OCCUPIED  # A cabinet 0.5 m from it.
+    grid = np.zeros((80, 20 * edge + 20), dtype=np.int8)
+    grid[:, 20 * edge :] = CostValues.UNKNOWN
+    # A wall that ends 0.5 m from the edge.
+    grid[30:50, 15 if other_way else 0 : 20 * edge - 10] = CostValues.OCCUPIED
     planner.handle_global_costmap(OccupancyGrid(grid=grid, resolution=0.05, origin=Pose()))
 
-    path = planner._find_wide_path(Vector3(goal_x, 3.4, 0), Vector3(2.0, 0.8, 0))
+    path = planner._find_wide_path(Vector3(edge - goal, 3.4, 0), Vector3(edge - start, 0.8, 0))
 
     assert path is not None
-    beside_the_cabinet = [3.0 - pose.x for pose in path.poses if 1.5 <= pose.y < 2.5]
-    assert min(beside_the_cabinet) > distance - 0.01
+    past_the_wall = [edge - pose.x for pose in path.poses if 1.5 <= pose.y < 2.5]
+    assert min(past_the_wall) > distance - 0.01
 
 
-def test_goes_around_the_corner_of_unseen_floor_in_a_narrow_strip(planner: GlobalPlanner) -> None:
-    grid = np.full((80, 80), CostValues.OCCUPIED, dtype=np.int8)
-    grid[20:, 30:40] = CostValues.FREE  # Two strips of 0.5 m meet at the corner.
-    grid[20:30, 30:] = CostValues.FREE
-    grid[30:, 40:] = CostValues.UNKNOWN
-    planner.handle_global_costmap(OccupancyGrid(grid=grid, resolution=0.05, origin=Pose()))
-
-    path = planner._find_wide_path(Vector3(3.525, 1.275, 0), Vector3(1.775, 3.525, 0))
-
-    assert path is not None
-    assert all(pose.x < 1.9 or pose.y < 1.4 for pose in path.poses)
-
-
-def test_blind_spot_underfoot_does_not_open_the_way_along_an_edge(planner: GlobalPlanner) -> None:
-    """The lidar doesn't see the floor under the robot, so every way starts on unseen floor."""
-    grid = np.zeros((80, 80), dtype=np.int8)
-    grid[30:, 40:] = CostValues.UNKNOWN  # The shortest way cuts this corner.
+def _add_blind_spot(grid: NDArray[np.int8], row: int, column: int, radius: float) -> None:
+    """The lidar doesn't see the floor under the robot, so the way starts on unseen floor."""
     rows, columns = np.indices(grid.shape)
-    grid[np.hypot(rows - 60, columns - 20) <= 4] = CostValues.UNKNOWN
-    planner.handle_global_costmap(OccupancyGrid(grid=grid, resolution=0.05, origin=Pose()))
+    grid[np.hypot(rows - row, columns - column) < radius] = CostValues.UNKNOWN
 
-    path = planner._find_wide_path(Vector3(3.4, 0.6, 0), Vector3(1.025, 3.025, 0))
+
+@pytest.mark.parametrize(
+    ("width", "radius", "distance"),
+    [(10, 0, 0.1), (10, 6, 0.1), (6, 0, 0.0)],
+    ids=["all-seen", "blind-spot", "narrower"],
+)
+def test_goes_around_the_corner_of_unseen_floor_in_a_narrow_strip(
+    planner: GlobalPlanner, width: int, radius: int, distance: float
+) -> None:
+    grid = np.full((80, 80), CostValues.OCCUPIED, dtype=np.int8)
+    grid[20:, 30 : 30 + width] = CostValues.FREE  # Two strips meet at the corner.
+    grid[20 : 20 + width, 30:] = CostValues.FREE
+    grid[20 + width :, 30 + width :] = CostValues.UNKNOWN
+    _add_blind_spot(grid, 70, 34, radius)
+    planner.handle_global_costmap(OccupancyGrid(grid=grid, resolution=0.05, origin=Pose()))
+    x, y = 1.5 + 0.05 * width, 1 + 0.05 * width  # The corner.
+
+    path = planner._find_wide_path(Vector3(3.525, 1.225, 0), Vector3(1.725, 3.525, 0))
 
     assert path is not None
-    assert min(np.hypot(pose.x - 2.0, pose.y - 1.5) for pose in path.poses) > 0.3
+    on_the_way = [pose for pose in path.poses if pose.y < 3]
+    assert all(max(x - pose.x, y - pose.y) > distance for pose in on_the_way)
+
+
+@pytest.mark.parametrize("radius", [0, 5, 10])
+def test_takes_the_detour_around_unseen_floor(planner: GlobalPlanner, radius: int) -> None:
+    grid = np.zeros((121, 101), dtype=np.int8)
+    grid[:, [8, 92]] = CostValues.OCCUPIED  # Beside walls, a detour costs more.
+    grid[120] = CostValues.OCCUPIED
+    grid[:100, 44:57] = CostValues.UNKNOWN  # Up to y = 5 m.
+    _add_blind_spot(grid, 20, 28, radius)
+    planner.handle_global_costmap(OccupancyGrid(grid=grid, resolution=0.05, origin=Pose()))
+
+    path = planner._find_wide_path(Vector3(3.625, 1.025, 0), Vector3(1.425, 1.025, 0))
+
+    assert path is not None
+    across = [pose.y for pose in path.poses if 2.2 <= pose.x < 2.85]
+    assert across and min(across) > 5.3
 
 
 def test_small_gaps_do_not_push_the_way_to_a_wall(planner: GlobalPlanner) -> None:
