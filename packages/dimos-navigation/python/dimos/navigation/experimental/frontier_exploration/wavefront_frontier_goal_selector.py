@@ -679,6 +679,16 @@ class WavefrontFrontierExplorer(Module):
                         )
                         logger.warning(summary)
                         self.tool_update("begin_exploration", summary)
+        except Exception:
+            logger.exception("Exploration failed")
+            with self._goal_lock:
+                if self._is_current_run() and self.exploration_active:
+                    # The robot can still be on its way, and a later stop would do nothing.
+                    self._cancel_drive()
+                    self.tool_update(
+                        "begin_exploration",
+                        "Exploration stopped because of an error. Restart exploration to retry.",
+                    )
         finally:
             with self._goal_lock:
                 if self._is_current_run():

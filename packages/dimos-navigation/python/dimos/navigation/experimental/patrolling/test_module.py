@@ -397,6 +397,36 @@ def test_explorer_ends_a_drive_that_ran_out_of_time(
     assert planner._current_goal is (clicked if operator else None)
 
 
+@pytest.mark.parametrize("call", ["set_exploration_goal", "get_exploration_status"])
+def test_explorer_stops_the_robot_when_an_answer_gets_lost(
+    explorer: WavefrontFrontierExplorer,
+    service: ReplanningAStarPlanner,
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    call: str,
+) -> None:
+    explorer._planner = service
+    explorer.latest_costmap = OccupancyGrid(width=41, height=41, resolution=0.1)
+    explorer.latest_odometry = PoseStamped(position=[0.5, 2.05, 0.3])
+    stream = mocker.patch("dimos.agents.mcp.tool_stream.ToolStream")
+    planner = service._planner
+    mocker.patch.object(planner, "_plan_path")  # The robot is still on its way.
+    mocker.patch.object(explorer, "get_exploration_goal", return_value=Vector3(1.5, 2.05, 0))
+    ask = getattr(service, call)
+    driving: list[bool] = []
+
+    def lost(*args: object) -> None:
+        ask(*args)
+        driving.append(planner._current_goal is not None)
+        raise TimeoutError
+
+    monkeypatch.setattr(service, call, lost)
+    _finish_run(explorer)
+    assert driving == [True]
+    assert planner._current_goal is None
+    assert "error" in stream.return_value.send.call_args.args[0]
+
+
 def test_explorer_does_not_start_without_an_answer_from_the_planner(
     explorer: WavefrontFrontierExplorer, mocker: MockerFixture
 ) -> None:
