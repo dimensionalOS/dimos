@@ -80,15 +80,19 @@ def test_wrong_clock_and_duplicate_commands_are_rejected(make_sim, command):
 
 
 def test_future_action_waits_for_its_time_without_stalling_physics(make_sim, command):
-    sim = make_sim(joint_ids=("world/world/left_mount/cartesian_pusher/joints/slide_x",))
+    samples: Queue[WorldState] = Queue()
+    sim = make_sim(
+        joint_ids=("world/world/left_mount/cartesian_pusher/joints/slide_x",),
+        on_observations=samples.put,
+    )
     initial = sim.inspect()
     action = command(initial.header, positions=(0.3,))
     action.apply_at_ns += 500_000_000
     sim.submit(action)
-    wait_until(
-        lambda: sim.status()["time_ns"] >= initial.header.time_ns + 100_000_000, timeout=math.inf
-    )
-    before = sim.inspect()
+    # The first sample 100 ms on in sim time, however long that took on the wall, so it is before the action is due.
+    before = samples.get()
+    while before.header.time_ns < initial.header.time_ns + 100_000_000:
+        before = samples.get()
     assert before.header.time_ns < action.apply_at_ns
     assert before.joint_truth.position[0] == pytest.approx(0)
     wait_until(lambda: sim.status()["accepted_commands"] == 1, timeout=math.inf)
