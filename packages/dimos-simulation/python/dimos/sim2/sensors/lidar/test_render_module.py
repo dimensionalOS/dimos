@@ -35,6 +35,7 @@ from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarDevice, SimLidarModule
 from dimos.sim2.sensors.lidar.modules.render_module import LidarRenderModule
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
+from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
 from dimos.sim2.state import BODY_WIDTH
 
 pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.
@@ -67,10 +68,10 @@ def sensor(side):
     return LidarConfig(lidar_frame(side), range_std=0.01, seed=7)
 
 
-def assert_same_cloud(a, b):
-    assert (a.frame_id, a.ts) == (b.frame_id, b.ts)
-    np.testing.assert_array_equal(a.points_f32(), b.points_f32())
-    np.testing.assert_array_equal(a.offset_times_u32(), b.offset_times_u32())
+def assert_same_cloud(actual, expected):
+    assert (actual.frame_id, actual.ts) == (expected.frame_id, expected.ts)
+    np.testing.assert_array_equal(actual.points_f32(), expected.points_f32())
+    np.testing.assert_array_equal(actual.offset_times_u32(), expected.offset_times_u32())
 
 
 def test_one_renderer_casts_each_lidars_sweep_as_a_lidar_of_its_own_does(world, poses, request):
@@ -140,6 +141,19 @@ def test_queued_sweep_cannot_cross_a_world_reset(world, poses, request):
     reset.header.epoch += 1
     render.acquire(reset)
     assert not lidar.messages
+
+
+def test_native_renderer_hides_only_the_casting_lidars_housing(world, request):
+    render = LidarRenderModule(raycaster=RaySceneRaycaster, lidars=("left", "right"))
+    request.addfinalizer(render.dispose)
+    request.addfinalizer(render.close_sensor)
+    body = "world/world/right_mount/cartesian_pusher/base_link/carriage"
+    other = lidar_frame("left")
+    for frame in (body, other):
+        render.add_lidar(LidarConfig(frame), Recorder(), Recorder(), frame)
+    render.open_sensor(world)
+    assert not render._sweeps[body].raycaster.sees(body)
+    assert render._sweeps[other].raycaster.sees(body)
 
 
 def test_lidars_leaving_out_different_bodies_get_a_scene_each(mujoco_usd, world, request):

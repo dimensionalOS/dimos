@@ -12,9 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import copy
 from dataclasses import dataclass, replace
 from functools import partial
 import math
+import pickle
 
 import numpy as np
 import pytest
@@ -69,6 +71,10 @@ def test_packed_cloud_encodes_its_bytes_and_decodes_its_points():
     )
     packed["xyz"], packed["t"], packed["line"] = points, np.arange(100) * 1000, np.arange(100) % 96
     cloud = PackedPointCloud2(packed.tobytes(), 24, "lidar_link", 12.5)
+    cloud.seq = 7
+    copied = copy.deepcopy(cloud)
+    assert not copied._decoded and not cloud._decoded
+    assert copied.lcm_encode() == cloud.lcm_encode()
     decoded = PointCloud2.lcm_decode(cloud.lcm_encode())
     assert decoded.frame_id == "lidar_link" and decoded.ts == pytest.approx(12.5)
     np.testing.assert_array_equal(decoded.points_f32().reshape(-1, 3), points)
@@ -76,6 +82,10 @@ def test_packed_cloud_encodes_its_bytes_and_decodes_its_points():
     np.testing.assert_array_equal(decoded.lines_u8(), packed["line"])
     # Read in this process, its points decode from its own bytes.
     np.testing.assert_array_equal(cloud.points_f32().reshape(-1, 3), points)
+    restored = pickle.loads(pickle.dumps(cloud))
+    assert restored.seq == 7
+    np.testing.assert_array_equal(restored.points_f32().reshape(-1, 3), points)
+    assert restored.lcm_encode() == cloud.lcm_encode()
 
 
 @pytest.mark.self_hosted  # MuJoCo's native USD importer and a GPU with ray queries.
@@ -144,9 +154,11 @@ def test_a_gpu_sweep_is_the_airys_rays_cast_from_each_pose(pushers):
         expected.append(
             (directions[rays][hit] * distance[hit, None], ray_offsets[rays][hit], lines[rays][hit])
         )
-    points = np.concatenate([e[0] for e in expected])
+    points = np.concatenate([entry[0] for entry in expected])
     assert len(points) > 5000
-    keys = np.concatenate([e[1] for e in expected]) * 256 + np.concatenate([e[2] for e in expected])
+    keys = np.concatenate([entry[1] for entry in expected]) * 256 + np.concatenate(
+        [entry[2] for entry in expected]
+    )
     got_keys = cloud.offset_times_u32().astype(np.int64) * 256 + cloud.lines_u8()
     # In ray order, as the sweep fires them.
     assert np.all(np.diff(got_keys) > 0)
