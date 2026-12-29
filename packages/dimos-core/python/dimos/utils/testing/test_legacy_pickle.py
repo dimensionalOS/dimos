@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from math import nextafter
 from pathlib import Path
 import pickle
 
@@ -20,6 +21,15 @@ import pytest
 from dimos.types.timestamped import Timestamped
 from dimos.utils import data
 from dimos.utils.testing.legacy_pickle import LegacyPickleStore
+
+
+def test_clip_keeps_late_frames_in_file_order(tmp_path: Path) -> None:
+    store = LegacyPickleStore[Timestamped](tmp_path)
+    before = nextafter(1.2, 0.0)
+    for ts in (1.0, before, 1.2, 1.3, 1.1):
+        store.save(Timestamped(ts=ts))
+
+    assert [ts for ts, _ in store.iterate_ts(seek=0.1, duration=0.1)] == [before, 1.1]
 
 
 def test_save_after_read_keeps_packaged_frames_intact(

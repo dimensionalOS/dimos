@@ -78,6 +78,15 @@ def test_streams_publish_in_recorded_order(play: Any) -> None:
     assert published == [(name, ts) for ts, name in expected]
 
 
+def test_clip_plays_both_frames_at_the_same_timestamp(recording: str, play: Any) -> None:
+    with SqliteStore(path=recording) as store:
+        store.stream("odom", float).append(2.0, ts=1.02)
+    module, published = play(topics="odom", seek=0.02, duration=0.02)
+    module.start()
+    assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
+    assert published == [("odom", 1.02), ("odom", 2.0)]
+
+
 def test_the_clock_starts_once_every_module_of_the_deployment_has_started(play: Any) -> None:
     module, published = play(deployed_modules=["camera_viewer"])
     viewer = ModuleEventPublisher("camera_viewer", "camera_viewer", ["start"])

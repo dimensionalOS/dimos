@@ -231,11 +231,11 @@ class MemoryReplayAdapter(Generic[T]):
         from_timestamp: float | None = None,
         loop: bool = False,
     ) -> Iterator[tuple[float, T]]:
-        window = RecordingWindow.for_replay(
-            self.first_timestamp, seek=seek, duration=duration, from_timestamp=from_timestamp
-        )
-        if window.is_empty:
+        first_ts = self.first_timestamp()
+        if first_ts is None:
             return
+
+        window = RecordingWindow.from_start(first_ts, seek, duration, from_timestamp)
         bound = window.apply(self._stream)
 
         while True:
@@ -251,7 +251,10 @@ class MemoryReplayAdapter(Generic[T]):
             yield data
 
     def first_timestamp(self) -> float | None:
-        return cast("float | None", self._stream.first_ts())
+        try:
+            return float(self._stream.order_by("ts").first().ts)
+        except LookupError:
+            return None
 
     def first(self) -> T | None:
         try:
