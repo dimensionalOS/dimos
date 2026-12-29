@@ -457,7 +457,7 @@ def _support_boxes(
 def _plane_fit(samples: NDArray[np.float64]) -> tuple[NDArray[np.float64], float]:
     """The least-squares plane z = a x + b y + c through ``samples`` (n, 3), and its largest residual."""
     design = np.c_[samples[:, :2], np.ones(len(samples))]
-    abc: NDArray[np.float64] = np.linalg.lstsq(design, samples[:, 2], rcond=None)[0]
+    abc = np.asarray(np.linalg.lstsq(design, samples[:, 2], rcond=None)[0], dtype=np.float64)
     return abc, float(np.abs(design @ abc - samples[:, 2]).max())
 
 
