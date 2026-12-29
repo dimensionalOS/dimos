@@ -21,7 +21,6 @@ from plum import dispatch
 
 from dimos.msgs.raw.std_msgs.Header import Header as LCMHeader
 from dimos.msgs.raw.std_msgs.Time import Time as LCMTime
-from dimos.types.timestamped import split_timestamp
 
 
 class Header(LCMHeader):  # type: ignore[misc]
@@ -32,27 +31,31 @@ class Header(LCMHeader):  # type: ignore[misc]
     def __init__(self) -> None:
         """Initialize a Header with current time and empty frame_id."""
         self.ts = time.time()
-        sec, nsec = split_timestamp(self.ts)
+        sec = int(self.ts)
+        nsec = int((self.ts - sec) * 1_000_000_000)
         super().__init__(seq=0, stamp=LCMTime(sec=sec, nsec=nsec), frame_id="")
 
     @dispatch  # type: ignore[no-redef]
     def __init__(self, frame_id: str) -> None:
         """Initialize a Header with current time and specified frame_id."""
         self.ts = time.time()
-        sec, nsec = split_timestamp(self.ts)
+        sec = int(self.ts)
+        nsec = int((self.ts - sec) * 1_000_000_000)
         super().__init__(seq=1, stamp=LCMTime(sec=sec, nsec=nsec), frame_id=frame_id)
 
     @dispatch  # type: ignore[no-redef]
     def __init__(self, timestamp: float, frame_id: str = "", seq: int = 1) -> None:
         """Initialize a Header with Unix timestamp, frame_id, and optional seq."""
-        sec, nsec = split_timestamp(timestamp)
+        sec = int(timestamp)
+        nsec = int((timestamp - sec) * 1_000_000_000)
         super().__init__(seq=seq, stamp=LCMTime(sec=sec, nsec=nsec), frame_id=frame_id)
 
     @dispatch  # type: ignore[no-redef]
     def __init__(self, timestamp: datetime, frame_id: str = "") -> None:
         """Initialize a Header with datetime object and frame_id."""
         self.ts = timestamp.timestamp()
-        sec, nsec = split_timestamp(self.ts)
+        sec = int(self.ts)
+        nsec = int((self.ts - sec) * 1_000_000_000)
         super().__init__(seq=1, stamp=LCMTime(sec=sec, nsec=nsec), frame_id=frame_id)
 
     @dispatch  # type: ignore[no-redef]

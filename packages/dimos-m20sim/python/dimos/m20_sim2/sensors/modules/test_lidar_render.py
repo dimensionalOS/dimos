@@ -22,10 +22,13 @@ import pytest
 
 from dimos.m20_sim2.blueprints.m20_sim2 import m20_twins
 from dimos.m20_sim2.scenes.modules.aic_loop import AicLoop
-from dimos.m20_sim2.sensors.modules.airy import M20AirySim, M20AirySimConfig
-from dimos.m20_sim2.sensors.modules.lidar_render import M20LidarRenderModule
+from dimos.m20_sim2.sensors.modules.airy import AiryScan, M20AirySim, M20AirySimConfig
+from dimos.m20_sim2.sensors.modules.lidar_render import (
+    M20LidarRenderConfig,
+    M20LidarRenderModule,
+)
+from dimos.m20_sim2.sensors.ray_scene import RaySceneRaycaster
 from dimos.sim2.conftest import backend, mujoco_usd, poses, world  # noqa: F401
-from dimos.sim2.sensors.lidar.airy import AiryScan
 from dimos.sim2.state import BODY_WIDTH
 
 
@@ -105,3 +108,15 @@ def test_the_m20s_blueprint_has_one_renderer_for_both_airys():
     # Each twin keeps its own lidar and IMU streams.
     declared = {name for cls in M20AirySim.__mro__ for name in getattr(cls, "__annotations__", {})}
     assert {"lidar", "imu"} <= declared
+
+
+def test_auto_casts_on_the_gpu_where_one_has_ray_queries_else_on_embree(mocker):
+    native = mocker.patch("dimos.m20_sim2.sensors.modules.lidar_render.gpu_ray_scene_native")
+    gpu = mocker.patch("dimos.m20_sim2.sensors.modules.lidar_render.GpuRaySceneRaycaster")
+    warning = mocker.patch("dimos.m20_sim2.sensors.modules.lidar_render.logger.warning")
+    native.return_value.adapter.return_value = "a GPU (Vulkan)"
+    assert M20LidarRenderConfig(lidars=("lidar",)).raycaster() is gpu.return_value
+    native.return_value.adapter.side_effect = RuntimeError("no GPU adapter")
+    assert type(M20LidarRenderConfig(lidars=("lidar",)).raycaster()) is RaySceneRaycaster
+    warning.assert_called_once()
+    assert "no GPU adapter" in warning.call_args.args[0]

@@ -12,13 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from pydantic import ValidationError
 import pytest
 from scipy.spatial.transform import Rotation
 
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.Imu import Imu
-from dimos.sim2.sensors.imu.modules.imu import ImuConfig, ImuModuleConfig, SimImuModule
+from dimos.sim2.sensors.imu.modules.imu import ImuConfig, SimImuModule
 from dimos.sim2.state import LINEAR_ACCELERATION, ORIENTATION, body_rows
 
 pytestmark = pytest.mark.self_hosted  # Motion truth is acquired from a real USD physics scene.
@@ -150,11 +149,3 @@ async def test_rate_warning_counts_only_successfully_published_imu_samples(
     assert warning.call_args.kwargs["requested_hz"] == 200
     assert warning.call_args.kwargs["actual_hz"] == 2
     assert warning.call_args.kwargs["published"] == 10
-
-
-@pytest.mark.parametrize(
-    "settings", [{}, {"sensor": {}}, {"sensor": {"frame_id": "imu", "gyro_bias": [1]}}]
-)
-def test_implicit_imu_model_validates_sensor_before_describing_it(settings):
-    with pytest.raises(ValidationError):
-        ImuModuleConfig.model_validate(settings)

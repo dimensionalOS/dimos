@@ -24,9 +24,6 @@ import time
 from typing import Any, ClassVar, cast
 import uuid
 
-from pydantic import PositiveInt
-from reactivex.disposable import Disposable
-
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
@@ -35,12 +32,7 @@ from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import validate_cbor_entries
-from dimos.sim2.description import (
-    SceneConfig,
-    compose_scene,
-    scene_revision,
-    when_scene_modules_started,
-)
+from dimos.sim2.description import SceneConfig, compose_scene, scene_revision
 from dimos.sim2.devices import meeting
 from dimos.sim2.pacing import Waker, WallClock
 from dimos.sim2.physics.interface import MountedBackend, PhysicsBackend, capture
@@ -75,8 +67,6 @@ class SimConfig(SceneConfig):
     # This additional stream is opt-in for remote subscribers with WorldMirror.
     publish_changes: bool = False
     keyframe_interval: int = 100
-    # Each controller reuses a stable source ID for the life of this run.
-    max_command_sources: PositiveInt = 256
     joint_ids: tuple[str, ...] = ()
     object_contact_rates: dict[str, float] = {}
 
@@ -93,7 +83,6 @@ class SimModule(Module):
 
     config: SimConfig
     dedicated_worker: ClassVar[bool] = True
-    ready_when_started: ClassVar[bool] = False
     actions: In[ActionCommand]
     observations: Out[WorldState]
     changes: Out[WorldState]
@@ -101,8 +90,7 @@ class SimModule(Module):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._backend = self.config.backend()
-        self._composed: Future[None] = Future()
-        self._first_sample = threading.Event()
+        self._composed = threading.Event()
         self._threads: list[threading.Thread] = []
         self._clock_id = uuid.uuid4().hex
         # _sim_ns is sim time since start; the stamps (_time_ns) are a wall start plus it on wall time.
@@ -150,9 +138,6 @@ class SimModule(Module):
     @rpc
     def start(self) -> None:
         super().start()
-        # A single stream multiplexes independent controllers. Queue every command
-        # before returning to the transport, including bursts within one loop tick.
-        self.register_disposable(Disposable(self.actions.subscribe(self.submit)))
         if self.config.scene is not None:
             self._scene = (
                 UsdModel.from_file(self.config.scene)
@@ -160,29 +145,11 @@ class SimModule(Module):
                 else self.config.scene
             )
             self._start_physics()
-        else:
-            when_scene_modules_started(self, self._begin_scene)
 
-    def _begin_scene(self, modules: list[Any]) -> None:
-        if self._done.is_set():
+    @rpc
+    def on_system_modules(self, modules: list[Any]) -> None:
+        if self._threads:
             return
-        try:
-            self._compose(modules)
-            if not self._done.is_set():
-                self._start_physics()
-        except Exception as error:
-            self._set_status(status="fault", error=repr(error))
-            if not self._composed.done():
-                self._composed.set_exception(error)
-            if not self._ready.done():
-                self._ready.set_exception(error)
-            self._first_sample.set()
-            # This callback runs after start() has returned, outside the normal
-            # startup exception handler. Report the same lifecycle failure.
-            self._events.publish("module_crashed", error=error)
-            raise
-
-    def _compose(self, modules: list[Any]) -> None:
         devices = [m.simulated_robot() for m in meeting(SimulatedRobotSpec, modules)]
         if devices or self.config.object_contact_rates:
             if not isinstance(self._backend, MountedBackend):
@@ -191,15 +158,17 @@ class SimModule(Module):
                 raise ValueError("Mounted devices require the complete joint set")
             self._backend.configure_mounts(devices, self.config.object_contact_rates)
         self._scene = compose_scene(modules)
+        self._start_physics()
 
     @rpc
     def get_world_usd(self) -> str:
         """The exact scene compiled for this run, available to independent renderers."""
-        self._composed.result(timeout=60)
+        if not self._composed.wait(timeout=60):
+            raise TimeoutError("SimModule did not receive a composed scene")
         return self._scene.usd
 
     def _start_physics(self) -> None:
-        self._composed.set_result(None)
+        self._composed.set()
         self._threads = [threading.Thread(target=self._run, name="sim2-physics", daemon=True)]
         try:
             self._threads[0].start()
@@ -211,12 +180,15 @@ class SimModule(Module):
             self._threads.append(publisher)
             publisher.start()
         except Exception:
-            self._stop_physics()
+            self.stop()
             raise
 
     @rpc
     def submit(self, command: ActionCommand) -> None:
         self._commands.put_nowait(command)
+
+    async def handle_actions(self, command: ActionCommand) -> None:
+        self.submit(command)
 
     @rpc
     def inspect(self) -> WorldState:
@@ -225,8 +197,6 @@ class SimModule(Module):
     @rpc
     def snapshot(self) -> WorldState:
         """Latest published full acquisition, even when changes are coalesced or lost."""
-        self._ready.result(timeout=120)
-        self._first_sample.wait(timeout=5)
         sample = self._published
         if sample is None:
             raise RuntimeError("no published simulation observation yet")
@@ -243,18 +213,13 @@ class SimModule(Module):
 
     @rpc
     def stop(self) -> None:
-        self._stop_physics()
-        super().stop()
-
-    def _stop_physics(self) -> None:
         self._done.set()
         self._wake.set()
         for thread in self._threads:
-            if thread.ident is None:
-                continue
             thread.join(timeout=5)
             if thread.is_alive():
                 raise RuntimeError(f"{thread.name} did not stop")
+        super().stop()
 
     def _load(self) -> None:
         c = self.config
@@ -316,12 +281,6 @@ class SimModule(Module):
                     < command.valid_until_ns
                 ):
                     raise ValueError("invalid action schedule")
-                # Evicting a source would allow replay of its earlier sequences.
-                if (
-                    h.source_id not in self._sequences
-                    and len(self._sequences) >= self.config.max_command_sources
-                ):
-                    raise ValueError("command source limit reached")
                 if h.sequence <= self._sequences.get(h.source_id, -1):
                     raise ValueError("duplicate or out-of-order command")
                 if command.apply_at_ns > self._time_ns:
@@ -491,7 +450,6 @@ class SimModule(Module):
         return now, self._sim_ns
 
     def _request(self, operation: str, *args: Any) -> Any:
-        self._ready.result(timeout=120)
         if self._done.is_set():
             raise RuntimeError("simulation stopped")
         future: Future[Any] = Future()
@@ -528,9 +486,6 @@ class SimModule(Module):
                     continue
                 previous = self._published
                 self._published = sample
-                if previous is None:
-                    self._first_sample.set()
-                    self.announce_ready()
                 self.observations.publish(sample)
                 if self.config.publish_changes:
                     # Only diff after dequeue. A dropped acquisition must never be the base.

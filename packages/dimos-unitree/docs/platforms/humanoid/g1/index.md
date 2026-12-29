@@ -75,23 +75,6 @@ Note: this button combination may vary based on the model of the G1
    - The robot will be super stiff now. Manually pick it up into a standing position and hold it there.
    - Press **R2 + A** (will attempt to self-balance)
 
-### Start it from dimOS instead
-
-`unitree-g1` drives the robot through `G1Connection`. Velocity reaches the robot only while
-its locomotion controller is walking. With the robot on a gantry, dimOS can make the
-gantry start itself. Start the blueprint with `--network-interface` set to the robot's
-interface, then run `uv run dimos shell` and call each step once the robot is ready for it:
-
-```python skip
-app.G1Connection.damp()   # the gantry holds the robot
-app.G1Connection.ready()  # the feet are on the floor
-app.G1Connection.walk()   # the gantry is slack
-```
-
-Each step returns `True` once the robot is in that mode. After `damp()`, velocity stays
-blocked until `walk()` succeeds. `uv run dimos run unitree-g1 --help` lists the
-connection's other settings.
-
 <a id="4-start-g1-teleoperation"></a>
 
 ## 4. Arm teleoperation with a Quest headset

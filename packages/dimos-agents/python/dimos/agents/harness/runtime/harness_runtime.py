@@ -57,7 +57,7 @@ from dimos.agents.skill_result import SkillResult
 from dimos.constants import HARNESS_STATE_DIR, RUNTIME_MODULES_DIR
 from dimos.core.core import rpc
 from dimos.core.module import Module
-from dimos.core.module_events import ModuleEvent
+from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import In, Out
 from dimos.core.transport import PubSubTransport
 from dimos.core.transport_factory import make_transport
@@ -121,7 +121,6 @@ class HarnessRuntime(Module):
         with self._tool_streams_lock:
             self._tool_streams = transport
         self.register_disposable(Disposable(self.agent_notice.subscribe(self._on_notice)))
-        self.watch_modules(self._on_module_event)
 
     @rpc
     def stop(self) -> None:
@@ -253,10 +252,9 @@ class HarnessRuntime(Module):
             self._status("agent_module")
         return SkillResult(outcome.text(), metadata=outcome.to_json())
 
-    def _on_module_event(self, event: ModuleEvent) -> None:
-        # module_ready changes nothing a client lists.
-        if event.event != "module_ready":
-            self._status("system_modules")
+    @rpc
+    def on_system_modules(self, _modules: list[RPCClient]) -> None:
+        self._status("system_modules")
 
     def _change_module(
         self,

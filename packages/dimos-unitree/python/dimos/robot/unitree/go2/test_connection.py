@@ -630,6 +630,7 @@ def test_go2_replay_publishes_the_window_and_derives_tf(
             Disposable(module.tf.subscribe(tf.append)),
         ):
             module.start()
+            module.on_system_modules_ready([])
             assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
     finally:
         module.stop()

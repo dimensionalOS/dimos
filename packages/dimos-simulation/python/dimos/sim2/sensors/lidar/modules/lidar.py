@@ -14,27 +14,28 @@
 
 """Rolling lidar acquisition from pose history and generic ray queries."""
 
+from collections import deque
 from collections.abc import Callable
 from dataclasses import replace
+import math
 from typing import Any, ClassVar, cast
 
+import numpy as np
 from pydantic import model_validator
+from scipy.spatial.transform import Rotation
 
 from dimos.core.core import rpc
-from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import Out
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import sensor_model
+from dimos.sim2.geometry.poses import pose_array, poses_by_id
 from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
-from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import GpuLidarSweep
-from dimos.sim2.sensors.lidar.raycasters.lidar_render import RaycastConfig
-from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
-from dimos.sim2.sensors.lidar.sweep import LidarSweep
-from dimos.sim2.sensors.poses import _PoseSensorModule, renderer_names, watch_renderer
+from dimos.sim2.sensors.poses import PoseSensorConfig, _PoseSensorModule
+from dimos.sim2.sensors.sampling import Acquisition
 
 
 def _describe_lidar(data: Any) -> Any:
@@ -48,8 +49,9 @@ def _describe_lidar(data: Any) -> Any:
     return data
 
 
-class LidarModuleConfig(RaycastConfig, SimHardwareConfig):
+class LidarModuleConfig(PoseSensorConfig, SimHardwareConfig):
     sensor: LidarConfig
+    raycaster: Callable[[], Raycaster]
 
     @model_validator(mode="before")
     @classmethod
@@ -79,29 +81,130 @@ class SimLidarDevice(SimHardwareModule):
     @rpc
     def lidar_config(self, renderer_name: str) -> LidarConfig:
         """The sensor, its frame its tf frame, for this device's renderer."""
-        if renderer_name not in renderer_names(self.namespace, self.config.renderer_name):
+        if renderer_name != self.config.renderer_name:
             raise ValueError(f"lidar belongs to renderer {self.config.renderer_name!r}")
         return replace(self.config.sensor, frame_id=self.tf_frames[self.config.sensor.frame_id])
 
-    _renderer: RPCClient | None = None
-
     @rpc
-    def start(self) -> None:
-        super().start()
-        watch_renderer(self, self.config.renderer_name, "lidar", self._bind_renderer)
-
-    def _bind_renderer(self, renderer: RPCClient | None) -> None:
-        self._renderer = renderer
+    def on_system_modules(self, modules: list[Any]) -> None:
+        matches = [m for m in modules if m.instance_name == self.config.renderer_name]
+        if len(matches) != 1 or "lidar_statistics" not in matches[0].rpcs:
+            raise ValueError(f"no lidar renderer named {self.config.renderer_name!r}")
+        self._renderer = matches[0]
 
     @rpc
     def statistics(self) -> dict[str, Any]:
-        renderer = self._renderer
-        if renderer is None:
-            return {"acquisitions": 0, "error": "lidar renderer unavailable"}
         return cast(
             "dict[str, Any]",
-            renderer.lidar_statistics(self.lidar_config(renderer.instance_name).frame_id),
+            self._renderer.lidar_statistics(self.lidar_config(self.config.renderer_name).frame_id),
         )
+
+
+class LidarSweep:
+    """One lidar's sweeps: its pose history, when a sweep is due, and the sweep cast from that history on a raycaster (its own, or one it shares with other lidars)."""
+
+    def __init__(self, sensor: LidarConfig, count: Callable[[str], None]) -> None:
+        c = sensor
+        if (
+            not all(
+                map(math.isfinite, (c.scan_hz, c.motion_hz, c.min_range, c.max_range, c.range_std))
+            )
+            or not 0 < c.scan_hz <= c.motion_hz
+            or not 0 <= c.min_range < c.max_range
+            or c.range_std < 0
+        ):
+            raise ValueError("invalid lidar timing/range model")
+        # Its frame_id is the lidar's tf frame.
+        self.sensor = sensor
+        self._count = count
+        self._pattern = c.pattern()
+        self._response = c.response() if c.response is not None else None
+        self._history: deque[WorldState] = deque()
+        self._sampling = Acquisition(c.scan_hz)
+        self._epoch = -1
+
+    def open(self, raycaster: Raycaster) -> None:
+        """Cast on ``raycaster``, loaded with (at least) this lidar's excluded bodies."""
+        self.raycaster = raycaster
+
+    def due(self, sample: WorldState) -> int | None:
+        """Keeps ``sample`` in the pose history; the start (ns) of the sweep it makes due, None when none is due or the history does not reach back to its start."""
+        scan_hz = self.sensor.scan_hz
+        # Check the clock even when a scan is not due.
+        due = self._sampling.due(sample.header)
+        if sample.header.epoch < self._epoch:
+            return None
+        if sample.header.epoch != self._epoch:
+            self._history.clear()
+            self._epoch = sample.header.epoch
+        if self._history and sample.header.time_ns <= self._history[-1].header.time_ns:
+            return None
+        self._history.append(sample)
+        cutoff = sample.header.time_ns - round(2e9 / scan_hz)
+        while len(self._history) > 2 and self._history[1].header.time_ns < cutoff:
+            self._history.popleft()
+        if len(self._history) > 4096:
+            raise ValueError("lidar history exceeds the bounded input budget")
+        if not due:
+            return None
+        start: int = sample.header.time_ns - round(1e9 / scan_hz)
+        if start < self._history[0].header.time_ns:
+            self._count("gaps")
+            return None
+        return start
+
+    def cast(self, start: int) -> tuple[PointCloud2, PointCloud2 | None] | None:
+        """The sweep from ``start``: its points in the lidar's frame, and their world-frame truth; None on a pose gap."""
+        c = self.sensor
+        duration = round(1e9 / c.scan_hz)
+        directions, offsets, lines = self._pattern.rays(start, duration)
+        # Piecewise-held geometry at a bounded physical sample interval; each point keeps its actual acquisition time, never scan-publication time.
+        interval = round(1e9 / c.motion_hz)
+        buckets = offsets // interval
+        raw_points, world_points, times, channels = [], [], [], []
+        for bucket in np.unique(buckets):
+            indices = np.flatnonzero(buckets == bucket)
+            stamp = start + int(offsets[indices[0]])
+            state = next((s for s in reversed(self._history) if s.header.time_ns <= stamp), None)
+            if state is None or stamp - state.header.time_ns > c.max_pose_gap_ns:
+                self._count("gaps")
+                return None
+            self.raycaster.set_poses(state)
+            pose = pose_array(poses_by_id(state)[c.frame_id])
+            rotation = Rotation.from_quat(pose[3:]).as_matrix()
+            world_rays = directions[indices] @ rotation.T
+            origins = np.broadcast_to(pose[:3], world_rays.shape).copy()
+            distance, normals = self.raycaster.cast(origins, world_rays, c.frame_id)
+            rng = np.random.default_rng([c.seed, state.header.epoch, stamp])
+            hit = distance >= 0
+            if self._response is not None:
+                distance = self._response.measure(
+                    distance, np.einsum("ij,ij->i", world_rays, normals), rng
+                )
+                hit &= distance >= 0
+            distance = np.where(hit, distance + rng.normal(0, c.range_std, len(distance)), -1)
+            keep = (distance >= c.min_range) & (distance <= c.max_range)
+            raw_points.append(directions[indices[keep]] * distance[keep, None])
+            world_points.append(origins[keep] + world_rays[keep] * distance[keep, None])
+            times.append(offsets[indices[keep]])
+            channels.append(lines[indices[keep]])
+        # Each raw point is in the sensor axes at its own firing time: no simulator pose deskews these estimator inputs.
+        offsets_out = np.concatenate(times).astype(np.uint32)
+        raw = PointCloud2.from_numpy(
+            np.concatenate(raw_points).astype(np.float32),
+            frame_id=c.frame_id,
+            timestamp=start / 1e9,
+            offset_times=offsets_out,
+            lines=np.concatenate(channels),
+            tags=np.zeros(len(offsets_out), dtype=np.uint8),
+        )
+        world = PointCloud2.from_numpy(
+            np.concatenate(world_points).astype(np.float32),
+            frame_id="world",
+            timestamp=start / 1e9,
+            offset_times=offsets_out,
+        )
+        return raw, world
 
 
 class SimLidarModule(_PoseSensorModule, SimHardwareModule):
@@ -109,7 +212,7 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
 
     config: LidarModuleConfig
     # The sweep this module casts (a subclass may cast it another way).
-    sweep_type: ClassVar[type[LidarSweep]] = GpuLidarSweep
+    sweep_type: ClassVar[type[LidarSweep]] = LidarSweep
     lidar: Out[PointCloud2]
     # Privileged, truth-registered hits for inspection/mapping without SLAM: never connect this stream to a lidar-inertial estimator.
     pointcloud: Out[PointCloud2]
@@ -120,28 +223,9 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
         self._sweep = self.sweep_type(sensor, self.count)
         self._publication_rate = PublicationRate(self, "lidar", sensor.scan_hz)
 
-    @rpc
-    def build(self) -> None:
-        super().build()
-        self._factory = self.config.prepare_raycaster()
-
     def open_sensor(self, scene: UsdModel) -> None:
-        factory = getattr(self, "_factory", self.config.make_raycaster)
-        try:
-            self._open_scene(scene, factory)
-        except BaseException:
-            self.close_sensor()
-            raise
-
-    def _open_scene(self, scene: UsdModel, factory: Callable[[], Raycaster]) -> None:
-        self.raycaster = factory()
-        # The sweep's sensor names its frame as tf does, under this device's namespace.
-        sensor = self._sweep.sensor
-        excluded = sensor.excluded_bodies
-        # Native scenes bake optical exclusions into their acceleration structures.
-        if isinstance(self.raycaster, RaySceneRaycaster) and sensor.frame_id not in excluded:
-            excluded = (*excluded, sensor.frame_id)
-        self.raycaster.load(scene, excluded)
+        self.raycaster = self.config.raycaster()
+        self.raycaster.load(scene, self.config.sensor.excluded_bodies)
         self._sweep.open(self.raycaster)
 
     def measure(self, sample: WorldState) -> tuple[PointCloud2, PointCloud2 | None] | None:
@@ -160,6 +244,4 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
             self.count("acquisitions")
 
     def close_sensor(self) -> None:
-        self._sweep.close()
-        if hasattr(self, "raycaster"):
-            self.raycaster.close()
+        self.raycaster.close()

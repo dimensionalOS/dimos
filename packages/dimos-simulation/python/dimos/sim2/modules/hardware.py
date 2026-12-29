@@ -63,7 +63,7 @@ class SimHardwareModule(HardwareModule):
     async def handle_observations(self, sample: WorldState) -> None:
         if not self._tf_acquisition.due(sample.header):
             return
-        stamp = sample.acquired_at_wall_ns / 1e9
+        stamp = sample.header.time_ns / 1e9
         q = dict(zip(sample.joint_truth.name, sample.joint_truth.position, strict=True))
         positions = {name: q[path] for name, path in self._joint_paths.items() if path in q}
         edges = self.static_transforms(stamp) + self.moving_transforms(positions, stamp)
@@ -92,10 +92,10 @@ class SimHardwareModule(HardwareModule):
                 break
             pending = rest
         # Publish only the edges owned by this hardware, using physics truth.
-        for index, edge in enumerate(edges):
+        for i, edge in enumerate(edges):
             parent, child = poses.get(edge.frame_id), poses.get(edge.child_frame_id)
             if parent is not None and child is not None:
-                edges[index] = Transform.from_matrix(
+                edges[i] = Transform.from_matrix(
                     np.linalg.inv(parent) @ child,
                     frame_id=edge.frame_id,
                     child_frame_id=edge.child_frame_id,

@@ -284,7 +284,7 @@ dimos --replay run drone-basic
 ### Agent Not Responding
 - Check `OPENAI_API_KEY` is set
 - Run `dimos humancli` to send commands
-- Check logs for errors from the `Agent` module
+- Check logs for `on_system_modules` errors
 
 ### Wrong Movement Direction
 - Don't modify coordinate conversions

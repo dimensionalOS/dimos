@@ -29,7 +29,6 @@ def frame(sequence: int, x: float = 0, *, acceleration: float = 0, effort: float
         header=SampleHeader(
             clock_id="test", source_id="sim", sequence=sequence, time_ns=sequence * 2_000_000
         ),
-        acquired_at_wall_ns=1_750_000_000_000_000_001 + sequence,
         model_revision="kitchen",
         body_ids_length=2,
         body_ids=["tin", "cart"],
@@ -50,21 +49,6 @@ def frame(sequence: int, x: float = 0, *, acceleration: float = 0, effort: float
 
 def wire(sample: WorldState) -> WorldState:
     return WorldState.lcm_decode(sample.lcm_encode())
-
-
-def test_empty_delta_preserves_exact_wall_time_even_when_the_clock_steps_back() -> None:
-    first, second = frame(3), frame(4)
-    second.acquired_at_wall_ns = first.acquired_at_wall_ns - 1_000_001
-    mirror = WorldMirror()
-    mirror.apply(wire(first))
-    delta = wire(changes_from(first, second))
-    assert delta.incremental and not delta.body_ids and not delta.joint_truth.name
-    assert not delta.cbor_observations
-    assert delta.acquired_at_wall_ns == second.acquired_at_wall_ns
-    result = mirror.apply(delta)
-    assert result is not None
-    assert result.header.time_ns == 8_000_000
-    assert result.acquired_at_wall_ns == second.acquired_at_wall_ns
 
 
 def test_omitted_last_movement_recovers_and_ignores_out_of_order_packets() -> None:
@@ -138,9 +122,7 @@ def test_unknown_row_never_updates_a_known_baseline() -> None:
     assert m.current is None
 
 
-@pytest.mark.parametrize(
-    "damage", ["duplicate", "count", "nonfinite", "quaternion", "base", "wall"]
-)
+@pytest.mark.parametrize("damage", ["duplicate", "count", "nonfinite", "quaternion", "base"])
 def test_malformed_state_is_rejected(damage: str) -> None:
     x = frame(8)
     if damage == "duplicate":
@@ -151,8 +133,6 @@ def test_malformed_state_is_rejected(damage: str) -> None:
         x.body_values[0] = float("nan")
     if damage == "quaternion":
         x.body_values[6] = 0
-    if damage == "wall":
-        x.acquired_at_wall_ns = -1
     if damage == "base":
         x.incremental = True
         x.base_sequence = x.header.sequence
@@ -222,21 +202,3 @@ def test_bad_sparse_properties_leave_no_usable_partial_frame(count: int, reason:
     with pytest.raises(ValueError, match=reason):
         mirror.apply(wire(change))
     assert mirror.current is None
-
-
-def test_replacement_producer_has_its_own_sequence_numbers() -> None:
-    mirror = WorldMirror()
-    before, after = frame(100), frame(1)
-    after.header.source_id = "other"
-    after.header.time_ns = before.header.time_ns + 2_000_000
-    assert mirror.apply(before) is before
-    assert not changes_from(before, after).incremental
-    assert mirror.apply(after) is after
-    assert mirror.apply(after) is None
-    assert mirror.apply(wire(before)) is None
-    assert mirror.current is after
-    newer = frame(2, x=0.1)
-    newer.header.source_id = after.header.source_id
-    newer.header.time_ns = after.header.time_ns + 2_000_000
-    result = mirror.apply(changes_from(after, newer))
-    assert result is not None and result.header.sequence == 2

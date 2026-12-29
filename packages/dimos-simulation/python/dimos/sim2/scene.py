@@ -71,10 +71,11 @@ def layer_file(layer: str, called: str = "layer") -> Path:
 def _write_whole(out: Path, data: bytes) -> None:
     """Write ``out`` so a reader sees all of it or none; each writer, thread or process, has its own partial."""
     out.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=out.parent) as staging:
-        partial = Path(staging) / out.name
-        partial.write_bytes(data)
-        partial.replace(out)
+    with tempfile.NamedTemporaryFile(
+        dir=out.parent, prefix=f"{out.name}.", suffix=".partial", delete=False
+    ) as partial:
+        partial.write(data)
+    Path(partial.name).replace(out)
 
 
 def _name_of(model: UsdModel) -> str:
@@ -91,8 +92,7 @@ def overlay_usds(root_usd: str, mounted: Sequence[tuple[str, str]]) -> str:
     root_layer = layer_from(pxr, root_usd, "the root", None)
     # Kept in a name: a sublayer is found by its identifier, and an anonymous layer lives only as long as its handle.
     mounted_layers = [(_without_physics_scenes(pxr, usd), frame) for usd, frame in mounted]
-    for layer, _ in mounted_layers:
-        root_layer.subLayerPaths.append(layer.identifier)
+    root_layer.subLayerPaths = [layer.identifier for layer, _ in mounted_layers]
     flattened = pxr.UsdUtils.FlattenLayerStack(pxr.Usd.Stage.Open(root_layer))
     world = pxr.Usd.Stage.Open(flattened)
     for layer, frame in mounted_layers:
@@ -241,8 +241,8 @@ def check_spawn_fits(root_usd: str, mounted: Sequence[tuple[str, str]]) -> None:
             continue
         low, high = size
         if any(
-            low[axis] < spot.low[axis] - _FIT_SLACK or high[axis] > spot.high[axis] + _FIT_SLACK
-            for axis in range(3)
+            low[i] < spot.low[i] - _FIT_SLACK or high[i] > spot.high[i] + _FIT_SLACK
+            for i in range(3)
         ):
             too_big.append(
                 f"{frame}: takes {_box(spot.low, spot.high)}, what is mounted there spans {_box(low, high)}"

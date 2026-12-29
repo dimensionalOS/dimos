@@ -35,15 +35,14 @@ def test_feed_logs_source_duration_and_completion(tmp_path, mocker):
             store.stream("tf", TFMessage).append(TFMessage(), ts=ts)
     log = mocker.patch("dimos.memory.replay_module.logger")
     with DepthCameraFeed(dataset=str(path)) as feed:
-        assert feed.replay_done.wait(HUNG_TEST_TIMEOUT)
-    assert log.info.call_args_list == [
-        mocker.call(
+        log.info.assert_called_once_with(
             "Replay started",
             source=str(path),
             path=str(path),
             duration_s=1.0,
             speed=1.0,
             loop=False,
-        ),
-        mocker.call("Replay finished", source=str(path)),
-    ]
+        )
+        feed.on_system_modules_ready([])
+        assert feed.replay_done.wait(HUNG_TEST_TIMEOUT)
+        assert log.info.call_args_list[1:] == [mocker.call("Replay finished", source=str(path))]

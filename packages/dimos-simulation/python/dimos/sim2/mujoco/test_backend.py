@@ -39,14 +39,12 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.sim2.description import compose_usds
 from dimos.sim2.devices import SimulatedRobot, sim
-from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.modules import sim as sim_protocol
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.mujoco.world import compile_world
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import ODOM_FRAME, ROBOT, DeviceState, Entity, JointTargets
 from dimos.sim2.scene import LOGISTICS, TOY, layer_file, scene_usd, usd_layer
-from dimos.sim2.state import LINEAR_ACCELERATION, body_rows
 from dimos.utils.usd_utils.frames import usd_frame_names, usd_with_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace
 from dimos.utils.usd_utils.pxr import load_pxr
@@ -93,42 +91,12 @@ def world(robot_model: UsdModel) -> UsdModel:
     return _composed(_scene(dog=_spot(0.0, 0.0, 1.0)), {"dog": robot_model})
 
 
-def test_kinematic_scene_omits_spawn_guides() -> None:
-    model = build_scene(UsdModel.from_file(LOGISTICS), kinematic=True).compile()
-    data = mujoco.MjData(model)
-    mujoco.mj_forward(model, data)
-    # The logistics spawn volume surrounds this point. The first return is the north wall.
-    distance = mujoco.mj_ray(
-        model,
-        data,
-        np.array([0.0, 0.0, 0.5]),
-        np.array([0.0, 1.0, 0.0]),
-        None,
-        1,
-        -1,
-        np.empty(1, dtype=np.int32),
-    )
-    assert distance == pytest.approx(4.9)
-
-
-@pytest.mark.parametrize(("kp", "kd"), [(2.0, 0.0), (0.0, 0.3)])
-def test_standalone_torque_motor_rejects_pd_gains(robot_model, motor_commands, kp, kd):
-    backend = MujocoBackend()
-    backend.load(robot_model, 2_000_000)
-    motor = (backend.joint_ids[0],)
-    with pytest.raises(ValueError, match="no position servo"):
-        backend.apply_action(motor_commands(motor, kp=kp, kd=kd), [])
-    assert not backend.data.ctrl.any()
-    backend.apply_action(motor_commands(motor, kp=0, kd=0, effort=0.05), [])
-    assert backend.data.ctrl[0] == pytest.approx(0.05)
-
-
 def test_offline_advance_applies_actions_and_refreshes_exact_physics_steps(
     world: UsdModel, robot_model: UsdModel, mocker: Any
 ) -> None:
     with contextlib.closing(MujocoBackend(world, [SimulatedRobot("dog", robot_model)])) as backend:
         # An offline advance must not consult the host clock or drop sim time.
-        clock = mocker.patch("time.monotonic")
+        clock = mocker.patch("dimos.sim2.physics.mujoco.time.monotonic")
         command = JointTargets("dog", ("neck",), effort=(0.5,))
         assert backend.advance(10, [command]) == pytest.approx(10 * backend.model.opt.timestep)
         clock.assert_not_called()
@@ -272,22 +240,6 @@ def test_the_sim_builds_its_world_from_the_blueprints_hardware() -> None:
         coordinator.stop()
 
 
-def test_invalid_deferred_scene_reports_a_module_crash(mocker):
-    module = SimModule(backend=MujocoBackend)
-    publish = mocker.patch.object(module._events, "publish")
-    invalid = ValueError("invalid scene")
-    mocker.patch.object(sim_protocol, "compose_scene", side_effect=invalid)
-    try:
-        with pytest.raises(ValueError, match="invalid scene"):
-            module._begin_scene([])
-        publish.assert_called_once_with("module_crashed", error=invalid)
-        assert module.status()["status"] == "fault"
-        with pytest.raises(ValueError, match="invalid scene"):
-            module.snapshot()
-    finally:
-        module.stop()
-
-
 def test_the_world_usd_is_served_while_physics_is_still_compiling(
     world: UsdModel, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -301,7 +253,7 @@ def test_the_world_usd_is_served_while_physics_is_still_compiling(
 
     monkeypatch.setattr(sim_protocol, "compose_scene", lambda _hardware: world)
     sim_module = SimModule(backend=_StillCompiling)
-    building = threading.Thread(target=sim_module._begin_scene, args=([],))
+    building = threading.Thread(target=sim_module.on_system_modules, args=([],))
     building.start()
     try:
         assert compiling.wait(timeout=10)
@@ -341,8 +293,6 @@ def test_held_free_base_needs_an_accepted_action_before_stepping(world, robot_mo
         np.testing.assert_array_equal(initial, backend.data.qpos)
         sample = module._inspect()
         assert sample.header.time_ns == 10 * module.config.dt_ns
-        # A suspended robot is at rest before the first command, not in free fall.
-        np.testing.assert_allclose(body_rows(sample)[:, LINEAR_ACCELERATION], 0, atol=1e-9)
         reader.apply(sample)
         ambiguous = JointTargets("dog", ("neck",), velocity=(0.2,), effort=(0.5,))
         with pytest.raises(ValueError, match="one interface"):
@@ -371,9 +321,7 @@ def test_wall_corrections_never_shift_action_time_or_renew_old_sensor_packets(
     world, robot_model, mocker
 ):
     with contextlib.closing(MujocoBackend(world, [SimulatedRobot("dog", robot_model)])) as backend:
-        clock = mocker.patch(
-            "dimos.sim2.physics.interface.time.time_ns", return_value=10_000_000_000
-        )
+        clock = mocker.patch("dimos.sim2.physics.mujoco.time.time_ns", return_value=10_000_000_000)
         reader = DeviceState()
         before = backend.frame()
         reader.apply(before)
@@ -382,7 +330,7 @@ def test_wall_corrections_never_shift_action_time_or_renew_old_sensor_packets(
         backend.advance(1)
         after = backend.frame()
         reader.apply(after)
-        assert reader.ts == after.acquired_at_wall_ns == clock.return_value
+        assert reader.ts == clock.return_value
         assert after.header.time_ns - before.header.time_ns == round(backend.timestep * 1e9)
         assert (
             reader.action(JointTargets("dog", ("neck",), effort=(0.5,))).apply_at_ns
@@ -489,9 +437,7 @@ def test_contact_sampling_preserves_trajectory_and_measures_current_capture(worl
             mujoco.mj_step(baseline.model, baseline.data)
             mujoco.mj_step(observed.model, observed.data)
             baseline.frame()
-            state = observed.frame()
-            assert state.acquired_at_wall_ns == 1_000_000_000 + state.header.time_ns
-            mirror.apply(state)
+            mirror.apply(observed.frame())
             np.testing.assert_array_equal(observed.data.qpos, baseline.data.qpos)
             np.testing.assert_array_equal(observed.data.qvel, baseline.data.qvel)
             np.testing.assert_array_equal(

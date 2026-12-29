@@ -52,7 +52,7 @@ def sensor_input(mocker):
         )
         cleanup.callback(module.stop)
         module.start()
-        _PoseSensorModule._configure(module, [])
+        _PoseSensorModule.on_system_modules(module, [])
         blocked, unblock = threading.Event(), threading.Event()
 
         async def busy_loop():

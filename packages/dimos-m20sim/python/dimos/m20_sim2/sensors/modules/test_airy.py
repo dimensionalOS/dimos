@@ -17,8 +17,7 @@
 import numpy as np
 import pytest
 
-from dimos.m20_sim2.sensors.modules.airy import M20AirySimConfig
-from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
+from dimos.m20_sim2.sensors.modules.airy import AiryReturns, AiryScan, M20AirySimConfig
 from dimos.simulation.sensors.airy import pattern as airy
 
 SWEEP_NS = 100_000_000

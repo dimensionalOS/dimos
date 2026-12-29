@@ -26,6 +26,7 @@ from dimos.sim2.sensors.encoder.modules.encoder import EncoderConfig, SimJointEn
 from dimos.sim2.sensors.imu.modules.imu import ImuConfig, SimImuModule
 from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
+from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 
 _camera = SimCameraModule.attach(
     BasicScene.mounts.camera_mount,
@@ -36,7 +37,7 @@ _lidar = SimLidarModule.attach(
     BasicScene.mounts.lidar_mount,
     instance_name="lidar",
     sensor=LidarConfig("lidar"),
-    lidar_backend="auto",
+    raycaster=MujocoRaycaster,
 )
 _imu = SimImuModule.attach(
     BasicScene.mounts.imu_mount, instance_name="imu", sensor=ImuConfig("imu", orientation="ideal")

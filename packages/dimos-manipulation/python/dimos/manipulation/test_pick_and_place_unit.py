@@ -20,9 +20,7 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
-from pytest_mock import MockerFixture
 
-from dimos.core.module_events import ModuleEvent
 from dimos.manipulation.grasp_verification import GripperSettle
 from dimos.manipulation.manipulation_skills import ManipulationSkills
 from dimos.manipulation.manipulation_spec import (
@@ -720,25 +718,14 @@ def test_a_given_grasp_that_does_not_hold_says_where_it_came_from(
 
 
 def _generator_client(name: str) -> MagicMock:
-    """The client of a running grasp generator."""
-    client = MagicMock(instance_name=name)
+    """A running grasp generator as on_system_modules hands it over."""
+    client = MagicMock(
+        instance_name=name,
+        remote_name=f"runs/test/modules/{name}",
+        rpcs=frozenset({"propose_grasps_for"}),
+    )
     client.propose_grasps_for.return_value = {"generator": name, "grasps": []}
     return client
-
-
-def _started(name: str, *rpcs: str) -> ModuleEvent:
-    return ModuleEvent("module_started", name, f"runs/test/modules/{name}", 0, rpcs)
-
-
-def _start_modules(
-    module: PickAndPlaceModule, mocker: MockerFixture, generators: list[MagicMock]
-) -> None:
-    """Tell the module that the generators and a planner have started."""
-    clients = {client.instance_name: client for client in generators}
-    mocker.patch.object(module, "module_client", side_effect=lambda event: clients[event.name])
-    for name in clients:
-        module._on_module_event(_started(name, "propose_grasps_for"))
-    module._on_module_event(_started("planner", "plan_to_pose"))
 
 
 @pytest.mark.parametrize(
@@ -746,9 +733,11 @@ def _start_modules(
     [[], ["HeuristicGraspModule"], ["HeuristicGraspModule", "GraspGenXModule"], ["custom"]],
 )
 def test_grasp_generator_discovery_lists_only_running_generators(
-    module: PickAndPlaceModule, mocker: MockerFixture, names: list[str]
+    module: PickAndPlaceModule, names: list[str]
 ) -> None:
-    _start_modules(module, mocker, [_generator_client(name) for name in names])
+    generators = [_generator_client(name) for name in names]
+    planner = MagicMock(instance_name="planner", rpcs=frozenset({"plan_to_pose"}))
+    module.on_system_modules([*generators, planner])
 
     assert module.list_grasp_generators() == sorted(names)
 
@@ -771,12 +760,11 @@ def test_propose_grasps_schema_directs_agent_to_generator_discovery(
     assert "generator: A name returned by list_grasp_generators." in description
 
 
-def test_propose_grasps_asks_the_generator_the_agent_names(
-    module: PickAndPlaceModule, mocker: MockerFixture
-) -> None:
+def test_propose_grasps_asks_the_generator_the_agent_names(module: PickAndPlaceModule) -> None:
     graspgenx = _generator_client("GraspGenXModule")
     heuristic = _generator_client("HeuristicGraspModule")
-    _start_modules(module, mocker, [graspgenx, heuristic])
+    planner = MagicMock(remote_name="ManipulationModule", rpcs=frozenset({"plan_to_pose"}))
+    module.on_system_modules([graspgenx, heuristic, planner])
 
     answer = module.propose_grasps("cup", "HeuristicGraspModule", approach=[0.0, 0.0, -1.0])
 

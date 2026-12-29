@@ -16,7 +16,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections import deque
 from typing import Any
 
@@ -25,6 +24,7 @@ from numpy.typing import NDArray
 from pydantic import Field
 from scipy.spatial.transform import Rotation
 
+from dimos.core.core import rpc
 from dimos.core.stream import In, Out
 from dimos.core.tf_module import TfModule, TfModuleConfig
 from dimos.msgs.geometry_msgs.Pose import Pose
@@ -114,24 +114,21 @@ class SimSlam(TfModule):
         self._map_from_world: np.ndarray | None = None
         # Every sample's body poses (time ns, ids, rows), for deskewing the sweeps cast from them.
         self._poses: deque[tuple[int, list[str], NDArray[np.float64]]] = deque()
-        self._epoch = -1
         # Sweeps waiting for the samples that cover them.
         self._pending: deque[PointCloud2] = deque()
 
-    def _map_pose(self) -> np.ndarray:
+    @rpc
+    def on_system_modules_ready(self, modules: list[Any]) -> None:
         """The map frame's place in the world, from the composed world USD (it never moves)."""
         world_from_map = usd_frame_pose(
             self._simulation.get_world_usd(), self.config.map_prim, None
         )
-        return np.linalg.inv(np.asarray(world_from_map, dtype=float))
+        self._map_from_world = np.linalg.inv(np.asarray(world_from_map, dtype=float))
 
     async def handle_observations(self, sample: WorldState) -> None:
-        if self._map_from_world is None:
-            # An observation means the world is composed, so its USD is ready.
-            self._map_from_world = await asyncio.to_thread(self._map_pose)
         self._remember(sample)
         self._send_covered()
-        if not self._sampling.due(sample.header):
+        if self._map_from_world is None or not self._sampling.due(sample.header):
             return
         body = self.frame.body
         if body not in sample.body_ids:
@@ -146,7 +143,7 @@ class SimSlam(TfModule):
         # Twist in the body's own axes, as odometry reports it.
         linear = world_from_body[:3, :3].T @ row[LINEAR_VELOCITY]
         angular = world_from_body[:3, :3].T @ row[ANGULAR_VELOCITY]
-        ts = sample.acquired_at_wall_ns / 1e9
+        ts = sample.header.time_ns / 1e9
         self.odometry.publish(
             Odometry(
                 ts=ts,
@@ -173,14 +170,13 @@ class SimSlam(TfModule):
     def _remember(self, sample: WorldState) -> None:
         if sample.incremental:
             return
-        # Keyed by acquisition stamp, the clock the lidar sweeps are stamped on.
-        time_ns = sample.acquired_at_wall_ns
-        if sample.header.epoch != self._epoch:
-            # a new epoch (the sim reset) starts the history over
-            self._epoch = sample.header.epoch
-            self._poses.clear()
+        time_ns = sample.header.time_ns
         if self._poses and time_ns <= self._poses[-1][0]:
-            return
+            # a new epoch (the sim reset) starts the history over
+            if time_ns < self._poses[-1][0]:
+                self._poses.clear()
+            else:
+                return
         self._poses.append((time_ns, list(sample.body_ids), body_rows(sample)))
         while len(self._poses) > 2 and self._poses[1][0] < time_ns - self._history_ns:
             self._poses.popleft()

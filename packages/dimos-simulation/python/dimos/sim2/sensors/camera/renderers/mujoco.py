@@ -116,8 +116,7 @@ class MujocoRenderer:
             or any(not c.frame_id for c in cameras)
         ):
             raise ValueError("cameras require distinct, nonempty frame IDs")
-        if self._cancelled.is_set():
-            raise RuntimeError("camera load cancelled")
+        self._cancelled.clear()
         parent, child = socket.socketpair()
         self._connection = Connection(parent.detach())
         size = sum(c.width * c.height * (3 * c.color + 4 * c.depth) + 3 for c in cameras)
@@ -141,10 +140,6 @@ class MujocoRenderer:
                     stdout=subprocess.DEVNULL,
                 )
             child.close()
-            # stop() can run while Popen is still returning the child handle.
-            if self._cancelled.is_set():
-                self.cancel()
-                raise RuntimeError("camera load cancelled")
             # Copy just the description fields, not cached USD objects.
             self._connection.send((replace(scene), cameras, self._dome_lux))
             self._receive(60.0)
@@ -175,9 +170,8 @@ class MujocoRenderer:
 
     def cancel(self) -> None:
         self._cancelled.set()
-        process = self._process
-        if process is not None and process.poll() is None:
-            process.terminate()
+        if self._process is not None and self._process.poll() is None:
+            self._process.terminate()
 
     def close(self) -> None:
         if self._connection is not None:
@@ -194,4 +188,3 @@ class MujocoRenderer:
         if self._memory is not None:
             self._memory.close()
             self._memory = None
-        self._cancelled.clear()

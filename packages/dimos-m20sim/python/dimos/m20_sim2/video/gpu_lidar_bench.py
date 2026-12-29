@@ -31,18 +31,18 @@ from scipy.spatial.transform import Rotation
 
 from dimos.core.global_config import global_config
 from dimos.core.transport_factory import make_transport
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
-from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.robot.assets.model import UsdModel
-from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
-from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import (
+from dimos.m20_sim2.sensors.modules.airy import AiryReturns, AiryScan
+from dimos.m20_sim2.sensors.modules.gpu_lidar import (
     GpuLidarConfig,
     GpuRaySceneRaycaster,
     PackedPointCloud2,
     _returns,
     gpu_ray_scene_native,
 )
-from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
+from dimos.m20_sim2.sensors.ray_scene import RaySceneRaycaster
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.robot.assets.model import UsdModel
 from dimos.sim2.state import ORIENTATION, POSITION, body_rows
 from dimos.simulation.sensors.airy import pattern as airy
 from dimos.utils.logging_config import setup_logger

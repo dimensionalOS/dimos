@@ -27,13 +27,12 @@ from dimos.core.transport_factory import make_transport
 from dimos.m20_sim2.modules.controller import M20ControllerSimConfig
 from dimos.m20_sim2.modules.robot import M20_MOUNTS
 from dimos.m20_sim2.scenes.modules.aic_loop import AicLoop
-from dimos.m20_sim2.sensors.modules.airy import M20AirySimConfig
+from dimos.m20_sim2.sensors.modules.airy import AiryReturns, AiryScan, M20AirySimConfig
+from dimos.m20_sim2.sensors.ray_scene import RaySceneRaycaster
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
-from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
 from dimos.sim2.state import ORIENTATION, POSITION, body_rows
 from dimos.simulation.sensors.airy import pattern as airy
 from dimos.utils.logging_config import setup_logger

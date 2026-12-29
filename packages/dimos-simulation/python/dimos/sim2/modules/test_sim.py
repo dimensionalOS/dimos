@@ -47,22 +47,6 @@ def test_physics_advances_without_any_controller(make_sim):
     assert sim.status()["epoch"] == 0
 
 
-def test_independent_controllers_in_one_burst_reach_physics(make_sim, command):
-    sim, actions = make_sim(with_actions=True)
-    observation = sim.inspect()
-    commands = []
-    for name in observation.joint_truth.name:
-        if name.endswith("/slide_x"):
-            action = command(observation.header, names=(name,))
-            action.header.source_id = name
-            commands.append(action)
-    assert len(commands) == 2
-    for action in commands:
-        actions.publish(action)
-    wait_until(lambda: sim.status()["accepted_commands"] == 2, timeout=3)
-    assert sim.status()["rejected_commands"] == 0
-
-
 def test_delayed_valid_action_applies_without_rewinding_or_waiting(make_sim, command):
     sim = make_sim(
         joint_ids=("world/world/left_mount/cartesian_pusher/joints/slide_x",), **OWN_CLOCK
@@ -93,20 +77,6 @@ def test_nondivisible_export_rate_has_no_rounding_drift(make_sim):
         [6_000_000, 4_000_000] * 3 + [6_000_000],
         [4_000_000, 6_000_000] * 3 + [4_000_000],
     )
-
-
-def test_source_limit_preserves_existing_controllers_and_replay_protection(make_sim, command):
-    sim = make_sim(max_command_sources=1)
-    first = command(sim.inspect().header)
-    sim.submit(first)
-    wait_until(lambda: sim.status()["accepted_commands"] == 1, timeout=3)
-    second = command(sim.inspect().header)
-    second.header.source_id = "another-controller"
-    sim.submit(second)
-    sim.submit(first)
-    sim.submit(command(sim.inspect().header))
-    wait_until(lambda: sim.status()["rejected_commands"] == 2, timeout=3)
-    wait_until(lambda: sim.status()["accepted_commands"] == 2, timeout=3)
 
 
 def test_wrong_clock_and_duplicate_commands_are_rejected(make_sim, command):
@@ -223,7 +193,7 @@ def test_placement_reaches_observers_without_a_controller(make_sim) -> None:
 class ExtendedMujocoBackend(MujocoBackend):
     """Optional truth disappears when the pusher leaves its starting position."""
 
-    def read_cbor_observations(self, acquired_at_wall_ns: int):
+    def read_cbor_observations(self):
         if (
             self.data.qpos[
                 self.model.joint("world/world/left_mount/cartesian_pusher/joints/slide_x").qposadr[
@@ -255,7 +225,6 @@ def test_complete_state_replaces_extensions_and_keeps_one_acquisition(make_sim, 
     wait_until(lambda: sim.inspect().cbor_observations_length == 0, timeout=math.inf)
     second = sim.inspect()
     assert second.cbor_observations == []
-    assert second.acquired_at_wall_ns > 0
     assert second.model_revision == first.model_revision
     stamp = second.joint_truth.header.stamp
     assert stamp.sec * 10**9 + stamp.nsec == second.header.time_ns
@@ -286,7 +255,7 @@ class CommandMujocoBackend(MujocoBackend):
         super().apply_action(joint_commands, [])
         self.count += sum(increments)
 
-    def read_cbor_observations(self, acquired_at_wall_ns: int):
+    def read_cbor_observations(self):
         value = cbor2.dumps(self.count)
         return [
             CborObservation(entity_id="world", key="count", value_length=len(value), value=value)

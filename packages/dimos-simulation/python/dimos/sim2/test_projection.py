@@ -23,7 +23,7 @@ from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.sensor_msgs.JointState import JointState
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
-from dimos.sim2.projection import LAYOUT, DeviceState, JointTargets, property_row
+from dimos.sim2.projection import ACQUIRED, LAYOUT, DeviceState, JointTargets, property_row
 from dimos.sim2.state import changes_from
 
 
@@ -47,13 +47,12 @@ def acquisition(
         layout.append([name, i, members, name in robots, (odom or {}).get(name)])
         assert len(pose) in (7, 13, 19)
         rows.extend([*pose, *([0.0] * (19 - len(pose)))])
-    cbor = [property_row("world", LAYOUT, layout)]
+    cbor = [property_row("world", LAYOUT, layout), property_row("world", ACQUIRED, stamp_ns)]
     cbor.extend(property_row(owner, k, v) for (owner, k), v in (properties or {}).items())
     sample = WorldState(
         header=SampleHeader(
             clock_id="test", source_id="fixture", sequence=stamp_ns, time_ns=stamp_ns
         ),
-        acquired_at_wall_ns=stamp_ns,
         model_revision="model",
         body_ids_length=len(bodies),
         body_ids=list(bodies),
@@ -83,7 +82,6 @@ def test_mounted_device_keeps_sim_clock_and_commands_named_rows() -> None:
         return acquisition(t, {name: (0, 0, 1, 0, 0, 0, 1)}, robots=(name,), joints={hand: t})
 
     first, missed, last = map(frame, (0.0, 0.01, 0.02))
-    last.acquired_at_wall_ns = 1_750_000_000_020_000_001
     seen = DeviceState()
 
     class Reader:
@@ -92,7 +90,6 @@ def test_mounted_device_keeps_sim_clock_and_commands_named_rows() -> None:
             callback(changes_from(missed, last))
 
     seen.subscribe(Reader(), lambda: last)
-    assert seen.ts == last.acquired_at_wall_ns
     names, values = seen.joints(name)
     assert names == ["finger"] and values.tolist() == [[0.02, 0.0, 0.0]]
     cmd = seen.action(JointTargets(name, ("finger",), position=(0.04,)))

@@ -61,7 +61,7 @@ let time = 0
 const named = new Map<string, any>() // entity -> rigid body
 const robots = new Map<
     string,
-    { body: any; collider: any; controller: any; center: V3; yaw: number; linear: V3; angular: V3; planar: boolean }
+    { body: any; collider: any; controller: any; yaw: number; linear: V3; angular: V3; planar: boolean }
 >()
 const motions = new Map<string, { velocity: number[]; acceleration: number[] }>() // entity -> its motion after the last timestep
 const awake = new Set<string>() // the entities the last reply held awake
@@ -153,7 +153,6 @@ function addRobot(robot: Robot): void {
         body,
         collider,
         controller,
-        center: robot.center,
         yaw: robot.yaw,
         linear: [0, 0, 0],
         angular: [0, 0, 0],
@@ -164,6 +163,7 @@ function addRobot(robot: Robot): void {
 
 function moveRobots(dt: number): void {
     for (const robot of robots.values()) {
+        robot.yaw += robot.angular[2] * dt
         const [vx, vy, vz] = robot.linear
         const desired = { x: vx * dt, y: vy * dt, z: robot.planar ? 0 : vz * dt + world.gravity.z * dt * dt * 0.5 }
         robot.controller.computeColliderMovement(
@@ -173,32 +173,17 @@ function moveRobots(dt: number): void {
         )
         const moved = robot.controller.computedMovement()
         const at = robot.body.translation()
-        const next = {
+        robot.body.setNextKinematicTranslation({
             x: at.x + moved.x,
             y: at.y + moved.y,
             z: robot.planar ? at.z : at.z + moved.z,
-        }
-        robot.body.setNextKinematicTranslation(next)
-        // The character controller sweeps translation only. Check the box at
-        // its new location as it turns, including any offset from the root.
-        const turn = robot.angular[2] * dt
-        if (!turn) continue
-        const [x, y, z] = robot.center
-        const arc = Math.min(Math.abs(turn), 2 * Math.PI) * Math.sign(turn)
-        const steps = Math.ceil(Math.abs(arc) / (Math.PI / 90))
-        const start = robot.yaw
-        for (let step = 1; step <= steps; step++) {
-            const yaw = start + arc * (step / steps)
-            const rotation = { x: 0, y: 0, z: Math.sin(yaw / 2), w: Math.cos(yaw / 2) }
-            const offset = rotate(rotation, { x, y, z })
-            const center = { x: next.x + offset.x, y: next.y + offset.y, z: next.z + offset.z }
-            if (world.intersectionWithShape(
-                center, rotation, robot.collider.shape, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
-                undefined, robot.collider,
-            )) break
-            robot.yaw = step === steps ? start + turn : yaw
-            robot.body.setNextKinematicRotation({ x: 0, y: 0, z: Math.sin(robot.yaw / 2), w: Math.cos(robot.yaw / 2) })
-        }
+        })
+        robot.body.setNextKinematicRotation({
+            x: 0,
+            y: 0,
+            z: Math.sin(robot.yaw / 2),
+            w: Math.cos(robot.yaw / 2),
+        })
     }
 }
 
@@ -282,7 +267,6 @@ function handle(request: any): unknown {
             for (const robot of request.robots) {
                 addRobot(robot)
             }
-            world.updateSceneQueries()
             return state(false)
         }
         case "place": {
@@ -294,8 +278,6 @@ function handle(request: any): unknown {
             body.setLinvel({ x: 0, y: 0, z: 0 }, true)
             body.setAngvel({ x: 0, y: 0, z: 0 }, true)
             motions.delete(request.name)
-            world.propagateModifiedBodyPositionsToColliders()
-            world.updateSceneQueries()
             return state(false)
         }
         case "velocity": {
@@ -310,7 +292,7 @@ function handle(request: any): unknown {
             return {}
         }
         case "step": {
-            for (let step = 0; step < (request.steps ?? 1); step++) {
+            for (let i = 0; i < (request.steps ?? 1); i++) {
                 moveRobots(world.timestep)
                 world.step()
                 measureMotions(world.timestep)

@@ -23,6 +23,7 @@ from dimos.cli.dimos import main
 from dimos.cli.run_test_support import CLI_MUST_NOT_IMPORT, leaked_modules
 from dimos.core.testing import run_daemon_over_zenoh
 from dimos.robot import get_all_blueprints
+from dimos.robot.unitree.g1.effectors.high_level.webrtc import G1HighLevelWebRtc
 from dimos.robot.unitree.go2.connection import GO2Connection
 from dimos.robot.unitree.go2.fleet_connection import Go2FleetConnection
 
@@ -35,6 +36,7 @@ from dimos.robot.unitree.go2.fleet_connection import Go2FleetConnection
         (GO2Connection, ["--go2connection.ip", " "], "No robot IP specified"),
         (Go2FleetConnection, [], "No robot IPs specified"),
         (Go2FleetConnection, ["--go2fleetconnection.ips", "[]"], "No robot IPs specified"),
+        (G1HighLevelWebRtc, [], "No robot IP specified"),
     ],
 )
 def test_run_rejects_missing_robot_addresses_before_build(

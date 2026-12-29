@@ -18,7 +18,6 @@ import sys
 import time
 
 from dimos.msgs.std_msgs.Header import Header
-from dimos.types.timestamped import Timestamped
 
 
 def test_header_initialization_methods() -> None:
@@ -124,10 +123,3 @@ with ThreadPoolExecutor(max_workers=8) as pool:
     assert actual == [(17.25 + i, f"sensor/{i}", 1) for i in range(8)]
 """
     subprocess.run([sys.executable, "-c", script], check=True, timeout=60)
-
-
-def test_transform_headers_and_sensor_stamps_round_identically() -> None:
-    for stamp in (1.126, 1_750_000_000_123_456_789 / 1e9, 1.9999999999):
-        header = Header(stamp, "imu")
-        assert [header.stamp.sec, header.stamp.nsec] == Timestamped(stamp).ros_timestamp()
-    assert Timestamped(1.9999999999).ros_timestamp() == [2, 0]

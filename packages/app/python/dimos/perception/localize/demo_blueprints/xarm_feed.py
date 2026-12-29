@@ -85,6 +85,7 @@ def main() -> int:
     for name, port in feed.outputs.items():
         feed.set_transport(name, make_transport(f"/{name}", port.type))
     feed.start()
+    feed.on_system_modules_ready([])
     try:
         threading.Event().wait()
     except KeyboardInterrupt:

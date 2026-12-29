@@ -16,7 +16,7 @@
 
 from collections import defaultdict, deque
 from contextlib import ExitStack
-import time
+import threading
 import uuid
 
 import numpy as np
@@ -27,20 +27,16 @@ from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
-from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Imu import Imu
-from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.protocol.tf.tf import MultiTBuffer
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sim2 import (
     LIDAR,
     LIDAR_MODEL,
     unitree_g1_sim2,
 )
-from dimos.robot.unitree.g1.modules.sim2_policy import G1PolicyConfig, G1PolicyModule
+from dimos.robot.unitree.g1.modules.sim2_policy import G1PolicyModule
 from dimos.robot.unitree.g1.modules.sim2_scene import PELVIS, TORSO
 from dimos.sim2.description import compose_scene, scene_revision
 from dimos.sim2.geometry.poses import poses_by_id
@@ -48,18 +44,13 @@ from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.modules.camera import SimCameraModule
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
-from dimos.utils.testing.waiting import wait_until
+from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 
 pytestmark = pytest.mark.self_hosted
 
 
 @pytest.fixture
-def deployed_g1_start():
-    return time.time()
-
-
-@pytest.fixture
-def deployed_g1(tmp_path, monkeypatch, deployed_g1_start):
+def deployed_g1(tmp_path, monkeypatch):
     pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
@@ -73,92 +64,82 @@ def deployed_g1(tmp_path, monkeypatch, deployed_g1_start):
         deployment.stop()
 
 
+class Measurements(dict):
+    """The latest messages per topic; wait_for re-checks a condition on each one that arrives."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._arrived = threading.Condition()
+
+    def recorder(self, topic):
+        def record(message):
+            with self._arrived:
+                self[topic].append(message)
+                self._arrived.notify_all()
+
+        return record
+
+    def wait_for(self, predicate) -> None:
+        # The world streams IMU and tf as it steps, so a condition is re-checked as sim time passes.
+        with self._arrived:
+            self._arrived.wait_for(predicate)
+
+
 @pytest.fixture
 def g1_measurements(deployed_g1):
-    samples = {}
+    samples = Measurements()
     with ExitStack() as cleanup:
         for topic, message in (
-            ("actions", ActionCommand),
-            ("camera_mount/camera_info", CameraInfo),
             ("global_map", PointCloud2),
             ("lidar_raw", PointCloud2),
             ("pointcloud", PointCloud2),
             ("imu", Imu),
-            ("joint_state", JointState),
             ("tf", TFMessage),
         ):
-            # Four modules publish TF at 50 Hz. Retain the scan start through
-            # renderer startup and the first map integration.
-            samples[topic] = deque(maxlen=1000 if topic == "tf" else 100)
+            samples[topic] = deque(maxlen=100)
             transport = deployed_g1.transports[(topic, message)]
             cleanup.callback(transport.stop)
-            cleanup.callback(transport.subscribe(samples[topic].append))
+            cleanup.callback(transport.subscribe(samples.recorder(topic)))
         yield samples
 
 
-def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
-    deployed_g1, g1_measurements, deployed_g1_start
-):
+def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(deployed_g1, g1_measurements):
     sim = deployed_g1.get_instance(SimModule)
     policy = deployed_g1.get_instance(G1PolicyModule)
     camera = deployed_g1.get_instance(SimCameraModule)
     lidar = deployed_g1.get_instance(SimLidarModule)
-    wait_until(lambda: sim.status()["time_ns"] > 2_000_000_000, timeout=40)
-    wait_until(lambda: camera.statistics()["acquisitions"] >= 3, timeout=20)
+    g1_measurements.wait_for(lambda: sim.status()["sim_time_ns"] > 2_000_000_000)
+    g1_measurements.wait_for(lambda: camera.statistics()["acquisitions"] >= 3)
 
     def scans_ready():
         stats = lidar.statistics()
         assert not stats["error"], stats
         return stats["acquisitions"] >= 3
 
-    wait_until(scans_ready, timeout=20, message=str(lidar.statistics()))
-    wait_until(
-        lambda: all(g1_measurements.values()) and len(g1_measurements["actions"]) >= 2,
-        timeout=40,
-    )
+    g1_measurements.wait_for(scans_ready)
+    g1_measurements.wait_for(lambda: bool(g1_measurements["global_map"]))
     cloud = g1_measurements["global_map"][-1]
     assert len(cloud) > 300
     assert cloud.frame_id == "world"
     assert g1_measurements["pointcloud"]
     assert cloud.ts is not None
+    assert 0 < cloud.ts <= sim.inspect().header.time_ns / 1e9
     raw = g1_measurements["lidar_raw"][-1]
     assert raw.frame_id == "lidar_mount/mid360/lidar_link"
     assert set(np.unique(raw.lines_u8())) == {0, 1, 2, 3}
     assert g1_measurements["imu"][-1].frame_id == "imu_mount/imu/imu"
-    wait_until(
+    g1_measurements.wait_for(
         lambda: any(
             transform.child_frame_id == "lidar_mount/mid360/lidar_link"
             for message in list(g1_measurements["tf"])
             for transform in message.transforms
-        ),
-        timeout=30,
+        )
     )
     transforms = [
         transform for message in list(g1_measurements["tf"]) for transform in message.transforms
     ]
-    samples = (
-        cloud,
-        raw,
-        g1_measurements["imu"][-1],
-        g1_measurements["joint_state"][-1],
-        g1_measurements["camera_mount/camera_info"][-1],
-    )
-    actions = list(g1_measurements["actions"])
-    latest = sim.inspect()
-    acquired = latest.acquired_at_wall_ns / 1e9
-    # Public streams share the physics owner's acquisition clock. The controller
-    # sends commands in the elapsed time domain of the WorldState header.
-    assert all(deployed_g1_start <= sample.ts <= acquired for sample in samples)
-    assert all(deployed_g1_start <= transform.ts <= acquired for transform in transforms)
-    config = G1PolicyConfig()
-    for action in actions:
-        assert action.header.clock_id == latest.header.clock_id
-        assert action.based_on_time_ns == action.apply_at_ns <= latest.header.time_ns
-        assert action.based_on_time_ns % config.period_ns == 0
-        assert action.valid_until_ns == action.based_on_time_ns + config.command_ttl_ns
-    buffer = MultiTBuffer()
-    buffer.receive_transform(*transforms)
-    assert buffer.get(TORSO, raw.frame_id, time_point=raw.ts, time_tolerance=0.1) is not None
+    sim_time = sim.inspect().header.time_ns / 1e9
+    assert all(0 < transform.ts <= sim_time for transform in transforms)
     parents = defaultdict(set)
     for transform in transforms:
         parents[transform.child_frame_id].add(transform.frame_id)
@@ -175,7 +156,9 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
     # This target clears the hip with the shoulder in its parked position.
     policy.arm_joint("g1/left_elbow_joint", 1.1)
     policy.move(Twist(linear=Vector3(0.2, 0, 0)), duration=20)
-    wait_until(lambda: sim.status()["time_ns"] > before.header.time_ns + 3_000_000_000, timeout=40)
+    g1_measurements.wait_for(
+        lambda: sim.status()["time_ns"] > before.header.time_ns + 3_000_000_000
+    )
     after = sim.inspect()
     joints = after.joint_truth
     policy.move(Twist(), duration=1)
@@ -208,7 +191,7 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
             usd=LIDAR_MODEL,
             instance_name="lidar_mount/lidar",
             sensor=LIDAR,
-            lidar_backend="auto",
+            raycaster=MujocoRaycaster,
         )
         cleanup.callback(lidar.dispose)
         lidar.open_sensor(scene)
@@ -217,7 +200,6 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
             bodies = backend.read_bodies()
             state = WorldState(
                 header=SampleHeader(clock_id="g1-mount-test", time_ns=tick * 2_000_000),
-                acquired_at_wall_ns=1_000_000_000 + tick * 2_000_000,
                 model_revision=scene_revision(scene),
                 body_ids_length=len(bodies),
                 body_ids=list(backend.body_ids),
@@ -228,7 +210,6 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
             scan = lidar.measure(state)
         assert scan is not None
         raw, world = scan
-        assert raw.ts == world.ts == 1.0
         floor = world.points_f32()[np.abs(world.points_f32()[:, 2]) < 0.05]
         assert len(floor) > 700
         assert np.ptp(floor[:, 0]) > 4

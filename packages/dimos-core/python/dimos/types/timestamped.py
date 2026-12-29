@@ -97,13 +97,6 @@ def to_datetime(ts: TimeLike, tz=None) -> datetime:  # type: ignore[no-untyped-d
         return datetime.fromtimestamp(timestamp).astimezone()
 
 
-def split_timestamp(timestamp: float) -> tuple[int, int]:
-    """Round a float once to a normalized seconds and nanoseconds pair."""
-    seconds = int(timestamp)
-    carry, nanos = divmod(round((timestamp - seconds) * 1_000_000_000), 1_000_000_000)
-    return seconds + carry, nanos
-
-
 class Timestamped:
     ts: float
 
@@ -115,7 +108,9 @@ class Timestamped:
 
     def ros_timestamp(self) -> list[int]:
         """Convert timestamp to ROS-style list [sec, nanosec]."""
-        return list(split_timestamp(self.ts))
+        sec = int(self.ts)
+        nanosec = int((self.ts - sec) * 1_000_000_000)
+        return [sec, nanosec]
 
 
 T = TypeVar("T", bound=Timestamped)

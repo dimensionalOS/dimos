@@ -28,6 +28,7 @@ from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.projection import wall_stamp
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.camera.config import CameraConfig, CameraRenderer
 from dimos.sim2.sensors.poses import PoseSensorConfig, _PoseSensorModule
@@ -58,7 +59,8 @@ class CameraRenderModule(_PoseSensorModule):
         ] = {}
         self._jpeg_quality: dict[str, int | None] = {}
 
-    def _configure(self, modules: list[Any]) -> None:
+    @rpc
+    def on_system_modules(self, modules: list[Any]) -> None:
         """Resolve camera RPCs from discovery after every device has started."""
         if self._thread is not None:
             return
@@ -71,7 +73,7 @@ class CameraRenderModule(_PoseSensorModule):
                 if requested.startswith("/")
                 else "/".join(filter(None, (self.namespace, requested)))
             )
-            matches = [module for module in modules if module.instance_name == device_name]
+            matches = [m for m in modules if m.instance_name == device_name]
             if len(matches) != 1 or "camera_config" not in matches[0].rpcs:
                 raise ValueError(f"no camera device named {device_name!r}")
             device = matches[0]
@@ -104,12 +106,10 @@ class CameraRenderModule(_PoseSensorModule):
                 if transport is not None:
                     self.register_disposable(Disposable(transport.stop))
 
-        super()._configure(modules)
+        super().on_system_modules(modules)
 
     def open_sensor(self, scene: UsdModel) -> None:
         self.renderer = self.config.renderer()
-        if self._done.is_set():
-            return
         try:
             self.renderer.load(scene, tuple(self._cameras.values()))
         except Exception:
@@ -119,8 +119,10 @@ class CameraRenderModule(_PoseSensorModule):
             self._stats["cameras"] = len(self._cameras)
             self._stats["scene_loads"] = self._stats.get("scene_loads", 0) + 1
 
-    def _fresh(self, names: tuple[str, ...], acquired: float) -> tuple[str, ...]:
+    def _fresh(self, names: tuple[str, ...], acquired: float | None) -> tuple[str, ...]:
         """Check both sides of GPU work. Pipeline startup can consume a whole period."""
+        if acquired is None:
+            return names
         age = abs(time.time() - acquired)
         fresh: list[str] = []
         for name in names:
@@ -142,8 +144,8 @@ class CameraRenderModule(_PoseSensorModule):
         )
         if not due:
             return
-        stamp = sample.acquired_at_wall_ns / 1e9
-        due = self._fresh(due, stamp)
+        acquired = wall_stamp(sample)
+        due = self._fresh(due, acquired)
         if not due:
             return
         started = time.monotonic()
@@ -156,7 +158,8 @@ class CameraRenderModule(_PoseSensorModule):
             self.count("overruns")
         if set(images) != set(due):
             raise ValueError("renderer must return exactly the requested cameras")
-        for name in self._fresh(due, stamp):
+        stamp = sample.header.time_ns / 1e9 if acquired is None else acquired
+        for name in self._fresh(due, acquired):
             c = self._cameras[name]
             rgb, depth = images[name]
             color_image, depth_image, camera_info = self._outputs[name]
@@ -175,8 +178,9 @@ class CameraRenderModule(_PoseSensorModule):
                     color if quality is None else CompressedImage.from_image(color, quality=quality)
                 )
             if depth_image is not None:
+                far = np.inf if c.max_depth_m is None else c.max_depth_m
                 depth = np.where(
-                    np.isfinite(depth) & (depth >= c.min_depth_m) & (depth <= c.max_depth_m),
+                    np.isfinite(depth) & (depth >= c.min_depth_m) & (depth <= far),
                     depth,
                     0,
                 ).astype(np.float32)
@@ -211,7 +215,7 @@ class CameraRenderModule(_PoseSensorModule):
     @rpc
     def camera_statistics(self, frame_id: str) -> dict[str, Any]:
         with self._stats_lock:
-            return {**self._stats, "acquisitions": self._counts.get(frame_id, 0)}
+            return {**self._stats, "acquisitions": self._counts[frame_id]}
 
     def interrupt_sensor(self) -> None:
         if hasattr(self, "renderer") and (cancel := getattr(self.renderer, "cancel", None)):

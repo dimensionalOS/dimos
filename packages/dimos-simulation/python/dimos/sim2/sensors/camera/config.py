@@ -55,8 +55,8 @@ class CameraConfig:
     cx: float = 160
     cy: float = 120
     min_depth_m: float = 0.0
-    # Accept every finite float32 depth while keeping the blueprint JSON-serializable.
-    max_depth_m: float = float(np.finfo(np.float32).max)
+    # None: no far limit (a JSON-safe default, unlike inf).
+    max_depth_m: float | None = None
     # What the camera has. A missing image is neither rendered nor published.
     color: bool = True
     depth: bool = True
@@ -67,7 +67,7 @@ class CameraConfig:
     usd_frame_id: str = ""
 
     def __post_init__(self) -> None:
-        if not 0 <= self.min_depth_m < self.max_depth_m:
+        if not 0 <= self.min_depth_m < (math.inf if self.max_depth_m is None else self.max_depth_m):
             raise ValueError("invalid camera depth range")
         if not (self.color or self.depth):
             raise ValueError("a camera has color, depth or both")

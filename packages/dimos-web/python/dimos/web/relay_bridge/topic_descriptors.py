@@ -28,7 +28,6 @@ from dimos.core.coordination.blueprints import Blueprint, autoconnect
 from dimos.core.core import rpc
 from dimos.core.introspection.module.info import StreamDescriptor
 from dimos.core.module import Module
-from dimos.core.module_events import ModuleEvent
 from dimos.core.rpc_client import RPCClient
 from dimos.core.transport import ZenohTransport, pZenohTransport
 from dimos.protocol.service.zenohservice import ZenohService
@@ -189,23 +188,11 @@ class TopicMetadataModule(Module):
         super().__init__(**kwargs)
         name = self.config.rpc_name or self.config.instance_name or type(self).__name__
         self._publisher = DescriptorPublisher(name)
-        # The running modules, by RPC address.
-        self._modules: dict[str, RPCClient] = {}
 
     @rpc
-    def start(self) -> None:
-        super().start()
-        self.watch_modules(self._on_module_event)
-
-    def _on_module_event(self, event: ModuleEvent) -> None:
-        """Schedule a refresh after a module starts or goes."""
-        if event.event == "module_started":
-            self._modules[event.rpc_name] = self.module_client(event)
-        elif event.gone:
-            self._modules.pop(event.rpc_name, None)
-        else:
-            return
-        self._publisher.update(list(self._modules.values()))
+    def on_system_modules(self, modules: list[RPCClient]) -> None:
+        """Schedule a refresh after modules load, unload or reconnect."""
+        self._publisher.update(modules)
 
     async def main(self) -> AsyncIterator[None]:
         service = ZenohService()

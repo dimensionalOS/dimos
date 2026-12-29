@@ -313,27 +313,30 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, dome_lux: float) -> None:
     A dome of intensity 1 also lights as an image-based light of ``dome_lux`` (0: ambient only).
     """
     pxr = load_pxr()
+    # Imported here, after load_pxr() registers MuJoCo's schemas, so USD stays optional elsewhere.
+    from pxr import UsdLux
+
+    Gf, UsdGeom, UsdPhysics = pxr.Gf, pxr.UsdGeom, pxr.UsdPhysics
+
     root = scene.source_path.parent if scene.source_path else None
     stage = pxr.Usd.Stage.Open(layer_from(pxr, scene.usd, "camera lights", root))
     names = {path.lstrip("/"): frame for frame, path in world_frame_prims(stage).items()}
-    transforms = pxr.UsdGeom.XformCache()
+    transforms = UsdGeom.XformCache()
     for prim in stage.Traverse():
-        if not prim.HasAPI(pxr.UsdLux.LightAPI):
+        if not prim.HasAPI(UsdLux.LightAPI):
             continue
-        dome = prim.IsA(pxr.UsdLux.DomeLight) or prim.GetTypeName() == "DomeLight_1"
-        panel = prim.IsA(pxr.UsdLux.RectLight) or prim.IsA(pxr.UsdLux.DiskLight)
-        if not (
-            dome or panel or prim.IsA(pxr.UsdLux.DistantLight) or prim.IsA(pxr.UsdLux.SphereLight)
-        ):
+        dome = prim.IsA(UsdLux.DomeLight) or prim.GetTypeName() == "DomeLight_1"
+        panel = prim.IsA(UsdLux.RectLight) or prim.IsA(UsdLux.DiskLight)
+        if not (dome or panel or prim.IsA(UsdLux.DistantLight) or prim.IsA(UsdLux.SphereLight)):
             raise ValueError(
                 f"MuJoCo camera cannot render USD light {prim.GetPath()}: {prim.GetTypeName()}"
             )
-        if pxr.UsdGeom.Imageable(prim).ComputeVisibility() == pxr.UsdGeom.Tokens.invisible:
+        if UsdGeom.Imageable(prim).ComputeVisibility() == UsdGeom.Tokens.invisible:
             continue
-        light = pxr.UsdLux.LightAPI(prim)
+        light = UsdLux.LightAPI(prim)
         transform = transforms.GetLocalToWorldTransform(prim)
         parent = prim.GetParent()
-        while parent and not parent.HasAPI(pxr.UsdPhysics.RigidBodyAPI):
+        while parent and not parent.HasAPI(UsdPhysics.RigidBodyAPI):
             parent = parent.GetParent()
         body = spec.worldbody
         if parent:
@@ -343,7 +346,7 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, dome_lux: float) -> None:
             transform = transform * transforms.GetLocalToWorldTransform(parent).GetInverse()
         color = np.asarray(light.GetColorAttr().Get(), dtype=float)
         if light.GetEnableColorTemperatureAttr().Get():
-            color *= pxr.UsdLux.BlackbodyTemperatureAsRgb(light.GetColorTemperatureAttr().Get())
+            color *= UsdLux.BlackbodyTemperatureAsRgb(light.GetColorTemperatureAttr().Get())
         strength = float(light.GetIntensityAttr().Get()) * 2 ** float(light.GetExposureAttr().Get())
         if dome:
             # Approximate the environment by its authored diffuse ambient light.
@@ -377,23 +380,23 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, dome_lux: float) -> None:
                 castshadow=False,
             )
             continue
-        directional = prim.IsA(pxr.UsdLux.DistantLight)
-        shaping = pxr.UsdLux.ShapingAPI(prim)
+        directional = prim.IsA(UsdLux.DistantLight)
+        shaping = UsdLux.ShapingAPI(prim)
         cone = shaping.GetShapingConeAngleAttr().Get() if shaping else None
         if panel:
             # MuJoCo has no area emitter. Preserve the panel's position, emitting
             # hemisphere (-Z), and relative power with one spot at its centre.
             cone = 90.0 if cone is None else min(90.0, float(cone))
             if not light.GetNormalizeAttr().Get():
-                if prim.IsA(pxr.UsdLux.RectLight):
-                    rect = pxr.UsdLux.RectLight(prim)
+                if prim.IsA(UsdLux.RectLight):
+                    rect = UsdLux.RectLight(prim)
                     area = float(rect.GetWidthAttr().Get()) * float(rect.GetHeightAttr().Get())
                 else:
-                    area = math.pi * float(pxr.UsdLux.DiskLight(prim).GetRadiusAttr().Get()) ** 2
-                x = transform.TransformDir(pxr.Gf.Vec3d(1, 0, 0))
-                y = transform.TransformDir(pxr.Gf.Vec3d(0, 1, 0))
-                strength *= area * pxr.Gf.Cross(x, y).GetLength()
-        shadow = pxr.UsdLux.ShadowAPI(prim)
+                    area = math.pi * float(UsdLux.DiskLight(prim).GetRadiusAttr().Get()) ** 2
+                x = transform.TransformDir(Gf.Vec3d(1, 0, 0))
+                y = transform.TransformDir(Gf.Vec3d(0, 1, 0))
+                strength *= area * Gf.Cross(x, y).GetLength()
+        shadow = UsdLux.ShadowAPI(prim)
         casts_shadow = shadow.GetShadowEnableAttr().Get() if shadow else True
         kind = (
             mujoco.mjtLightType.mjLIGHT_DIRECTIONAL
@@ -406,7 +409,7 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, dome_lux: float) -> None:
             name=str(prim.GetPath()),
             type=kind,
             pos=tuple(transform.ExtractTranslation()),
-            dir=tuple(transform.TransformDir(pxr.Gf.Vec3d(0, 0, -1))),
+            dir=tuple(transform.TransformDir(Gf.Vec3d(0, 0, -1))),
             diffuse=color * strength * float(light.GetDiffuseAttr().Get()),
             specular=color * strength * float(light.GetSpecularAttr().Get()),
             cutoff=float(cone) if cone is not None else 90,

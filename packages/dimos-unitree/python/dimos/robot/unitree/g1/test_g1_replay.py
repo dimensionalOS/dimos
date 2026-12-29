@@ -72,6 +72,7 @@ def test_replays_odometry_from_sqlite_and_mcap(tmp_path: Path, suffix: str) -> N
     replay.pointlio_odometry.subscribe(on_odometry)
     try:
         replay.start()
+        replay.on_system_modules_ready([])
         assert published.wait(5.0)
     finally:
         replay.stop()
@@ -94,6 +95,7 @@ def test_replay_logs_source_duration_and_completion(tmp_path, mocker):
             speed=1.0,
             loop=False,
         )
+        replay.on_system_modules_ready([])
         assert replay.replay_done.wait(HUNG_TEST_TIMEOUT)
         assert log.info.call_args_list[1:] == [mocker.call("Replay finished", source=str(path))]
 

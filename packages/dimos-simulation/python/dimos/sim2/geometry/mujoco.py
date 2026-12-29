@@ -16,9 +16,7 @@
 """Load the composed USD directly with MuJoCo's native USD importer."""
 
 from importlib import import_module
-from importlib.util import find_spec
 from pathlib import Path
-import sys
 
 import mujoco
 
@@ -32,10 +30,6 @@ from dimos.utils.usd_utils.pxr import layer_from, load_pxr, open_stage
 
 def register_usd_reader() -> None:
     """Load the optional native importer before asking MuJoCo to read a USD layer."""
-    # On Linux MuJoCo's USD plugin exports symbols that can crash a
-    # subsequently loaded Drake parser. Use the same order as test collection.
-    if sys.platform == "linux" and find_spec("pydrake") is not None:
-        import_module("pydrake.multibody.parsing")
     try:
         import_module("mujoco._usd")
     except ImportError as exc:

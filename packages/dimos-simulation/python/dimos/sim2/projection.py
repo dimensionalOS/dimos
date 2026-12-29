@@ -22,10 +22,9 @@ Those row indices stay local to the observation; actions use canonical names.
 
 import asyncio
 from collections.abc import AsyncIterator, Callable
-from copy import copy
 from dataclasses import dataclass, field
 from threading import RLock
-from typing import Any, TypeVar
+from typing import Any
 import uuid
 
 import cbor2
@@ -39,12 +38,12 @@ from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import WorldMirror, body_rows
-from dimos.types.timestamped import Timestamped
 
 WORLD = 0
 ROBOT = "robot"
 ODOM_FRAME = "odom_frame"
 LAYOUT = "hardware_layout"
+ACQUIRED = "acquired_at_ns"
 
 
 def property_row(entity: str, key: str, value: Any) -> CborObservation:
@@ -52,14 +51,12 @@ def property_row(entity: str, key: str, value: Any) -> CborObservation:
     return CborObservation(entity_id=entity, key=key, value=raw, value_length=len(raw))
 
 
-T = TypeVar("T", bound=Timestamped)
-
-
-def public_measurement(sample: WorldState, measurement: T) -> T:
-    """Relabel a reading without changing the cached control sample or redrawing noise."""
-    public = copy(measurement)
-    public.ts = sample.acquired_at_wall_ns / 1e9
-    return public
+def wall_stamp(sample: WorldState) -> float | None:
+    """Mounted devices use the wall stamp taken alongside the sensor data."""
+    for prop in sample.cbor_observations:
+        if prop.entity_id == "world" and prop.key == ACQUIRED:
+            return int(cbor2.loads(bytes(prop.value))) / 1e9
+    return None
 
 
 @dataclass
@@ -102,10 +99,9 @@ class DeviceState:
         self._sequence = 0
         self._source = uuid.uuid4().hex
 
-    def subscribe(self, stream: Any, snapshot: Callable[[], WorldState]) -> Callable[[], None]:
+    def subscribe(self, stream: Any, snapshot: Callable[[], WorldState]) -> None:
         self._mirrored = WorldMirror(snapshot)
-        unsubscribe: Callable[[], None] = stream.subscribe(self.apply)
-        return unsubscribe
+        stream.subscribe(self.apply)
 
     def on_frame(self, listener: Callable[["DeviceState"], None]) -> None:
         self._listeners.append(listener)
@@ -164,7 +160,7 @@ class DeviceState:
                 or previous.joint_truth.name != packet.joint_truth.name
             ):
                 self._index(packet, layout)
-            stamp = packet.acquired_at_wall_ns
+            stamp = int(cbor2.loads(props.pop(("world", ACQUIRED))))
             self.time = stamp / 1e9
             self.ts = stamp
             self.frame = packet.header.sequence + 1
@@ -208,12 +204,6 @@ class DeviceState:
                 loop.call_soon_threadsafe(_resolve, future)
         for listener in self._listeners:
             listener(self)
-
-    def due(self, timer: Acquisition) -> bool:
-        """Gate a frame listener on the same simulation header as asynchronous ticks."""
-        with self.lock:
-            sample = self._mirrored.current
-            return sample is not None and timer.due(sample.header)
 
     def entity(self, path: str) -> Entity | None:
         with self.lock:
