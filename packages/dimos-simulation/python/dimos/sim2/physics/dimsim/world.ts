@@ -294,6 +294,8 @@ function handle(request: any): unknown {
             body.setLinvel({ x: 0, y: 0, z: 0 }, true)
             body.setAngvel({ x: 0, y: 0, z: 0 }, true)
             motions.delete(request.name)
+            world.propagateModifiedBodyPositionsToColliders()
+            world.updateSceneQueries()
             return state(false)
         }
         case "velocity": {
@@ -308,7 +310,7 @@ function handle(request: any): unknown {
             return {}
         }
         case "step": {
-            for (let i = 0; i < (request.steps ?? 1); i++) {
+            for (let step = 0; step < (request.steps ?? 1); step++) {
                 moveRobots(world.timestep)
                 world.step()
                 measureMotions(world.timestep)
