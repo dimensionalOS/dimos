@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import fnmatch
+import math
 from typing import Any, Literal
 
 import numpy as np
@@ -34,6 +35,8 @@ logger = setup_logger()
 _EPS = float(np.finfo(np.float64).eps)
 # The usual tolerance for a float64 result of a few operations (its square root): a grid point this close to a triangle's edge is on it.
 _SQRT_EPS = _EPS**0.5
+# A plane needs 3 points to fit.
+_PLANE_MIN_POINTS = 3
 
 ColliderKind = Literal["auto", "support", "box", "hull", "skip"]
 
@@ -60,7 +63,9 @@ class ColliderPolicy:
     support_cell_min_m: float = 0.25
     # A ground box's top stays within this (m) of every sample of the surface under it; raise it for fewer boxes on a bumpy ground (the AIC loop: 1.5 cm keeps its ground boxes under its source's collider count, 1 cm doubles them).
     support_tolerance_m: float = 0.015
-    # A face of the ground rising at least this (m) and steeper than 45 degrees is a step (a curb, a ledge) whose edge the colliders keep exactly; lower it to keep smaller steps, at more colliders (a scan's ground has many small steep slivers).
+    # The steepest ground (deg) a robot walks: a face steeper than this is a step, a plane up to it is ground; raise it for a robot that climbs steeper ramps.
+    support_max_slope_deg: float = 45.0
+    # A face of the ground rising at least this (m) and steeper than support_max_slope_deg is a step (a curb, a ledge) whose edge the colliders keep exactly; lower it to keep smaller steps, at more colliders (a scan's ground has many small steep slivers).
     support_step_min_m: float = 0.05
     # Where a step crosses a smallest ground box, the surface is sampled this fine (m) to cut the box along the step; finer puts the cut nearer the true edge, coarser builds faster.
     support_step_sample_m: float = 0.03125
@@ -246,13 +251,18 @@ def _step_cells(
     cell: float,
     shape: tuple[int, int],
     tolerance: float,
+    max_slope_deg: float,
 ) -> NDArray[np.bool_]:
-    """The ground cells (``cell`` m squares from ``low``) a step's face crosses: a triangle steeper than 45 degrees rising more than ``tolerance``."""
+    """The ground cells (``cell`` m squares from ``low``) a step's face crosses: a triangle steeper than ``max_slope_deg`` rising more than ``tolerance``."""
     mask = np.zeros(shape, dtype=bool)
     normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
     lengths = np.linalg.norm(normals, axis=1)
     rise = np.ptp(triangles[:, :, 2], axis=1)
-    steep = (lengths > _EPS) & (np.abs(normals[:, 2]) < lengths * np.sqrt(0.5)) & (rise > tolerance)
+    steep = (
+        (lengths > _EPS)
+        & (np.abs(normals[:, 2]) < lengths * math.cos(math.radians(max_slope_deg)))
+        & (rise > tolerance)
+    )
     for tri in triangles[steep]:
         lo = np.floor((tri[:, :2].min(0) - low) / cell).astype(int)
         hi = np.floor((tri[:, :2].max(0) - low) / cell).astype(int) + 1
@@ -355,7 +365,7 @@ def _support_boxes(
 
     def plane(i: int, j: int, h: int, w: int) -> tuple[NDArray[np.float64], float] | None:
         n, sx, sy, sz, sxx, syy, sxy, sxz, syz, szz = sums(i, j, h, w)
-        if n < 3:
+        if n < _PLANE_MIN_POINTS:
             return None
         normal = np.array([[sxx, sxy, sx], [sxy, syy, sy], [sx, sy, n]])
         try:
@@ -447,22 +457,24 @@ def _support_boxes(
 def _plane_fit(samples: NDArray[np.float64]) -> tuple[NDArray[np.float64], float]:
     """The least-squares plane z = a x + b y + c through ``samples`` (n, 3), and its largest residual."""
     design = np.c_[samples[:, :2], np.ones(len(samples))]
-    abc = np.linalg.lstsq(design, samples[:, 2], rcond=None)[0]
+    abc: NDArray[np.float64] = np.linalg.lstsq(design, samples[:, 2], rcond=None)[0]
     return abc, float(np.abs(design @ abc - samples[:, 2]).max())
 
 
-def _ground_plane(samples: NDArray[np.float64], per_side: int) -> tuple[NDArray[np.float64], float]:
-    """The plane under one side of a step, from its samples (n, 3): their least-squares plane when they span the side (at least a row of ``per_side``) and it is walkable (no steeper than 45 degrees), else a level one at their mean height; and its largest residual."""
+def _ground_plane(
+    samples: NDArray[np.float64], per_side: int, max_slope_deg: float
+) -> tuple[NDArray[np.float64], float]:
+    """The plane under one side of a step, from its samples (n, 3): their least-squares plane when they span the side (at least a row of ``per_side``) and it is walkable (no steeper than ``max_slope_deg``), else a level one at their mean height; and its largest residual."""
     if len(samples) >= per_side:
         abc, error = _plane_fit(samples)
-        if np.hypot(abc[0], abc[1]) <= 1.0:
+        if np.hypot(abc[0], abc[1]) <= math.tan(math.radians(max_slope_deg)):
             return abc, error
     level = np.array([0.0, 0.0, samples[:, 2].mean()])
     return level, float(np.abs(samples[:, 2] - level[2]).max())
 
 
 def _two_planes(
-    samples: NDArray[np.float64], tolerance: float, band: float
+    samples: NDArray[np.float64], tolerance: float, band: float, max_slope_deg: float
 ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]] | None:
     """Two planes and the line between them (a x + b y + c = 0, the first plane where it is positive) that fit ``samples`` (n, 3) within ``tolerance``, samples within ``band`` of the line excused; None if no two do."""
     abc, _ = _plane_fit(samples)
@@ -488,21 +500,27 @@ def _two_planes(
     line = line / norm
     side = design @ line
     for plane, mask in ((planes[0], side > band), (planes[1], side < -band)):
-        if np.hypot(plane[0], plane[1]) > 1.0:
+        if np.hypot(plane[0], plane[1]) > math.tan(math.radians(max_slope_deg)):
             return None
         if mask.any() and np.abs(design[mask] @ plane - samples[mask, 2]).max() > tolerance:
             return None
-    if (side > band).sum() < 3 or (side < -band).sum() < 3:
+    if (side > band).sum() < _PLANE_MIN_POINTS or (side < -band).sum() < _PLANE_MIN_POINTS:
         return None
     return planes[0], planes[1], line
 
 
-def _face_line(triangles: NDArray[np.float64], tolerance: float) -> NDArray[np.float64] | None:
+def _face_line(
+    triangles: NDArray[np.float64], tolerance: float, max_slope_deg: float
+) -> NDArray[np.float64] | None:
     """The line (a x + b y + c = 0, unit normal) along the top edge of the steep faces among ``triangles``: through their highest corners, by principal axis; None without such a face."""
     normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
     lengths = np.linalg.norm(normals, axis=1)
     rise = np.ptp(triangles[:, :, 2], axis=1)
-    steep = (lengths > _EPS) & (np.abs(normals[:, 2]) < lengths * np.sqrt(0.5)) & (rise > tolerance)
+    steep = (
+        (lengths > _EPS)
+        & (np.abs(normals[:, 2]) < lengths * math.cos(math.radians(max_slope_deg)))
+        & (rise > tolerance)
+    )
     if not steep.any():
         return None
     faces = triangles[steep]
@@ -556,7 +574,8 @@ def _prism(
 ) -> NDArray[np.float64]:
     """The corners of the solid under the plane z = a x + b y + c over ``polygon``, ``thickness`` deep."""
     top = np.c_[polygon, polygon @ abc[:2] + abc[2]]
-    return np.r_[top, top - [0.0, 0.0, thickness]]
+    corners: NDArray[np.float64] = np.r_[top, top - [0.0, 0.0, thickness]]
+    return corners
 
 
 def _prism_box(points: NDArray[np.float64]) -> _Box:
@@ -588,7 +607,7 @@ def _stepped_pieces(
         indexing="ij",
     )
     known = np.isfinite(heights)
-    if known.sum() < 3:
+    if known.sum() < _PLANE_MIN_POINTS:
         return []
     samples = np.c_[gx[known], gy[known], heights[known].astype(np.float64)]
     square = np.array(
@@ -603,7 +622,7 @@ def _stepped_pieces(
     abc, error = _plane_fit(samples)
     if error <= tolerance:
         return [_prism(square, abc, thickness)]
-    line = _face_line(triangles, policy.support_step_min_m)
+    line = _face_line(triangles, policy.support_step_min_m, policy.support_max_slope_deg)
     if line is not None:
         # the step's own edge cuts the cell; each side's top is its samples' plane (a level one at their height when they are too few to tilt it)
         side = samples[:, :2] @ line[:2] + line[2]
@@ -615,7 +634,7 @@ def _stepped_pieces(
             mask = sign * side > band
             if not mask.any():
                 continue
-            plane, error = _ground_plane(samples[mask], n)
+            plane, error = _ground_plane(samples[mask], n, policy.support_max_slope_deg)
             piece = _clip(square, sign * line)
             if len(piece) < 3 or (error > tolerance and not smallest):
                 break
@@ -623,7 +642,9 @@ def _stepped_pieces(
         else:
             if pieces:
                 return pieces
-    split = _two_planes(samples, tolerance, band=size / n)
+    split = _two_planes(
+        samples, tolerance, band=size / n, max_slope_deg=policy.support_max_slope_deg
+    )
     if split is not None:
         upper, lower, line = split
         return [
@@ -774,6 +795,7 @@ def simplify_colliders(
             cell,
             (int(int(shape[0]) * step // cell), int(int(shape[1]) * step // cell)),
             policy.support_step_min_m,
+            policy.support_max_slope_deg,
         )
         steps = _confirmed_steps(steps, triangles, low, cell, policy)
         support, stepped = _support_boxes(heights, low, policy, steps)
