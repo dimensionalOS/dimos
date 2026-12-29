@@ -16,6 +16,9 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any
+
 import numpy as np
 import pytest
 
@@ -64,11 +67,55 @@ def _scene() -> Usd.Stage:
     return stage
 
 
-def test_colliders_become_ground_boxes_merged_boxes_and_hulls() -> None:
+def _compiled(stage: Usd.Stage, path: Path) -> Any:
+    """``stage`` as sim2 compiles a scene's physics: MuJoCo's USD reader, then the heightfields it leaves out."""
+    import mujoco
+
+    from dimos.sim2.heightfield import add_heightfields
+
+    stage.GetRootLayer().Export(str(path))
+    spec = mujoco.MjSpec.from_file(str(path))
+    add_heightfields(spec, Usd.Stage.Open(str(path)))
+    return spec.compile()
+
+
+def _tops(model: Any, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
+    """The colliders' top over each (x, y), by a ray straight down (off the sample grid's points)."""
+    import mujoco
+
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    geom = np.zeros(1, np.int32)
+    tops = np.full((len(xs), len(ys)), np.nan)
+    for i, x in enumerate(xs):
+        for j, y in enumerate(ys):
+            down = mujoco.mj_ray(
+                model, data, np.array([x, y, 10.0]), np.array([0, 0, -1.0]), None, 1, -1, geom
+            )
+            if down >= 0:
+                tops[i, j] = 10.0 - down
+    return tops
+
+
+def _ground(stage: Usd.Stage, meshes: dict[str, list[tuple[float, float, float]]]) -> None:
+    for name, corners in meshes.items():
+        mesh = UsdGeom.Mesh.Define(stage, f"/town/street/collision/{name}")
+        mesh.CreatePointsAttr(corners)
+        mesh.CreateFaceVertexCountsAttr([len(corners)])
+        mesh.CreateFaceVertexIndicesAttr(list(range(len(corners))))
+        _collider(mesh.GetPrim())
+
+
+def _street() -> Usd.Stage:
+    stage = Usd.Stage.CreateInMemory()
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
+    stage.SetDefaultPrim(UsdGeom.Xform.Define(stage, "/town").GetPrim())
+    return stage
+
+
+def test_colliders_become_a_ground_heightfield_merged_boxes_and_hulls() -> None:
     stage = _scene()
-    policy = ColliderPolicy(
-        rules=(("/town/street/collision/*", "support"),), support_cell_max_m=4.0
-    )
+    policy = ColliderPolicy(rules=(("/town/street/collision/*", "support"),))
     counts = simplify_colliders(
         stage,
         stage.GetDefaultPrim().GetPath().AppendChild("SimColliders"),
@@ -95,16 +142,18 @@ def test_colliders_become_ground_boxes_merged_boxes_and_hulls() -> None:
         UsdPhysics.MeshCollisionAPI(hull).GetApproximationAttr().Get()
         == UsdPhysics.Tokens.convexHull
     )
-    # 64 one-metre tiles become a few ground boxes, the road's and the sidewalk's tops where they were
-    ground = [p for p in made if p.GetName().startswith("ground")]
-    assert 2 <= len(ground) < 64
-    cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["default"])
-    for box in ground:
-        box_range = cache.ComputeWorldBound(box).ComputeAlignedRange()
-        middle_x = (box_range.GetMin()[0] + box_range.GetMax()[0]) / 2
-        assert box_range.GetMax()[2] == pytest.approx(
-            0.1 if middle_x > 0 else 0.0, abs=policy.support_tolerance_m
-        )
+    # the 64 one-metre ground tiles become heightfield tiles, the road's and the sidewalk's heights where they were
+    assert counts["ground_tiles"] >= 1
+    (tile,) = [p for p in stage.Traverse() if p.GetName() == "ground00000"]
+    nx, ny = tile.GetAttribute("dimos:heightfield:counts").Get()
+    x0, y0 = tile.GetAttribute("dimos:heightfield:origin").Get()
+    spacing = tile.GetAttribute("dimos:heightfield:spacing").Get()
+    heights = np.asarray(tile.GetAttribute("dimos:heightfield:heights").Get()).reshape(ny, nx)
+    xs = x0 + spacing * np.arange(nx)
+    # off the sidewalk's edge at x = 0 by a sample
+    assert np.allclose(heights[:, xs < -spacing], 0.0) and np.allclose(
+        heights[:, xs > spacing], 0.1
+    )
 
 
 def test_the_simple_colliders_load_in_mujoco(tmp_path) -> None:
@@ -123,60 +172,78 @@ def test_the_simple_colliders_load_in_mujoco(tmp_path) -> None:
         np.array([-4.0, -4.0]),
         np.array([4.0, 4.0]),
     )
-    stage.GetRootLayer().Export(str(tmp_path / "scene.usda"))
-    model = mujoco.MjSpec.from_file(str(tmp_path / "scene.usda")).compile()
+    model = _compiled(stage, tmp_path / "scene.usda")
     kinds = {int(model.geom_type[i]) for i in range(model.ngeom)}
-    assert kinds == {int(mujoco.mjtGeom.mjGEOM_BOX), int(mujoco.mjtGeom.mjGEOM_MESH)}
+    assert kinds == {
+        int(mujoco.mjtGeom.mjGEOM_BOX),
+        int(mujoco.mjtGeom.mjGEOM_MESH),
+        int(mujoco.mjtGeom.mjGEOM_HFIELD),
+    }
     assert all(model.geom_group[i] == 3 and model.geom_contype[i] == 1 for i in range(model.ngeom))
 
 
-def test_a_curb_across_the_ground_grid_keeps_its_edge(tmp_path) -> None:
-    """A 15 cm curb running diagonally across the ground grid: its colliders' top is the curb's within the tolerance everywhere off the edge, and the edge sits where the curb's is, not a staircase."""
-    mujoco = pytest.importorskip("mujoco")
+def test_the_ground_follows_a_diagonal_curb_a_corner_beside_a_wall_and_a_ramp(tmp_path) -> None:
+    """A 15 cm curb running diagonally, two curbs meeting at a corner beside a 3 m wall, a 10% ramp and an awning over the road: the ground's top is the surface's to within a sample's rise everywhere off an edge by a sample, never over it near an edge, and has no hole."""
+    pytest.importorskip("mujoco")
     from importlib import import_module
 
     try:
         import_module("mujoco._usd")
     except ImportError:
         pytest.skip("MuJoCo's USD reader is not installed")
-    stage = Usd.Stage.CreateInMemory()
-    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
-    stage.SetDefaultPrim(UsdGeom.Xform.Define(stage, "/town").GetPrim())
-    # the street (z 0) and the raised sidewalk (z 0.15) meet along y = 0.6 x + 0.3, the curb's face vertical
     curb = 0.15
+
+    def surface(x: float, y: float) -> float:
+        if y > 0.6 * x + 0.3 and x < 0:  # the diagonal curb's sidewalk
+            return curb
+        if x > 0.1 and y > 0.13 and x < 1.2:  # the corner's raised block
+            return curb
+        if x >= 1.2:  # the ramp up from the wall's foot
+            return 0.1 * (x - 1.2)
+        return 0.0
+
+    stage = _street()
     edge = lambda x: 0.6 * x + 0.3  # noqa: E731
-    road = [(-2, -2, 0), (2, -2, 0), (2, edge(2), 0), (-2, edge(-2), 0)]
-    walk = [(-2, edge(-2), curb), (2, edge(2), curb), (2, 2, curb), (-2, 2, curb)]
-    face = [(-2, edge(-2), 0), (2, edge(2), 0), (2, edge(2), curb), (-2, edge(-2), curb)]
-    for name, corners in (("road", road), ("walk", walk), ("face", face)):
-        mesh = UsdGeom.Mesh.Define(stage, f"/town/street/collision/{name}")
-        mesh.CreatePointsAttr(corners)
-        mesh.CreateFaceVertexCountsAttr([4])
-        mesh.CreateFaceVertexIndicesAttr([0, 1, 2, 3])
-        _collider(mesh.GetPrim())
+    _ground(
+        stage,
+        {
+            "road": [(-2, -2, 0), (1.2, -2, 0), (1.2, 2, 0), (-2, 2, 0)],
+            "walk": [(-2, edge(-2), curb), (0, edge(0), curb), (0, 2, curb), (-2, 2, curb)],
+            "block": [(0.1, 0.13, curb), (1.2, 0.13, curb), (1.2, 2, curb), (0.1, 2, curb)],
+            "ramp": [(1.2, -2, 0), (2, -2, 0.08), (2, 2, 0.08), (1.2, 2, 0)],
+            # an awning's top 2 m over the road: an overhang, not floor
+            "awning": [(-1.5, -1.8, 2), (-0.5, -1.8, 2), (-0.5, -1.0, 2), (-1.5, -1.0, 2)],
+        },
+    )
+    wall = UsdGeom.Cube.Define(stage, "/town/walls/w")
+    wall.AddTranslateOp().Set(Gf.Vec3d(1.2, 0, 1.5))
+    wall.AddScaleOp().Set(Gf.Vec3f(0.05, 0.2, 1.5))
+    _collider(wall.GetPrim())
     policy = ColliderPolicy(rules=(("/town/street/collision/*", "support"),))
-    counts = simplify_colliders(
+    simplify_colliders(
         stage,
         stage.GetDefaultPrim().GetPath().AppendChild("SimColliders"),
         policy,
         np.array([-2.0, -2.0]),
         np.array([2.0, 2.0]),
     )
-    assert counts["step_cells"] > 0 and counts["step_pieces"] >= counts["step_cells"]
-    stage.GetRootLayer().Export(str(tmp_path / "curb.usda"))
-    model = mujoco.MjSpec.from_file(str(tmp_path / "curb.usda")).compile()
-    data = mujoco.MjData(model)
-    mujoco.mj_forward(model, data)
-    geom = np.zeros(1, np.int32)
-    worst = 0.0
-    # rays off the ground grid's lines (a ray exactly on two boxes' shared face can slip between them)
-    for x in np.linspace(-1.8, 1.8, 61) + 0.0037:
-        for y in np.linspace(-1.8, 1.8, 61) + 0.0041:
-            # off the edge by more than one in-cell sample, the top is the surface's
-            if abs(y - edge(x)) / np.hypot(1, 0.6) < 2 * policy.support_step_sample_m:
-                continue
-            top = 5.0 - mujoco.mj_ray(
-                model, data, np.array([x, y, 5.0]), np.array([0, 0, -1.0]), None, 1, -1, geom
-            )
-            worst = max(worst, abs(top - (curb if y > edge(x) else 0.0)))
-    assert worst <= policy.support_tolerance_m
+    model = _compiled(stage, tmp_path / "street.usda")
+    xs = np.linspace(-1.9, 1.9, 77) + 0.0037
+    ys = np.linspace(-1.9, 1.9, 77) + 0.0041
+    tops = _tops(model, xs, ys)
+    # the wall's own box stands over its foot; the ground is checked off it (the awning is no collider of its own here, so under it the ray finds the floor)
+    wall_foot = (np.abs(xs[:, None] - 1.2) < 0.06) & (np.abs(ys[None, :]) < 0.21)
+    step = policy.support_sample_m
+    around = [(dx, dy) for dx in (-step, 0, step) for dy in (-step, 0, step)]
+    # the surface's lowest and highest within a sample of each point: a heightfield blends an edge over one sample, never past either side
+    lowest = np.array([[min(surface(x + dx, y + dy) for dx, dy in around) for y in ys] for x in xs])
+    highest = np.array(
+        [[max(surface(x + dx, y + dy) for dx, dy in around) for y in ys] for x in xs]
+    )
+    assert np.isfinite(tops).all()
+    ground = ~wall_foot
+    # MuJoCo stores a heightfield in float32: a few micrometres at these heights
+    exact = 1e-4
+    assert ((tops >= lowest - exact) & (tops <= highest + exact))[ground].all()
+    level = ground & (highest - lowest < exact)
+    assert np.abs(tops - lowest)[level].max() < exact
