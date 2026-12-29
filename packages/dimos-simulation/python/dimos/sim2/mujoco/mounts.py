@@ -92,7 +92,7 @@ class Mounts:
                 if name in self._contact_rates:
                     raise ValueError(f"Overlapping contact rate selectors for {name!r}")
                 self._contact_rates[name] = rate
-        self._contact_next = dict.fromkeys(self._contact_rates, 0.0)
+        self._contact_next = dict.fromkeys(self._contact_rates, 0)
         self._contact_data = mujoco.MjData(self.model) if self._contact_next else None
         # Ownership is compiled once, not rediscovered for every contact/tick.
         self._contact_owner = (
@@ -120,7 +120,7 @@ class Mounts:
         self.held = {
             robot.robot_id for robot in self._robots.values() if robot.held_until_commanded
         }
-        self._contact_next = dict.fromkeys(self._contact_rates, 0.0)
+        self._contact_next = dict.fromkeys(self._contact_rates, 0)
         self._contacts.clear()
 
     def commanded(self, names: list[str]) -> None:
@@ -129,13 +129,15 @@ class Mounts:
                 self.held.discard(self._joint_owners[name])
 
     def observations(self, data: mujoco.MjData, stamp_ns: int) -> list[NamedCbor]:
-        due = {name for name, when in self._contact_next.items() if data.time + 1e-9 >= when}
+        # Integer nanoseconds, so a deadline never misses its step to float rounding.
+        now_ns = round(data.time * 1e9)
+        due = {name for name, when in self._contact_next.items() if now_ns >= when}
         if due:
             # Refresh derived contacts on a scratch copy. Never disturb solver warm starts.
             assert self._contact_data is not None
             mujoco.mj_copyData(self._contact_data, self.model, data)
             mujoco.mj_forward(self.model, self._contact_data)
-            self._publish_contacts(due, stamp_ns / 1e9)
+            self._publish_contacts(due, stamp_ns / 1e9, now_ns)
         return [self.layout, *self._contacts.values()]
 
     def _entity_roots(self) -> dict[str, int]:
@@ -166,7 +168,7 @@ class Mounts:
                 roots[short[name]] = body
         return roots
 
-    def _publish_contacts(self, due: set[str], stamp: float) -> None:
+    def _publish_contacts(self, due: set[str], stamp: float, now_ns: int) -> None:
         """Only requested entity contacts, over the existing typed world frame."""
         model, data = self.model, self._contact_data
         assert data is not None
@@ -214,9 +216,9 @@ class Mounts:
                 self._body_ids[body - 1], CONTACT_STATE, snapshot.model_dump(mode="json")
             )
             # From the previous deadline, so a period that is not a whole number of steps does not drift.
-            period = 1 / self._contact_rates[name]
-            due_next = self._contact_next[name] + period
-            self._contact_next[name] = due_next if due_next > data.time else data.time + period
+            period_ns = round(1e9 / self._contact_rates[name])
+            due_next = self._contact_next[name] + period_ns
+            self._contact_next[name] = due_next if due_next > now_ns else now_ns + period_ns
 
     def _body_id(self, body: int) -> str:
         """The id a WorldState gives ``body``, or the world's own path for the world body."""

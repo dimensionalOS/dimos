@@ -21,10 +21,9 @@ from typing import Any
 
 import numpy as np
 
+from dimos.sim2.constants import USD_PHYSICS_DEFAULT_DENSITY
 from dimos.utils.usd_utils.frames import world_frame_prims
 
-# UsdPhysics' default density (water's, kg/m^3), for a body with no mass or density authored.
-_USD_PHYSICS_DEFAULT_DENSITY = 1000.0
 PURPOSES = ["default", "proxy", "render", "guide"]
 
 
@@ -220,7 +219,7 @@ def _mass(pxr: Any, prim: Any, cache: Any) -> float:
     density = float(density_attribute.Get() or 0.0) if density_attribute else 0.0
     size = cache.ComputeWorldBound(prim).ComputeAlignedRange().GetSize()
     volume = float(np.prod([max(float(side), 0.0) for side in size]))
-    return (density if density > 0 else _USD_PHYSICS_DEFAULT_DENSITY) * volume
+    return (density if density > 0 else USD_PHYSICS_DEFAULT_DENSITY) * volume
 
 
 def _xyzw(quat: Any) -> list[float]:

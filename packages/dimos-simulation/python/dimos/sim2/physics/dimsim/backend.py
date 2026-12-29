@@ -28,17 +28,29 @@ import subprocess
 from typing import Any
 
 import numpy as np
+from pydantic import BaseModel
 from scipy.spatial.transform import Rotation
 
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
+from dimos.sim2.constants import STANDARD_GRAVITY
 from dimos.sim2.devices import SimulatedRobot, validate
 from dimos.sim2.mujoco.names import short_names
 from dimos.sim2.physics.dimsim.scene import PURPOSES, stage_bodies
 from dimos.sim2.projection import LAYOUT, property_row
-from dimos.sim2.state import BODY_WIDTH, ORIENTATION, WORLD_PATH, Rows
+from dimos.sim2.state import (
+    ANGULAR_ACCELERATION,
+    ANGULAR_VELOCITY,
+    BODY_WIDTH,
+    LINEAR_ACCELERATION,
+    LINEAR_VELOCITY,
+    ORIENTATION,
+    POSITION,
+    WORLD_PATH,
+    Rows,
+)
 from dimos.utils.deno import ensure_deno
 from dimos.utils.usd_utils.frames import world_frame_prims
 from dimos.utils.usd_utils.pxr import frame_name, load_pxr, open_stage
@@ -57,11 +69,30 @@ class PlanarServos:
     y_link: str
 
 
+class DimSimControllerConfig(BaseModel):
+    """The character controller that moves DimSim's robots, as DimSim's ServerPhysics sets it."""
+
+    # The gap kept from obstacles; larger snags less, smaller hugs walls closer.
+    offset_m: float = 0.05
+    # The tallest step a robot climbs, and the narrowest tread it needs to land on.
+    max_step_height_m: float = 0.25
+    min_step_width_m: float = 0.15
+    # How far down a robot snaps back to the ground after a step or a slope.
+    ground_snap_m: float = 0.5
+    # The steepest slope a robot climbs.
+    max_slope_deg: float = 45
+    # The largest piece of a turn checked for collisions at once; smaller catches thinner obstacles.
+    turn_check_deg: float = 2
+
+
 class DimSimBackend:
     """Select planar robots by their USD mount namespaces. Other rigid objects are props."""
 
-    def __init__(self, robots: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self, robots: tuple[str, ...] = (), controller: DimSimControllerConfig | None = None
+    ) -> None:
         self._robots = robots
+        self._controller = controller or DimSimControllerConfig()
         self._devices: dict[str, SimulatedRobot] = {}
         self._layout: NamedCbor | None = None
         self._world: subprocess.Popen[str] | None = None
@@ -82,7 +113,10 @@ class DimSimBackend:
         self._robots = tuple(mounts)
 
     def load(
-        self, scene: UsdModel, dt_ns: int, gravity_world: tuple[float, float, float] = (0, 0, -9.81)
+        self,
+        scene: UsdModel,
+        dt_ns: int,
+        gravity_world: tuple[float, float, float] = STANDARD_GRAVITY,
     ) -> None:
         if self._world is not None:
             raise RuntimeError("DimSim already loaded")
@@ -131,6 +165,7 @@ class DimSimBackend:
             op="init",
             timestep=dt_ns / 1e9,
             gravity=gravity_world,
+            controller=self._controller.model_dump(),
             bodies=bodies,
             meshes=meshes,
             robots=[box for _, box in robots.values()],
@@ -207,13 +242,11 @@ class DimSimBackend:
     def close(self) -> None:
         process, self._world = self._world, None
         if process is not None:
+            # The worker holds no state worth a clean exit.
+            process.kill()
+            process.wait()
             if process.stdin is not None:
                 process.stdin.close()
-            try:
-                process.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
             if process.stdout is not None:
                 process.stdout.close()
 
@@ -268,29 +301,31 @@ class DimSimBackend:
 
         for link, frame, offset, orientation in self._mounts:
             base, mounted = self._bodies[link], self._bodies[frame]
-            rotation = Rotation.from_quat(base[3:7])
+            rotation = Rotation.from_quat(base[ORIENTATION])
             arm = rotation.apply(offset)
-            tangential = np.cross(base[10:13], arm)
+            tangential = np.cross(base[ANGULAR_VELOCITY], arm)
             mounted[:] = base
-            mounted[:3] += arm
-            mounted[3:7] = (rotation * orientation).as_quat()
-            mounted[7:10] += tangential
-            mounted[13:16] += np.cross(base[16:19], arm) + np.cross(base[10:13], tangential)
+            mounted[POSITION] += arm
+            mounted[ORIENTATION] = (rotation * orientation).as_quat()
+            mounted[LINEAR_VELOCITY] += tangential
+            mounted[LINEAR_ACCELERATION] += np.cross(base[ANGULAR_ACCELERATION], arm) + np.cross(
+                base[ANGULAR_VELOCITY], tangential
+            )
 
     def _observe_base(self, servo: PlanarServos, values: Rows, yaw: float) -> None:
         cosine, sine = math.cos(servo.mount_yaw), math.sin(servo.mount_yaw)
         axes = np.asarray([[cosine, sine], [-sine, cosine]])
         xy = axes @ (values[:2] - servo.start[:2])
-        velocity = axes @ values[7:9]
-        acceleration = axes @ values[13:15]
+        velocity = axes @ values[LINEAR_VELOCITY][:2]
+        acceleration = axes @ values[LINEAR_ACCELERATION][:2]
         self._joints[servo.names[0]] = (float(xy[0]), float(velocity[0]))
         self._joints[servo.names[1]] = (float(xy[1]), float(velocity[1]))
-        self._joints[servo.names[2]] = (yaw - servo.start_yaw, float(values[12]))
+        self._joints[servo.names[2]] = (yaw - servo.start_yaw, float(values[ANGULAR_VELOCITY][2]))
         for moved_axes, link in enumerate((servo.x_link, servo.y_link), 1):
             row = self._bodies[link]
             row[:2] = self._initial[link][:2] + xy[:moved_axes] @ axes[:moved_axes]
-            row[7:9] = velocity[:moved_axes] @ axes[:moved_axes]
-            row[13:15] = acceleration[:moved_axes] @ axes[:moved_axes]
+            row[LINEAR_VELOCITY][:2] = velocity[:moved_axes] @ axes[:moved_axes]
+            row[LINEAR_ACCELERATION][:2] = acceleration[:moved_axes] @ axes[:moved_axes]
         self._bodies[servo.tip] = values
 
     def read_bodies(self) -> Rows:

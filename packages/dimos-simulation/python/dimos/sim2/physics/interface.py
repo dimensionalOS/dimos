@@ -31,6 +31,7 @@ from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
+from dimos.sim2.constants import STANDARD_GRAVITY
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.state import JOINT_WIDTH, Rows, named_world_state, validate_state
 
@@ -42,7 +43,10 @@ class PhysicsBackend(Protocol):
     root_ids: tuple[str, ...]
 
     def load(
-        self, scene: UsdModel, dt_ns: int, gravity_world: tuple[float, float, float] = (0, 0, -9.81)
+        self,
+        scene: UsdModel,
+        dt_ns: int,
+        gravity_world: tuple[float, float, float] = STANDARD_GRAVITY,
     ) -> None: ...
     def read_bodies(self) -> Rows:
         """Detached (len(body_ids), 19) rows in WorldState order."""

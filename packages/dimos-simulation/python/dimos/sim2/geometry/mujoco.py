@@ -24,6 +24,7 @@ import sys
 import mujoco
 
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.constants import STANDARD_GRAVITY
 from dimos.sim2.description import materialize_scene
 from dimos.sim2.mujoco.names import follow, tendon_paths
 from dimos.sim2.scene import is_spawn_point
@@ -51,7 +52,7 @@ def build_scene(
     dt_ns: int | None = None,
     *,
     kinematic: bool = False,
-    gravity_world: tuple[float, float, float] = (0, 0, -9.81),
+    gravity_world: tuple[float, float, float] = STANDARD_GRAVITY,
 ) -> mujoco.MjSpec:
     """The scene's MjSpec, stepping every ``dt_ns`` (default: the scene's own timestep)."""
     if dt_ns is not None and dt_ns <= 0:
@@ -150,7 +151,6 @@ def add_named_sites(spec: mujoco.MjSpec, layer: Path) -> None:
         quat = placed.GetRotation().GetQuat()
         body.add_site(
             name=str(path),
-            size=(0.001, 0.001, 0.001),
             rgba=(0, 0, 0, 0),
             pos=list(placed.GetTranslation()),
             quat=[quat.GetReal(), *quat.GetImaginary()],

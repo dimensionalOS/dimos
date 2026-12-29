@@ -15,7 +15,6 @@
 import contextlib
 from pathlib import Path
 import threading
-import time
 from typing import Any
 import uuid
 
@@ -415,6 +414,7 @@ def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to
     world: UsdModel, robot_model: UsdModel
 ) -> None:
     backend = MujocoBackend(world, [SimulatedRobot("dog", robot_model, odom_frame="world")])
+    backend.wall_origin_ns = 7_000_000_000
     seen = DeviceState()
     seen.apply(WorldState.lcm_decode(backend.frame().lcm_encode()))
     dog = _seen(seen, "dog")
@@ -422,7 +422,7 @@ def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to
     assert dog.cbor[ODOM_FRAME] == "world"
     assert seen.joints("dog")[0] == ["neck"]
     assert _pose(seen, "crate")[:3] == pytest.approx([0, 2, 0.5])
-    assert seen.time == pytest.approx(time.time(), abs=5.0)
+    assert seen.time == pytest.approx(7.0)
 
     # Velocity and acceleration come from MuJoCo, linear then angular in world axes, without gravity.
     model, data = backend.model, backend.data

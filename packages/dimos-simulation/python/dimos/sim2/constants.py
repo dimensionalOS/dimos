@@ -35,3 +35,7 @@ LINEAR_VELOCITY = slice(7, 10)
 ANGULAR_VELOCITY = slice(10, 13)
 LINEAR_ACCELERATION = slice(13, 16)
 ANGULAR_ACCELERATION = slice(16, 19)
+# Earth's standard gravity in world axes (z up), m/s².
+STANDARD_GRAVITY = (0.0, 0.0, -9.81)
+# The density UsdPhysics gives a rigid body that authors no mass, kg/m³.
+USD_PHYSICS_DEFAULT_DENSITY = 1000.0

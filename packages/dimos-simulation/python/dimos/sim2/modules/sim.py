@@ -34,6 +34,7 @@ from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import validate_cbor_entries
+from dimos.sim2.constants import STANDARD_GRAVITY
 from dimos.sim2.description import (
     SceneConfig,
     compose_scene,
@@ -48,7 +49,7 @@ from dimos.sim2.physics.interface import (
     named_action,
 )
 from dimos.sim2.protocols.devices import SimulatedRobotSpec
-from dimos.sim2.publication import PublicationRate
+from dimos.sim2.publication import PublicationRate, PublicationRateConfig
 from dimos.sim2.state import WORLD_ID, WORLD_PATH, changes_from, hashed_id, naming, random_clock_id
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.assets import resolve_usd_assets
@@ -57,13 +58,18 @@ logger = setup_logger()
 
 
 class SimConfig(SceneConfig):
-    gravity_world: tuple[float, float, float] = (0.0, 0.0, -9.81)
+    # Change it for another planet, or to zero for a test free of gravity.
+    gravity_world: tuple[float, float, float] = STANDARD_GRAVITY
     backend: Callable[[], PhysicsBackend]
+    # The physics step; smaller is more accurate and stable but costs more per simulated second.
     dt_ns: PositiveInt = 2_000_000
+    # Off, physics runs as fast as it can instead of at the wall clock's pace.
     pace_to_wall_time: bool = True
+    # How often the whole world's state is published; lower it to save bandwidth.
     observation_hz: float = 500
     # An opt-in diff stream for remote WorldMirror subscribers; observations stays complete.
     publish_changes: bool = False
+    # Every this-many changes packets is a full one, so a late subscriber catches up; lower it for lossy links.
     keyframe_interval: PositiveInt = 100
     # Sources are never evicted (that would let an old source replay); raise it for more controllers.
     max_command_sources: PositiveInt = 256
@@ -78,6 +84,8 @@ class SimConfig(SceneConfig):
     # The wall-clock window of the real-time factor, and the factor below which it warns.
     real_time_window_s: PositiveFloat = 1.0
     min_real_time_factor: PositiveFloat = 0.9
+    # When the observations output counts as too slow.
+    publication: PublicationRateConfig = PublicationRateConfig()
     joint_ids: tuple[str, ...] = ()
     object_contact_rates: dict[str, float] = {}
 
@@ -141,7 +149,9 @@ class SimModule(Module):
         self._expires: dict[str, int] = {}
         self._next_sample_ns = 0
         self._next_warning: dict[str, float] = {}
-        self._publication_rate = PublicationRate(self, "observations", self.config.observation_hz)
+        self._publication_rate = PublicationRate(
+            self, "observations", self.config.observation_hz, self.config.publication
+        )
 
     @rpc
     def simulation_config(self) -> dict[str, Any]:

@@ -31,6 +31,7 @@ from dimos.msgs.raw.sensor_msgs.JointState import JointState
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
+from dimos.sim2.constants import STANDARD_GRAVITY
 from dimos.sim2.description import scene_revision
 from dimos.sim2.devices import SimulatedRobot, validate
 from dimos.sim2.geometry.mujoco import build_scene
@@ -100,7 +101,7 @@ class MujocoBackend:
         self,
         scene: UsdModel,
         dt_ns: int | None,
-        gravity_world: tuple[float, float, float] = (0, 0, -9.81),
+        gravity_world: tuple[float, float, float] = STANDARD_GRAVITY,
     ) -> None:
         self.usd = scene.usd
         body_frames: dict[str, str] = {}

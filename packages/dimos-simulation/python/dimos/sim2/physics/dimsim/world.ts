@@ -33,17 +33,21 @@ interface Robot {
     planar: boolean // its height is no servo's, so it keeps the one it starts at
 }
 
-// The character controller's settings, as DimSim's ServerPhysics has them.
-const CONTROLLER_OFFSET = 0.05
-const MAX_STEP_HEIGHT = 0.25
-const GROUND_SNAP = 0.5
-const MAX_SLOPE_DEG = 45
-const GRAVITY = -9.81
+// The character controller's settings, from the init request (DimSimControllerConfig).
+type Controller = {
+    offset_m: number
+    max_step_height_m: number
+    min_step_width_m: number
+    ground_snap_m: number
+    max_slope_deg: number
+    turn_check_deg: number
+}
+let settings: Controller
 // MuJoCo's cylinders and capsules run along z; Rapier's along y.
 const Y_TO_Z = { x: Math.SQRT1_2, y: 0, z: 0, w: Math.SQRT1_2 }
 
 await RAPIER.init()
-let world = new RAPIER.World({ x: 0, y: 0, z: GRAVITY })
+let world: any = null // made by the init request
 let time = 0
 const named = new Map<string, any>() // entity -> rigid body
 const robots = new Map<
@@ -130,14 +134,14 @@ function addRobot(robot: Robot): void {
         RAPIER.ColliderDesc.cuboid(...robot.halfExtents).setTranslation(...robot.center),
         body,
     )
-    const controller = world.createCharacterController(CONTROLLER_OFFSET)
+    const controller = world.createCharacterController(settings.offset_m)
     controller.setUp({ x: 0, y: 0, z: 1 })
     if (!robot.planar) {
-        controller.enableAutostep(MAX_STEP_HEIGHT, 0.15, true)
-        controller.enableSnapToGround(GROUND_SNAP)
+        controller.enableAutostep(settings.max_step_height_m, settings.min_step_width_m, true)
+        controller.enableSnapToGround(settings.ground_snap_m)
     }
     controller.setSlideEnabled(true)
-    controller.setMaxSlopeClimbAngle((MAX_SLOPE_DEG * Math.PI) / 180)
+    controller.setMaxSlopeClimbAngle((settings.max_slope_deg * Math.PI) / 180)
     // Walking into a dynamic body pushes it, as hard as a body this heavy would.
     controller.setApplyImpulsesToDynamicBodies(true)
     controller.setCharacterMass(robot.mass)
@@ -203,7 +207,7 @@ function moveRobots(dt: number): void {
         // The character controller sweeps translation only, so check the box at its new location as it turns.
         const turn = robot.angular[2] * dt
         const arc = Math.min(Math.abs(turn), 2 * Math.PI) * Math.sign(turn)
-        const steps = Math.ceil(Math.abs(arc) / (Math.PI / 90))
+        const steps = Math.ceil(Math.abs(arc) / ((settings.turn_check_deg * Math.PI) / 180))
         const start = robot.yaw
         for (let step = 1; step <= steps; step++) {
             const yaw = start + arc * (step / steps)
@@ -286,7 +290,8 @@ function state(awakeOnly: boolean): unknown {
 function handle(request: any): unknown {
     switch (request.op) {
         case "init": {
-            world.free()
+            world?.free()
+            settings = request.controller
             const [x, y, z] = request.gravity
             world = new RAPIER.World({ x, y, z })
             world.timestep = request.timestep
