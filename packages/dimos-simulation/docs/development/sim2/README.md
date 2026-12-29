@@ -38,6 +38,50 @@ Rolling lidar retains a bounded history for firing times and counts gaps.
 An encoder measures a named subset of joints. The IMU projects world angular
 velocity and gravity-subtracted acceleration into its own axes.
 
+### Choosing a LiDAR backend
+
+The basic blueprint uses `lidar_backend="auto"`. It tries a hardware Vulkan or
+Metal adapter with ray queries, then Embree on CPU, then MuJoCo. To require
+one backend, pass `"gpu"`, `"embree"` or `"mujoco"` to `SimLidarModule` or
+`LidarRenderModule`. A supplied `raycaster` factory always takes precedence.
+An explicit backend reports errors if unavailable. The module default is MuJoCo.
+
+For example, to try a GPU sweep with the Airy pattern, use these arguments
+in a standalone LiDAR attachment.
+
+```python
+from functools import partial
+
+from dimos.sim2.examples.modules.scene import BasicScene
+from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
+from dimos.sim2.sensors.lidar.config import LidarConfig
+from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
+
+lidar = SimLidarModule.attach(
+    BasicScene.mounts.lidar_mount,
+    instance_name="lidar",
+    sensor=LidarConfig(
+        "lidar", pattern=partial(AiryScan, keep_every=3), response=AiryReturns,
+        min_range=0.1, max_range=60.0, publish_truth=False,
+    ),
+    lidar_backend="gpu",
+)
+```
+
+The GPU casts and packs a whole rotating Airy sweep when only raw points are
+requested. Other patterns such as Mid-360, or scans with world-frame truth,
+use the selected raycaster on each motion interval. All paths use the same
+scheduled scan boundaries and acquisition timestamps. Multiple
+`SimLidarDevice` instances on one `LidarRenderModule` share a scene when
+their excluded bodies match.
+
+The native extensions can be installed beside the raycasters. In a checkout
+their first use can build them with Cargo on Linux or Nix on macOS. The Linux
+Embree build fetches the pinned x86-64 release and checks its digest. Wheels
+without native extensions can use MuJoCo.
+
+### Mounted devices
+
 Mounted devices announce their robot and joint layout through the hardware
 composition. The physics owner resolves mounts once at startup. A device
 reads its rows from the same complete observation through `DeviceState`

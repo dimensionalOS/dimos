@@ -193,10 +193,9 @@ class MujocoBackend:
             position, _velocity, kp, kd, effort = row
             if name not in self._drives:
                 raise ValueError(f"not a driven joint: {name}")
-            if (
-                self._mounted is not None
-                and self.model.actuator_biastype[self._drives[name]] != mujoco.mjtBias.mjBIAS_AFFINE
-            ):
+            if (kp or kd) and self.model.actuator_biastype[
+                self._drives[name]
+            ] != mujoco.mjtBias.mjBIAS_AFFINE:
                 raise ValueError(f"{name} has no position servo")
             joint = self.model.joint(name)
             if kp and self.model.jnt_limited[joint.id]:

@@ -224,6 +224,17 @@ def _welds(stage: Any) -> list[Any]:
     return [prim for prim in stage.Traverse() if prim.GetName() == "weld"]
 
 
+@pytest.mark.parametrize("mount", [False, True])
+def test_overlay_keeps_existing_sublayers(tmp_path: Path, mount: bool) -> None:
+    environment = tmp_path / "environment.usda"
+    environment.write_text('#usda 1.0\ndef Cube "wall" {}\n')
+    root = _toy_usd().replace("(defaultPrim", f"(subLayers = [@{environment}@]\ndefaultPrim")
+    arm = usd_under_namespace(_toy_usd("arm_sub"), _MOUNT)
+    stage = _stage(overlay_usds(root, [(arm, _MOUNT)] if mount else []))
+    assert stage.GetPrimAtPath("/wall")
+    assert bool(stage.GetPrimAtPath(f"/{_MOUNT}/arm_sub")) == mount
+
+
 def test_a_mounted_part_overlays_under_its_mount_welded_where_it_stands() -> None:
     root = _toy_usd(physics_scene=True)
     arm = usd_under_namespace(_toy_usd("arm_sub", physics_scene=True), _MOUNT)

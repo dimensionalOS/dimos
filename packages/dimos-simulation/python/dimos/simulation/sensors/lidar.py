@@ -23,6 +23,8 @@ from typing import Protocol
 import numpy as np
 from numpy.typing import NDArray
 
+from dimos.simulation.sensors.constants import DATASHEET_REFLECTIVITY
+
 
 class Raycaster(Protocol):
     def cast(
@@ -46,12 +48,29 @@ class ReturnModel:
     """Range limits, range noise and grazing dropout of a lidar."""
 
     blind_range: float
+    # The farthest return on any target (m).
     max_range: float
     noise_floor_m: float
     noise_per_m: float
     incidence_exponent: float
     incidence_deg: tuple[float, ...]
     incidence_p_return: tuple[float, ...]
+    # The grazing incidence cosine below which the range noise stops growing (it would grow without bound at 90 degrees); raise it to calm grazing returns.
+    min_cos_incidence: float = 0.05
+    # The detection range (m) on a target of reference_reflectivity; None: every target is seen out to max_range.
+    reference_range_m: float | None = None
+    reference_reflectivity: float = DATASHEET_REFLECTIVITY
+    # The reflectivity of a surface the scene gives none: by default the datasheet's target.
+    default_reflectivity: float = DATASHEET_REFLECTIVITY
+
+    def detection_range(self, reflectivity: float | NDArray[np.float64]) -> NDArray[np.float64]:
+        """How far a target of ``reflectivity`` returns: received power goes as reflectivity / range^2, so the range as sqrt(reflectivity), up to max_range."""
+        if self.reference_range_m is None:
+            return np.full(np.shape(reflectivity), self.max_range)
+        scaled = self.reference_range_m * np.sqrt(
+            np.asarray(reflectivity, dtype=float) / self.reference_reflectivity
+        )
+        return np.minimum(scaled, self.max_range)
 
 
 @dataclass(frozen=True)
@@ -111,7 +130,7 @@ class SimLidar:
         dist, normals = self.raycaster.cast(
             origin + world_from_sensor @ lens, world_dirs, rm.max_range
         )
-        keep = dist > rm.blind_range
+        keep = (dist > rm.blind_range) & (dist <= rm.detection_range(rm.default_reflectivity))
         if self.occlusion is not None:
             keep &= self._rng.random(n) >= self.occlusion.lookup(dirs)
         cos_inc = np.abs(np.einsum("ij,ij->i", world_dirs, normals))
@@ -119,7 +138,7 @@ class SimLidar:
         keep &= self._rng.random(n) < np.interp(incidence, self._p_knots, self._p_return)
         sigma = (
             np.hypot(rm.noise_floor_m, rm.noise_per_m * dist)
-            / np.maximum(cos_inc, 0.05) ** rm.incidence_exponent
+            / np.maximum(cos_inc, rm.min_cos_incidence) ** rm.incidence_exponent
         )
         ranges = dist[keep] + self._rng.standard_normal(int(keep.sum())) * sigma[keep]
         points: NDArray[np.float32] = (dirs[keep] * ranges[:, None] + lens).astype(np.float32)

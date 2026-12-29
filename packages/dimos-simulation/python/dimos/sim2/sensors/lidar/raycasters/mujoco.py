@@ -23,6 +23,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.geometry.query import MujocoGeometry
+from dimos.simulation.sim_world.body import SCENE_VISUAL_GROUP
 
 
 class MujocoRaycaster:
@@ -31,7 +32,9 @@ class MujocoRaycaster:
             build_scene(scene, kinematic=True).compile(), scene_revision(scene)
         )
         self.geometry.select_surfaces(excluded_bodies)
-        self._groups = np.array([1, 0, 0, 0, 0, 0], dtype=np.uint8)
+        # mj_ray's group mask: the scene's visible surfaces only.
+        self._groups = np.zeros(len(mujoco.MjvOption().geomgroup), dtype=np.uint8)
+        self._groups[SCENE_VISUAL_GROUP] = 1
 
     def set_poses(self, sample: WorldState) -> None:
         self.geometry.set_poses(sample)
