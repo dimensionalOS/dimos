@@ -1,0 +1,814 @@
+#usda 1.0
+(
+    defaultPrim = "world"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "world" (
+    delete apiSchemas = ["PhysicsRigidBodyAPI"]
+)
+{
+    uniform token[] xformOpOrder = []
+
+    def Xform "world" (
+        delete apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        uniform token[] xformOpOrder = []
+
+        def Xform "door_mount" (
+            prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+        )
+        {
+            matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0.6, 0.4, 0, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            def Xform "door"
+            {
+                uniform token[] xformOpOrder = []
+
+                def Xform "base" (
+                    prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+                    customData = {
+                        dictionary urdf = {
+                            string[] unconverted = ['<inertial><origin xyz="0 0 .16" /><mass value="1.0" /><inertia ixx="0.008666666666666668" iyy="0.008666666666666668" izz="0.0002666666666666667" ixy="0" ixz="0" iyz="0" /></inertial>']
+                        }
+                    }
+                )
+                {
+                    point3f physics:centerOfMass = (0, 0, 0.16)
+                    float3 physics:diagonalInertia = (0.00026666667, 0.008666666, 0.008666666)
+                    float physics:mass = 1
+                    quatf physics:principalAxes = (0.70710677, 0, 0.70710677, 0)
+                    uniform token[] xformOpOrder = []
+
+                    def Cube "visual_0"
+                    {
+                        color3f[] primvars:displayColor = [(0.3, 0.3, 0.3)]
+                        double size = 1
+                        float3 xformOp:scale = (0.04, 0.04, 0.32)
+                        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0.16, 1) )
+                        uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale"]
+                    }
+
+                    def Cube "collision_1" (
+                        prepend apiSchemas = ["PhysicsCollisionAPI"]
+                    )
+                    {
+                        double size = 1
+                        token visibility = "invisible"
+                        float3 xformOp:scale = (0.04, 0.04, 0.32)
+                        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0.16, 1) )
+                        uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale"]
+                    }
+
+                    def Xform "panel" (
+                        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+                        customData = {
+                            dictionary urdf = {
+                                string[] unconverted = ['<inertial><origin xyz=".225 0 .15" /><mass value="0.4" /><inertia ixx="0.0030208333333333333" iyy="0.008333333333333333" izz="0.005354166666666668" ixy="0" ixz="0" iyz="0" /></inertial>']
+                            }
+                        }
+                    )
+                    {
+                        point3f physics:centerOfMass = (0.225, 0, 0.15)
+                        float3 physics:diagonalInertia = (0.0030208332, 0.0053541665, 0.008333334)
+                        float physics:mass = 0.4
+                        quatf physics:principalAxes = (0, 0, 0.70710677, 0.70710677)
+                        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )
+                        uniform token[] xformOpOrder = ["xformOp:transform"]
+
+                        def Cube "visual_0"
+                        {
+                            color3f[] primvars:displayColor = [(0.7, 0.6, 0.3)]
+                            double size = 1
+                            float3 xformOp:scale = (0.4, 0.025, 0.3)
+                            matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0.225, 0, 0.15, 1) )
+                            uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale"]
+                        }
+
+                        def Cube "collision_1" (
+                            prepend apiSchemas = ["PhysicsCollisionAPI"]
+                        )
+                        {
+                            double size = 1
+                            token visibility = "invisible"
+                            float3 xformOp:scale = (0.4, 0.025, 0.3)
+                            matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0.225, 0, 0.15, 1) )
+                            uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale"]
+                        }
+
+                        def Xform "imu" (
+                            prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+                        )
+                        {
+                            matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0.225, 0, 0.15, 1) )
+                            uniform token[] xformOpOrder = ["xformOp:transform"]
+                        }
+                    }
+                }
+
+                def Scope "joints"
+                {
+                    def PhysicsRevoluteJoint "hinge" (
+                        customData = {
+                            dictionary urdf = {
+                                string[] unconverted = ['<dynamics damping=".1" />']
+                            }
+                        }
+                        displayName = "hinge"
+                    )
+                    {
+                        uniform token physics:axis = "Z"
+                        rel physics:body0 = </world/world/door_mount/door/base>
+                        rel physics:body1 = </world/world/door_mount/door/base/panel>
+                        point3f physics:localPos0 = (0, 0, 0)
+                        point3f physics:localPos1 = (0, 0, 0)
+                        quatf physics:localRot0 = (1, 0, 0, 0)
+                        quatf physics:localRot1 = (1, 0, 0, 0)
+                        float physics:lowerLimit = -85.94367
+                        float physics:upperLimit = 85.94367
+                    }
+
+                    def PhysicsFixedJoint "imu_joint" (
+                        displayName = "imu_joint"
+                    )
+                    {
+                        rel physics:body0 = </world/world/door_mount/door/base/panel>
+                        rel physics:body1 = </world/world/door_mount/door/base/panel/imu>
+                        point3f physics:localPos0 = (0.225, 0, 0.15)
+                        point3f physics:localPos1 = (0, 0, 0)
+                        quatf physics:localRot0 = (1, 0, 0, 0)
+                        quatf physics:localRot1 = (1, 0, 0, 0)
+                    }
+                }
+
+                def PhysicsFixedJoint "world_world_door_mount_mount" (
+                    displayName = "base_mount"
+                )
+                {
+                    rel physics:body0 = </world/world/door_mount>
+                    rel physics:body1 = </world/world/door_mount/door/base>
+                    point3f physics:localPos0 = (0, 0, 0)
+                    point3f physics:localPos1 = (0, 0, 0)
+                    quatf physics:localRot0 = (1, 0, 0, 0)
+                    quatf physics:localRot1 = (1, 0, 0, 0)
+                }
+            }
+
+            def PhysicsFixedJoint "door_mount_joint" (
+                displayName = "door_mount_joint"
+            )
+            {
+                rel physics:body1 = </world/world/door_mount>
+                point3f physics:localPos0 = (0.6, 0.4, 0)
+                point3f physics:localPos1 = (0, 0, 0)
+                quatf physics:localRot0 = (1, 0, 0, 0)
+                quatf physics:localRot1 = (1, 0, 0, 0)
+            }
+        }
+
+        def Xform "box_mount" (
+            prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+        )
+        {
+            matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0.055, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            def Xform "box"
+            {
+                uniform token[] xformOpOrder = []
+
+                def Xform "box" (
+                    prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+                    customData = {
+                        dictionary urdf = {
+                            string[] unconverted = ['<inertial><origin xyz="0 0 0" /><mass value="0.2" /><inertia ixx="0.00033333333333333343" iyy="0.00033333333333333343" izz="0.00033333333333333343" ixy="0" ixz="0" iyz="0" /></inertial>']
+                        }
+                    }
+                )
+                {
+                    point3f physics:centerOfMass = (0, 0, 0)
+                    float3 physics:diagonalInertia = (0.00033333333, 0.00033333333, 0.00033333333)
+                    float physics:mass = 0.2
+                    quatf physics:principalAxes = (1, 0, 0, 0)
+                    uniform token[] xformOpOrder = []
+
+                    def Cube "visual_0"
+                    {
+                        color3f[] primvars:displayColor = [(0.9, 0.45, 0.12)]
+                        double size = 1
+                        float3 xformOp:scale = (0.1, 0.1, 0.1)
+                        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )
+                        uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale"]
+                    }
+
+                    def Cube "collision_1" (
+                        prepend apiSchemas = ["PhysicsCollisionAPI"]
+                    )
+                    {
+                        double size = 1
+                        token visibility = "invisible"
+                        float3 xformOp:scale = (0.1, 0.1, 0.1)
+                        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )
+                        uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale"]
+                    }
+                }
+
+                def Scope "joints"
+                {
+                }
+            }
+
+            def PhysicsFixedJoint "box_mount_joint" (
+                displayName = "box_mount_joint"
+            )
+            {
+                rel physics:body1 = </world/world/box_mount>
+                point3f physics:localPos0 = (0, 0, 0.055)
+                point3f physics:localPos1 = (0, 0, 0)
+                quatf physics:localRot0 = (1, 0, 0, 0)
+                quatf physics:localRot1 = (1, 0, 0, 0)
+            }
+        }
+
+        def Xform "right_mount" (
+            prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+        )
+        {
+            matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 1.2, 0, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            def Xform "cartesian_pusher"
+            {
+                uniform token[] xformOpOrder = []
+
+                def Xform "base_link" (
+                    prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+                    customData = {
+                        dictionary urdf = {
+                            string[] unconverted = ['<inertial><origin xyz="-.55 0 .05" /><mass value="2.0" /><inertia ixx="0.016666666666666666" iyy="0.004066666666666667" izz="0.0174" ixy="0" ixz="0" iyz="0" /></inertial>']
+                        }
+                    }
+                )
+                {
+                    point3f physics:centerOfMass = (-0.55, 0, 0.05)
+                    float3 physics:diagonalInertia = (0.0040666666, 0.016666668, 0.0174)
+                    float physics:mass = 2
+                    quatf physics:principalAxes = (-0.70710677, 0, 0, 0.70710677)
+                    uniform token[] xformOpOrder = []
+
+                    def Cube "visual_0"
+                    {
+                        color3f[] primvars:displayColor = [(0.25, 0.3, 0.4)]
+                        double size = 1
+                        float3 xformOp:scale = (0.12, 0.3, 0.1)
+                        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (-0.55, 0, 0.05, 1) )
+                        uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale"]
+                    }
+
+                    def Cube "collision_1" (
+                        prepend apiSchemas = ["PhysicsCollisionAPI"]
+                    )
+                    {
+                        double size = 1
+                        token visibility = "invisible"
+                        float3 xformOp:scale = (0.12, 0.3, 0.1)
+                        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (-0.55, 0, 0.05, 1) )
+                        uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale"]
+                    }
+
+                    def Xform "carriage" (
+                        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+                        customData = {
+                            dictionary urdf = {
+                                string[] unconverted = ['<inertial><origin xyz="0 0 .15" /><mass value="0.5" /><inertia ixx="0.00048333333333333344" iyy="0.00048333333333333344" izz="0.0008333333333333335" ixy="0" ixz="0" iyz="0" /></inertial>']
+                            }
+                        }
+                    )
+                    {
+                        point3f physics:centerOfMass = (0, 0, 0.15)
+                        float3 physics:diagonalInertia = (0.00048333334, 0.00048333334, 0.00083333335)
+                        float physics:mass = 0.5
+                        quatf physics:principalAxes = (1, 0, 0, 0)
+                        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (-0.4, 0, 0.08, 1) )
+                        uniform token[] xformOpOrder = ["xformOp:transform"]
+
+                        def Cube "visual_0"
+                        {
+                            color3f[] primvars:displayColor = [(0.2, 0.5, 0.8)]
+                            double size = 1
+                            float3 xformOp:scale = (0.1, 0.1, 0.04)
+                            matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0.15, 1) )
+                            uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale"]
+                        }
+
+                        def Cube "collision_1" (
+                            prepend apiSchemas = ["PhysicsCollisionAPI"]
+                        )
+                        {
+                            double size = 1
+                            token visibility = "invisible"
+                            float3 xformOp:scale = (0.1, 0.1, 0.04)
+                            matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0.15, 1) )
+                            uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale"]
+                        }
+
+                        def Xform "tool" (
+                            prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+                            customData = {
+                                dictionary urdf = {
+                                    string[] unconverted = ['<inertial><origin xyz="0 0 0" /><mass value="0.3" /><inertia ixx="0.0005000000000000001" iyy="0.0005000000000000001" izz="0.0005000000000000001" ixy="0" ixz="0" iyz="0" /></inertial>']
+                                }
+                            }
+                        )
+                        {
+                            point3f physics:centerOfMass = (0, 0, 0)
+                            float3 physics:diagonalInertia = (0.0005, 0.0005, 0.0005)
+                            float physics:mass = 0.3
+                            quatf physics:principalAxes = (1, 0, 0, 0)
+                            matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )
+                            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+                            def Cube "visual_0"
+                            {
+                                color3f[] primvars:displayColor = [(0.1, 0.7, 0.9)]
+                                double size = 1
+                                float3 xformOp:scale = (0.1, 0.1, 0.1)
+                                matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )
+                                uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale"]
+                            }
+
+                            def Cube "collision_1" (
+                                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                            )
+                            {
+                                double size = 1
+                                token visibility = "invisible"
+                                float3 xformOp:scale = (0.1, 0.1, 0.1)
+                                matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )
+                                uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale"]
+                            }
+
+                            def Xform "camera" (
+                                prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+                            )
+                            {
+                                matrix4d xformOp:transform = ( (2.0816681711721685e-16, -1, 0, 0), (-0.7071067811865475, -1.249000902703301e-16, -0.7071067811865476, 0), (0.7071067811865476, 1.1102230246251565e-16, -0.7071067811865475, 0), (-0.25, 0, 0.6, 1) )
+                                uniform token[] xformOpOrder = ["xformOp:transform"]
+                            }
+
+                            def Xform "lidar" (
+                                prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+                            )
+                            {
+                                matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0.12, 1) )
+                                uniform token[] xformOpOrder = ["xformOp:transform"]
+                            }
+
+                            def Xform "imu" (
+                                prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+                            )
+                            {
+                                matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )
+                                uniform token[] xformOpOrder = ["xformOp:transform"]
+                            }
+                        }
+                    }
+                }
+
+                def Scope "joints"
+                {
+                    def PhysicsPrismaticJoint "slide_x" (
+                        prepend apiSchemas = ["PhysicsDriveAPI:linear"]
+                        customData = {
+                            dictionary urdf = {
+                                string[] unconverted = ['<dynamics damping="2" friction="0" />']
+                            }
+                        }
+                        displayName = "slide_x"
+                    )
+                    {
+                        float drive:linear:physics:damping = 20
+                        float drive:linear:physics:stiffness = 200
+                        float drive:linear:physics:targetPosition = 0
+                        uniform token physics:axis = "Z"
+                        rel physics:body0 = </world/world/right_mount/cartesian_pusher/base_link>
+                        rel physics:body1 = </world/world/right_mount/cartesian_pusher/base_link/carriage>
+                        point3f physics:localPos0 = (-0.4, 0, 0.08)
+                        point3f physics:localPos1 = (0, 0, 0)
+                        quatf physics:localRot0 = (0.70710677, 0, 0.70710677, 0)
+                        quatf physics:localRot1 = (0.70710677, 0, 0.70710677, 0)
+                        float physics:lowerLimit = 0
+                        float physics:upperLimit = 0.8
+                    }
+
+                    def PhysicsPrismaticJoint "slide_y" (
+                        prepend apiSchemas = ["PhysicsDriveAPI:linear"]
+                        customData = {
+                            dictionary urdf = {
+                                string[] unconverted = ['<dynamics damping="2" friction="0" />']
+                            }
+                        }
+                        displayName = "slide_y"
+                    )
+                    {
+                        float drive:linear:physics:damping = 20
+                        float drive:linear:physics:stiffness = 200
+                        float drive:linear:physics:targetPosition = 0
+                        uniform token physics:axis = "Z"
+                        rel physics:body0 = </world/world/right_mount/cartesian_pusher/base_link/carriage>
+                        rel physics:body1 = </world/world/right_mount/cartesian_pusher/base_link/carriage/tool>
+                        point3f physics:localPos0 = (0, 0, 0)
+                        point3f physics:localPos1 = (0, 0, 0)
+                        quatf physics:localRot0 = (0.70710677, -0.70710677, 0, 0)
+                        quatf physics:localRot1 = (0.70710677, -0.70710677, 0, 0)
+                        float physics:lowerLimit = -0.3
+                        float physics:upperLimit = 0.3
+                    }
+
+                    def PhysicsFixedJoint "camera_joint" (
+                        displayName = "camera_joint"
+                    )
+                    {
+                        rel physics:body0 = </world/world/right_mount/cartesian_pusher/base_link/carriage/tool>
+                        rel physics:body1 = </world/world/right_mount/cartesian_pusher/base_link/carriage/tool/camera>
+                        point3f physics:localPos0 = (-0.25, 0, 0.6)
+                        point3f physics:localPos1 = (0, 0, 0)
+                        quatf physics:localRot0 = (0.27059805, -0.6532815, 0.6532815, -0.27059805)
+                        quatf physics:localRot1 = (1, 0, 0, 0)
+                    }
+
+                    def PhysicsFixedJoint "lidar_joint" (
+                        displayName = "lidar_joint"
+                    )
+                    {
+                        rel physics:body0 = </world/world/right_mount/cartesian_pusher/base_link/carriage/tool>
+                        rel physics:body1 = </world/world/right_mount/cartesian_pusher/base_link/carriage/tool/lidar>
+                        point3f physics:localPos0 = (0, 0, 0.12)
+                        point3f physics:localPos1 = (0, 0, 0)
+                        quatf physics:localRot0 = (1, 0, 0, 0)
+                        quatf physics:localRot1 = (1, 0, 0, 0)
+                    }
+
+                    def PhysicsFixedJoint "imu_joint" (
+                        displayName = "imu_joint"
+                    )
+                    {
+                        rel physics:body0 = </world/world/right_mount/cartesian_pusher/base_link/carriage/tool>
+                        rel physics:body1 = </world/world/right_mount/cartesian_pusher/base_link/carriage/tool/imu>
+                        point3f physics:localPos0 = (0, 0, 0)
+                        point3f physics:localPos1 = (0, 0, 0)
+                        quatf physics:localRot0 = (1, 0, 0, 0)
+                        quatf physics:localRot1 = (1, 0, 0, 0)
+                    }
+                }
+
+                def PhysicsFixedJoint "world_world_right_mount_mount" (
+                    displayName = "base_link_mount"
+                )
+                {
+                    rel physics:body0 = </world/world/right_mount>
+                    rel physics:body1 = </world/world/right_mount/cartesian_pusher/base_link>
+                    point3f physics:localPos0 = (0, 0, 0)
+                    point3f physics:localPos1 = (0, 0, 0)
+                    quatf physics:localRot0 = (1, 0, 0, 0)
+                    quatf physics:localRot1 = (1, 0, 0, 0)
+                }
+            }
+
+            def PhysicsFixedJoint "right_mount_joint" (
+                displayName = "right_mount_joint"
+            )
+            {
+                rel physics:body1 = </world/world/right_mount>
+                point3f physics:localPos0 = (0, 1.2, 0)
+                point3f physics:localPos1 = (0, 0, 0)
+                quatf physics:localRot0 = (1, 0, 0, 0)
+                quatf physics:localRot1 = (1, 0, 0, 0)
+            }
+        }
+
+        def Xform "left_mount" (
+            prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+        )
+        {
+            matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+            def Xform "cartesian_pusher"
+            {
+                uniform token[] xformOpOrder = []
+
+                def Xform "base_link" (
+                    prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+                    customData = {
+                        dictionary urdf = {
+                            string[] unconverted = ['<inertial><origin xyz="-.55 0 .05" /><mass value="2.0" /><inertia ixx="0.016666666666666666" iyy="0.004066666666666667" izz="0.0174" ixy="0" ixz="0" iyz="0" /></inertial>']
+                        }
+                    }
+                )
+                {
+                    point3f physics:centerOfMass = (-0.55, 0, 0.05)
+                    float3 physics:diagonalInertia = (0.0040666666, 0.016666668, 0.0174)
+                    float physics:mass = 2
+                    quatf physics:principalAxes = (-0.70710677, 0, 0, 0.70710677)
+                    uniform token[] xformOpOrder = []
+
+                    def Cube "visual_0"
+                    {
+                        color3f[] primvars:displayColor = [(0.25, 0.3, 0.4)]
+                        double size = 1
+                        float3 xformOp:scale = (0.12, 0.3, 0.1)
+                        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (-0.55, 0, 0.05, 1) )
+                        uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale"]
+                    }
+
+                    def Cube "collision_1" (
+                        prepend apiSchemas = ["PhysicsCollisionAPI"]
+                    )
+                    {
+                        double size = 1
+                        token visibility = "invisible"
+                        float3 xformOp:scale = (0.12, 0.3, 0.1)
+                        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (-0.55, 0, 0.05, 1) )
+                        uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale"]
+                    }
+
+                    def Xform "carriage" (
+                        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+                        customData = {
+                            dictionary urdf = {
+                                string[] unconverted = ['<inertial><origin xyz="0 0 .15" /><mass value="0.5" /><inertia ixx="0.00048333333333333344" iyy="0.00048333333333333344" izz="0.0008333333333333335" ixy="0" ixz="0" iyz="0" /></inertial>']
+                            }
+                        }
+                    )
+                    {
+                        point3f physics:centerOfMass = (0, 0, 0.15)
+                        float3 physics:diagonalInertia = (0.00048333334, 0.00048333334, 0.00083333335)
+                        float physics:mass = 0.5
+                        quatf physics:principalAxes = (1, 0, 0, 0)
+                        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (-0.4, 0, 0.08, 1) )
+                        uniform token[] xformOpOrder = ["xformOp:transform"]
+
+                        def Cube "visual_0"
+                        {
+                            color3f[] primvars:displayColor = [(0.2, 0.5, 0.8)]
+                            double size = 1
+                            float3 xformOp:scale = (0.1, 0.1, 0.04)
+                            matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0.15, 1) )
+                            uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale"]
+                        }
+
+                        def Cube "collision_1" (
+                            prepend apiSchemas = ["PhysicsCollisionAPI"]
+                        )
+                        {
+                            double size = 1
+                            token visibility = "invisible"
+                            float3 xformOp:scale = (0.1, 0.1, 0.04)
+                            matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0.15, 1) )
+                            uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale"]
+                        }
+
+                        def Xform "tool" (
+                            prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+                            customData = {
+                                dictionary urdf = {
+                                    string[] unconverted = ['<inertial><origin xyz="0 0 0" /><mass value="0.3" /><inertia ixx="0.0005000000000000001" iyy="0.0005000000000000001" izz="0.0005000000000000001" ixy="0" ixz="0" iyz="0" /></inertial>']
+                                }
+                            }
+                        )
+                        {
+                            point3f physics:centerOfMass = (0, 0, 0)
+                            float3 physics:diagonalInertia = (0.0005, 0.0005, 0.0005)
+                            float physics:mass = 0.3
+                            quatf physics:principalAxes = (1, 0, 0, 0)
+                            matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )
+                            uniform token[] xformOpOrder = ["xformOp:transform"]
+
+                            def Cube "visual_0"
+                            {
+                                color3f[] primvars:displayColor = [(0.1, 0.7, 0.9)]
+                                double size = 1
+                                float3 xformOp:scale = (0.1, 0.1, 0.1)
+                                matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )
+                                uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale"]
+                            }
+
+                            def Cube "collision_1" (
+                                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                            )
+                            {
+                                double size = 1
+                                token visibility = "invisible"
+                                float3 xformOp:scale = (0.1, 0.1, 0.1)
+                                matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )
+                                uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale"]
+                            }
+
+                            def Xform "camera" (
+                                prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+                            )
+                            {
+                                matrix4d xformOp:transform = ( (2.0816681711721685e-16, -1, 0, 0), (-0.7071067811865475, -1.249000902703301e-16, -0.7071067811865476, 0), (0.7071067811865476, 1.1102230246251565e-16, -0.7071067811865475, 0), (-0.25, 0, 0.6, 1) )
+                                uniform token[] xformOpOrder = ["xformOp:transform"]
+                            }
+
+                            def Xform "lidar" (
+                                prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+                            )
+                            {
+                                matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0.12, 1) )
+                                uniform token[] xformOpOrder = ["xformOp:transform"]
+                            }
+
+                            def Xform "imu" (
+                                prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+                            )
+                            {
+                                matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )
+                                uniform token[] xformOpOrder = ["xformOp:transform"]
+                            }
+                        }
+                    }
+                }
+
+                def Scope "joints"
+                {
+                    def PhysicsPrismaticJoint "slide_x" (
+                        prepend apiSchemas = ["PhysicsDriveAPI:linear"]
+                        customData = {
+                            dictionary urdf = {
+                                string[] unconverted = ['<dynamics damping="2" friction="0" />']
+                            }
+                        }
+                        displayName = "slide_x"
+                    )
+                    {
+                        float drive:linear:physics:damping = 20
+                        float drive:linear:physics:stiffness = 200
+                        float drive:linear:physics:targetPosition = 0
+                        uniform token physics:axis = "Z"
+                        rel physics:body0 = </world/world/left_mount/cartesian_pusher/base_link>
+                        rel physics:body1 = </world/world/left_mount/cartesian_pusher/base_link/carriage>
+                        point3f physics:localPos0 = (-0.4, 0, 0.08)
+                        point3f physics:localPos1 = (0, 0, 0)
+                        quatf physics:localRot0 = (0.70710677, 0, 0.70710677, 0)
+                        quatf physics:localRot1 = (0.70710677, 0, 0.70710677, 0)
+                        float physics:lowerLimit = 0
+                        float physics:upperLimit = 0.8
+                    }
+
+                    def PhysicsPrismaticJoint "slide_y" (
+                        prepend apiSchemas = ["PhysicsDriveAPI:linear"]
+                        customData = {
+                            dictionary urdf = {
+                                string[] unconverted = ['<dynamics damping="2" friction="0" />']
+                            }
+                        }
+                        displayName = "slide_y"
+                    )
+                    {
+                        float drive:linear:physics:damping = 20
+                        float drive:linear:physics:stiffness = 200
+                        float drive:linear:physics:targetPosition = 0
+                        uniform token physics:axis = "Z"
+                        rel physics:body0 = </world/world/left_mount/cartesian_pusher/base_link/carriage>
+                        rel physics:body1 = </world/world/left_mount/cartesian_pusher/base_link/carriage/tool>
+                        point3f physics:localPos0 = (0, 0, 0)
+                        point3f physics:localPos1 = (0, 0, 0)
+                        quatf physics:localRot0 = (0.70710677, -0.70710677, 0, 0)
+                        quatf physics:localRot1 = (0.70710677, -0.70710677, 0, 0)
+                        float physics:lowerLimit = -0.3
+                        float physics:upperLimit = 0.3
+                    }
+
+                    def PhysicsFixedJoint "camera_joint" (
+                        displayName = "camera_joint"
+                    )
+                    {
+                        rel physics:body0 = </world/world/left_mount/cartesian_pusher/base_link/carriage/tool>
+                        rel physics:body1 = </world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera>
+                        point3f physics:localPos0 = (-0.25, 0, 0.6)
+                        point3f physics:localPos1 = (0, 0, 0)
+                        quatf physics:localRot0 = (0.27059805, -0.6532815, 0.6532815, -0.27059805)
+                        quatf physics:localRot1 = (1, 0, 0, 0)
+                    }
+
+                    def PhysicsFixedJoint "lidar_joint" (
+                        displayName = "lidar_joint"
+                    )
+                    {
+                        rel physics:body0 = </world/world/left_mount/cartesian_pusher/base_link/carriage/tool>
+                        rel physics:body1 = </world/world/left_mount/cartesian_pusher/base_link/carriage/tool/lidar>
+                        point3f physics:localPos0 = (0, 0, 0.12)
+                        point3f physics:localPos1 = (0, 0, 0)
+                        quatf physics:localRot0 = (1, 0, 0, 0)
+                        quatf physics:localRot1 = (1, 0, 0, 0)
+                    }
+
+                    def PhysicsFixedJoint "imu_joint" (
+                        displayName = "imu_joint"
+                    )
+                    {
+                        rel physics:body0 = </world/world/left_mount/cartesian_pusher/base_link/carriage/tool>
+                        rel physics:body1 = </world/world/left_mount/cartesian_pusher/base_link/carriage/tool/imu>
+                        point3f physics:localPos0 = (0, 0, 0)
+                        point3f physics:localPos1 = (0, 0, 0)
+                        quatf physics:localRot0 = (1, 0, 0, 0)
+                        quatf physics:localRot1 = (1, 0, 0, 0)
+                    }
+                }
+
+                def PhysicsFixedJoint "world_world_left_mount_mount" (
+                    displayName = "base_link_mount"
+                )
+                {
+                    rel physics:body0 = </world/world/left_mount>
+                    rel physics:body1 = </world/world/left_mount/cartesian_pusher/base_link>
+                    point3f physics:localPos0 = (0, 0, 0)
+                    point3f physics:localPos1 = (0, 0, 0)
+                    quatf physics:localRot0 = (1, 0, 0, 0)
+                    quatf physics:localRot1 = (1, 0, 0, 0)
+                }
+            }
+
+            def PhysicsFixedJoint "left_mount_joint" (
+                displayName = "left_mount_joint"
+            )
+            {
+                rel physics:body1 = </world/world/left_mount>
+                point3f physics:localPos0 = (0, 0, 0)
+                point3f physics:localPos1 = (0, 0, 0)
+                quatf physics:localRot0 = (1, 0, 0, 0)
+                quatf physics:localRot1 = (1, 0, 0, 0)
+            }
+        }
+    }
+
+    def Scope "joints"
+    {
+    }
+
+    def MjcActuator "actuator__world_world_right_mount_cartesian_pusher_joints_slide_x"
+    {
+        uniform double[] mjc:biasPrm = [0, -200, -20, 0, 0, 0, 0, 0, 0, 0]
+        uniform token mjc:biasType = "affine"
+        uniform token mjc:forceLimited = "true"
+        uniform double mjc:forceRange:max = 80
+        uniform double mjc:forceRange:min = -80
+        uniform double[] mjc:gainPrm = [200, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        rel mjc:target = </world/world/right_mount/cartesian_pusher/joints/slide_x>
+    }
+
+    def MjcActuator "actuator__world_world_right_mount_cartesian_pusher_joints_slide_y"
+    {
+        uniform double[] mjc:biasPrm = [0, -200, -20, 0, 0, 0, 0, 0, 0, 0]
+        uniform token mjc:biasType = "affine"
+        uniform token mjc:forceLimited = "true"
+        uniform double mjc:forceRange:max = 80
+        uniform double mjc:forceRange:min = -80
+        uniform double[] mjc:gainPrm = [200, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        rel mjc:target = </world/world/right_mount/cartesian_pusher/joints/slide_y>
+    }
+
+    def MjcActuator "actuator__world_world_left_mount_cartesian_pusher_joints_slide_x"
+    {
+        uniform double[] mjc:biasPrm = [0, -200, -20, 0, 0, 0, 0, 0, 0, 0]
+        uniform token mjc:biasType = "affine"
+        uniform token mjc:forceLimited = "true"
+        uniform double mjc:forceRange:max = 80
+        uniform double mjc:forceRange:min = -80
+        uniform double[] mjc:gainPrm = [200, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        rel mjc:target = </world/world/left_mount/cartesian_pusher/joints/slide_x>
+    }
+
+    def MjcActuator "actuator__world_world_left_mount_cartesian_pusher_joints_slide_y"
+    {
+        uniform double[] mjc:biasPrm = [0, -200, -20, 0, 0, 0, 0, 0, 0, 0]
+        uniform token mjc:biasType = "affine"
+        uniform token mjc:forceLimited = "true"
+        uniform double mjc:forceRange:max = 80
+        uniform double mjc:forceRange:min = -80
+        uniform double[] mjc:gainPrm = [200, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        rel mjc:target = </world/world/left_mount/cartesian_pusher/joints/slide_y>
+    }
+
+    def Plane "floor" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        uniform token axis = "Z"
+        double length = 8
+        double width = 8
+    }
+
+    def DistantLight "light"
+    {
+        float inputs:intensity = 1
+        float3 xformOp:rotateXYZ = (-25, -30, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+}
