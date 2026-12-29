@@ -71,11 +71,10 @@ def layer_file(layer: str, called: str = "layer") -> Path:
 def _write_whole(out: Path, data: bytes) -> None:
     """Write ``out`` so a reader sees all of it or none; each writer, thread or process, has its own partial."""
     out.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        dir=out.parent, prefix=f"{out.name}.", suffix=".partial", delete=False
-    ) as partial:
-        partial.write(data)
-    Path(partial.name).replace(out)
+    with tempfile.TemporaryDirectory(dir=out.parent) as staging:
+        partial = Path(staging) / out.name
+        partial.write_bytes(data)
+        partial.replace(out)
 
 
 def _name_of(model: UsdModel) -> str:
