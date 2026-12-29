@@ -347,7 +347,9 @@ def test_age_limit_applies_before_and_after_a_render(mocker, request, times, ren
 
 
 def test_mounted_camera_finds_its_namespaced_owner(mocker):
-    device = SimCameraModule(instance_name="robot/left/camera", sensor=CameraConfig("camera"))
+    device = SimCameraModule(
+        instance_name="robot/left/camera", sensor=CameraConfig("camera_optical")
+    )
     owner = mocker.Mock(instance_name="robot/CameraRenderModule", rpcs=["camera_statistics"])
     try:
         assert device.camera_config(owner.instance_name).frame_id.startswith("robot/left/")

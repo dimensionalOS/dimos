@@ -135,7 +135,8 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
 
     def _open_scene(self, scene: UsdModel, factory: Callable[[], Raycaster]) -> None:
         self.raycaster = factory()
-        sensor = self.config.sensor
+        # The sweep's sensor names its frame as tf does, under this device's namespace.
+        sensor = self._sweep.sensor
         excluded = sensor.excluded_bodies
         # Native scenes bake optical exclusions into their acceleration structures.
         if isinstance(self.raycaster, RaySceneRaycaster) and sensor.frame_id not in excluded:

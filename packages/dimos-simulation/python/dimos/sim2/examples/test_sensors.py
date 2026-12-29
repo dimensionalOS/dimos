@@ -106,7 +106,7 @@ def test_separate_sensor_modules_run_with_standard_timestamps(deployed_world, co
     with ExitStack() as cleanup:
         cleanup.callback(transport.stop)
         cleanup.callback(transport.subscribe(samples.put))
-        sample = samples.get(timeout=math.inf)
+        sample = samples.get()
     assert sample.linear_acceleration.z == pytest.approx(1.62, abs=1e-8)
     before = sim.inspect()
     h = before.header
