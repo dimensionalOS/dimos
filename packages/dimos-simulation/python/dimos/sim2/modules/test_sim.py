@@ -220,6 +220,14 @@ def test_a_very_slow_world_answers_requests_without_waiting_for_a_step(make_sim)
     # The fixture's teardown stops it, which a sleeping wall-time loop must also wake for.
 
 
+def test_a_request_never_makes_a_paced_world_step_early(make_sim):
+    # A step every ~12 days on its own paced clock: a request may wake the loop but never takes a step.
+    sim = make_sim(dt_ns=10**15, observation_hz=1e-7)
+    start = sim.inspect().header.time_ns
+    for _ in range(5):
+        assert sim.inspect().header.time_ns == start
+
+
 def test_pacing_off_runs_its_own_clock_even_with_wall_time_on(make_sim, until):
     sim = make_sim(wall_time=True, pace_to_wall_time=False)
     until(lambda: sim.status()["sim_time_ns"] > 0)
