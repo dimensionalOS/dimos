@@ -46,6 +46,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from dimos.utils.data import generated_sibling, get_data, is_reference, writable_data_path
+from dimos.utils.timeseries.base import validate_replay_speed
 
 if TYPE_CHECKING:
     from dimos.core.coordination.blueprints import MetaBlueprint
@@ -485,8 +486,6 @@ def _run(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str]) -> int:
-    from dimos.utils.timeseries.base import validate_replay_speed
-
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pcap", help="Livox Mid-360 pcap capture")
     parser.add_argument(
@@ -527,12 +526,12 @@ def main(argv: list[str]) -> int:
     _add_tuning_args(parser)
 
     args = parser.parse_args(argv)
-    try:
-        validate_replay_speed(args.rate)
-    except ValueError as error:
-        parser.error(f"--rate: {error}")
     if not args.pcap:
         parser.error("--pcap is required")
+    try:
+        validate_replay_speed(args.rate)
+    except ValueError as exc:
+        parser.error(f"--rate: {exc}")
     return _run(args)
 
 

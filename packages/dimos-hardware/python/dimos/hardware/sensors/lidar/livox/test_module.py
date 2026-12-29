@@ -31,15 +31,22 @@ def _wire_fields() -> set[str]:
     return own | {"frame_id"}
 
 
-def test_config_dict_is_the_wire_config() -> None:
-    config = Mid360Config(host_ip=None, pcap=None, replay_rate=None, multicast_ip=None)
+@pytest.mark.parametrize("rate", [0.0, -1.0, float("nan"), float("inf")])
+def test_rejects_invalid_replay_rate(rate: float) -> None:
+    with pytest.raises(ValidationError, match="replay_rate"):
+        Mid360Config(replay_rate=rate)
+
+
+@pytest.mark.parametrize("rate", [None, 0.5])
+def test_config_dict_is_the_wire_config(rate: float | None) -> None:
+    config = Mid360Config(host_ip=None, pcap=None, replay_rate=rate, multicast_ip=None)
     wire = config.to_config_dict()
     assert set(wire) == _wire_fields()
     # Nones cross as nulls, never as missing keys.
     assert wire["host_ip"] is None
     assert wire["lidar_ip"] is None
     assert wire["pcap"] is None
-    assert wire["replay_rate"] is None
+    assert wire["replay_rate"] == rate
     assert wire["multicast_ip"] is None
     assert json.loads(json.dumps(wire)) == wire
 
@@ -53,11 +60,6 @@ def test_rust_struct_has_every_config_key() -> None:
         if ": " in line and not line.strip().startswith("//")
     }
     assert declared == _wire_fields()
-
-
-def test_infinite_replay_rate_is_rejected() -> None:
-    with pytest.raises(ValidationError, match="replay_rate"):
-        Mid360Config(pcap="capture.pcap", replay_rate=float("inf"))
 
 
 def test_empty_pcap_is_rejected() -> None:

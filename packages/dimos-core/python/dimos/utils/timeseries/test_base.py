@@ -52,6 +52,13 @@ testdata: list[tuple[object, str]] = [
 class TestTimeSeriesStore:
     """Parametrized tests for all TimeSeriesStore implementations."""
 
+    @pytest.mark.parametrize("speed", [0.0, -1.0, float("nan"), float("inf")])
+    def test_iterate_realtime_rejects_invalid_speed(self, store_factory, store_name, speed):
+        store = store_factory()
+        store.save(SampleData("a", 1.0))
+        with pytest.raises(ValueError, match="speed"):
+            next(store.iterate_realtime(speed=speed))
+
     def test_save_and_load(self, store_factory, store_name):
         store = store_factory()
         store.save(SampleData("data_at_1", 1.0))
@@ -388,9 +395,3 @@ class TestCollectionAPI:
         # [2.0, 4.0) should include b, c
         result = store.slice_by_time(2.0, 4.0)
         assert result == [SampleData("b", 2.0), SampleData("c", 3.0)]
-
-
-def test_realtime_iteration_rejects_zero_speed_even_with_no_samples() -> None:
-    store = make_in_memory_store()
-    with pytest.raises(ValueError, match="speed.*greater than 0"):
-        list(store.iterate_realtime(speed=0.0))

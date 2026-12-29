@@ -39,19 +39,17 @@ from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import Out
-from dimos.memory.cli.dataset import open_store, resolve_dataset, stream_payload_types
+from dimos.memory.cli.dataset import open_dataset, open_store, resolve_dataset, stream_payload_types
 from dimos.memory.store.base import Store
 from dimos.memory.tap import check_topics, matching
 from dimos.memory.utils.time_window import RecordingWindow
 from dimos.utils.generic import classproperty
 from dimos.utils.logging_config import setup_logger
-from dimos.utils.timeseries.base import ReplaySpeed
 from dimos.visualization.rerun.constants import is_rerun_bridge
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Generator
 
-    from dimos.core.coordination.blueprints import Blueprint
     from dimos.memory.stream import Stream
 
 logger = setup_logger()
@@ -61,7 +59,7 @@ class ReplayModuleConfig(ModuleConfig):
     # A recording path, a data reference or name, or a directory: its newest recording.
     dataset: str = ""
     topics: str = "*"
-    speed: ReplaySpeed = 1.0
+    speed: float = Field(default=1.0, gt=0.0, allow_inf_nan=False)
     loop: bool = False
     # Shut the run down once every replayed stream has ended.
     exit_on_end: bool = False
@@ -85,11 +83,6 @@ def dataset_path(name: str, *, explicit: bool = True) -> str:
     """
     if not explicit and not Path(name).is_file():
         return ""
-    if explicit and name.startswith("~"):
-        try:
-            name = str(Path(name).expanduser())
-        except RuntimeError:  # No home directory for this user.
-            return ""
     try:
         return str(resolve_dataset(name))
     except (OSError, ValueError):
@@ -107,7 +100,7 @@ def _wire_type(t: type) -> type:
 
 def stream_types_of(dataset: str) -> dict[str, type]:
     """Stream name -> port type for every stream in *dataset*."""
-    store = open_store(recording_path(dataset))
+    store = open_dataset(dataset)
     store.start()
     try:
         return {n: _wire_type(t) for n, t in stream_payload_types(store).items()}
@@ -395,7 +388,7 @@ def recording_path(dataset: str) -> Path:
     path = resolve_dataset(Path(dataset).expanduser())
     if not path.is_dir():
         return path
-    recordings = [p for p in path.iterdir() if p.suffix in (".db", ".mcap") and p.is_file()]
+    recordings = [p for p in path.iterdir() if p.suffix in (".db", ".mcap")]
     if not recordings:
         raise FileNotFoundError(f"No .db or .mcap recordings in {path}")
     return max(recordings, key=lambda p: p.stat().st_mtime)
@@ -418,18 +411,11 @@ def _port_names(topics: str, types: dict[str, type]) -> list[str]:
     return names
 
 
-def replay_module(
-    dataset: str,
-    topics: str = "*",
-    name: str = "Replay",
-    *,
-    blueprint: Callable[..., Blueprint] | None = None,
-) -> type[ReplayModule]:
+def replay_module(dataset: str, topics: str = "*", name: str = "Replay") -> type[ReplayModule]:
     """Build a :class:`ReplayModule` subclass with an ``Out`` per stream in *dataset*.
 
     Assign the result to *name* at module level: deploying to a worker sends the
     class by that import path. An empty *dataset* yields a port-less class.
-    The reloadable worker supplies its own blueprint to handle configuration changes.
     """
     ports: dict[str, Any] = {}
     if dataset:
@@ -437,14 +423,12 @@ def replay_module(
         for n in _port_names(topics, types):
             ports[n] = Out[types[n]]  # type: ignore[valid-type]
     caller = sys._getframe(1).f_globals.get("__name__", __name__)
-    namespace: dict[str, Any] = {
+    namespace = {
         "__annotations__": ports,
         "__module__": caller,
         "stream_types": {n: types[n] for n in ports} if dataset else {},
         "topics": topics,
     }
-    if blueprint is not None:
-        namespace["blueprint"] = blueprint
     return type(name, (ReplayModule,), namespace)
 
 
@@ -454,18 +438,13 @@ _VIS_KEYS = ("blueprint", "static", "visual_override", "max_hz", "tf_axes")
 def recorded_rerun_config(dataset: str) -> dict[str, Any]:
     """Viewer config of the blueprint that made *dataset*: layout, robot body, converters, rate caps.
 
-    *dataset* is a recording in a run dir, or the run dir itself. Run dirs are named after
-    their run ID (``generate_run_id``). Anything else, or a blueprint without a Rerun
-    bridge, yields ``{}``.
+    Run dirs are named after their run ID (``generate_run_id``). Anything else, or
+    a blueprint without a Rerun bridge, yields ``{}``.
     """
     from dimos.core.run_registry import blueprint_from_run_id
 
-    path = Path(dataset)
-    # Only an existing directory is the run dir itself; any other path is a recording in one.
-    run_dir = path if path.is_dir() else path.parent
-    name = blueprint_from_run_id(run_dir.name)
-    # Looking up replay would compose this same viewer again.
-    if name is None or name == "replay":
+    name = blueprint_from_run_id(Path(dataset).parent.name)
+    if name is None:
         return {}
     from dimos.robot.all_blueprints import all_blueprints
     from dimos.robot.get_all_blueprints import get_blueprint_by_name

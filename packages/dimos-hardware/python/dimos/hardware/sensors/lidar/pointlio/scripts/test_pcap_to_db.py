@@ -16,8 +16,19 @@ from argparse import Namespace
 
 import pytest
 
+from dimos.hardware.sensors.lidar.pointlio.scripts import pcap_to_db
 from dimos.hardware.sensors.lidar.pointlio.scripts.pcap_to_db import _resolve_db_path
 from dimos.utils import data
+
+
+@pytest.mark.parametrize("rate", ["0", "-1", "nan", "inf"])
+def test_invalid_rate_stops_before_conversion(rate, mocker, capsys):
+    run = mocker.patch.object(pcap_to_db, "_run")
+    with pytest.raises(SystemExit) as error:
+        pcap_to_db.main(["--pcap", "capture.pcap", "--rate", rate])
+    assert error.value.code == 2
+    assert "--rate" in capsys.readouterr().err.splitlines()[-1]
+    run.assert_not_called()
 
 
 def test_published_database_appends_to_the_same_writable_copy(tmp_path, monkeypatch):
