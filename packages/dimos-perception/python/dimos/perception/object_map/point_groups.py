@@ -48,8 +48,10 @@ class PointGroups:
         _, nearest = self._tree.query(seen)
         group = np.bincount(self._groups[nearest]).argmax()
         low, high = seen.min(axis=0) - reach, seen.max(axis=0) + reach
-        nearby = ((self._points >= low) & (self._points <= high)).all(axis=1)
-        points = self._points[nearby & (self._groups == group)]
+        # The tree is faster than checking every point.
+        half = float((high - low).max()) / 2
+        nearby = self._tree.query_ball_point((low + high) / 2, half, p=np.inf)
+        points = self._points[nearby][self._groups[nearby] == group]
         away, _ = cKDTree(seen).query(points, distance_upper_bound=reach)
         around: NDArray[np.float64] = points[np.isfinite(away)]
         return around
