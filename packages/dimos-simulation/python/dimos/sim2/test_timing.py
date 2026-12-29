@@ -173,3 +173,9 @@ def test_unrepresentable_scan_is_dropped_and_the_next_one_recovers(bad_stamp):
     assert result is not None
     assert result[0] == (ORIGIN + 5010 * MS) / 1e9
     np.testing.assert_array_equal(result[1], offsets)
+
+
+def test_queued_later_clock_correction_does_not_invalidate_completed_firings():
+    timing = _scan_timing(scan_window(0, 10, 20, 5), 0, np.array([0, 19 * MS]))
+    assert timing is not None
+    np.testing.assert_array_equal(timing[1], [0, 19 * MS])

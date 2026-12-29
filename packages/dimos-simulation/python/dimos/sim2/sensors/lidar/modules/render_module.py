@@ -14,6 +14,7 @@
 
 """One lidar worker casts every lidar device's sweeps on one copy of the scene and publishes them on the devices' own outputs."""
 
+from collections.abc import Callable
 from typing import Any, ClassVar
 
 from reactivex.disposable import Disposable
@@ -96,13 +97,26 @@ class LidarRenderModule(_PoseSensorModule):
         )
         self._counts[sensor.frame_id] = 0
 
+    @rpc
+    def build(self) -> None:
+        super().build()
+        self._factory = self.config.prepare_raycaster()
+
     def open_sensor(self, scene: UsdModel) -> None:
+        factory = getattr(self, "_factory", self.config.make_raycaster)
+        try:
+            self._open_scene(scene, factory)
+        except BaseException:
+            self.close_sensor()
+            raise
+
+    def _open_scene(self, scene: UsdModel, factory: Callable[[], Raycaster]) -> None:
         # One scene per set of excluded bodies: lidars that leave out the same bodies (one robot's) share it.
         groups: dict[tuple[str, ...], list[LidarSweep]] = {}
         for sweep in self._sweeps.values():
             groups.setdefault(tuple(sorted(sweep.sensor.excluded_bodies)), []).append(sweep)
         for excluded, sweeps in groups.items():
-            raycaster = self.config.make_raycaster()
+            raycaster = factory()
             self._raycasters.append(raycaster)
             raycaster.load(scene, excluded)
             for sweep in sweeps:
@@ -151,5 +165,8 @@ class LidarRenderModule(_PoseSensorModule):
             return {**self._stats, "acquisitions": self._counts[frame_id]}
 
     def close_sensor(self) -> None:
+        for sweep in self._sweeps.values():
+            sweep.close()
         for raycaster in self._raycasters:
             raycaster.close()
+        self._raycasters.clear()

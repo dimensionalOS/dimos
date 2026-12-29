@@ -28,7 +28,8 @@ _FIELDS = ("ts", "frame_id", "name", "position", "velocity", "effort")
 
 def sec_nsec(ts):  # type: ignore[no-untyped-def]
     s = int(ts)
-    return [s, int((ts - s) * 1_000_000_000)]
+    carry, nsec = divmod(round((ts - s) * 1_000_000_000), 1_000_000_000)
+    return [s + carry, nsec]
 
 
 def _fields_of(source: Any) -> tuple[Any, ...]:

@@ -34,12 +34,16 @@ def _scan_timing(
     history: deque[WorldState], start_ns: int, offsets: NDArray[np.int64]
 ) -> tuple[float, NDArray[np.uint32]] | None:
     """Map firing times through the recorded acquisitions bracketing this sweep."""
+    end_ns = start_ns + (int(offsets.max()) if offsets.size else 0)
     window = []
-    for state in reversed(history):
-        window.append(state)
+    for state in history:
         if state.header.time_ns <= start_ns:
+            window.clear()
+        window.append(state)
+        if state.header.time_ns >= end_ns:
             break
-    window.reverse()
+    if not window or window[0].header.time_ns > start_ns or window[-1].header.time_ns < end_ns:
+        return None
     wall = [state.acquired_at_wall_ns for state in window]
     if any(b < a for a, b in pairwise(wall)):
         return None
@@ -59,23 +63,31 @@ class LidarSweep:
     """One lidar's sweeps: its pose history, when a sweep is due, and the sweep cast from that history on a raycaster (its own, or one it shares with other lidars)."""
 
     def __init__(self, sensor: LidarConfig, count: Callable[[str], None]) -> None:
-        c = sensor
         if (
             not all(
-                map(math.isfinite, (c.scan_hz, c.motion_hz, c.min_range, c.max_range, c.range_std))
+                map(
+                    math.isfinite,
+                    (
+                        sensor.scan_hz,
+                        sensor.motion_hz,
+                        sensor.min_range,
+                        sensor.max_range,
+                        sensor.range_std,
+                    ),
+                )
             )
-            or not 0 < c.scan_hz <= c.motion_hz
-            or not 0 <= c.min_range < c.max_range
-            or c.range_std < 0
+            or not 0 < sensor.scan_hz <= sensor.motion_hz
+            or not 0 <= sensor.min_range < sensor.max_range
+            or sensor.range_std < 0
         ):
             raise ValueError("invalid lidar timing/range model")
         # Its frame_id is the lidar's tf frame.
         self.sensor = sensor
         self._count = count
-        self._pattern = c.pattern()
-        self._response = c.response() if c.response is not None else None
+        self._pattern = sensor.pattern()
+        self._response = sensor.response() if sensor.response is not None else None
         self._history: deque[WorldState] = deque()
-        self._sampling = Acquisition(c.scan_hz)
+        self._sampling = Acquisition(sensor.scan_hz)
         self._epoch = -1
 
     @property
@@ -85,6 +97,10 @@ class LidarSweep:
     def open(self, raycaster: Raycaster) -> None:
         """Cast on ``raycaster``, loaded with (at least) this lidar's excluded bodies."""
         self.raycaster = raycaster
+
+    def close(self) -> None:
+        """Release per-device state before the owner closes shared geometry."""
+        self._history.clear()
 
     def due(self, sample: WorldState) -> int | None:
         """Keeps ``sample`` in the pose history; the start (ns) of the sweep it makes due, None when none is due or the history does not reach back to its start."""
@@ -124,35 +140,37 @@ class LidarSweep:
 
     def cast(self, start: int) -> tuple[PointCloud2, PointCloud2 | None] | None:
         """The sweep from ``start``: its points in the lidar's frame, and their world-frame truth; None on a pose gap."""
-        c = self.sensor
-        duration = round(1e9 / c.scan_hz)
+        sensor = self.sensor
+        duration = round(1e9 / sensor.scan_hz)
         directions, offsets, lines = self._pattern.rays(start, duration)
+        if not offsets.size:
+            return None
         # Piecewise-held geometry at a bounded physical sample interval; each point keeps its actual acquisition time, never scan-publication time.
-        interval = round(1e9 / c.motion_hz)
+        interval = round(1e9 / sensor.motion_hz)
         buckets = offsets // interval
         raw_points, world_points, times, channels = [], [], [], []
         for bucket in np.unique(buckets):
             indices = np.flatnonzero(buckets == bucket)
             stamp = start + int(offsets[indices[0]])
             state = next((s for s in reversed(self._history) if s.header.time_ns <= stamp), None)
-            if state is None or stamp - state.header.time_ns > c.max_pose_gap_ns:
+            if state is None or stamp - state.header.time_ns > sensor.max_pose_gap_ns:
                 self._count("gaps")
                 return None
             self.raycaster.set_poses(state)
-            pose = pose_array(poses_by_id(state)[c.frame_id])
+            pose = pose_array(poses_by_id(state)[sensor.frame_id])
             rotation = Rotation.from_quat(pose[3:]).as_matrix()
             world_rays = directions[indices] @ rotation.T
             origins = np.broadcast_to(pose[:3], world_rays.shape).copy()
-            distance, normals = self.raycaster.cast(origins, world_rays, c.frame_id)
-            rng = np.random.default_rng([c.seed, state.header.epoch, stamp])
+            distance, normals = self.raycaster.cast(origins, world_rays, sensor.frame_id)
+            rng = np.random.default_rng([sensor.seed, state.header.epoch, stamp])
             hit = distance >= 0
             if self._response is not None:
                 distance = self._response.measure(
                     distance, np.einsum("ij,ij->i", world_rays, normals), rng
                 )
                 hit &= distance >= 0
-            distance = np.where(hit, distance + rng.normal(0, c.range_std, len(distance)), -1)
-            keep = (distance >= c.min_range) & (distance <= c.max_range)
+            distance = np.where(hit, distance + rng.normal(0, sensor.range_std, len(distance)), -1)
+            keep = (distance >= sensor.min_range) & (distance <= sensor.max_range)
             raw_points.append(directions[indices[keep]] * distance[keep, None])
             world_points.append(origins[keep] + world_rays[keep] * distance[keep, None])
             times.append(offsets[indices[keep]])
@@ -165,7 +183,7 @@ class LidarSweep:
         scan_stamp, offsets_out = timing
         raw = PointCloud2.from_numpy(
             np.concatenate(raw_points).astype(np.float32),
-            frame_id=c.frame_id,
+            frame_id=sensor.frame_id,
             timestamp=scan_stamp,
             offset_times=offsets_out,
             lines=np.concatenate(channels),

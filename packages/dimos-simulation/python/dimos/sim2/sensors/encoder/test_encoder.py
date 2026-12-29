@@ -12,8 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import numpy as np
 import pytest
 
+from dimos.msgs.raw.sensor_msgs.JointState import JointState as WireJointState
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.sim2.sensors.encoder.modules.encoder import EncoderConfig, SimJointEncoderModule
 
@@ -68,5 +70,22 @@ def test_encoder_can_select_the_complete_runtime_layout(poses):
         assert measured.name == truth.joint_truth.name
         assert measured.position == pytest.approx(truth.joint_truth.position)
         assert measured.velocity == pytest.approx(truth.joint_truth.velocity)
+    finally:
+        encoder.dispose()
+
+
+def test_encoder_wire_stamp_matches_physics_tick(poses, encoder):
+    sample = encoder.measure(poses(time_ns=1_126_000_000))
+    stamp = WireJointState.lcm_decode(sample.lcm_encode()).header.stamp
+    assert (stamp.sec, stamp.nsec) == (1, 126_000_000)
+
+
+def test_encoder_noise_is_independent_of_the_imu_stream(poses):
+    encoder = SimJointEncoderModule(sensor=EncoderConfig(joints=None, noise_std=1))
+    try:
+        truth = poses()
+        sample = encoder.measure(truth)
+        gyro_noise = np.random.default_rng([0, truth.header.epoch, truth.header.time_ns]).normal()
+        assert sample.position[0] - truth.joint_truth.position[0] != pytest.approx(gyro_noise)
     finally:
         encoder.dispose()
