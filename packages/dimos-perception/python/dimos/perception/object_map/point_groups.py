@@ -44,14 +44,14 @@ class PointGroups:
         return self._around(seen, SURROUNDINGS)
 
     def _around(self, seen: NDArray[np.float64], reach: float) -> NDArray[np.float64]:
-        """Points near the seen ones, in their group."""
+        """The seen points, and the group around them."""
         _, nearest = self._tree.query(seen)
         group = np.bincount(self._groups[nearest]).argmax()
         low, high = seen.min(axis=0) - reach, seen.max(axis=0) + reach
         # Faster than checking every point.
         half = float((high - low).max()) / 2
         nearby = self._tree.query_ball_point((low + high) / 2, half, p=np.inf)
-        points = self._points[nearby][self._groups[nearby] == group]
-        away, _ = cKDTree(seen).query(points, distance_upper_bound=reach)
-        around: NDArray[np.float64] = points[np.isfinite(away)]
+        away, _ = cKDTree(seen).query(self._points[nearby], distance_upper_bound=reach)
+        in_group = np.isfinite(away) & (self._groups[nearby] == group)
+        around: NDArray[np.float64] = self._points[nearby][in_group | (away == 0)]
         return around

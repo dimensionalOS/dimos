@@ -25,6 +25,7 @@ from dimos.msgs.raw.vision_msgs.Detection3D import Detection3D
 from dimos.msgs.raw.vision_msgs.ObjectHypothesis import ObjectHypothesis
 from dimos.msgs.raw.vision_msgs.ObjectHypothesisWithPose import ObjectHypothesisWithPose
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
+from dimos.navigation.base import NavigationState
 from dimos.navigation.go2.replanning_a_star.spec import NavigationInterfaceSpec
 from dimos.perception.object_map.modules.object_finder import ObjectFinder
 
@@ -40,7 +41,9 @@ def placed(object_id, label, x, y):
 
 @pytest.fixture
 def navigation(mocker):
-    return mocker.create_autospec(NavigationInterfaceSpec, instance=True)
+    planner = mocker.create_autospec(NavigationInterfaceSpec, instance=True)
+    planner.get_state.return_value = NavigationState.IDLE
+    return planner
 
 
 @pytest.fixture
@@ -304,3 +307,60 @@ def test_lists_only_the_closest_few(ready):
     answer = ready.find_object("chair")
 
     assert len(answer.splitlines()) == 6
+
+
+@pytest.mark.parametrize("reached", [True, False])
+def test_result_of_an_older_goal_is_ignored(ready, navigation, reached):
+    ready.go_to_object("chair")
+    navigation.get_state.return_value = NavigationState.FOLLOWING_PATH
+
+    asyncio.run(ready.handle_goal_reached(Bool(data=reached)))
+
+    navigation.set_goal.assert_called_once()
+    ready.stop_tool.assert_not_called()
+
+
+def test_goal_from_another_program_ends_the_walk(ready, navigation):
+    ready.go_to_object("chair")
+
+    asyncio.run(ready.handle_goal_request(PoseStamped()))
+
+    navigation.cancel_goal.assert_not_called()
+    ready.tool_update.assert_called_once_with(
+        "go_to_object", "Someone sent the robot away from chair 12."
+    )
+
+
+def test_no_follow_up_goals_when_the_planner_is_unreachable(ready, navigation):
+    navigation.set_goal.side_effect = TimeoutError
+    navigation.cancel_goal.side_effect = TimeoutError
+    with pytest.raises(TimeoutError):
+        ready.go_to_object("chair")
+
+    asyncio.run(ready.handle_goal_reached(Bool(data=True)))
+
+    navigation.set_goal.assert_called_once()
+    ready.stop_tool.assert_called_once_with("go_to_object")
+
+
+def test_no_follow_up_goals_after_a_failed_stop(ready, navigation):
+    ready.go_to_object("chair")
+    navigation.cancel_goal.side_effect = TimeoutError
+    with pytest.raises(TimeoutError):
+        ready.stop_going()
+
+    asyncio.run(ready.handle_goal_reached(Bool(data=False)))
+
+    navigation.set_goal.assert_called_once()
+    ready.stop_tool.assert_called_once_with("go_to_object")
+
+
+def test_walk_ends_when_the_planner_state_is_unknown(ready, navigation):
+    ready.go_to_object("chair")
+    navigation.get_state.side_effect = TimeoutError
+
+    with pytest.raises(TimeoutError):
+        asyncio.run(ready.handle_goal_reached(Bool(data=True)))
+
+    navigation.cancel_goal.assert_called_once()
+    ready.stop_tool.assert_called_once_with("go_to_object")

@@ -55,3 +55,12 @@ def test_surroundings_stop_a_meter_away():
     around = PointGroups(wall).surroundings(wall[:1])
 
     assert around[:, 0].max() == pytest.approx(0.9)
+
+
+def test_every_seen_point_is_kept():
+    front, back = row(0.0, 0.5), row(0.0, 0.3, y=0.3)
+    seen = np.vstack([front, back])
+
+    whole = PointGroups(seen).whole_object(seen)
+
+    assert len(whole) == len(seen)

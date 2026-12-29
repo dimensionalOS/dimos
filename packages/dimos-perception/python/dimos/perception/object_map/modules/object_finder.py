@@ -24,6 +24,7 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.std_msgs.Bool import Bool
 from dimos.msgs.raw.vision_msgs.Detection3D import Detection3D
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
+from dimos.navigation.base import NavigationState
 from dimos.navigation.go2.replanning_a_star.spec import NavigationInterfaceSpec
 
 MAX_LISTED = 5
@@ -37,6 +38,7 @@ class ObjectFinder(Module):
     odom: In[PoseStamped]
     goal_reached: In[Bool]
     clicked_point: In[PointStamped]
+    goal_request: In[PoseStamped]
     stop_movement: In[Bool]
 
     _navigation: NavigationInterfaceSpec
@@ -60,6 +62,14 @@ class ObjectFinder(Module):
         target, robot = self._going_to, self._robot
         if target is None or robot is None:
             return
+        try:
+            state = self._navigation.get_state()
+        except Exception:
+            self._give_up()
+            raise
+        # Still busy means an older goal ended.
+        if state != NavigationState.IDLE:
+            return
         if reached.data and not self._turning:
             # It may have arrived from another side.
             self._turning = True
@@ -81,7 +91,13 @@ class ObjectFinder(Module):
         self._finish(outcome)
 
     async def handle_clicked_point(self, clicked: PointStamped) -> None:
-        # The planner already follows the click.
+        self._sent_away()
+
+    async def handle_goal_request(self, goal: PoseStamped) -> None:
+        self._sent_away()
+
+    def _sent_away(self) -> None:
+        # The planner already follows the other goal.
         if self._going_to is not None:
             self._finish(f"Someone sent the robot away from {_name(self._going_to)}.")
 
@@ -136,6 +152,8 @@ class ObjectFinder(Module):
         """Stop walking to an object."""
         if self._going_to is None:
             return "Not walking to an object."
+        # Send no more goals, even if this fails.
+        self._turning = True
         self._navigation.cancel_goal(reason="ObjectFinder: stop requested")
         self._finish()
         return "Stopped."
@@ -144,10 +162,14 @@ class ObjectFinder(Module):
         try:
             self._navigation.set_goal(goal)
         except Exception:
-            # The planner may still have the goal.
-            self._navigation.cancel_goal(reason="ObjectFinder: could not set goal")
-            self._finish("The walk ended because the planner did not answer.")
+            self._give_up()
             raise
+
+    def _give_up(self) -> None:
+        # Send no more goals, even if this fails.
+        self._turning = True
+        self._navigation.cancel_goal(reason="ObjectFinder: planner did not answer")
+        self._finish("The walk ended because the planner did not answer.")
 
     def _finish(self, outcome: str = "") -> None:
         if outcome:
