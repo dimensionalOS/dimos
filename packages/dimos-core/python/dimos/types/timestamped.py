@@ -109,8 +109,8 @@ class Timestamped:
     def ros_timestamp(self) -> list[int]:
         """Convert timestamp to ROS-style list [sec, nanosec]."""
         sec = int(self.ts)
-        nanosec = int((self.ts - sec) * 1_000_000_000)
-        return [sec, nanosec]
+        carry, nanosec = divmod(round((self.ts - sec) * 1_000_000_000), 1_000_000_000)
+        return [sec + carry, nanosec]
 
 
 T = TypeVar("T", bound=Timestamped)

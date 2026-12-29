@@ -222,3 +222,14 @@ def test_bad_sparse_properties_leave_no_usable_partial_frame(count: int, reason:
     with pytest.raises(ValueError, match=reason):
         mirror.apply(wire(change))
     assert mirror.current is None
+
+
+def test_replacement_producer_has_its_own_sequence_numbers() -> None:
+    mirror = WorldMirror()
+    before, after = frame(100), frame(1)
+    after.header.source_id = "other"
+    after.header.time_ns = before.header.time_ns + 2_000_000
+    assert mirror.apply(before) is before
+    assert not changes_from(before, after).incremental
+    assert mirror.apply(after) is after
+    assert mirror.apply(after) is None
