@@ -40,13 +40,13 @@ from dimos.agents.mcp.constants import DEFAULT_MCP_PORT, mcp_url
 from dimos.agents.skill_result import SkillResult
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
-from dimos.core.rpc_client import RpcCall, RPCClient
+from dimos.core.rpc_client import RpcCall
 from dimos.core.transport_factory import make_transport
 from dimos.utils.logging_config import setup_logger
-from dimos.utils.safe_thread_map import safe_thread_map
 
 if TYPE_CHECKING:
     from dimos.core.module import SkillInfo
+    from dimos.core.module_events import ModuleEvent
 
 logger = setup_logger()
 
@@ -494,11 +494,31 @@ class McpServerConfig(ModuleConfig):
 
 class McpServer(Module):
     config: McpServerConfig
+    # Ready once the tools of the whole deployment are listed, and again each time the
+    # list follows a module that started or went.
+    ready_when_started = False
     _uvicorn_server: uvicorn.Server | None = None
     _serve_future: concurrent.futures.Future[None] | None = None
     _socket: socket.socket | None = None
     _bound_port: int | None = None
     _tool_stream_cleanup: Callable[[], None] | None = None
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        # The skills of each running module that has any, by its RPC address.
+        self._module_skills: dict[str, list[SkillInfo]] = {}
+        # The modules of the deployment that have yet to start. Until they have, the
+        # agent would get only some of the tools.
+        self._unstarted = set(self.config.deployed_modules)
+        self._ready_owed = False
+
+    @rpc
+    def build(self) -> None:
+        super().build()
+        # Before any module of the blueprint starts, so that their events come as they
+        # are published. A watcher that joins later has to fetch them, which takes longer
+        # than the first request of a client that was waiting for the blueprint.
+        self.watch_modules(self._on_module_event)
 
     @rpc
     def start(self) -> None:
@@ -538,22 +558,40 @@ class McpServer(Module):
         app.state.listen_host = ""
         super().stop()
 
-    @rpc
-    def on_system_modules(self, modules: list[RPCClient]) -> None:
-        # TODO: this is a bit hacky, also not thread-safe
-        assert self.rpc is not None
-        # One RPC per module, in parallel: a worker still warming up blocks
-        # its call on the langchain import.
-        per_module = safe_thread_map(modules, lambda module: module.get_skills() or [])
-        app.state.skills = [skill_info for skills in per_module for skill_info in skills]
-        app.state.skills_by_name = {s.func_name: s for s in app.state.skills}
-        app.state.rpc_calls = {
-            skill_info.func_name: RpcCall(
-                None, self.rpc, skill_info.func_name, module.remote_name, []
-            )
-            for module, skills in zip(modules, per_module, strict=True)
-            for skill_info in skills
-        }
+    def _on_module_event(self, event: ModuleEvent) -> None:
+        """Offer the skills of a module that started, and drop those of one that went."""
+        if event.event == "module_started":
+            skills = list(event.skills)
+        elif event.gone:
+            skills = []
+        else:
+            return
+        # A module whose start failed is not waited for either.
+        self._unstarted.discard(event.name)
+        if skills != self._module_skills.get(event.rpc_name, []):
+            if skills:
+                self._module_skills[event.rpc_name] = skills
+            else:
+                del self._module_skills[event.rpc_name]
+            # TODO: this is a bit hacky, also not thread-safe
+            app.state.skills = [
+                skill_info
+                for module_skills in self._module_skills.values()
+                for skill_info in module_skills
+            ]
+            app.state.skills_by_name = {
+                skill_info.func_name: skill_info for skill_info in app.state.skills
+            }
+            app.state.rpc_calls = {
+                skill_info.func_name: RpcCall(None, self.rpc, skill_info.func_name, rpc_name, [])
+                for rpc_name, module_skills in self._module_skills.items()
+                for skill_info in module_skills
+            }
+            self._ready_owed = True
+        # This server has skills itself, so its own start makes the list change.
+        if self._ready_owed and not self._unstarted:
+            self._ready_owed = False
+            self.announce_ready()
 
     @skill
     def server_status(self) -> str:
