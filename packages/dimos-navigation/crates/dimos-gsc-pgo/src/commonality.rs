@@ -402,33 +402,6 @@ mod tests {
         }
     }
 
-    /// Worst-case cost of one judged loop's scoring: `cargo test --release --lib commonality_cost -- --ignored --nocapture`.
-    #[test]
-    #[ignore]
-    fn commonality_cost() {
-        let noise = [[1e-3, 0.0, 0.0], [0.0, 1e-3, 0.0], [0.0, 0.0, 1e-3]];
-        for buffer_size in [8usize, 32, 128, 512] {
-            let starts: Vec<Vec3> = (0..buffer_size)
-                .map(|index| [index as f64 * 0.1, (index % 7) as f64, 0.0])
-                .collect();
-            let ends: Vec<Vec3> = starts
-                .iter()
-                .enumerate()
-                .map(|(index, start)| [start[0] + 40.0, start[1] + (index % 3) as f64, 0.1])
-                .collect();
-            let started = std::time::Instant::now();
-            let rounds = 200;
-            for _ in 0..rounds {
-                std::hint::black_box(member_shares(&starts, &ends, &noise));
-                std::hint::black_box(rigid_fit(&starts, &ends));
-            }
-            println!(
-                "buffer {buffer_size}: {:.3} ms per judged loop",
-                started.elapsed().as_secs_f64() * 1e3 / rounds as f64
-            );
-        }
-    }
-
     #[test]
     fn parallel_strings_share_and_a_spiderweb_does_not() {
         let noise = [[1e-3, 0.0, 0.0], [0.0, 1e-3, 0.0], [0.0, 0.0, 1e-3]];
