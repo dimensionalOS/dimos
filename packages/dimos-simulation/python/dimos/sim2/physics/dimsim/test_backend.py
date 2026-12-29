@@ -26,7 +26,7 @@ from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.description import compose_usds
+from dimos.sim2.description import compose_usds, sensor_model
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.physics.dimsim.backend import DimSimBackend
 from dimos.sim2.physics.interface import PhysicsBackend, capture
@@ -65,6 +65,25 @@ def drive(backend: PhysicsBackend, *values: float) -> None:
         values=list(values),
     )
     backend.apply_action([command], [])
+
+
+def test_geometry_free_imu_tracks_turning_base(room: UsdModel) -> None:
+    mount = BOT + "/bot/Geometry/base"
+    imu = usd_under_namespace(sensor_model("imu", "sensor").usd, mount)
+    scene = compose_usds([(room.usd, None), (imu, mount)])
+    backend = DimSimBackend(robots=(BOT,))
+    backend.load(scene, 20_000_000)
+    try:
+        drive(backend, 0.3, 0, 1.0)
+        for _ in range(10):
+            backend.step()
+        rows = backend.read_bodies()
+        base = rows[backend.body_ids.index(mount)]
+        sensor = rows[backend.body_ids.index(mount + "/imu/sensor")]
+        assert base[12] > 0.5
+        assert sensor == pytest.approx(base)
+    finally:
+        backend.close()
 
 
 def test_push_hold_and_restore(backend: PhysicsBackend) -> None:
