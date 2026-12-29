@@ -141,6 +141,13 @@ def test_invalid_action_is_atomic(backend: PhysicsBackend) -> None:
     assert backend.read_joints(backend.joint_ids).velocity == pytest.approx([0, 0, 0], abs=0.001)
 
 
+def test_first_step_after_placement_sees_the_new_collider(backend: PhysicsBackend) -> None:
+    backend.place(CRATE, (0.41, 0, 0.2, 0, 0, 0, 1))
+    drive(backend, 1, 0, 0)
+    backend.step()
+    assert backend.read_joints(backend.joint_ids).position[0] < 0.011
+
+
 def test_place_and_configured_gravity() -> None:
     backend = DimSimBackend()
     try:

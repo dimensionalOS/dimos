@@ -285,13 +285,17 @@ class MujocoBackend:
     def read_bodies(self) -> Rows:
         """One detached dense buffer, including fixed sensor frames, at this same step."""
         model, data = self.model, self.data
-        mujoco.mj_rnePostConstraint(model, data)
         # World-welded bodies have zero physical twist and acceleration, even
         # under gravity. Keep their poses and rows, skip two native calls per
         # fixed body. An offset sensor welded to a moving link still moves.
         values = np.zeros((len(self.body_ids), BODY_WIDTH))
         values[:, POSITION] = data.xpos[1:]
         values[:, ORIENTATION] = data.xquat[1:, (1, 2, 3, 0)]
+        if self._mounted is not None and self._mounted.held:
+            # step() freezes the whole model until the first accepted commands.
+            # Forward dynamics would instead report unsupported bodies in free fall.
+            return values
+        mujoco.mj_rnePostConstraint(model, data)
         moving = np.flatnonzero(model.body_weldid[1:])
         velocity, acceleration = np.empty(6), np.empty(6)
         for index in moving.tolist():

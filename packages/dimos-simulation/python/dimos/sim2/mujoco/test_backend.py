@@ -46,6 +46,7 @@ from dimos.sim2.mujoco.world import compile_world
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import ODOM_FRAME, ROBOT, DeviceState, Entity, JointTargets
 from dimos.sim2.scene import LOGISTICS, TOY, layer_file, scene_usd, usd_layer
+from dimos.sim2.state import LINEAR_ACCELERATION, body_rows
 from dimos.utils.usd_utils.frames import usd_frame_names, usd_with_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace
 from dimos.utils.usd_utils.pxr import load_pxr
@@ -270,6 +271,22 @@ def test_the_sim_builds_its_world_from_the_blueprints_hardware() -> None:
         coordinator.stop()
 
 
+def test_invalid_deferred_scene_reports_a_module_crash(mocker):
+    module = SimModule(backend=MujocoBackend)
+    publish = mocker.patch.object(module._events, "publish")
+    invalid = ValueError("invalid scene")
+    mocker.patch.object(sim_protocol, "compose_scene", side_effect=invalid)
+    try:
+        with pytest.raises(ValueError, match="invalid scene"):
+            module._begin_scene([])
+        publish.assert_called_once_with("module_crashed", error=invalid)
+        assert module.status()["status"] == "fault"
+        with pytest.raises(ValueError, match="invalid scene"):
+            module.snapshot()
+    finally:
+        module.stop()
+
+
 def test_the_world_usd_is_served_while_physics_is_still_compiling(
     world: UsdModel, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -323,6 +340,8 @@ def test_held_free_base_needs_an_accepted_action_before_stepping(world, robot_mo
         np.testing.assert_array_equal(initial, backend.data.qpos)
         sample = module._inspect()
         assert sample.header.time_ns == 10 * module.config.dt_ns
+        # A suspended robot is at rest before the first command, not in free fall.
+        np.testing.assert_allclose(body_rows(sample)[:, LINEAR_ACCELERATION], 0, atol=1e-9)
         reader.apply(sample)
         ambiguous = JointTargets("dog", ("neck",), velocity=(0.2,), effort=(0.5,))
         with pytest.raises(ValueError, match="one interface"):
