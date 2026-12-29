@@ -93,7 +93,7 @@ def test_walks_to_the_closest_match_and_faces_it(ready, navigation):
     ready.stop_tool.assert_not_called()
 
 
-# The label can change after the id was given.
+# Labels can change, ids do not.
 @pytest.mark.parametrize("name", ["chair 3", "3", "couch 3"])
 def test_walks_to_the_chosen_object(ready, navigation, name):
     ready.go_to_object(name)
@@ -225,3 +225,82 @@ def test_failed_stop_can_be_tried_again(ready, navigation):
 
     assert ready.stop_going() == "Stopped."
     ready.stop_tool.assert_called_once_with("go_to_object")
+
+
+def test_follows_an_object_that_moves_on_the_map(ready, navigation):
+    ready.go_to_object("chair")
+    moved = Detection3DArray(detections_length=1, detections=[placed(12, "chair", 1.0, 4.0)])
+    asyncio.run(ready.handle_placed_objects(moved))
+
+    asyncio.run(ready.handle_goal_reached(Bool(data=False)))
+
+    goal = navigation.set_goal.call_args.args[0]
+    assert (goal.x, goal.y) == pytest.approx((1.0, 3.2))
+
+
+def test_says_when_the_object_left_the_map(ready, navigation):
+    ready.go_to_object("chair 12")
+    asyncio.run(ready.handle_placed_objects(Detection3DArray(detections_length=0, detections=[])))
+
+    asyncio.run(ready.handle_goal_reached(Bool(data=True)))
+    asyncio.run(ready.handle_goal_reached(Bool(data=True)))
+
+    ready.tool_update.assert_called_once_with(
+        "go_to_object",
+        "Stopped 2.0 m from chair 12. It is no longer on the map, so look for it again.",
+    )
+    ready.stop_tool.assert_called_once_with("go_to_object")
+
+
+def test_failed_retry_is_reported(ready, navigation):
+    ready.go_to_object("chair")
+    navigation.set_goal.side_effect = TimeoutError
+
+    with pytest.raises(TimeoutError):
+        asyncio.run(ready.handle_goal_reached(Bool(data=False)))
+
+    ready.tool_update.assert_called_once()
+    ready.stop_tool.assert_called_once_with("go_to_object")
+
+
+def test_failed_cancel_after_a_takeover_sends_no_new_goal(ready, navigation):
+    ready.go_to_object("chair")
+    navigation.cancel_goal.side_effect = TimeoutError
+
+    with pytest.raises(TimeoutError):
+        asyncio.run(ready.handle_stop_movement(Bool(data=True)))
+    asyncio.run(ready.handle_goal_reached(Bool(data=False)))
+
+    navigation.set_goal.assert_called_once()
+
+
+def test_released_stop_button_changes_nothing(ready, navigation):
+    ready.go_to_object("chair")
+
+    asyncio.run(ready.handle_stop_movement(Bool(data=False)))
+
+    navigation.cancel_goal.assert_not_called()
+    ready.stop_tool.assert_not_called()
+
+
+def test_new_walk_starts_with_the_middle_again(ready, navigation):
+    ready.go_to_object("chair")
+    asyncio.run(ready.handle_goal_reached(Bool(data=False)))
+    asyncio.run(ready.handle_goal_reached(Bool(data=True)))
+
+    ready.go_to_object("chair 3")
+    asyncio.run(ready.handle_goal_reached(Bool(data=False)))
+
+    goal = navigation.set_goal.call_args.args[0]
+    assert (goal.x, goal.y) == pytest.approx((8.2, 0.0))
+
+
+def test_lists_only_the_closest_few(ready):
+    chairs = [placed(number, "chair", number, 0.0) for number in range(7)]
+    asyncio.run(
+        ready.handle_placed_objects(Detection3DArray(detections_length=7, detections=chairs))
+    )
+
+    answer = ready.find_object("chair")
+
+    assert len(answer.splitlines()) == 6

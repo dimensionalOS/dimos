@@ -104,3 +104,10 @@ def test_no_lidar_in_box_gives_no_position(camera_info, world_to_optical):
     scene = cloud(patch(3.0, y=1.5))
 
     assert place_box(BOX, scene, camera_info, world_to_optical) is None
+
+
+def test_scattered_points_give_no_position(camera_info, world_to_optical):
+    # Eight points, each 0.3 m further away.
+    scene = cloud(*(patch(2.0 + 0.3 * step)[12:13] for step in range(8)))
+
+    assert place_box(BOX, scene, camera_info, world_to_optical) is None

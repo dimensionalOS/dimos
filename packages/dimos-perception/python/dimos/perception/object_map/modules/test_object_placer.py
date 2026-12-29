@@ -163,7 +163,17 @@ def empty_scan(ts):
 
 async def test_old_lidar_places_nothing(placer, publish):
     placer._on_lidar(chair_scan(1.0))
-    placer._on_lidar(empty_scan(9.9))
+
+    await placer.handle_color_image(photo(10.0))
+    await placer.handle_color_image(photo(10.1))
+
+    assert published(publish) == []
+
+
+async def test_expired_lidar_places_nothing(placer, publish):
+    placer._on_lidar(chair_scan(1.0))
+    placer._on_lidar(empty_scan(8.9))
+    placer._on_lidar(empty_scan(9.5))
 
     await placer.handle_color_image(photo(10.0))
     await placer.handle_color_image(photo(10.1))
@@ -189,15 +199,70 @@ async def test_looped_replay_starts_over(placer, publish):
     assert [placed["label"] for placed in published(publish)] == ["chair id=0"]
 
 
+async def test_looped_replay_clears_the_old_map(placer, publish):
+    placer._on_lidar(chair_scan(15.0))
+    await placer.handle_color_image(photo(15.0))
+    await placer.handle_color_image(photo(15.1))
+    assert len(published(publish)) == 1
+
+    for ts in (9.8, 9.9, 10.0):
+        placer._on_lidar(empty_scan(ts))
+
+    assert published(publish) == []
+
+
+async def test_loop_is_noticed_after_an_empty_scan(placer, publish):
+    placer._on_lidar(chair_scan(5.0))
+    await placer.handle_color_image(photo(9.9))
+    placer._on_lidar(chair_scan(10.0))
+    await placer.handle_color_image(photo(10.0))
+    assert len(published(publish)) == 1
+    placer._on_lidar(empty_scan(19.0))
+
+    for ts in (9.8, 9.9, 10.0):
+        placer._on_lidar(empty_scan(ts))
+
+    assert published(publish) == []
+
+
+async def test_slow_detector_does_not_use_newer_lidar(placer, publish):
+    placer._on_lidar(chair_scan(15.0))
+
+    await placer.handle_color_image(photo(10.0))
+    await placer.handle_color_image(photo(10.1))
+
+    assert published(publish) == []
+
+
+async def test_photo_from_before_the_loop_is_dropped(placer, publish):
+    await placer.handle_color_image(photo(15.0))
+
+    placer._on_lidar(chair_scan(10.0))
+
+    assert placer._waiting == []
+
+
 async def test_one_wrong_time_keeps_the_map(placer, publish):
     placer._on_lidar(chair_scan(10.0))
     await placer.handle_color_image(photo(10.0))
     await placer.handle_color_image(photo(10.1))
 
-    placer._on_lidar(chair_scan(1.0))
-    placer._on_lidar(chair_scan(11.0))
+    for wrong, right in ((1.0, 11.0), (1.0, 12.0), (1.0, 13.0)):
+        placer._on_lidar(chair_scan(wrong))
+        placer._on_lidar(chair_scan(right))
 
     assert [placed["label"] for placed in published(publish)] == ["chair id=0"]
+
+
+async def test_chair_moves_off_the_wall_behind_it(placer, publish):
+    placer._on_lidar(chair_scan(10.0, x=4.0))
+    await placer.handle_color_image(photo(10.0))
+    await placer.handle_color_image(photo(10.1))
+
+    placer._on_lidar(chair_scan(11.5))
+
+    [placed] = published(publish)
+    assert placed["position"]["x"] == pytest.approx(3.0, abs=0.05)
 
 
 async def test_person_in_front_does_not_move_the_chair(placer, publish):
@@ -205,7 +270,7 @@ async def test_person_in_front_does_not_move_the_chair(placer, publish):
     await placer.handle_color_image(photo(10.0))
     await placer.handle_color_image(photo(10.1))
 
-    placer._on_lidar(chair_scan(11.0, x=1.5))
+    placer._on_lidar(chair_scan(12.5, x=1.5))
 
     [placed] = published(publish)
     assert placed["position"]["x"] == pytest.approx(3.0, abs=0.05)
@@ -214,3 +279,80 @@ async def test_person_in_front_does_not_move_the_chair(placer, publish):
 def test_listens_to_lidar_and_map_corrections(placer, publish):
     placer.lidar.subscribe.assert_called_once_with(placer._on_lidar)
     placer.pgo_keyframes.subscribe.assert_called_once_with(placer._on_keyframes)
+
+
+async def test_new_objects_use_the_corrected_map(placer, publish):
+    placer._on_lidar(chair_scan(10.0))
+    placer._on_keyframes(PoseArray(Header(10.0, "world"), [Pose(0.0, 0.0, 0.0)]))
+    placer._on_keyframes(
+        PoseArray(Header(12.0, "world"), [Pose(0.0, 0.5, 0.0), Pose(9.0, 0.0, 0.0)])
+    )
+
+    await placer.handle_color_image(photo(10.0))
+    await placer.handle_color_image(photo(10.1))
+
+    [placed] = published(publish)
+    assert placed["position"]["y"] == pytest.approx(0.5, abs=0.05)
+
+
+async def test_map_corrections_work_after_a_loop(placer, publish):
+    # The mapper's times keep counting up.
+    placer._on_lidar(chair_scan(10.0))
+    placer._on_keyframes(PoseArray(Header(60.0, "world"), [Pose(0.0, 0.0, 0.0)]))
+    placer._on_lidar(chair_scan(14.5))
+    placer._on_keyframes(
+        PoseArray(Header(64.5, "world"), [Pose(0.0, 0.0, 0.0), Pose(4.0, 0.0, 0.0)])
+    )
+    placer._on_lidar(chair_scan(15.0))
+    await placer.handle_color_image(photo(15.0))
+    await placer.handle_color_image(photo(15.1))
+
+    placer._on_lidar(chair_scan(16.0))
+    corrected = [Pose(0.0, 0.0, 0.0), Pose(4.0, 0.5, 0.0), Pose(8.0, 0.0, 0.0)]
+    placer._on_keyframes(PoseArray(Header(66.0, "world"), corrected))
+
+    [placed] = published(publish)
+    assert placed["position"]["y"] == pytest.approx(0.5, abs=0.05)
+
+
+async def test_loop_forgets_old_corrections(placer, publish):
+    placer._on_lidar(chair_scan(20.0))
+    placer._on_keyframes(PoseArray(Header(20.0, "world"), [Pose(0.0, 0.0, 0.0)]))
+    placer._on_keyframes(
+        PoseArray(Header(21.0, "world"), [Pose(0.0, 0.5, 0.0), Pose(4.0, 0.0, 0.0)])
+    )
+    for ts in (9.8, 9.9, 10.0):
+        placer._on_lidar(chair_scan(ts))
+
+    await placer.handle_color_image(photo(10.0))
+    await placer.handle_color_image(photo(10.1))
+
+    [placed] = published(publish)
+    assert placed["position"]["y"] == pytest.approx(0.0, abs=0.05)
+
+
+async def test_moved_chair_joins_before_new_photos_are_added(placer, publish):
+    placer._on_lidar(chair_scan(6.0))
+    await placer.handle_color_image(photo(9.9))
+    await placer.handle_color_image(photo(9.95))
+    placer._on_lidar(chair_scan(14.5, x=3.7))
+    await placer.handle_color_image(photo(15.0))
+    # This photo has to wait for lidar.
+    placer._cloud = None
+    await placer.handle_color_image(photo(15.1))
+
+    placer._on_lidar(chair_scan(15.2, x=3.4))
+
+    assert len(published(publish)) == 1
+
+
+@pytest.mark.parametrize(("simulation", "pose_time"), [("", 9.86), ("mujoco", 9.96)])
+async def test_uses_the_camera_pose_from_before_the_delay(
+    placer, publish, mocker, simulation, pose_time
+):
+    mocker.patch.object(placer.config.g, "simulation", simulation)
+    lookup = mocker.patch.object(placer.tfbuffer, "get", return_value=None)
+
+    await placer.handle_color_image(photo(10.0))
+
+    assert lookup.call_args.args[2] == pytest.approx(pose_time)

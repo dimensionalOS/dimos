@@ -67,3 +67,23 @@ def test_smooth_path_ends_at_the_goal_heading(length) -> None:
     resampled = smooth_resample_path(path, goal, 0.1)
 
     assert resampled.poses[-1].orientation.euler.z == pytest.approx(1.5)
+
+
+@pytest.mark.parametrize("length", [0.0, 0.05])
+def test_short_path_only_turns(length) -> None:
+    path = Path(poses=[PoseStamped(position=[x, 0.0, 0.0]) for x in (0.0, length)])
+    goal = Pose(Vector3(length, 0.0, 0.0), Quaternion.from_euler(Vector3(0.0, 0.0, 1.5)))
+
+    resampled = smooth_resample_path(path, goal, 0.1)
+
+    assert [pose.orientation.euler.z for pose in resampled.poses] == pytest.approx([1.5, 1.5])
+
+
+def test_short_path_without_a_goal_heading_keeps_its_direction() -> None:
+    path = Path(poses=[PoseStamped(position=[0.0, y, 0.0]) for y in (0.0, 0.05)])
+    goal = Pose(Vector3(0.0, 0.05, 0.0))
+
+    resampled = smooth_resample_path(path, goal, 0.1)
+
+    headings = [pose.orientation.euler.z for pose in resampled.poses]
+    assert headings == pytest.approx([np.pi / 2, np.pi / 2])

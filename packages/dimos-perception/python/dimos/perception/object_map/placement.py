@@ -61,6 +61,8 @@ def place_box(
     camera = world_to_optical.inverse().translation.to_numpy()
     distances = np.linalg.norm(points - camera, axis=1)
     front = _nearest_surface(distances)
+    if front is None:
+        return None
     on_object = (distances >= front) & (distances < front + OBJECT_DEPTH)
     object_points: NDArray[np.float64] = points[on_object]
     return object_points
@@ -75,10 +77,11 @@ def _inside_box(pixels: NDArray[np.float64], box: BoundingBox) -> NDArray[np.boo
     return inside
 
 
-def _nearest_surface(distances: NDArray[np.float64]) -> float:
+def _nearest_surface(distances: NDArray[np.float64]) -> float | None:
     """Closest distance with enough points behind it."""
     ordered = np.sort(distances)
     ends = np.searchsorted(ordered, ordered + OBJECT_DEPTH)
     counts = ends - np.arange(len(ordered))
     enough = max(MIN_SURFACE, MIN_SHARE * len(ordered))
-    return float(ordered[np.argmax(counts >= enough)])
+    surfaces = ordered[counts >= enough]
+    return float(surfaces[0]) if len(surfaces) > 0 else None

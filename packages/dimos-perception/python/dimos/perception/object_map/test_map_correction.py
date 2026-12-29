@@ -45,6 +45,47 @@ def test_only_the_old_part_of_the_map_moves():
     assert moved(correction, 9.0) == pytest.approx([0.0, 0.0, 0.0])
 
 
+def test_small_saved_map_in_front_is_skipped():
+    correction = MapCorrection()
+    correction.update(keyframes(1.0, 0.0))
+    correction.update(keyframes(2.0, 0.0, 1.0))
+
+    correction.update(keyframes(3.0, 20.0, 0.0, 1.0, 2.0))
+
+    assert moved(correction, 1.5) == pytest.approx([0.0, 0.0, 0.0])
+
+
+def test_saved_map_after_a_missed_message_is_skipped():
+    correction = MapCorrection()
+    correction.update(keyframes(1.0, 0.0))
+    correction.update(keyframes(2.0, 0.0, 1.0))
+
+    saved = np.arange(20.0, 40.0)
+    correction.update(keyframes(4.0, *saved, 0.0, 1.0, 2.0, 3.0))
+
+    assert moved(correction, 1.5) == pytest.approx([0.0, 0.0, 0.0])
+
+
+def test_saved_map_from_the_same_start_is_skipped():
+    correction = MapCorrection()
+    correction.update(keyframes(1.0, 0.0))
+    correction.update(keyframes(2.0, 0.0, 1.0))
+
+    correction.update(keyframes(3.0, 0.0, 20.0, 21.0, 22.0, 23.0, 0.0, 1.0, 2.0))
+    correction.update(keyframes(4.0, 0.0, 20.0, 21.0, 22.0, 23.0, 0.4, 1.0, 2.0, 3.0))
+
+    assert moved(correction, 1.5) == pytest.approx([0.4, 0.0, 0.0])
+
+
+def test_missed_message_with_a_moved_start_is_not_a_saved_map():
+    correction = MapCorrection()
+    correction.update(keyframes(1.0, 0.0))
+
+    correction.update(keyframes(4.0, 0.4, 1.0, 2.0, 3.0))
+
+    assert moved(correction, 1.5) == pytest.approx([0.4, 0.0, 0.0])
+
+
 def test_saved_map_in_front_is_skipped():
     correction = MapCorrection()
     correction.update(keyframes(1.0, 0.0))
@@ -76,3 +117,13 @@ def test_late_start_uses_the_newest_keyframe():
     correction.update(keyframes(6.0, 0.0, 1.0, 2.5, 3.0))
 
     assert moved(correction, 5.5) == pytest.approx([0.5, 0.0, 0.0])
+
+
+def test_many_missed_messages_move_nothing():
+    correction = MapCorrection()
+    correction.update(keyframes(1.0, 0.0))
+    correction.update(keyframes(2.0, 0.0, 1.0))
+
+    correction.update(keyframes(9.0, *range(10)))
+
+    assert moved(correction, 1.5) == pytest.approx([0.0, 0.0, 0.0])

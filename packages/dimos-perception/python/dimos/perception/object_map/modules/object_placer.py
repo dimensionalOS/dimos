@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from collections.abc import Callable
+import math
 import sys
 from threading import Lock
 
@@ -47,8 +48,10 @@ from dimos.perception.object_map.yaw import best_yaw
 MOVING_LABELS = {"person"}
 POSE_TOLERANCE = 0.2  # seconds
 CAMERA_DELAY = 0.14  # seconds
+SIMULATOR_DELAY = 0.04  # seconds
 RETRY_EVERY = 0.5  # seconds
 RETRY_FOR = 4.0  # seconds
+SETTLE_FOR = 2.0  # seconds
 LOOP_SCANS = 3  # old scans in a row
 
 
@@ -84,6 +87,7 @@ class ObjectPlacer(Module):
 
     @rpc
     def start(self) -> None:
+        self._map = ObjectMap()
         self._start_over()
         self._lock = Lock()
         self._detector = self.config.detector()
@@ -95,8 +99,9 @@ class ObjectPlacer(Module):
     def _start_over(self) -> None:
         self._lidar = RecentLidar()
         self._cloud: PointCloud2 | None = None
+        self._built = -math.inf
         self._old_scans = 0
-        self._map = ObjectMap()
+        self._map.clear()
         self._correction = MapCorrection()
         self._waiting: list[Sighting] = []
 
@@ -104,7 +109,8 @@ class ObjectPlacer(Module):
         self._camera_info = camera_info
 
     async def handle_color_image(self, image: Image) -> None:
-        taken = image.ts - CAMERA_DELAY
+        delay = SIMULATOR_DELAY if self.config.g.simulation else CAMERA_DELAY
+        taken = image.ts - delay
         world_to_optical = self.tfbuffer.get("camera_optical", "world", taken, POSE_TOLERANCE)
         if world_to_optical is None or self._camera_info is None:
             return
@@ -115,22 +121,24 @@ class ObjectPlacer(Module):
         ]
         with self._lock:
             self._waiting = _recent(self._waiting, image.ts) + sightings
-            if self._cloud is not None and image.ts - self._cloud.ts < RETRY_FOR:
+            if self._cloud is not None and abs(image.ts - self._cloud.ts) < RETRY_FOR:
                 self._place(sightings, self._cloud, self._camera_info)
 
     def _on_lidar(self, scan: PointCloud2) -> None:
         with self._lock:
-            if self._cloud is not None and scan.ts < self._cloud.ts - RETRY_FOR:
+            if scan.ts < self._built - RETRY_FOR:
                 self._old_scans += 1
                 # The Go2 sometimes sends one wrong time.
                 if self._old_scans < LOOP_SCANS:
                     return
                 # A looped replay stays back in time.
                 self._start_over()
+                self._publish(scan)
             self._old_scans = 0
             self._lidar.add(scan)
-            if self._cloud is not None and scan.ts - self._cloud.ts < RETRY_EVERY:
+            if abs(scan.ts - self._built) < RETRY_EVERY:
                 return
+            self._built = scan.ts
             self._waiting = _recent(self._waiting, scan.ts)
             cloud = self._lidar.cloud()
             if len(cloud) == 0:
@@ -144,7 +152,9 @@ class ObjectPlacer(Module):
 
     def _on_keyframes(self, keyframes: PoseArray) -> None:
         with self._lock:
-            self._correction.update(keyframes)
+            # The mapper's clock runs ahead after a loop.
+            ahead = keyframes.ts - RETRY_FOR > self._built > -math.inf
+            self._correction.update(keyframes, self._built if ahead else keyframes.ts)
             self._map.move(self._correction)
             if self._cloud is not None:
                 self._publish(self._cloud)
@@ -153,19 +163,20 @@ class ObjectPlacer(Module):
         self, sightings: list[Sighting], cloud: PointCloud2, camera_info: CameraInfo
     ) -> None:
         """Place or re-place sightings, then publish the map."""
+        new = []
         for sighting in sightings:
             points = place_box(sighting.box, cloud, camera_info, sighting.world_to_optical)
             if points is None:
                 continue
-            whole = self._groups.whole_object(points)
-            is_new = not sighting.placed
-            if not is_new and sighting.blocked_by(whole):
-                continue
-            sighting.place(whole, best_yaw(self._groups.surroundings(points)))
+            if not sighting.placed:
+                new.append(sighting)
+            yaw = best_yaw(self._groups.surroundings(points))
+            sighting.place(self._groups.whole_object(points), yaw)
             sighting.move(self._correction.at(sighting.ts))
-            if is_new:
-                self._map.add(sighting)
+        # Update known objects before adding to them.
         self._map.refresh()
+        for sighting in new:
+            self._map.add(sighting)
         self._publish(cloud)
 
     def _publish(self, cloud: PointCloud2) -> None:
@@ -181,7 +192,12 @@ class ObjectPlacer(Module):
 
 
 def _recent(sightings: list[Sighting], now: float) -> list[Sighting]:
-    return [sighting for sighting in sightings if now - sighting.ts < RETRY_FOR]
+    """Placed ones settle, so passers-by can't move them."""
+    return [
+        sighting
+        for sighting in sightings
+        if abs(now - sighting.ts) < (SETTLE_FOR if sighting.placed else RETRY_FOR)
+    ]
 
 
 def _to_detection(found: MapObject, header: Header) -> Detection3D:

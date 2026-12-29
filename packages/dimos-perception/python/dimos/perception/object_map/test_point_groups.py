@@ -34,7 +34,7 @@ def test_object_grows_past_the_seen_points():
 def test_gap_splits_groups():
     chair, wall = row(0.0, 0.5), row(0.0, 0.5, y=0.3)
 
-    around = PointGroups(np.vstack([chair, wall])).whole_object(chair)
+    around = PointGroups(np.vstack([chair, wall])).surroundings(chair)
 
     assert around[:, 1] == pytest.approx(np.zeros(len(chair)))
 
@@ -54,4 +54,4 @@ def test_surroundings_stop_a_meter_away():
 
     around = PointGroups(wall).surroundings(wall[:1])
 
-    assert around[:, 0].max() < 1.0
+    assert around[:, 0].max() == pytest.approx(0.9)

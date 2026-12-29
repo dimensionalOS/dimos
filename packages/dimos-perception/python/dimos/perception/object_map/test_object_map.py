@@ -21,7 +21,7 @@ from dimos.msgs.geometry_msgs.PoseArray import PoseArray
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.std_msgs.Header import Header
 from dimos.perception.object_map.map_correction import MapCorrection
-from dimos.perception.object_map.object_map import ObjectMap, Sighting
+from dimos.perception.object_map.object_map import MAX_SIGHTINGS, ObjectMap, Sighting
 
 LEFT = (0.0, 0.0, 100.0, 100.0)
 RIGHT = (200.0, 0.0, 300.0, 100.0)
@@ -176,10 +176,56 @@ def test_joined_objects_keep_the_older_id(object_map):
 
 def test_even_split_keeps_the_id_on_one_side(object_map):
     seen = [sighting(1.0, 3.0), sighting(2.0, 3.0)]
-    for each in seen:
+    # Sightings can arrive out of order.
+    for each in reversed(seen):
         object_map.add(each)
 
     seen[1].place(np.array([[6.0, 0.0, 0.5]]), 0.0)
     object_map.refresh()
 
     assert [(found.id, found.center[0]) for found in object_map.objects] == [(0, 3.0), (1, 6.0)]
+
+
+def test_neighbors_stay_apart_after_many_photos(object_map):
+    object_map.add(sighting(0.0, 3.0))
+    object_map.add(sighting(0.0, 3.5, box=RIGHT))
+    for ts in range(1, 2 * MAX_SIGHTINGS):
+        object_map.add(sighting(float(ts), 3.0))
+
+    object_map.objects[0].sightings[-1].place(np.array([[3.4, 0.0, 0.5]]), 0.0)
+    object_map.refresh()
+
+    assert [found.id for found in object_map.objects] == [1, 0]
+
+
+def test_cleared_map_never_reuses_an_id(object_map):
+    object_map.add(sighting(1.0, 3.0))
+
+    object_map.clear()
+    object_map.add(sighting(2.0, 3.0))
+
+    assert [found.id for found in object_map.objects] == [1]
+
+
+def test_joined_objects_remember_both_sets_of_photos(object_map):
+    first, second = sighting(1.0, 3.0), sighting(2.0, 4.0)
+    object_map.add(first)
+    object_map.add(second)
+    second.place(np.array([[3.2, 0.0, 0.5]]), 0.0)
+    object_map.refresh()
+    assert [found.photos() for found in object_map.objects] == [2]
+
+    object_map.add(sighting(2.0, 3.1, box=RIGHT))
+
+    assert [found.photos() for found in object_map.objects] == [2, 1]
+
+
+def test_stray_photo_no_longer_counts(object_map):
+    moving = sighting(2.0, 3.0)
+    for each in (sighting(1.0, 3.0), moving):
+        object_map.add(each)
+
+    moving.place(np.array([[8.0, 0.0, 0.5]]), 0.0)
+    object_map.refresh()
+
+    assert [found.photos() for found in object_map.objects] == [1, 1]

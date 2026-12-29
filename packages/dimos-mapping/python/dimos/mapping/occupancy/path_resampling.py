@@ -195,6 +195,10 @@ def smooth_resample_path(
 
     if total_length < spacing:
         _add_orientations_to_path(path, goal_pose.orientation)
+        if goal_pose.orientation != Quaternion(0, 0, 0, 1):
+            # Too short to walk, so only turn
+            for pose in path.poses:
+                pose.orientation = goal_pose.orientation
         return path
 
     # Upsample: create many points along the original path using linear interpolation

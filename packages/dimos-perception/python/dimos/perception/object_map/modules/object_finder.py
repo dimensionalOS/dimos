@@ -48,6 +48,10 @@ class ObjectFinder(Module):
 
     async def handle_placed_objects(self, objects: Detection3DArray) -> None:
         self._objects = objects.detections
+        # The object can move while we walk.
+        for found in self._objects:
+            if self._going_to is not None and found.id == self._going_to.id:
+                self._going_to = found
 
     async def handle_odom(self, odom: PoseStamped) -> None:
         self._robot = odom
@@ -62,7 +66,7 @@ class ObjectFinder(Module):
             self._set_goal(_facing(target, robot, robot.position))
             return
         if not self._turning and not self._tried_closer_side:
-            # The middle of an object can be unreachable.
+            # The object's middle can be unreachable.
             self._tried_closer_side = True
             self._set_goal(_facing(target, robot, _in_front(target, robot)))
             return
@@ -72,6 +76,8 @@ class ObjectFinder(Module):
                 outcome += " Could not turn to face it."
         else:
             outcome = f"Could not reach {_name(target)}."
+        if all(found.id != target.id for found in self._objects):
+            outcome += " It is no longer on the map, so look for it again."
         self._finish(outcome)
 
     async def handle_clicked_point(self, clicked: PointStamped) -> None:
@@ -82,8 +88,8 @@ class ObjectFinder(Module):
     async def handle_stop_movement(self, stop: Bool) -> None:
         if stop.data and self._going_to is not None:
             # We may have just sent another goal.
-            self._navigation.cancel_goal(reason="ObjectFinder: someone took over")
             self._finish(f"Someone stopped the walk to {_name(self._going_to)}.")
+            self._navigation.cancel_goal(reason="ObjectFinder: someone took over")
 
     @skill
     async def find_object(self, name: str) -> str:
@@ -121,7 +127,7 @@ class ObjectFinder(Module):
         self._going_to = matches[0]
         self._turning = False
         self._tried_closer_side = False
-        # The planner stops at the nearest free spot.
+        # The planner picks a free spot nearby.
         self._set_goal(_facing(matches[0], self._robot, matches[0].bbox.center.position))
         return f"Walking to {_name(matches[0])}. Call stop_going to cancel."
 
@@ -140,7 +146,7 @@ class ObjectFinder(Module):
         except Exception:
             # The planner may still have the goal.
             self._navigation.cancel_goal(reason="ObjectFinder: could not set goal")
-            self._finish()
+            self._finish("The walk ended because the planner did not answer.")
             raise
 
     def _finish(self, outcome: str = "") -> None:
@@ -155,7 +161,7 @@ class ObjectFinder(Module):
         matches = [
             found
             for found in self._objects
-            # An id still works after a label change.
+            # Ids still work after label changes.
             if _label(found) == " ".join(words) or words[-1:] == [found.id]
         ]
         robot = self._robot
@@ -189,9 +195,8 @@ def _in_front(found: Detection3D, robot: PoseStamped) -> Vector3:
     """A spot just before the object."""
     place = found.bbox.center.position
     share = STOP_SHORT / max(_distance(found, robot), STOP_SHORT)
-    x = place.x + share * (robot.x - place.x)
-    y = place.y + share * (robot.y - place.y)
-    return Vector3(x, y, 0.0)
+    ahead = Vector3(robot.x - place.x, robot.y - place.y, 0.0) * share
+    return Vector3(place.x, place.y, 0.0) + ahead
 
 
 def _facing(found: Detection3D, robot: PoseStamped, spot: Vector3) -> PoseStamped:
