@@ -145,6 +145,11 @@ class LocalPlanner(Resource):
     def stop(self) -> None:
         self.stop_planning()
 
+    def clear_odometry(self) -> None:
+        with self._lock:
+            self._current_odom = None
+            self._odom_received = None
+
     def handle_odom(self, msg: PoseStamped, received_at: float) -> bool:
         with self._lock:
             # The odom and odometry callbacks can acquire the lock in reverse order.

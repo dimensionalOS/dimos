@@ -34,6 +34,7 @@ from dimos.core.stream import In
 from dimos.memory.store.null import NullStore
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.stream import Stream
+from dimos.memory.timestamps import observation_time
 from dimos.memory.type.recording import OnExisting
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.utils.data import backup_file, writable_data_path
@@ -137,8 +138,11 @@ class StreamModule(Module, Generic[TIn, TOut]):
 
         stream: Stream[TIn] = store.stream(in_name, in_port.type)
 
-        # we push input into the stream
-        self.register_disposable(Disposable(in_port.subscribe(stream.append)))
+        # Stream.append defaults to Unix time. Keep the acquisition stamp through transforms.
+        def append(msg: TIn) -> None:
+            stream.append(msg, ts=observation_time(msg, self._module_clock))
+
+        self.register_disposable(Disposable(in_port.subscribe(append)))
 
         # and we push stream output to the output port
         self.register_disposable(stream_to_port(self._apply_pipeline(stream.live()), out_port))
@@ -339,9 +343,8 @@ class Recorder(MemoryModule):
         and registers the subscription for cleanup on stop().
         """
 
-        async def on_msg(stamped: tuple[float, Any]) -> None:
-            recv_ts, msg = stamped
-            ts = self._resolve_ts(name, msg)
+        async def on_msg(stamped: tuple[float, float, Any]) -> None:
+            recv_ts, ts, msg = stamped
             pose = await self._resolve_pose(name, msg, ts)
             if not pose and name not in self.config.poseless_streams:
                 logger.warning(
@@ -352,8 +355,10 @@ class Recorder(MemoryModule):
                 )
             stream.append(msg, ts=ts, pose=pose, tags={"reception_ts": recv_ts})
 
-        # Stamp arrival time before the coalescing dispatch queue.
-        stamped = input_topic.pure_observable().pipe(ops.map(lambda msg: (time.time(), msg)))
+        # Capture both before dispatch. Only reception_ts is host latency metadata.
+        stamped = input_topic.pure_observable().pipe(
+            ops.map(lambda msg: (time.time(), self._resolve_ts(name, msg), msg))
+        )
         self.process_observable(stamped, on_msg)
 
     def _prepare_streams(self) -> None:
@@ -370,8 +375,7 @@ class Recorder(MemoryModule):
 
     def _resolve_ts(self, name: str, msg: Any) -> float:
         """Timestamp to record *msg* at. Override to re-base onto another clock."""
-        ts = getattr(msg, "ts", None)
-        return self.time() if ts is None else float(ts)
+        return observation_time(msg, self._module_clock)
 
     async def _resolve_pose(self, name: str, msg: Any, ts: float) -> Pose | None:
         """Pose to anchor *msg* with.

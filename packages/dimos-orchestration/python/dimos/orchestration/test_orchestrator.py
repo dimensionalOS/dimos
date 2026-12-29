@@ -34,9 +34,17 @@ from dimos.msgs.std_msgs.Bool import Bool
 from dimos.msgs.std_msgs.String import String
 from dimos.orchestration import engine
 from dimos.orchestration.binding import Deployed, bind, resolve
-from dimos.orchestration.engine import Call, ReturnItem, SendCancel, SendStart, StreamItem
+from dimos.orchestration.engine import (
+    AfterTimer,
+    Call,
+    CancelDeadline,
+    ReturnItem,
+    SendCancel,
+    SendStart,
+    StreamItem,
+)
 from dimos.orchestration.loader import load_and_check
-from dimos.orchestration.orchestrator import Orchestrator
+from dimos.orchestration.orchestrator import Orchestrator, _remaining
 from dimos.utils.testing.waiting import wait_until
 
 JOB = """\
@@ -573,3 +581,12 @@ def test_the_state_stream_has_each_fault(
     assert heard[-1]["handled"] == handled
     assert heard[-1]["fault"] == fault
     assert heard[-1]["active"] == []
+
+
+def test_only_cancellation_counts_down_while_the_graph_is_paused() -> None:
+    after = AfterTimer("work", 4.0, 0)
+    cancel = CancelDeadline("work", 2.0, 1)
+    deadlines = {cancel: 102.0}
+    assert _remaining(after, 0.0, 101.9, deadlines) == 4.0
+    assert _remaining(cancel, 0.0, 101.9, deadlines) == pytest.approx(0.1)
+    assert _remaining(cancel, 4.0, 101.9, deadlines) == pytest.approx(0.1)

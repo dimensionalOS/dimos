@@ -75,6 +75,13 @@ keeps that stamp even if its handler runs at 60 ms. In host mode a backwards
 wall adjustment can make a scan impossible to interpolate. Either mode drops
 a sweep whose point offsets cannot fit in unsigned 32-bit nanoseconds.
 
+With simulation enabled, SQLite and MCAP record observation times from the
+message, including the first transform of a TF batch and the `SampleHeader`
+of a `WorldState`. Unstamped events take the latest graph time at receipt,
+even when the clock topic is filtered out. MCAP `log_time` still records
+host receipt for diagnostics. dimOS replay uses `publish_time`. Include
+the clock topic when recording if downstream modules need ticks on replay.
+
 Python modules can use `self.sleep(seconds)`, `await self.clock.sleep_async(seconds)`
 or `self.clock.ticks(period)`. A synchronous wait returns true on interruption.
 Rust modules declare `#[clock] clock: dimos_module::time::Clock` and use

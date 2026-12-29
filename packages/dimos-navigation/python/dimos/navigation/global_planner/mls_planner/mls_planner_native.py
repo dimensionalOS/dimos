@@ -16,6 +16,10 @@
 
 from __future__ import annotations
 
+import math
+import threading
+from typing import Any
+
 from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import In, Out
@@ -104,15 +108,25 @@ class MLSPlannerNative(NativeModule, spec.GlobalPlanner):
             self.stop_navigation()
         super().stop()
 
-    _last_goal_ts: float = -1.0
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._goal_lock = threading.Lock()
+        self._last_goal_ns = -1
 
     def _goal_time(self) -> float:
-        # Goal stamps double as IDs. Two RPCs can arrive in one paused tick.
-        stamp = self.time()
-        if self.clock.simulated:
-            stamp = max(stamp, self._last_goal_ts + 1e-9)
-            self._last_goal_ts = stamp
-        return stamp
+        # IDs are the serialized (sec, nsec), including while physics is paused.
+        if not self.clock.simulated:
+            return self.time()
+        ns = max(round(self.time() * 1e9), self._last_goal_ns + 1)
+        stamp = ns / 1e9
+        # Timestamped.ros_timestamp truncates the fractional part of a float.
+        while True:
+            sec = int(stamp)
+            encoded = sec * 1_000_000_000 + int((stamp - sec) * 1e9)
+            if encoded >= ns:
+                self._last_goal_ns = encoded
+                return stamp
+            stamp = math.nextafter(stamp, math.inf)
 
     @rpc
     def go_to(self, pose: PoseStamped, face_heading: bool = False) -> Time:
@@ -124,18 +138,20 @@ class MLSPlannerNative(NativeModule, spec.GlobalPlanner):
         report with a status other than PENDING or ACTIVE says the goal is over.
         """
         orientation = pose.orientation if face_heading else spec.NO_HEADING
-        goal = PoseStamped(
-            ts=self._goal_time(),
-            frame_id=pose.frame_id,
-            position=pose.position,
-            orientation=orientation,
-        )
-        self.goal.transport.publish(goal)
-        return Time(*goal.ros_timestamp())
+        with self._goal_lock:
+            goal = PoseStamped(
+                ts=self._goal_time(),
+                frame_id=pose.frame_id,
+                position=pose.position,
+                orientation=orientation,
+            )
+            self.goal.transport.publish(goal)
+            return Time(*goal.ros_timestamp())
 
     @rpc
     def stop_navigation(self) -> None:
         """Cancel the current goal, whoever sent it, and return at once."""
-        self.goal.transport.publish(
-            spec.cancel_goal(frame_id=self.config.world_frame, ts=self._goal_time())
-        )
+        with self._goal_lock:
+            self.goal.transport.publish(
+                spec.cancel_goal(frame_id=self.config.world_frame, ts=self._goal_time())
+            )

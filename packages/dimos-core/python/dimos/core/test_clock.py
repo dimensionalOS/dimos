@@ -15,15 +15,19 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
+import uuid
 
 import pytest
 
 from dimos.core.clock import Clock
 from dimos.core.global_config import GlobalConfig
 from dimos.core.module import Module
+from dimos.core.stream import Out
+from dimos.core.transport_factory import make_transport
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.protocol.tf.tf import TF
+from dimos.utils.testing.waiting import wait_until
 
 
 def tick(ms, epoch=0, source="world"):
@@ -54,9 +58,12 @@ def test_timer_skips_missed_ticks_and_can_stop_while_paused():
     assert next(ticks) == 0.061
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(next, ticks, None)
-        stop.set()
-        clock.wake()
-        assert pending.result(timeout=2) is None
+        try:
+            stop.set()
+            clock.wake()
+            assert pending.result(timeout=2) is None
+        finally:
+            clock.close()
 
 
 async def test_sleep_is_driven_by_ticks_and_cancels_on_close():
@@ -65,6 +72,7 @@ async def test_sleep_is_driven_by_ticks_and_cancels_on_close():
     timer = asyncio.create_task(clock.sleep_async(0.1))
     await asyncio.sleep(0)
     clock.advance(tick(99))
+    await asyncio.sleep(0)
     await asyncio.sleep(0)
     assert not timer.done()
     clock.advance(tick(100))
@@ -90,12 +98,74 @@ def test_epoch_clears_tf_and_rejects_packets_from_before_reset():
     assert tf.get("a", "a").ts == 0
 
 
-def test_module_override_keeps_live_clock_in_simulated_graph(request):
-    graph = GlobalConfig(use_sim_time=True)
+@pytest.mark.parametrize("backend", ["lcm", "zenoh"])
+def test_module_override_keeps_live_clock_in_simulated_graph(request, backend):
+    graph = GlobalConfig(
+        use_sim_time=True, transport=backend, clock_topic=f"ticks_{uuid.uuid4().hex[:8]}"
+    )
     robot = Module(g=graph)
     request.addfinalizer(robot.stop)
     live = Module(g=graph, use_sim_time=False)
     request.addfinalizer(live.stop)
-    robot.clock.advance(tick(30))
-    assert robot.time() == 0.03
-    assert live.time() > 1_000_000_000
+    publisher = make_transport(graph.clock_topic, SampleHeader, g=graph)
+    request.addfinalizer(publisher.stop)
+    publisher.start()
+    live.start()
+    for ms in (30, 10):
+        robot.start()
+        assert not robot.clock.ready
+
+        def received(ms=ms):
+            publisher.broadcast(None, tick(ms, epoch=1))
+            return robot.time() == ms / 1000
+
+        wait_until(received, timeout=3)
+        assert live.time() > 1_000_000_000
+        robot.stop()
+
+
+def test_declared_clock_output_does_not_replace_private_clock(request):
+    class Source(Module):
+        clock: Out[SampleHeader]
+
+    source = Source(use_sim_time=True)
+    request.addfinalizer(source.stop)
+    assert source.outputs["clock"] is source.clock
+    source.start()
+    assert source.time() == 0
+
+
+@pytest.mark.parametrize("simulated", [True, False])
+def test_first_binding_is_not_a_reset_and_host_shutdown_interrupts_wait(mocker, simulated):
+    clock = Clock(simulated)
+    blocked = Event()
+    wait = clock._cv.wait
+
+    def waiting(timeout=None):
+        blocked.set()
+        return wait(timeout)
+
+    mocker.patch.object(clock._cv, "wait", side_effect=waiting)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(clock.sleep, 0.01 if simulated else 5, Event())
+        try:
+            assert blocked.wait(timeout=2)
+            if simulated:
+                assert clock.advance(tick(10, epoch=4))
+                assert not future.result(timeout=2)
+            else:
+                clock.close()
+                assert future.result(timeout=2)
+                assert next(clock.ticks(1, Event()), None) is None
+        finally:
+            clock.close()
+
+
+async def test_epoch_reset_cancels_the_previous_episode_sleep():
+    clock = Clock(True)
+    clock.advance(tick(300))
+    timer = asyncio.create_task(clock.sleep_async(0.1))
+    await asyncio.sleep(0)
+    clock.advance(tick(0, epoch=1))
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(timer, timeout=2)

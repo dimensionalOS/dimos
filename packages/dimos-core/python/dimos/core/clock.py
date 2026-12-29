@@ -39,6 +39,7 @@ class Clock:
         self._cv = Condition()
         self._source: tuple[str, str] | None = None
         self._epoch = 0
+        self._generation = 0
         self._ns = 0
         self._closed = False
         self._resets: list[Callable[[], None]] = []
@@ -78,6 +79,8 @@ class Clock:
             ):
                 return False
             reset = self._source is not None and h.epoch > self._epoch
+            if reset:
+                self._generation += 1
             if self._source is not None and not reset and h.time_ns <= self._ns:
                 return False
             self._source = source
@@ -105,11 +108,9 @@ class Clock:
         """
         if not math.isfinite(deadline):
             raise ValueError("nonfinite clock deadline")
-        if not self.simulated and interrupt is not None:
-            return interrupt.wait(max(0.0, deadline - self.now()))
         with self._cv:
-            epoch = self._epoch
-            while not self._closed and epoch == self._epoch:
+            generation = self._generation
+            while not self._closed and generation == self._generation:
                 if interrupt is not None and interrupt.is_set():
                     break
                 if self.simulated:
@@ -120,7 +121,8 @@ class Clock:
                     remaining = deadline - self.now()
                     if remaining <= 0:
                         return False
-                    self._cv.wait(remaining)
+                    # A host event can also be set without calling wake().
+                    self._cv.wait(min(remaining, 0.05) if interrupt is not None else remaining)
             return True
 
     def sleep(self, seconds: float, interrupt: Event | None = None) -> bool:
@@ -165,19 +167,27 @@ class Clock:
         for timer, due in tuple(self._timers.items()):
             if reset or self._ns >= due:
                 del self._timers[timer]
-                timer.get_loop().call_soon_threadsafe(_finish, timer, self._closed)
+                timer.get_loop().call_soon_threadsafe(_finish, timer, reset)
+
+    def restart(self) -> None:
+        """Reopen a stopped module's clock without stranding existing task references."""
+        with self._cv:
+            self._source = None
+            self._epoch = self._ns = 0
+            self._closed = False
 
     def close(self) -> None:
         with self._cv:
             self._closed = True
+            self._generation += 1
             self._resets.clear()
             self._listeners.clear()
             self._notify(True)
 
 
-def _finish(timer: asyncio.Future[None], closed: bool) -> None:
+def _finish(timer: asyncio.Future[None], cancelled: bool) -> None:
     if not timer.done():
-        if closed:
+        if cancelled:
             timer.cancel()
         else:
             timer.set_result(None)

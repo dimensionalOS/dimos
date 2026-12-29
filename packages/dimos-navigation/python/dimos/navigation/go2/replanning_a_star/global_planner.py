@@ -163,6 +163,16 @@ class GlobalPlanner(Resource):
                 logger.error("GlobalPlanner thread did not stop in time.")
             self._thread = None
 
+    def reset_episode(self) -> None:
+        """Do not compare new odometry with a receipt from the preceding episode."""
+        with self._lock:
+            self._current_odom = None
+            self._local_planner.clear_odometry()
+            self._position_tracker.reset_data()
+            self._replan_reason = None
+            self.cancel_goal(reason="simulation reset")
+        self._signal_monitor()
+
     def handle_odom(self, msg: PoseStamped) -> None:
         # A velocity send may be holding the lock when this sample arrives.
         received_at = time.monotonic() if self._clock is None else self._clock.now()
@@ -380,7 +390,7 @@ class GlobalPlanner(Resource):
             self._replan_reason = stop
         # Signal the monitoring thread to do the replanning. This is so we don't have two
         # threads which could be replanning at the same time.
-        self._replan_event.set()
+        self._signal_monitor()
 
     def _handle_stop_message(self, plan_id: int, stop_message: StopMessage) -> None:
         # A new goal can arrive while the stop waits for the monitoring thread.

@@ -113,6 +113,7 @@ class RunZenoh:
 
     key_prefix: str
     session: dict[str, object]
+    clock_topic: str | None = None
 
 
 class RecorderStartError(RuntimeError):
@@ -270,6 +271,7 @@ def start_recorder(
     config = config or RecorderConfig()
     settings = {
         "key_prefix": zenoh.key_prefix,
+        **({"clock_topic": zenoh.clock_topic} if zenoh.clock_topic else {}),
         "topics": [glob.strip().strip("/") for glob in topics.split(",")],
         "output": str(path),
         "log": str(log),

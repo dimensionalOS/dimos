@@ -738,13 +738,17 @@ class PoseTargetIKTask(BaseControlTask):
             mode=ControlMode.SERVO_POSITION,
         )
 
+    def _target_time(self, t_now: float) -> float:
+        """Clock used for target freshness. Control integration always uses t_now."""
+        return t_now
+
     def compute(self, state: CoordinatorState) -> JointCommandOutput | None:
         """Propose a direct pose with a bounded hold, or perform one Pink update."""
         snapshot = self._frame_target_snapshot(state)
         if snapshot is None:
             return None
         if self._config.timeout > 0.0:
-            age = state.t_now - snapshot.last_update_time
+            age = self._target_time(state.t_now) - snapshot.last_update_time
             if age > self._config.timeout:
                 self._reset_command_state()
                 self._on_target_timeout()

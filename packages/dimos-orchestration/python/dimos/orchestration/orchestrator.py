@@ -79,8 +79,19 @@ def _handled(item: QueueItem) -> str:
             return f"cancel deadline of {timer.node}"
 
 
-def _state(checked: CheckedDefinition, runtime: Runtime, now: float) -> dict[str, Plain]:
+def _remaining(
+    timer: Timer, now: float, host_now: float, cancellations: dict[Timer, float]
+) -> float:
+    if timer in cancellations:
+        return cancellations[timer] - host_now
+    return timer.due - now
+
+
+def _state(
+    checked: CheckedDefinition, runtime: Runtime, now: float, cancellations: dict[Timer, float]
+) -> dict[str, Plain]:
     """The active nodes, the values that change, the RPCs still out and the timers."""
+    host_now = time.monotonic()
     constants = checked.definition.constants
     calls: list[Plain] = [
         {
@@ -96,7 +107,7 @@ def _state(checked: CheckedDefinition, runtime: Runtime, now: float) -> dict[str
         {
             "node": timer.node,
             "kind": "after" if isinstance(timer, AfterTimer) else "cancel_deadline",
-            "due_in_s": timer.due - now,
+            "due_in_s": _remaining(timer, now, host_now, cancellations),
         }
         for timer in runtime.timers
     ]
@@ -286,7 +297,7 @@ class Orchestrator(Module):
                 "handled": handled,
                 "transitions": transitions,
                 "fault": faults[0] if faults else None,
-                **_state(checked, runtime, now),
+                **_state(checked, runtime, now, self._cancel_due.copy()),
                 "definition": checked.definition.model_dump(mode="json", by_alias=True),
                 **self._interface,
             }
@@ -312,9 +323,7 @@ class Orchestrator(Module):
                 host_now = time.monotonic()
 
                 def remaining(timer: Timer, host_now: float = host_now, now: float = now) -> float:
-                    if timer in self._cancel_due:
-                        return self._cancel_due[timer] - host_now
-                    return timer.due - now
+                    return _remaining(timer, now, host_now, self._cancel_due)
 
                 for timer in sorted(self._timers, key=remaining):
                     if remaining(timer) <= 0:

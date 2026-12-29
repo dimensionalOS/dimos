@@ -355,7 +355,7 @@ class G1GrootWBCTask(BaseControlTask):
 
         self._cmd_lock = threading.Lock()
         self._cmd = np.zeros(3, dtype=np.float32)
-        self._last_cmd_time: float = 0.0
+        self._last_cmd_time: float | None = None
 
     def claim(self) -> ResourceClaim:
         return ResourceClaim(
@@ -507,7 +507,7 @@ class G1GrootWBCTask(BaseControlTask):
         with self._cmd_lock:
             if (
                 self._config.timeout > 0.0
-                and self._last_cmd_time > 0.0
+                and self._last_cmd_time is not None
                 and (state.t_now - self._last_cmd_time) > self._config.timeout
             ):
                 cmd = np.zeros(3, dtype=np.float32)
@@ -612,7 +612,7 @@ class G1GrootWBCTask(BaseControlTask):
         self._reset_policy_state()
         with self._cmd_lock:
             self._cmd[:] = 0.0
-            self._last_cmd_time = 0.0
+            self._last_cmd_time = None
         logger.info("G1GrootWBCTask started", task=self._name, armed=False, dry_run=self._dry_run)
         if self._config.auto_arm:
             self.arm(self._config.default_ramp_seconds)
@@ -697,7 +697,7 @@ class G1GrootWBCTask(BaseControlTask):
         self._reset_policy_state()
         with self._cmd_lock:
             self._cmd[:] = 0.0
-            self._last_cmd_time = 0.0
+            self._last_cmd_time = None
 
         if self._active and should_reactivate:
             self._arming_duration = 0.0

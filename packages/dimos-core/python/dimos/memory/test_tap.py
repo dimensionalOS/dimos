@@ -13,7 +13,7 @@
 # limitations under the License.
 
 from collections.abc import Callable
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -27,9 +27,14 @@ from dimos.core.stream import Transport
 from dimos.memory import tap
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.tap import TransportRecorder
+from dimos.memory.utils.time_window import RecordingWindow
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
+from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 
 
@@ -197,3 +202,61 @@ def test_recording_leaves_the_rust_engine_to_dimos_run(
 
     coordinator.observe_transports.assert_not_called()
     assert not any(tmp_path.rglob("memory.*"))
+
+
+@pytest.mark.parametrize("record_clock", [True, False])
+def test_simulated_recording_replays_all_streams_in_one_window(
+    tmp_path, mocker, monkeypatch, record_clock
+):
+    monkeypatch.setattr(tap, "RECORDINGS_DIR", tmp_path)
+    monkeypatch.setenv("DIMOS_RUN_ID", "test-clock")
+    monkeypatch.setattr(global_config, "record", "sqlite")
+    monkeypatch.setattr(
+        global_config, "record_topics", "*" if record_clock else "imu,tf,observations,events"
+    )
+    monkeypatch.setattr(global_config, "use_sim_time", True)
+    ticks = _Transport()
+    mocker.patch.object(tap, "make_transport", return_value=ticks)
+    types = {"imu": Imu, "tf": TFMessage, "observations": WorldState, "events": String}
+    ports = {name: _Transport() for name in types}
+
+    @contextmanager
+    def observe(callback):
+        for name, kind in types.items():
+            callback(name, kind, ports[name])
+        yield
+
+    coordinator = mocker.Mock(spec=ModuleCoordinator)
+    coordinator.transports = {(name, kind): ports[name] for name, kind in types.items()}
+    coordinator.observe_transports = observe
+    with tap.recording(coordinator):
+        for ns in [0, 20_000_000]:
+            ticks.publish(SampleHeader(clock_id="test", time_ns=ns))
+            ports["events"].publish(String("event"))
+            ticks.publish(SampleHeader(clock_id="test", time_ns=ns + 5_000_000))
+            ports["imu"].publish(Imu(ts=ns / 1e9))
+            ports["tf"].publish(
+                TFMessage(Transform(ts=ns / 1e9, frame_id="map", child_frame_id="base"))
+            )
+            ports["observations"].publish(
+                WorldState(
+                    header=SampleHeader(clock_id="test", time_ns=ns),
+                    acquired_at_wall_ns=1_800_000_000_000_000_000 + ns,
+                )
+            )
+    assert not ticks.callbacks
+    with SqliteStore(path=str(tap.recording_dir() / "memory.db"), must_exist=True) as store:
+        window = RecordingWindow.from_store(store, 0.0, 0.03)
+        assert (global_config.clock_topic in store.list_streams()) == record_clock
+        if record_clock:
+            assert [row.ts for row in store.stream(global_config.clock_topic)] == [
+                0,
+                0.005,
+                0.02,
+                0.025,
+            ]
+        for name in types:
+            assert [row.ts for row in window.apply(store.stream(name)).order_by("ts")] == [
+                0.0,
+                0.02,
+            ]

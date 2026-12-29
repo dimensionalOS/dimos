@@ -72,10 +72,11 @@ class VoxelGrid:
         if self._disposed:
             raise RuntimeError("VoxelGrid has been disposed and cannot be used")
 
-    def add_frame(self, frame: PointCloud2) -> None:
+    def add_frame(self, frame: PointCloud2, *, observation_ts: float | None = None) -> None:
         self._check_disposed()
-        if frame.ts is not None:
-            self._latest_frame_ts = frame.ts
+        stamp = frame.ts if frame.ts is not None else observation_ts
+        if stamp is not None:
+            self._latest_frame_ts = stamp
 
         self._impl.add_frame(frame)
         self.get_global_pointcloud.invalidate_cache(self)

@@ -906,14 +906,12 @@ class TestPlanningGroupApis:
         ]
         publish = mocker.patch.object(module.tf, "publish")
 
-        def stop_after_first_iteration(_period: float) -> bool:
-            module._tf_stop_event.set()
-            return True
-
-        mocker.patch.object(module._tf_stop_event, "wait", side_effect=stop_after_first_iteration)
+        sleep = mocker.patch.object(module.clock, "sleep", return_value=True)
         module._tf_stop_event.clear()
 
         module._tf_publish_loop()
+
+        sleep.assert_called_once_with(0.1, module._tf_stop_event)
 
         assert module._world_monitor.get_group_ee_pose.call_args_list == [
             call("left_arm", state),
@@ -942,14 +940,12 @@ class TestPlanningGroupApis:
         )
         publish = mocker.patch.object(module.tf, "publish")
 
-        def stop_after_first_iteration(_period: float) -> bool:
-            module._tf_stop_event.set()
-            return True
-
-        mocker.patch.object(module._tf_stop_event, "wait", side_effect=stop_after_first_iteration)
+        sleep = mocker.patch.object(module.clock, "sleep", return_value=True)
         module._tf_stop_event.clear()
 
         module._tf_publish_loop()
+
+        sleep.assert_called_once_with(0.1, module._tf_stop_event)
 
         published = list(publish.call_args.args[0])
         mount = next(t for t in published if t.child_frame_id == "camera_link")

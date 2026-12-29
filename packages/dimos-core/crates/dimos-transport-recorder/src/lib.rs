@@ -212,6 +212,7 @@ struct Sample {
     key: Arc<Key>,
     payload: Vec<u8>,
     reception_ns: u64,
+    sim_ns: Option<u64>,
 }
 
 /// What a queued message of `payload_bytes` holds, so one with no payload still takes room.
@@ -306,6 +307,21 @@ impl Recorder {
     where
         Pieces: Iterator<Item = &'a [u8]>,
     {
+        self.record_at(key, pieces, reception_ns, None)
+    }
+
+    /// Keep host reception in log_time. Capture the graph fallback at receipt,
+    /// before the writer queue can delay the sample.
+    pub fn record_at<'a, Pieces>(
+        &self,
+        key: &str,
+        pieces: impl Fn() -> Pieces,
+        reception_ns: u64,
+        sim_ns: Option<u64>,
+    ) -> Result<bool, Error>
+    where
+        Pieces: Iterator<Item = &'a [u8]>,
+    {
         if self.shared.writer_stopped.load(Ordering::Relaxed) {
             return Err(Error::WriterStopped);
         }
@@ -330,6 +346,7 @@ impl Recorder {
                 key,
                 payload,
                 reception_ns,
+                sim_ns,
             })
             .map_err(|_| Error::WriterStopped)?;
         Ok(true)
@@ -387,7 +404,9 @@ fn write_samples(
             channels.insert(key.name.clone(), channel);
         }
         let channel = channels.get_mut(&key.name).unwrap();
-        let publish_time = stamp::read(&sample.payload).unwrap_or(sample.reception_ns);
+        let publish_time = stamp::read(&sample.payload, sample.sim_ns.is_some())
+            .or(sample.sim_ns)
+            .unwrap_or(sample.reception_ns);
         writer
             .write_to_known_channel(
                 &MessageHeader {

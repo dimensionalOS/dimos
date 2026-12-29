@@ -116,3 +116,25 @@ def test_running_planner_stops_if_odom_is_lost_or_shutdown_requested(lose_odom):
         finally:
             planner.stop()
         assert stopped.is_set()
+
+
+def test_new_episode_accepts_its_first_pose_at_zero():
+    clock = Clock(True)
+    planner = GlobalPlanner(
+        robot_width=0.3, robot_rotation_diameter=0.6, simulation=True, clock=clock
+    )
+    clock.on_reset(planner.reset_episode)
+    try:
+        clock.advance(tick(20_000))
+        planner.handle_odom(PoseStamped(ts=20, position=[2, 0, 0]))
+        first = tick(0)
+        first.epoch = 1
+        clock.advance(first)
+        assert planner._current_odom is None
+        assert planner._local_planner._odom_received is None
+        new = PoseStamped(ts=0, position=[10, 0, 0])
+        planner.handle_odom(new)
+        assert planner._current_odom is new
+        assert planner._local_planner._current_odom is new
+    finally:
+        planner.stop()

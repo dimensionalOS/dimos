@@ -22,6 +22,7 @@ import pytest
 
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.protocol.tf.tf import TF
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
@@ -57,7 +58,7 @@ def run_with_pause(sim, command, mocker):
         clock.time_ns.return_value += elapsed
         clock.monotonic.return_value += elapsed / 1e9
 
-    mocker.patch.object(sim._done, "wait", side_effect=wait)
+    mocker.patch.object(sim._wake, "wait", side_effect=wait)
     sim.submit(command(sim._header("test"), ttl=0.1))
     sim._run()
     status = sim.status()
@@ -179,3 +180,12 @@ def test_unrepresentable_scan_is_dropped_and_the_next_one_recovers(bad_stamp):
     assert result is not None
     assert result[0] == (ORIGIN + 5010 * MS) / 1e9
     np.testing.assert_array_equal(result[1], offsets)
+
+
+def test_empty_first_scan_remains_a_timed_scan():
+    cloud = PointCloud2.from_numpy(
+        np.empty((0, 3)), timestamp=0.0, offset_times=np.empty(0, dtype=np.uint32)
+    )
+    decoded = PointCloud2.lcm_decode(cloud.lcm_encode())
+    assert decoded.ts == 0
+    assert decoded.offset_times_u32().size == 0

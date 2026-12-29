@@ -463,7 +463,7 @@ class NativeModule(Module):
             "rpc": self._rpc_section(),
             **sections,
         }
-        if self.clock.simulated:
+        if self._module_clock.simulated:
             blob["clock"] = make_transport(
                 self.config.g.clock_topic, SampleHeader, g=self.config.g
             ).channel

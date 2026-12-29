@@ -86,7 +86,7 @@ class G1PolicyModule(Module):
         self._task = G1GrootWBCTask("groot_wbc", POLICY)
         self._lock = threading.RLock()
         self._velocity = np.zeros(3)
-        self._until = 0.0
+        self._until_ns = 0
         self._live = False
         self._identity = -1
         self._last_action: ActionCommand | None = None
@@ -128,7 +128,7 @@ class G1PolicyModule(Module):
             self._last_action = None
             self._imus.clear()
             self._joints.clear()
-            self._until = 0.0
+            self._until_ns = 0
             self._velocity.fill(0)
             self._arm_targets[:] = POLICY.default_positions_29[15:]
             self._task.reset_runtime_state(reactivate=True)
@@ -148,7 +148,8 @@ class G1PolicyModule(Module):
         with self._lock:
             self._velocity = np.clip(values, [-0.5, -0.3, -0.6], [0.5, 0.3, 0.6])
             self._live = live
-            self._until = (time.monotonic() if live else self.clock.now()) + duration
+            start_ns = time.monotonic_ns() if live else round(self.clock.now() * 1e9)
+            self._until_ns = start_ns + round(duration * 1e9)
 
     @rpc
     def arm_joint(self, name: str, position: float) -> None:
@@ -223,8 +224,12 @@ class G1PolicyModule(Module):
             if identity == self._identity:
                 return self._last_action
             now = identity / 1e9
-            lease_time = now if self.clock.simulated and not self._live else time.monotonic()
-            velocity = self._velocity if lease_time < self._until else np.zeros(3)
+            # A delayed acquisition cannot extend an expired move. The reading
+            # may also beat its corresponding clock tick over the transport.
+            lease_ns = (
+                time.monotonic_ns() if self._live else max(identity, round(self.clock.now() * 1e9))
+            )
+            velocity = self._velocity if lease_ns < self._until_ns else np.zeros(3)
             self._task.set_velocity_command(
                 float(velocity[0]), float(velocity[1]), float(velocity[2]), t_now=now
             )

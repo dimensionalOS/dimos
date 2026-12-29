@@ -59,6 +59,7 @@ def test_frame_count_tag() -> None:
     results = list(xf(iter(obs)))
 
     assert len(results) == 5  # emit_every=1 (default), one result per frame
+    assert [row.data.ts for row in results] == [0, 1, 2, 3, 4]
     assert results[-1].tags["frame_count"] == 5
 
 

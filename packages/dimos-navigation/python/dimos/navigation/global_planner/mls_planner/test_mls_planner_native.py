@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Generator
+from concurrent.futures import ThreadPoolExecutor
 import math
 from typing import NamedTuple
 
@@ -27,6 +28,8 @@ from dimos.core.stream import Stream, Transport
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.geometry_msgs.PoseStamped import PoseStamped as RawPoseStamped
 from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPlannerNative
 
 
@@ -129,3 +132,16 @@ def test_stopping_the_planner_cancels_the_goal(rig: _Rig) -> None:
 
     (cancel,) = rig.sent
     assert all(math.isnan(v) for v in (cancel.x, cancel.y, cancel.z))
+
+
+def test_paused_goal_ids_are_distinct_on_the_wire(request: pytest.FixtureRequest) -> None:
+    module = MLSPlannerNative(use_sim_time=True)
+    request.addfinalizer(module.stop)
+    transport = _GoalTransport()
+    module.goal.transport = transport
+    module.clock.advance(SampleHeader(clock_id="test", time_ns=18_000_000))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        replies = list(pool.map(module.go_to, [PoseStamped() for _ in range(10)]))
+    stamps = [RawPoseStamped.lcm_decode(goal.lcm_encode()).header.stamp for goal in transport.sent]
+    assert [s.nsec for s in stamps] == list(range(18_000_000, 18_000_010))
+    assert sorted(s.nsec for s in replies) == [s.nsec for s in stamps]

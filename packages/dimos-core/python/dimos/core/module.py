@@ -193,11 +193,17 @@ class ModuleBase(Configurable, CompositeResource):
     def __init__(self, config_args: dict[str, Any]) -> None:
         super().__init__(**config_args)
         enabled = self.config.use_sim_time
-        self.clock = Clock(self.config.g.use_sim_time if enabled is None else enabled)
+        self._module_clock = Clock(self.config.g.use_sim_time if enabled is None else enabled)
+        # A recorded graph can itself expose an input/output named "clock".
+        if not isinstance(getattr(self, "clock", None), (In, Out, IO)):
+            self.clock = self._module_clock
         self._module_closed_lock = threading.Lock()
         self._loop_lock = threading.Lock()
         self._tools = {}
         self._tools_lock = threading.Lock()
+        self._open_module()
+
+    def _open_module(self) -> None:
         self._loop, self._loop_thread = get_loop()
         try:
             self.rpc = self.config.rpc_transport(  # type: ignore[call-arg]
@@ -255,28 +261,35 @@ class ModuleBase(Configurable, CompositeResource):
 
     def time(self) -> float:
         """Timestamp in this module's graph, in seconds."""
-        return self.clock.time()
+        return self._module_clock.time()
 
     def sleep(self, seconds: float) -> bool:
         """Sleep on this module's clock. True means shutdown or a clock reset."""
-        return self.clock.sleep(seconds)
+        return self._module_clock.sleep(seconds)
 
     def _start_clock(self) -> None:
-        if self.clock.simulated:
+        if self._module_clock.simulated:
             ticks = make_transport(self.config.g.clock_topic, SampleHeader, g=self.config.g)
-            unsubscribe = ticks.subscribe(self.clock.advance)
+            unsubscribe = ticks.subscribe(self._module_clock.advance)
             self.register_disposable(Disposable(unsubscribe))
             self.register_disposable(ticks)
 
     @rpc
     def start(self) -> None:
+        if self._module_closed:
+            self._disposables = None
+            self._module_clock.restart()
+            self._module_closed = self._main_stopping = False
+            for port in [*self.inputs.values(), *self.outputs.values(), *self.ios.values()]:
+                port.owner = self
+            self._open_module()
         self._start_clock()
         self._start_main()
         self._auto_bind_handlers()
 
     @rpc
     def stop(self) -> None:
-        self.clock.close()
+        self._module_clock.close()
         self._stop_main()
         super().stop()
         self._close_module()
@@ -373,7 +386,7 @@ class ModuleBase(Configurable, CompositeResource):
                     "deploy via a blueprint or call set_transport('tf', ...) first"
                 )
             self._tf = self._create_tfbuffer(port)
-            self._tf.bind_clock(self.clock)
+            self._tf.bind_clock(self._module_clock)
         return self._tf
 
     def _create_tfbuffer(self, port: Any) -> TF:

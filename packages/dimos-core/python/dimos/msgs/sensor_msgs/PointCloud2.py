@@ -594,7 +594,7 @@ class PointCloud2(Timestamped):
         self._ensure_tensor_initialized()
         has_colors = "colors" in self._pcd_tensor.point
 
-        if len(points) == 0:
+        if len(points) == 0 and self.offset_times_u32() is None:
             msg.height = 0
             msg.width = 0
             msg.point_step = 16
@@ -713,6 +713,16 @@ class PointCloud2(Timestamped):
         msg = LCMPointCloud2.lcm_decode(data)
 
         if msg.width == 0 or msg.height == 0:
+            if any(f.name == "offset_time" and f.datatype == PointField.UINT32 for f in msg.fields):
+                # Empty sweeps still have an acquisition time and a timed layout.
+                cloud = cls.from_numpy(
+                    np.empty((0, 3), dtype=np.float32),
+                    frame_id=msg.header.frame_id,
+                    timestamp=msg.header.stamp.sec + msg.header.stamp.nsec / 1e9,
+                    offset_times=np.empty(0, dtype=np.uint32),
+                )
+                cloud.seq = msg.header.seq
+                return cloud
             pc = o3d.geometry.PointCloud()
             return cls(
                 pointcloud=pc,

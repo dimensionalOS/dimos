@@ -67,11 +67,25 @@ pub fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
                 .or_insert(stamp.after(FINGERPRINT_BYTES));
         }
     }
+    // A SampleHeader starts with a variable-length clock ID. Its stamp therefore
+    // needs a separate reader, including for messages prefixed by that header.
+    let sample_headers = structs.iter().filter_map(|(name, owner)| {
+        let header = "common_msgs.SampleHeader";
+        let prefixed = owner.members.first().is_some_and(|field| {
+            field.dimensions.is_empty() && member_type(owner, field) == header
+        });
+        (name == header || prefixed).then(|| lcm_fingerprint(&structs, name))
+    });
     let stamped = by_fingerprint.iter().map(|(fingerprint, stamp)| {
         let (seconds, count) = (stamp.seconds, option_tokens(stamp.count));
         quote!(#fingerprint => (#seconds, #count))
     });
     Ok(quote! {
+        /// Whether the first field after the LCM fingerprint is a SampleHeader.
+        pub fn starts_with_sample_header(fingerprint: u64) -> bool {
+            matches!(fingerprint, #(#sample_headers)|*)
+        }
+
         /// Where a message type keeps its stamp, as byte offsets into its LCM payload.
         #[derive(Clone, Copy, Debug, PartialEq)]
         pub struct StampOffset {

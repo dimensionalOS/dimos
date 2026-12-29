@@ -239,7 +239,7 @@ class MultiTBuffer:
             # Replay may evict its cache or populate static buffers directly.
             log = logger.warning if self._has_received_transform or self.buffers else logger.debug
         log(
-            f"No direct transform found between '{parent_frame}' and '{child_frame}' at '{to_human_readable(time_point or time.time())}'"
+            f"No direct transform found between '{parent_frame}' and '{child_frame}' at '{to_human_readable(time_point if time_point is not None else self._clock.time())}'"
         )
         return result
 

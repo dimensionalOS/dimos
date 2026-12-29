@@ -92,6 +92,7 @@ class SimModule(Module):
         self._pending: list[ActionCommand] = []
         self._operations: Queue[tuple[str, tuple[Any, ...], Future[Any]]] = Queue(32)
         self._done = threading.Event()
+        self._wake = threading.Event()
         self._status_lock = threading.Lock()
         self._status: dict[str, Any] = {
             "status": "starting",
@@ -222,6 +223,7 @@ class SimModule(Module):
     @rpc
     def stop(self) -> None:
         self._done.set()
+        self._wake.set()
         for thread in self._threads:
             thread.join(timeout=5)
             if thread.is_alive():
@@ -371,17 +373,19 @@ class SimModule(Module):
             report_at, report_time_ns = deadline, self._time_ns
             physics_step_s = self.config.dt_ns / 1e9
             while not self._done.is_set():
+                self._wake.clear()
                 previous_rate = self._playback_rate
                 self._process_operations()
                 if previous_rate != self._playback_rate:
-                    report_at, report_time_ns = time.monotonic(), self._time_ns
+                    deadline = time.monotonic()
+                    report_at, report_time_ns = deadline, self._time_ns
                 if self._paused:
-                    self._done.wait(0.01)
+                    self._wake.wait(0.01)
                     deadline = time.monotonic()
                     report_at, report_time_ns = deadline, self._time_ns
                     continue
                 if self.status()["status"] == "fault":
-                    self._done.wait(0.01)
+                    self._wake.wait(0.01)
                     continue
                 self._apply_commands()
                 self._sample_truth()
@@ -398,14 +402,28 @@ class SimModule(Module):
                         )
                     report_at, report_time_ns = now, self._time_ns
                 if self.config.pace_to_wall_time:
-                    step_s = physics_step_s / self._playback_rate
+                    paced_rate = self._playback_rate
+                    step_s = physics_step_s / paced_rate
                     deadline += step_s
                     delay = deadline - now
                     if delay < -step_s:
                         with self._status_lock:
                             self._status["late_steps"] += 1
                         deadline = now
-                    self._done.wait(max(0, delay))
+                    # An inspection can wake physics but must never advance a step.
+                    while not self._done.is_set():
+                        self._wake.clear()
+                        if self._done.is_set() or (
+                            self._operations.empty() and not self._wake.wait(max(0, deadline - now))
+                        ):
+                            break
+                        self._process_operations()
+                        if self._paused or self._playback_rate != paced_rate:
+                            deadline = time.monotonic()
+                            report_at, report_time_ns = deadline, self._time_ns
+                            break
+                        now = time.monotonic()
+
         except Exception as error:
             # Thread boundary: preserve the error for RPC/status and unblock startup.
             self._set_status(status="fault", error=repr(error))
@@ -413,6 +431,7 @@ class SimModule(Module):
                 self._ready.set_exception(error)
         finally:
             self._done.set()
+            self._wake.set()
             self._backend.close()
 
     def _request(self, operation: str, *args: Any) -> Any:
@@ -420,12 +439,19 @@ class SimModule(Module):
             raise RuntimeError("simulation stopped")
         future: Future[Any] = Future()
         self._operations.put_nowait((operation, args, future))
-        return future.result(timeout=5)
+        self._wake.set()
+        try:
+            return future.result(timeout=5)
+        except TimeoutError:
+            future.cancel()
+            raise
 
     def _process_operations(self) -> None:
         try:
             operation, args, future = self._operations.get_nowait()
         except Empty:
+            return
+        if not future.set_running_or_notify_cancel():
             return
         try:
             if operation == "rate":

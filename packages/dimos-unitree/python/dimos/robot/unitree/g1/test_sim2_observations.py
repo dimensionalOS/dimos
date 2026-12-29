@@ -256,3 +256,27 @@ def test_g1_pairs_out_of_order_samples_only_within_the_command_window(request, m
     for step in range(9, 50):
         policy._receive(first(ts=step * 0.02))
     assert len(policy._imus) + len(policy._joints) <= 5
+
+
+@pytest.mark.parametrize(
+    ("start_ms", "pair_ms", "graph_ms", "vx"),
+    [(0, 80, 80, 0.2), (0, 80, 160, 0.0), (200, 300, 300, 0.0), (200, 300, 280, 0.0)],
+)
+def test_scripted_move_expires_even_when_sensor_or_clock_is_late(
+    request, mocker, start_ms, pair_ms, graph_ms, vx
+):
+    policy = G1PolicyModule(use_sim_time=True)
+    request.addfinalizer(policy.dispose)
+    policy._clock_id = "test"
+    policy._joint_ids = tuple(f"joint_{i}" for i in range(29))
+    command = mocker.spy(policy._task, "set_velocity_command")
+    mocker.patch.object(policy._task, "compute", return_value=None)
+    policy.clock.advance(SampleHeader(clock_id="test", time_ns=start_ms * 1_000_000))
+    policy.move(Twist(linear=Vector3(0.2, 0, 0)), duration=0.1)
+    policy.clock.advance(SampleHeader(clock_id="test", time_ns=graph_ms * 1_000_000))
+    stamp = pair_ms / 1000
+    joints = JointState(
+        ts=stamp, name=list(policy._joint_ids), position=[0.0] * 29, velocity=[0.0] * 29
+    )
+    policy.compute(joints, Imu(ts=stamp))
+    command.assert_called_once_with(vx, 0.0, 0.0, t_now=stamp)

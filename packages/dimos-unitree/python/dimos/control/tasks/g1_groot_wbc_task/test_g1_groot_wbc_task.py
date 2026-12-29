@@ -169,16 +169,17 @@ def _state_at(t_now: float, joint_names: list[str]) -> CoordinatorState:
     )
 
 
+@pytest.mark.parametrize("start", [0.0, 100.0])
 def test_nonzero_cmd_uses_walk_until_timeout(
-    task: G1GrootWBCTask, joints_29: list[str], patched_ort: list[str]
+    start: float, task: G1GrootWBCTask, joints_29: list[str], patched_ort: list[str]
 ) -> None:
     task.start()
-    task.set_velocity_command(0.5, 0.0, 0.0, t_now=100.0)
+    task.set_velocity_command(0.5, 0.0, 0.0, t_now=start)
 
     for _ in range(10):
-        task.compute(_state_at(100.5, joints_29))
+        task.compute(_state_at(start + 0.5, joints_29))
     for _ in range(10):
-        task.compute(_state_at(102.0, joints_29))
+        task.compute(_state_at(start + 2.0, joints_29))
 
     assert patched_ort == ["walk", "balance"]
 
@@ -318,7 +319,7 @@ def test_reset_runtime_state_clears_policy_state_and_rearms(
     np.testing.assert_array_equal(task._obs_buf, np.zeros_like(task._obs_buf))
     np.testing.assert_array_equal(task._last_action, np.zeros_like(task._last_action))
     np.testing.assert_array_equal(task._cmd, np.zeros_like(task._cmd))
-    assert task._last_cmd_time == 0.0
+    assert task._last_cmd_time is None
 
     task.compute(_state_at(101.0, joints_29))
     assert task.state_snapshot()["armed"]

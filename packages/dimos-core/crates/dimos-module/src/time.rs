@@ -59,6 +59,11 @@ impl Clock {
         }
     }
 
+    /// Zero is a valid acquisition stamp only on the simulation timeline.
+    pub fn is_simulated(&self) -> bool {
+        self.ticks.is_some()
+    }
+
     pub fn ready(&self) -> bool {
         self.ticks.as_ref().is_none_or(|tx| {
             let state = tx.borrow();

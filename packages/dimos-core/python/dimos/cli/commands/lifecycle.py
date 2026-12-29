@@ -193,7 +193,14 @@ def _run_hosted(
     domain = global_config.model_copy(update={"domain_id": entry.run_id})
     recorded_from = [local.client_endpoint] if local else connect
     client = ZenohConfig(mode="client", connect=recorded_from, multicast=False, scouting=False)
-    save_run_zenoh(entry, RunZenoh(zenoh_prefix(domain), client.to_wire()))
+    save_run_zenoh(
+        entry,
+        RunZenoh(
+            zenoh_prefix(domain),
+            client.to_wire(),
+            clock_topic=domain.clock_topic if domain.use_sim_time else None,
+        ),
+    )
     try:
         typer.echo("Waiting for Hosts...")
         _record(entry)
@@ -311,6 +318,7 @@ def run(
         check_mcap_recording,
         recorded_stream_names,
         save_run_zenoh,
+        stream_name,
     )
     from dimos.memory.tap import check_topics
     from dimos.protocol.service.zenohservice import ZenohConfig
@@ -380,17 +388,6 @@ def run(
         blueprint = blueprint.disabled_modules(*disabled_classes)
 
     blueprint = _with_relay_bridge(blueprint)
-    if global_config.record:
-        try:
-            if global_config.record == "mcap":
-                check_mcap_recording()
-                names = recorded_stream_names(blueprint)
-            else:
-                names = {name for name, _ in stream_name_types(blueprint)}
-            check_topics(global_config.record_topics, names)
-        except ValueError as error:
-            typer.echo(f"Error: {error}", err=True)
-            raise typer.Exit(2) from error
     parser = BlueprintConfigParser(blueprint)
 
     if show_help:
@@ -418,6 +415,25 @@ def run(
     except BlueprintConfigError as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(2) from error
+
+    run_config = global_config.model_copy(update=parsed_config.global_config_values())
+    if run_config.record:
+        try:
+            if run_config.record == "mcap":
+                check_mcap_recording(run_config)
+                names = recorded_stream_names(blueprint, run_config)
+            else:
+                names = {name for name, _ in stream_name_types(blueprint)}
+            if run_config.use_sim_time:
+                names.add(
+                    stream_name(run_config.clock_topic)
+                    if run_config.record == "mcap"
+                    else run_config.clock_topic
+                )
+            check_topics(run_config.record_topics, names)
+        except ValueError as error:
+            typer.echo(f"Error: {error}", err=True)
+            raise typer.Exit(2) from error
 
     # Hosted fragments check on their executing host, where dependencies live.
     if not blueprint.hosted_placements:
@@ -489,7 +505,14 @@ def run(
     global_config.update(**parsed_config.global_config_values())
     session = session_config()
     if isinstance(session, ZenohConfig):
-        save_run_zenoh(entry, RunZenoh(zenoh_prefix(), session.to_wire()))
+        save_run_zenoh(
+            entry,
+            RunZenoh(
+                zenoh_prefix(),
+                session.to_wire(),
+                clock_topic=global_config.clock_topic if global_config.use_sim_time else None,
+            ),
+        )
     if blueprint.hosted_placements:
         if daemon:
             typer.echo("Error: a hosted blueprint runs in the foreground", err=True)

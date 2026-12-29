@@ -355,3 +355,14 @@ def test_invalid_action_is_rejected_before_it_can_reserve_a_future_slot(make_sim
     wait_until(lambda: sim.status()["rejected_commands"] == 1, timeout=2)
     assert sim.status()["accepted_commands"] == 0
     assert sim.status()["status"] == "running"
+
+
+def test_slow_pacing_allows_inspection_and_pause_between_steps(make_sim):
+    sim = make_sim(playback_rate=0.0003)
+    wait_until(lambda: sim.status()["time_ns"] > 0, timeout=2)
+    stamp = sim.inspect().header.time_ns
+    sim.set_paused(True)
+    assert sim.inspect().header.time_ns == stamp
+    sim.set_playback_rate(1.0)
+    sim.set_paused(False)
+    wait_until(lambda: sim.status()["time_ns"] > stamp, timeout=2)

@@ -34,6 +34,7 @@ from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.type.observation import Observation
 from dimos.memory.utils.time_window import RecordingWindow
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.robot.all_blueprints import all_blueprints
 from dimos.utils.testing.install import link_dimos
 
@@ -393,3 +394,27 @@ def test_replay_with_only_static_metadata_reports_completion(recording, mocker):
         ),
         mocker.call("Replay finished", source=recording),
     ]
+
+
+@pytest.mark.parametrize("dynamic", [False, True])
+def test_replay_a_recorded_clock_alongside_sensor_data(tmp_path: Path, dynamic: bool) -> None:
+    path = str(tmp_path / "clock.db")
+    with SqliteStore(path=path) as store:
+        for ns in [0, 20_000_000]:
+            store.stream("clock", SampleHeader).append(
+                SampleHeader(clock_id="test", time_ns=ns), ts=ns / 1e9
+            )
+            store.stream("odom", PoseStamped).append(PoseStamped(ts=ns / 1e9), ts=ns / 1e9)
+    module = replay_module("" if dynamic else path)(dataset=path)
+    ticks: list[int] = []
+    poses: list[float] = []
+    try:
+        module.outputs["clock"].subscribe(lambda msg: ticks.append(msg.time_ns))
+        module.outputs["odom"].subscribe(lambda msg: poses.append(msg.ts))
+        module.start()
+        module.on_system_modules_ready([])
+        assert module.replay_done.wait(5)
+        assert ticks == [0, 20_000_000]
+        assert poses == [0, 0.02]
+    finally:
+        module.stop()

@@ -220,16 +220,23 @@ def test_stop_cancels_in_flight_handler(cleanup_a_transport, cleanup_started_tra
 
 
 @pytest.mark.parametrize(("depth", "expected"), [(1, [4]), (3, [2, 3, 4])])
-def test_bounded_input_retains_the_newest_burst_in_order(request, depth, expected):
-    module = Module()
-    request.addfinalizer(module.stop)
+def test_bounded_input_retains_the_newest_burst_in_order(request, mocker, depth, expected):
     observed = Queue()
 
-    async def handle(value):
-        observed.put(value)
+    class Consumer(Module):
+        a: In[int]
 
-    receive, subscription = module._make_async_dispatch(handle, depth)
-    module.register_disposable(subscription)
+        async def handle_a(self, value: int) -> None:
+            observed.put(value)
+
+    module = Consumer()
+    request.addfinalizer(module.stop)
+    module.input_queue_depths = {"a": depth}
+    transport = mocker.Mock()
+    transport.subscribe.return_value = lambda: None
+    module.set_transport("a", transport)
+    module.start()
+    receive = transport.subscribe.call_args.args[0]
 
     # Deliver one burst from the same loop turn so no timing assumptions are needed.
     def burst():

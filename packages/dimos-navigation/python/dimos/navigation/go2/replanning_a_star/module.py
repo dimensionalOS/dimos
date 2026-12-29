@@ -70,7 +70,7 @@ class ReplanningAStarPlanner(Module, NavigationInterface):
             simulation=self.clock.simulated or bool(self.config.g.simulation),
             clock=self.clock if self.clock.simulated else None,
         )
-        self.clock.on_reset(lambda: self._planner.cancel_goal(reason="simulation reset"))
+        self.clock.on_reset(self._planner.reset_episode)
 
     @rpc
     def start(self) -> None:
