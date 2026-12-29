@@ -438,3 +438,10 @@ def test_viewer_pose_samples_only_declared_scene_objects_and_repeats_still_ones(
     world.apply(acquisition(1.08, bodies, robots=("desk",)))
     assert not sim._object_transforms(world)
     assert capture.call_count == 2
+
+
+def test_a_failed_scene_install_leaves_no_partial_file(mocker, tmp_path):
+    mocker.patch.object(Path, "replace", side_effect=OSError("full disk"))
+    with pytest.raises(OSError, match="full disk"):
+        scene._write_whole(tmp_path / "layer.usda", b"layer")
+    assert not list(tmp_path.iterdir())
