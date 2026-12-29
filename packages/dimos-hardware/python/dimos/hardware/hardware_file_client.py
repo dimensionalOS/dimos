@@ -15,6 +15,7 @@
 """Fetches a HardwareModule's files: each one its USD declares a sha256 for is kept at ``<sha256 hex>/<name>`` and asked for only when not kept, linked in as the module lays them out."""
 
 from collections.abc import Callable, Iterable
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -85,17 +86,15 @@ def fetch_hardware_files(namespace: str, cache: Path = HARDWARE_FILES_CACHE) -> 
     request_topic, response_topic = hardware_file_topics(namespace)
     requests = make_transport(request_topic, String)
     responses = make_transport(response_topic, File)
-    requests.start()
-    responses.start()
-    try:
+    with ExitStack() as cleanup:
+        for transport in (requests, responses):
+            cleanup.callback(transport.stop)
+            transport.start()
         # Absolute, since each link in the tree points at its kept file by this path.
         cache = cache.resolve()
         cache.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=cache) as temp:
             return _fetch_tree(namespace, cache, Path(temp) / "tree", requests, responses)
-    finally:
-        requests.stop()
-        responses.stop()
 
 
 def _fetch_tree(namespace: str, cache: Path, staging: Path, requests: Any, responses: Any) -> Path:

@@ -372,9 +372,13 @@ class RaySceneRaycaster:
         # Any finite hit counts (the lidar's range model cuts its returns); a miss is infinitely far, past the largest float.
         return self._scene.cast(origins[0], directions, sys.float_info.max)
 
+    def sees(self, body: str) -> bool:
+        """Whether the native scene includes a surface of this body."""
+        return body in self._seen_bodies
+
     def check_excluded(self, body: str) -> None:
         """Both packed sweeps and individual casts require the mount to be invisible."""
-        if body in self._seen_bodies:
+        if self.sees(body):
             raise ValueError(f"a ray scene sees {body!r}: leave it out when it loads")
 
     def close(self) -> None:

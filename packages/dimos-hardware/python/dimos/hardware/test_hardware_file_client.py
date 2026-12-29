@@ -330,3 +330,13 @@ def test_unversioned_files_do_not_change_an_earlier_tree(tmp_path: Path) -> None
     assert paths[0].read_bytes() == paths[1].read_bytes()
     assert paths[0] != paths[1]
     assert "first" in (paths[0].parent / "files/part.usda").read_text()
+
+
+def test_fetch_stops_both_transports_if_response_start_fails(mocker, tmp_path):
+    requests, responses = mocker.Mock(), mocker.Mock()
+    responses.start.side_effect = TimeoutError("partial start")
+    mocker.patch.object(hardware_file_client, "make_transport", side_effect=[requests, responses])
+    with pytest.raises(TimeoutError, match="partial start"):
+        fetch_hardware_files("robot", tmp_path)
+    requests.stop.assert_called_once()
+    responses.stop.assert_called_once()
