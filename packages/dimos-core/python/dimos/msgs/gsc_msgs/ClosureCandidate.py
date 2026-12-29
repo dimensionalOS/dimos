@@ -26,7 +26,7 @@ Field meanings:
 - ``query_time``: data time of the new keyframe.
 - ``match_time``: data time of the older keyframe it matched; NaN when the source searched the query and found
   nothing (one such record, so GSC knows the query was answered).
-- ``guess``: the query keyframe's pose in the match keyframe's frame (it places query points in the match's frame);
+- ``guess``: the match keyframe's pose in the query keyframe's frame (it places match points in the query's frame);
   identity = no guess. Scan context supplies only a yaw.
 - ``guess_covariance``: 6x6 row-major, tangent order ``[rot(3), trans(3)]``; 0 = unknown.
 - ``score``: 0..1, higher is a better match (scan context: 1 - cosine distance / 2).

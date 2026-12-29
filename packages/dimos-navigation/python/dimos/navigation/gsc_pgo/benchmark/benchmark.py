@@ -23,6 +23,7 @@ then score every run against ground truth.
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -60,8 +61,9 @@ def unit_share(text: str) -> float:
     return value
 
 
-def cargo_build(crate: Path, name: str = "pgo-eval") -> Path:
-    """Build the `name` binary in `crate` (cargo, else the repo's nix dev shell) and return it."""
+def cargo_build(crate: Path, name: str = "pgo-eval", target: Path | None = None) -> Path:
+    """Build the `name` binary in `crate` (cargo, else the repo's nix dev shell) and return it; `target` = its own target dir."""
+    env = os.environ | ({"CARGO_TARGET_DIR": str(target)} if target else {})
     cargo = ["cargo", "build", "--release", "--features", "native", "--bin", name]
     if not shutil.which("cargo"):
         # the nearest flake: the repo's, or an older rev's own crate flake
@@ -70,8 +72,8 @@ def cargo_build(crate: Path, name: str = "pgo-eval") -> Path:
         )
         cargo = ["nix", "develop", f"path:{flake_dir}", "--command", *cargo]
     logger.info(f"building {name} in {crate}")
-    subprocess.run(cargo, cwd=crate, check=True)
-    return target_dir(crate, cargo[: cargo.index("cargo")]) / "release" / name
+    subprocess.run(cargo, cwd=crate, check=True, env=env)
+    return (target or target_dir(crate, cargo[: cargo.index("cargo")])) / "release" / name
 
 
 def target_dir(crate: Path, prefix: list[str] | None = None) -> Path:
@@ -90,23 +92,7 @@ def binary(path: str | None, rev: str | None, build: bool) -> Path:
             ["git", "rev-parse", rev], cwd=HERE, check=True, capture_output=True, text=True
         ).stdout.strip()
         out = CACHE_DIR / "gsc_benchmark/bin" / sha / "pgo-eval"
-        # a rev split into packages has its own scan_context, which must write the candidates its pgo-eval reads
-        has_scan_context = (
-            subprocess.run(
-                [
-                    "git",
-                    "cat-file",
-                    "-e",
-                    f"{sha}:packages/dimos-navigation/crates/dimos-scan-context",
-                ],
-                cwd=HERE,
-                capture_output=True,
-            ).returncode
-            == 0
-        )
-        if not out.is_file() or (
-            has_scan_context and not (out.parent / "scan-context-offline").is_file()
-        ):
+        if not out.is_file():
             with tempfile.TemporaryDirectory() as tmp:
                 subprocess.run(
                     ["git", "worktree", "add", "--detach", tmp, sha], cwd=HERE, check=True
@@ -121,13 +107,12 @@ def binary(path: str | None, rev: str | None, build: bool) -> Path:
                                 "dimos/navigation/**/gsc_pgo/rust",
                             )
                             for path in Path(tmp).glob(pattern)
-                        )
+                        ),
+                        # its own target dir: a shared CARGO_TARGET_DIR would overwrite this tree's pgo-eval
+                        target=Path(tmp) / "target",
                     )
                     out.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(built, out)
-                    # the rev's own scan_context beside it: candidates must be read as that rev wrote them
-                    for crate in Path(tmp).glob("packages/*/crates/dimos-scan-context"):
-                        shutil.copy2(cargo_build(crate, "scan-context-offline"), out.parent)
                 finally:
                     subprocess.run(
                         ["git", "worktree", "remove", "--force", tmp], cwd=HERE, check=True
@@ -233,13 +218,7 @@ def run(args: argparse.Namespace) -> None:
             args.base_config or args.config,
             parse_timing(args.base_timing or args.timing),
         )
-    head_scan_context = cargo_build(SCAN_CONTEXT_CRATE, "scan-context-offline")
-
-    def scan_context_for(pgo_eval: Path) -> Path:
-        """The scan-context-offline built with this pgo-eval (a rev's own, beside it), else this tree's."""
-        beside = pgo_eval.parent / "scan-context-offline"
-        return beside if beside.is_file() else head_scan_context
-
+    scan_context = cargo_build(SCAN_CONTEXT_CRATE, "scan-context-offline")
     streams = {side: takes_scan_context(pgo_eval) for side, (pgo_eval, _, _) in sides.items()}
     jobs = []
     for name in names:
@@ -270,9 +249,7 @@ def run(args: argparse.Namespace) -> None:
                 if args.nondeterministic:
                     config["mode"] = "fast"
                 # scan context runs as its module would, in lockstep beside the replay
-                extra_args = (
-                    ("--scan-context", str(scan_context_for(pgo_eval))) if streams[side] else ()
-                )
+                extra_args = ("--scan-context", str(scan_context)) if streams[side] else ()
                 jobs.append(
                     (
                         pgo_eval,
