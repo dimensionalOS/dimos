@@ -1,0 +1,10 @@
+package world_msgs;
+
+// One key of an entity's data, its value one CBOR item; key "path" is the entity's name, as a CBOR text string.
+struct CborKeyValue {
+    // 0 is the world
+    int64_t entity_id;
+    string key;
+    int32_t value_length;
+    byte value[value_length];
+}

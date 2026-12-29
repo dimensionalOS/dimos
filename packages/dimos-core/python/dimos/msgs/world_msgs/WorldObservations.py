@@ -1,0 +1,64 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""What a simulated world observed at one step; packages/dimos-core/msgs/world_msgs/WorldObservations.lcm documents the fields."""
+
+from __future__ import annotations
+
+from dimos.msgs.raw.std_msgs.Time import Time
+from dimos.msgs.raw.world_msgs.BodyState import BodyState
+from dimos.msgs.raw.world_msgs.CborKeyValue import CborKeyValue
+from dimos.msgs.raw.world_msgs.JointState import JointState
+from dimos.msgs.raw.world_msgs.WorldObservations import (
+    WorldObservations as LCMWorldObservations,
+)
+
+NS_PER_SECOND = 1_000_000_000
+
+
+class WorldObservations(LCMWorldObservations):  # type: ignore[misc]
+    msg_name = "world_msgs.WorldObservations"
+
+    # for _get_field_type() to work when decoding in _decode_one()
+    __annotations__ = LCMWorldObservations.__annotations__
+
+    def __init__(
+        self,
+        ts_ns: int = 0,
+        frame: int = 0,
+        cbor_key_values: list[CborKeyValue] | None = None,
+        body_states: list[BodyState] | None = None,
+        joint_states: list[JointState] | None = None,
+    ) -> None:
+        cbor_key_values = list(cbor_key_values or [])
+        body_states = list(body_states or [])
+        joint_states = list(joint_states or [])
+        super().__init__(
+            timestamp=Time(*divmod(ts_ns, NS_PER_SECOND)),
+            frame=frame,
+            cbor_key_values_length=len(cbor_key_values),
+            cbor_key_values=cbor_key_values,
+            body_states_length=len(body_states),
+            body_states=body_states,
+            joint_states_length=len(joint_states),
+            joint_states=joint_states,
+        )
+
+    @property
+    def ts_ns(self) -> int:
+        return int(self.timestamp.sec * NS_PER_SECOND + self.timestamp.nsec)
+
+    @property
+    def ts(self) -> float:
+        return self.ts_ns / NS_PER_SECOND

@@ -1,0 +1,12 @@
+package world_msgs;
+
+// What a joint measures.
+struct JointState {
+    int64_t entity_id;
+    // rad or m
+    double position;
+    // rad/s or m/s
+    double velocity;
+    // N*m or N, what its actuator applies
+    double effort;
+}
