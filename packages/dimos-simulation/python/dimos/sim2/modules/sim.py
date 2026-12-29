@@ -82,6 +82,8 @@ class SimConfig(SceneConfig):
     max_command_sources: PositiveInt = 256
     # Actions waiting for their time; raise it for controllers that queue far ahead.
     max_pending_commands: PositiveInt = 256
+    # Actions arriving between two steps; more are rejected, so a flood cannot grow memory or starve physics.
+    max_arriving_commands: PositiveInt = 1024
     # How far ahead an action may start or stay valid; raise it for slow planners.
     max_command_horizon_ns: PositiveInt = 10_000_000_000
     # Acquisitions held for a slow publisher before the oldest is dropped; more rides out longer stalls.
@@ -135,7 +137,7 @@ class SimModule(Module):
         self._observations: Queue[WorldState | None] = Queue(self.config.observation_buffer)
         self._published: WorldState | None = None
         self._ready: Future[None] = Future()
-        self._commands: Queue[ActionCommand] = Queue()
+        self._commands: Queue[ActionCommand] = Queue(self.config.max_arriving_commands)
         self._pending: list[ActionCommand] = []
         self._operations: Queue[tuple[str, tuple[Any, ...], Future[Any]]] = Queue()
         self._operations_lock = threading.Lock()
@@ -249,7 +251,13 @@ class SimModule(Module):
 
     @rpc
     def submit(self, command: ActionCommand) -> None:
-        self._commands.put_nowait(command)
+        try:
+            self._commands.put_nowait(command)
+        except Full:
+            with self._status_lock:
+                self._status["rejected_commands"] += 1
+                self._status["last_rejection"] = "too many commands arriving at once"
+            self._warn("Simulation command rejected", reason="too many commands arriving at once")
 
     @rpc
     def inspect(self) -> WorldState:

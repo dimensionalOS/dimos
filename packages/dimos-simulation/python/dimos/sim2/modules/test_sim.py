@@ -483,3 +483,13 @@ def test_the_world_usd_names_its_assets_by_absolute_path(tmp_path, monkeypatch):
         assert f"@{tmp_path.resolve() / 'mesh.usda'}@" in module.get_world_usd()
     finally:
         module.stop()
+
+
+def test_a_flood_of_commands_is_rejected_at_the_door(mocker):
+    module = SimModule(backend=MujocoBackend, max_arriving_commands=2)
+    flood = mocker.Mock()
+    for _ in range(5):
+        module.submit(flood)
+    assert module.status()["rejected_commands"] == 3
+    assert module.status()["last_rejection"] == "too many commands arriving at once"
+    module.stop()
