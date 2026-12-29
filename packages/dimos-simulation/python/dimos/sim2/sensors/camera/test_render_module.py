@@ -343,8 +343,8 @@ def test_mounted_camera_finds_its_namespaced_owner(mocker):
     owner = mocker.Mock(instance_name="robot/CameraRenderModule", rpcs=["camera_statistics"])
     try:
         assert device.camera_config(owner.instance_name).frame_id.startswith("robot/left/")
-        device.on_system_modules([owner])
-        device.on_system_modules_ready([owner])
+        device._bind_renderer(owner)
+        device.statistics()
         owner.camera_statistics.assert_called_once()
         with pytest.raises(ValueError, match="belongs"):
             device.camera_config("other/CameraRenderModule")

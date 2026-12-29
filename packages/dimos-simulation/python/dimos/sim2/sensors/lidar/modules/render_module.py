@@ -55,8 +55,7 @@ class LidarRenderModule(_PoseSensorModule):
         self._pending: dict[str, int] = {}
         self._raycasters: list[Raycaster] = []
 
-    @rpc
-    def on_system_modules(self, modules: list[Any]) -> None:
+    def _configure(self, modules: list[Any]) -> None:
         """Resolve the lidar devices from discovery after every device has started."""
         if self._thread is not None:
             return
@@ -78,7 +77,7 @@ class LidarRenderModule(_PoseSensorModule):
             for transport in (lidar, pointcloud):
                 self.register_disposable(Disposable(transport.stop))
             self.add_lidar(device.lidar_config(name), lidar, pointcloud, device_name)
-        super().on_system_modules(modules)
+        super()._configure(modules)
 
     def add_lidar(
         self,
@@ -162,7 +161,7 @@ class LidarRenderModule(_PoseSensorModule):
     @rpc
     def lidar_statistics(self, frame_id: str) -> dict[str, Any]:
         with self._stats_lock:
-            return {**self._stats, "acquisitions": self._counts[frame_id]}
+            return {**self._stats, "acquisitions": self._counts.get(frame_id, 0)}
 
     def close_sensor(self) -> None:
         for sweep in self._sweeps.values():
