@@ -114,6 +114,7 @@ class RgbdMesh(Module):
         self._dirty: set[tuple[int, int]] = set()
         self._integrated_frames = 0
         self._last_emit = 0.0
+        self._last_frame_ts = 0.0
         self._stop_event = threading.Event()
         self._worker_thread: threading.Thread | None = None
 
@@ -237,7 +238,7 @@ class RgbdMesh(Module):
                     self._dirty
                     and time.monotonic() - self._last_emit >= self.config.min_emit_interval_s
                 ):
-                    self._emit_dirty(time.time())
+                    self._emit_dirty(self._last_frame_ts)
                 continue
             if item is None or self._stop_event.is_set():
                 break
@@ -366,6 +367,7 @@ class RgbdMesh(Module):
                 self._dirty.add(key)
 
         self._integrated_frames += 1
+        self._last_frame_ts = color.ts
         now = time.monotonic()
         if (
             self._dirty

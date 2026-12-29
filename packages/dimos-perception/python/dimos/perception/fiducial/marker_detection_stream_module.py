@@ -21,7 +21,6 @@ quality-gated images, optional motion gating, marker fan-out, then one
 
 from __future__ import annotations
 
-import time
 from typing import Any, cast
 
 from pydantic import Field
@@ -121,7 +120,7 @@ class MarkerDetectionStreamModule(StreamModule[Image, Detection3DArray]):
             logger.debug("MarkerDetectionStreamModule: no CameraInfo yet; skipping frame")
             return
 
-        ts = getattr(image, "ts", None) or time.time()
+        ts = image.ts if image.ts is not None else self.time()
         optical = camera_optical_frame_id(image, info)
         t_world_optical = self.tfbuffer.get(
             self.config.world_frame,

@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections.abc import Callable
 from threading import RLock
 import time
 from typing import cast
@@ -34,8 +35,11 @@ class PositionTracker:
     _index: int
     _size: int
 
-    def __init__(self, time_window: float, threshold: float) -> None:
+    def __init__(
+        self, time_window: float, threshold: float, *, now: Callable[[], float] | None = None
+    ) -> None:
         self._lock = RLock()
+        self._now = now if now is not None else time.time
         self._time_window = time_window
         self._threshold = threshold
         self._max_points = int(_max_points_per_second * self._time_window)
@@ -51,13 +55,13 @@ class PositionTracker:
 
     def add_position(self, pose: PoseStamped) -> None:
         with self._lock:
-            self._timestamps[self._index] = time.time()
+            self._timestamps[self._index] = self._now()
             self._positions[self._index] = (pose.position.x, pose.position.y)
             self._index = (self._index + 1) % self._max_points
             self._size = min(self._size + 1, self._max_points)
 
     def _get_recent_positions(self) -> NDArray[np.float32]:
-        cutoff = time.time() - self._time_window
+        cutoff = self._now() - self._time_window
 
         if self._size == 0:
             return np.empty((0, 2), dtype=np.float32)

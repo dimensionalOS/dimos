@@ -21,6 +21,7 @@ from typing import Literal, TypeAlias
 import numpy as np
 from reactivex import Observable, Subject, operators as ops
 
+from dimos.core.clock import Clock
 from dimos.core.resource import Resource
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -52,7 +53,7 @@ class LocalPlanner(Resource):
     _path_clearance: PathClearance | None = None
     _path_distancer: PathDistancer | None = None
     _current_odom: PoseStamped | None = None
-    _odom_received: float | None = None  # time.monotonic() of the last odometry
+    _odom_received: float | None = None  # last odometry receipt on the selected clock
 
     _pose_index: int
     _lock: RLock
@@ -80,7 +81,9 @@ class LocalPlanner(Resource):
         robot_width: float,
         nerf_speed: float = 1.0,
         simulation: bool = False,
+        clock: Clock | None = None,
     ) -> None:
+        self._clock = clock
         # Check cancellation for each subscriber. A previous one may have
         # blocked while another thread stopped or replaced this path.
         self._commands: Subject[Twist] = Subject()
@@ -109,6 +112,9 @@ class LocalPlanner(Resource):
             self._control_frequency,
         )
 
+    def _now(self) -> float:
+        return time.monotonic() if self._clock is None else self._clock.now()
+
     def is_current_command(self, command: Twist) -> bool:
         # A newer pose cannot refresh a command still being encoded from an old one.
         return not self._drive_expired() and command is self._current_command
@@ -130,7 +136,7 @@ class LocalPlanner(Resource):
         return (
             command is not None
             and not command.is_zero()
-            and time.monotonic() - self._drive_since > self._max_odom_age
+            and self._now() - self._drive_since > self._max_odom_age
         )
 
     def start(self) -> None:
@@ -167,6 +173,8 @@ class LocalPlanner(Resource):
     def stop_planning(self) -> None:
         with self._lock:
             self._stop_planning_event.set()
+            if self._clock is not None:
+                self._clock.wake()
             self._thread = None
             # Only the global planner retires a path, after recording its outcome.
             self._change_state("idle")
@@ -215,7 +223,7 @@ class LocalPlanner(Resource):
             self._change_state(self._initial_state(path))
 
         while not stop_event.is_set():
-            start_time = time.perf_counter()
+            start_time = time.perf_counter() if self._clock is None else self._clock.now()
 
             with self._lock:
                 if stop_event.is_set():
@@ -251,7 +259,7 @@ class LocalPlanner(Resource):
                 arrived = self._state == "arrived"
                 assert self._odom_received is not None
                 # During delivery the command expires with its source pose.
-                issued_at = time.monotonic()
+                issued_at = self._now()
                 self._drive_since = self._odom_received
                 self._current_command = command
 
@@ -266,17 +274,16 @@ class LocalPlanner(Resource):
             if arrived and not stop_event.is_set():
                 return "arrived"
 
-            elapsed = time.perf_counter() - start_time
-            sleep_time = max(0.0, (1.0 / self._control_frequency) - elapsed)
-            stop_event.wait(sleep_time)
+            deadline = start_time + 1.0 / self._control_frequency
+            if self._clock is None:
+                stop_event.wait(max(0.0, deadline - time.perf_counter()))
+            else:
+                self._clock.wait_until(deadline, stop_event)
 
         return None
 
     def _odometry_lost(self) -> bool:
-        if (
-            self._odom_received is None
-            or time.monotonic() - self._odom_received > self._max_odom_age
-        ):
+        if self._odom_received is None or self._now() - self._odom_received > self._max_odom_age:
             logger.warning(
                 "Odometry stopped arriving, stopping local planner.",
                 limit=self._max_odom_age,
@@ -402,7 +409,7 @@ class LocalPlanner(Resource):
         if "DEBUG_NAVIGATION" not in os.environ:
             return
 
-        now = time.time()
+        now = self._now()
         if now - self._navigation_costmap_last < self._navigation_costmap_interval:
             return
 

@@ -73,6 +73,7 @@ def _reconstruct_path(
     while current in parents:
         world_point = costmap.grid_to_world(current)
         pose = PoseStamped(
+            ts=costmap.ts,
             frame_id=frame_id,
             position=[world_point.x, world_point.y, 0.0],
             orientation=Quaternion(0, 0, 0, 1),  # Identity quaternion
@@ -82,6 +83,7 @@ def _reconstruct_path(
 
     start_world_point = costmap.grid_to_world(start_tuple)
     start_pose = PoseStamped(
+        ts=costmap.ts,
         frame_id=frame_id,
         position=[start_world_point.x, start_world_point.y, 0.0],
         orientation=Quaternion(0, 0, 0, 1),
@@ -98,13 +100,14 @@ def _reconstruct_path(
         or (waypoints[-1].x - goal_point.x) ** 2 + (waypoints[-1].y - goal_point.y) ** 2 > 1e-10
     ):
         goal_pose = PoseStamped(
+            ts=costmap.ts,
             frame_id=frame_id,
             position=[goal_point.x, goal_point.y, 0.0],
             orientation=Quaternion(0, 0, 0, 1),
         )
         waypoints.append(goal_pose)
 
-    return Path(frame_id=frame_id, poses=waypoints)
+    return Path(frame_id=frame_id, poses=waypoints, ts=costmap.ts)
 
 
 def _reconstruct_path_from_coords(
@@ -117,13 +120,14 @@ def _reconstruct_path_from_coords(
     for gx, gy in path_coords:
         world_point = costmap.grid_to_world((gx, gy))
         pose = PoseStamped(
+            ts=costmap.ts,
             frame_id=frame_id,
             position=[world_point.x, world_point.y, 0.0],
             orientation=Quaternion(0, 0, 0, 1),
         )
         waypoints.append(pose)
 
-    return Path(frame_id=frame_id, poses=waypoints)
+    return Path(frame_id=frame_id, poses=waypoints, ts=costmap.ts)
 
 
 def min_cost_astar(

@@ -89,6 +89,7 @@ def height_cost_occupancy(cloud: PointCloud2, **kwargs: Any) -> OccupancyGrid:
 
     if len(points) == 0:
         return OccupancyGrid(
+            ts=cloud.ts,
             width=1,
             height=1,
             resolution=cfg.resolution,
@@ -239,6 +240,7 @@ def general_occupancy(cloud: PointCloud2, **kwargs: Any) -> OccupancyGrid:
 
     if len(points) == 0:
         return OccupancyGrid(
+            ts=cloud.ts,
             width=1,
             height=1,
             resolution=cfg.resolution,
@@ -369,6 +371,7 @@ def simple_occupancy(cloud: PointCloud2, **kwargs: Any) -> OccupancyGrid:
 
     if len(points) == 0:
         return OccupancyGrid(
+            ts=cloud.ts,
             width=1,
             height=1,
             resolution=cfg.resolution,

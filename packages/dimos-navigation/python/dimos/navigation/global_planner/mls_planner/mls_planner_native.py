@@ -104,6 +104,16 @@ class MLSPlannerNative(NativeModule, spec.GlobalPlanner):
             self.stop_navigation()
         super().stop()
 
+    _last_goal_ts: float = -1.0
+
+    def _goal_time(self) -> float:
+        # Goal stamps double as IDs. Two RPCs can arrive in one paused tick.
+        stamp = self.time()
+        if self.clock.simulated:
+            stamp = max(stamp, self._last_goal_ts + 1e-9)
+            self._last_goal_ts = stamp
+        return stamp
+
     @rpc
     def go_to(self, pose: PoseStamped, face_heading: bool = False) -> Time:
         """Start driving to a pose and return the goal's stamp at once.
@@ -114,11 +124,18 @@ class MLSPlannerNative(NativeModule, spec.GlobalPlanner):
         report with a status other than PENDING or ACTIVE says the goal is over.
         """
         orientation = pose.orientation if face_heading else spec.NO_HEADING
-        goal = PoseStamped(frame_id=pose.frame_id, position=pose.position, orientation=orientation)
+        goal = PoseStamped(
+            ts=self._goal_time(),
+            frame_id=pose.frame_id,
+            position=pose.position,
+            orientation=orientation,
+        )
         self.goal.transport.publish(goal)
         return Time(*goal.ros_timestamp())
 
     @rpc
     def stop_navigation(self) -> None:
         """Cancel the current goal, whoever sent it, and return at once."""
-        self.goal.transport.publish(spec.cancel_goal(frame_id=self.config.world_frame))
+        self.goal.transport.publish(
+            spec.cancel_goal(frame_id=self.config.world_frame, ts=self._goal_time())
+        )

@@ -118,6 +118,7 @@ def simple_resample_path(path: Path, goal_pose: Pose, spacing: float) -> Path:
             new_y = prev.y + dir_y * dist_along
             new_pose = PoseStamped(
                 frame_id=path.frame_id,
+                ts=path.ts,
                 position=[new_x, new_y, 0.0],
                 orientation=prev.orientation,  # Keep same orientation
             )
@@ -136,7 +137,7 @@ def simple_resample_path(path: Path, goal_pose: Pose, spacing: float) -> Path:
         if not resampled or (resampled[-1].x != last.x or resampled[-1].y != last.y):
             resampled.append(last)
 
-    ret = Path(frame_id=path.frame_id, poses=resampled)
+    ret = Path(frame_id=path.frame_id, ts=path.ts, poses=resampled)
 
     _add_orientations_to_path(ret, goal_pose.orientation)
 
@@ -169,10 +170,11 @@ def smooth_resample_path(
         o = goal_pose.orientation
         new_pose = PoseStamped(
             frame_id=path.frame_id,
+            ts=path.ts,
             position=[p.x, p.y, p.z],
             orientation=[o.x, o.y, o.z, o.w],
         )
-        return Path(frame_id=path.frame_id, poses=[new_pose])
+        return Path(frame_id=path.frame_id, ts=path.ts, poses=[new_pose])
 
     if len(path) < 2 or spacing <= 0:
         return path
@@ -247,12 +249,13 @@ def smooth_resample_path(
     for i in range(len(sampled_x)):
         new_pose = PoseStamped(
             frame_id=path.frame_id,
+            ts=path.ts,
             position=[float(sampled_x[i]), float(sampled_y[i]), 0.0],
             orientation=Quaternion(0, 0, 0, 1),
         )
         resampled.append(new_pose)
 
-    ret = Path(frame_id=path.frame_id, poses=resampled)
+    ret = Path(frame_id=path.frame_id, ts=path.ts, poses=resampled)
 
     _add_orientations_to_path(ret, goal_pose.orientation)
 

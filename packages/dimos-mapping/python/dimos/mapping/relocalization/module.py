@@ -182,7 +182,7 @@ class PremapModule(Module):
         self._scans: list[np.ndarray] = []
         self._frames_since_attempt: set[str] = set()
         # when each listed frame last added a scan (monotonic s); a frame never heard counts from the module's start
-        self._started_s = time.monotonic()
+        self._started_s = self.clock.now()
         self._frame_seen_s: dict[str, float] = {}
         self._sweeps_since_attempt = 0
         self._refusals = 0
@@ -287,14 +287,14 @@ class PremapModule(Module):
         with self._lock:
             self._scans.append(points)
             self._frames_since_attempt.add(scan.frame_id)
-            self._frame_seen_s[scan.frame_id] = time.monotonic()
+            self._frame_seen_s[scan.frame_id] = self.clock.now()
         self._center = (float(to_live.translation.x), float(to_live.translation.y))
         return True
 
     def _keep_scans(self) -> None:
         with self._lock:
             scans, self._scans = self._scans, []
-            now = time.monotonic()
+            now = self.clock.now()
             silent = {
                 frame
                 for frame in self.config.attempt_after_frames
@@ -341,7 +341,7 @@ class PremapModule(Module):
                 logger.info("relocalize resumed: enough local points", **fields)
             self._sparse_since = None
             return
-        now = time.monotonic()
+        now = self.clock.now()
         if self._sparse_since is None:
             self._sparse_since, self._sparse_warned = now, False
             logger.info("relocalize skipped until there are enough local points", **fields)
@@ -475,7 +475,7 @@ class PremapModule(Module):
 
     def publish_tf(self, ts: float | None = None) -> None:
         """Split: world -> map always, world -> premap once placed. Otherwise world -> premap once fixed. Stamped *ts*, or now."""
-        stamp = time.time() if ts is None else ts
+        stamp = self.time() if ts is None else ts
         if self._split:
             edges = [self._world_to_map()] + ([self.fix] if self.fix is not None else [])
             self.tf.publish(TFMessage(*(_stamped(edge, stamp) for edge in edges)))

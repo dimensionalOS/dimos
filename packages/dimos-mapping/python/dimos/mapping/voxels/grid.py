@@ -65,7 +65,7 @@ class VoxelGrid:
         if show_startup_log:
             logger.info(f"VoxelGrid using device: {device if use_cuda else 'CPU:0 (packed-numpy)'}")
 
-        self._latest_frame_ts: float = 0.0
+        self._latest_frame_ts: float | None = None
         self._disposed = False
 
     def _check_disposed(self) -> None:
@@ -87,7 +87,7 @@ class VoxelGrid:
         return PointCloud2(
             ensure_legacy_pcd(self.get_global_pointcloud()),
             frame_id=self._frame_id,
-            ts=self._latest_frame_ts if self._latest_frame_ts else time.time(),
+            ts=self._latest_frame_ts if self._latest_frame_ts is not None else time.time(),
         )
 
     @simple_mcache
