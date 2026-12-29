@@ -499,14 +499,20 @@ def _get_stored_data(reference: Path, explicit: Path | None) -> Path:
     unpacked = store / reference_hash
     if ".." in reference.parts:
         raise ValueError(f"Reference leaves its archive: {reference}")
-    # A top still writable is from a fetch stopped between macOS's rename and its chmod; a linked entry is left as it is.
-    stopped = not unpacked.is_symlink() and unpacked.is_dir() and unpacked.stat().st_mode & 0o222
+    # Only a macOS fetch of ours, stopped between its rename and its chmod, leaves a top writable; others' entries are used as they are.
+    stopped = (
+        sys.platform == "darwin"
+        and not unpacked.is_symlink()
+        and unpacked.is_dir()
+        and unpacked.stat().st_uid == os.getuid()
+        and unpacked.stat().st_mode & 0o222
+    )
     if explicit is None and (not unpacked.is_dir() or stopped):
         store.mkdir(parents=True, exist_ok=True)
         with FileLock(store / f".{reference_hash}.lock"):
             if not unpacked.is_dir():  # another process may have fetched it meanwhile
                 _fetch_archive(reference_hash, store)
-            if not unpacked.is_symlink():
+            elif stopped:
                 unpacked.chmod(unpacked.stat().st_mode & ~0o222)
     path = store / reference
     if not path.resolve().is_relative_to(unpacked.resolve()):
