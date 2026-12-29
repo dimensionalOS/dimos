@@ -18,6 +18,7 @@ Uses the existing GR00T task unchanged. This is a simulation demonstration,
 not a replacement connection, coordinator, or hardware firmware emulator.
 """
 
+from collections.abc import Iterable
 import math
 import threading
 import time
@@ -47,7 +48,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.modules.sim2_scene import desk_model
 from dimos.sim2.description import SceneConfig, joint_paths
 from dimos.sim2.modules.sim import SimModule
-from dimos.sim2.state import EntityIds, hashed_id
+from dimos.sim2.state import entity_ids, hashed_id
 from dimos.utils.data import LfsPath
 from dimos.utils.logging_config import setup_logger
 
@@ -63,6 +64,29 @@ POLICY = G1GrootWBCTaskConfig(
     default_ramp_seconds=0,
     decimation=1,
 )
+
+
+class EntityIds:
+    """A command producer's path -> id map, learned from the complete packets of the world it commands."""
+
+    def __init__(self) -> None:
+        self.ids: dict[str, int] = {}
+        self._identity: tuple[int, int, int, int] | None = None
+
+    def learn(self, state: WorldState) -> None:
+        """Take the ids of ``state``'s producer, once per (clock, epoch, source, model revision)."""
+        header = state.header
+        identity = header.clock_id, header.epoch, header.source_id, state.model_revision
+        if not state.incremental and identity != self._identity:
+            self.ids = entity_ids(state)
+            self._identity = identity
+
+    def resolve(self, paths: Iterable[str]) -> list[int] | None:
+        """The ids of ``paths``, or None before a packet naming all of them."""
+        try:
+            return [self.ids[path] for path in paths]
+        except KeyError:
+            return None
 
 
 class G1PolicyConfig(SceneConfig):
