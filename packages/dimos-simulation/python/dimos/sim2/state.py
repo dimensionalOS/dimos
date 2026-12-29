@@ -24,7 +24,6 @@ each one with a "path" CborObservation, which a mirror keeps across change packe
 from collections.abc import Callable, Iterable, Sequence
 from functools import lru_cache
 from hashlib import sha256
-import secrets
 from typing import TypeAlias
 
 import cbor2
@@ -65,11 +64,6 @@ WORLD_PATH = "world"
 def hashed_id(text: str) -> int:
     """A name as a header id: the first 8 bytes of its UTF-8 sha256, as a big-endian signed int64."""
     return int.from_bytes(sha256(text.encode()).digest()[:ID_BYTES], "big", signed=True)
-
-
-def random_clock_id() -> int:
-    """A new clock's SampleHeader.clock_id: a random int64."""
-    return int.from_bytes(secrets.token_bytes(ID_BYTES), "big", signed=True)
 
 
 def body_rows(state: WorldState) -> Rows:

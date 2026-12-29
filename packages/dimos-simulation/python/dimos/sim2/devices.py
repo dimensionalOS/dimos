@@ -17,7 +17,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass
 import math
 from typing import Any, TypeVar, cast
@@ -25,7 +25,6 @@ from typing import Any, TypeVar, cast
 from dimos.core.coordination.blueprints import (
     Blueprint,
     BlueprintProtocol,
-    ChoiceAtom,
     MetaBlueprint,
 )
 from dimos.hardware.hardware_module import Mount
@@ -51,23 +50,6 @@ class SimulatedRobot:
     def __post_init__(self) -> None:
         if not math.isfinite(self.contact_rate_hz) or self.contact_rate_hz < 0:
             raise ValueError("Contact rate must be finite and nonnegative")
-
-
-def validate(simulated: Iterable[SimulatedRobot]) -> None:
-    simulated = list(simulated)
-    robot_ids = [robot.robot_id for robot in simulated]
-    if len(set(robot_ids)) != len(robot_ids):
-        raise ValueError(f"duplicate simulated robot ids: {sorted(robot_ids)}")
-    unnamed = [robot for robot in simulated if not robot.robot_id]
-    if unnamed:
-        raise ValueError(
-            "a simulated robot is named by its namespace: put it in one, e.g. .namespace('g1')"
-        )
-
-
-def sim(backends: Mapping[str, Blueprint | MetaBlueprint], default: str) -> ChoiceAtom:
-    """The ``sim`` choice between physics backends: ``dimos run <blueprint> --choice sim=dimsim``."""
-    return ChoiceAtom(name="sim", choices=dict(backends), default=default)
 
 
 def meeting(spec: type[object], modules: Iterable[Any]) -> list[Any]:
