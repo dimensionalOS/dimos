@@ -28,7 +28,13 @@ import numpy as np
 from numpy.typing import NDArray
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdPhysics, UsdShade, Vt
 
-from dimos.m20_sim2.constants import MESH_MIN_POINTS
+from dimos.m20_sim2.constants import (
+    MESH_MIN_POINTS,
+    SRGB_GAMMA,
+    SRGB_LINEAR_CUTOFF,
+    SRGB_LINEAR_SLOPE,
+    SRGB_OFFSET,
+)
 from dimos.m20_sim2.scenes.colliders import ColliderPolicy, simplify_colliders
 from dimos.simulation.sim_world.body import COLLISION_GROUP
 from dimos.utils.logging_config import setup_logger
@@ -74,10 +80,16 @@ class Simplification:
     colliders: ColliderPolicy | None = None
     # How deep a scene's objects are (path elements: /scene/group/object is 3). A guide "collider" (an editor's proxy) collides only when its object has no collider of its own; set it to a scene's object level, or 0 to always collide guides.
     object_depth: int = 3
+    # This scene source's naming for editor guide colliders: a guide prim whose name starts with it is a collider, any other guide is dropped.
+    guide_collider_prefix: str = "collider"
 
 
 def _srgb_to_linear(c: NDArray[np.float64]) -> NDArray[np.float64]:
-    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    return np.where(
+        c <= SRGB_LINEAR_CUTOFF,
+        c / SRGB_LINEAR_SLOPE,
+        ((c + SRGB_OFFSET) / (1 + SRGB_OFFSET)) ** SRGB_GAMMA,
+    )
 
 
 @cache
@@ -317,11 +329,13 @@ def _object_of(prim: Any, depth: int) -> str:
     return str(path)
 
 
-def _sort_geometry(prim: Any, collided: set[str] | None = None, depth: int = 0) -> bool:
+def _sort_geometry(
+    prim: Any, collided: set[str] | None = None, depth: int = 0, guide_prefix: str | None = None
+) -> bool:
     """Colliders (PhysicsCollisionAPI, or a guide-purpose collider the scene's own loader collided with, when its object has no collider of its own: ``collided`` holds those that do, objects ``depth`` deep) collide and are hidden (MuJoCo group 3); every other surface only shows (group 0, which lidars see too). False for any other guide, to drop."""
     purpose = UsdGeom.Imageable(prim).ComputePurpose()
     if purpose == UsdGeom.Tokens.guide:
-        if not prim.GetName().startswith("collider"):
+        if guide_prefix is None or not prim.GetName().startswith(guide_prefix):
             return False
         # an editor's rough proxy (a tree's crown envelope to the ground) beside an object's own collider would block what the object leaves open
         if collided and _object_of(prim, depth) in collided:
@@ -469,7 +483,9 @@ def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, in
             ):
                 binding.ClearTargets(True)
             _drop_primvars(prim)
-            if not _sort_geometry(prim, collided, how.object_depth) or _too_few_points(prim):
+            if not _sort_geometry(
+                prim, collided, how.object_depth, how.guide_collider_prefix
+            ) or _too_few_points(prim):
                 guides.append(prim.GetPath())
     # Guides (helpers a scene editor draws) would be imported as surfaces (the spawn points' volumes are added back), and MuJoCo refuses a mesh of under 4 points.
     for path in guides:
