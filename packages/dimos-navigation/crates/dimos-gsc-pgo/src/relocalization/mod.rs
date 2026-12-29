@@ -610,8 +610,9 @@ impl GscPgo {
             self.mean_reach()
         };
         let separated = |item_a: usize, item_b: usize| {
-            let (sa, sb) = (xy(item_a), xy(item_b));
-            ((sa[0] - sb[0]).powi(2) + (sa[1] - sb[1]).powi(2)).sqrt() > separation
+            let (first_xy, second_xy) = (xy(item_a), xy(item_b));
+            ((first_xy[0] - second_xy[0]).powi(2) + (first_xy[1] - second_xy[1]).powi(2)).sqrt()
+                > separation
         };
         // each pair judged once, every live source's drift model built once (both cost a pass over the keyframes)
         let (cutoff, tag_cutoff) = (
@@ -920,11 +921,11 @@ impl GscPgo {
         let premap = &relocalization.premap;
         let radius = self.config.closure_search_radius;
         let same_place = |keyframe_a: usize, keyframe_b: usize| {
-            let (pa, pb) = (
+            let (first_position, second_position) = (
                 premap.keyframes[keyframe_a].position,
                 premap.keyframes[keyframe_b].position,
             );
-            mat3::norm(&mat3::sub(&pa, &pb)) <= radius
+            mat3::norm(&mat3::sub(&first_position, &second_position)) <= radius
         };
         let mut places: Vec<(usize, f64)> = Vec::new();
         for &(keyframe, yaw) in &candidate.look_alikes {
