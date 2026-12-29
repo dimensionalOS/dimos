@@ -23,13 +23,13 @@ from dimos.utils import data
 from dimos.utils.testing.legacy_pickle import LegacyPickleStore
 
 
-def test_clip_keeps_late_frames_in_file_order(tmp_path: Path) -> None:
+def test_clip_leaves_the_boundary_frame_to_the_next_clip(tmp_path: Path) -> None:
     store = LegacyPickleStore[Timestamped](tmp_path)
     before = nextafter(1.2, 0.0)
-    for ts in (1.0, before, 1.2, 1.3, 1.1):
+    for ts in (1.0, 1.1, before, 1.2, 1.3):
         store.save(Timestamped(ts=ts))
 
-    assert [ts for ts, _ in store.iterate_ts(seek=0.1, duration=0.1)] == [before, 1.1]
+    assert [ts for ts, _ in store.iterate_ts(seek=0.1, duration=0.1)] == [1.1, before]
 
 
 def test_save_after_read_keeps_packaged_frames_intact(

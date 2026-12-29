@@ -53,7 +53,7 @@ class LegacyPickleStore(TimeSeriesStore[T]):
             001.pickle
             ...
 
-    Replay follows file number order, even when timestamps arrive out of order.
+    Files are assumed to be in chronological order (timestamps increase with file number).
     No index is built - iteration is lazy and memory-efficient for large datasets.
 
     Usage:
@@ -179,7 +179,7 @@ class LegacyPickleStore(TimeSeriesStore[T]):
             if start is not None and ts < start:
                 continue
             if end is not None and ts >= end:
-                continue
+                break
 
             if self._autocast is not None:
                 data = self._autocast(data)
