@@ -35,7 +35,7 @@ PNG = bytes.fromhex(
 
 
 def _source(folder: Path) -> Path:
-    """A street: a textured near wall, a flat facade crossing the square's edge, a far box, a guide collider, and a tree with its own collider (its trunk) beside a guide one (its crown's envelope)."""
+    """A street: a textured near wall, a flat facade crossing the square's edge, a far box, a guide collider, a door that shows and collides, and a tree with its own collider (its trunk) beside a guide one (its crown's envelope)."""
     (folder / "red.png").write_bytes(PNG)
     stage = Usd.Stage.CreateNew(str(folder / "src.usda"))
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
@@ -73,6 +73,11 @@ def _source(folder: Path) -> Path:
     crown.CreatePurposeAttr(UsdGeom.Tokens.guide)
     crown.AddTranslateOp().Set(Gf.Vec3d(-3, 0, 2))
     crown.AddScaleOp().Set(Gf.Vec3f(2, 2, 2))
+    # a door that shows and collides as one prim
+    door = UsdGeom.Cube.Define(stage, "/town/door/visuals/v0")
+    door.AddTranslateOp().Set(Gf.Vec3d(0, -3, 1))
+    UsdPhysics.CollisionAPI.Apply(door.GetPrim())
+    UsdShade.MaterialBindingAPI.Apply(door.GetPrim()).Bind(material)
     ground = UsdGeom.Cube.Define(stage, "/town/ground")
     ground.AddScaleOp().Set(Gf.Vec3f(10, 10, 0.1))
     UsdPhysics.CollisionAPI.Apply(ground.GetPrim())
@@ -120,6 +125,11 @@ def test_a_scene_is_cut_flattened_and_loads(tmp_path):
     assert stage.GetPrimAtPath("/town/wall_box/collider").HasAPI(UsdPhysics.CollisionAPI)
     assert stage.GetPrimAtPath("/town/tree/collision/trunk").HasAPI(UsdPhysics.CollisionAPI)
     assert not stage.GetPrimAtPath("/town/tree/visuals/collider")
+    # the door still collides, and a copy of it shows (colliders are hidden)
+    assert stage.GetPrimAtPath("/town/door/visuals/v0").HasAPI(UsdPhysics.CollisionAPI)
+    door = stage.GetPrimAtPath("/town/door/visuals/v0_shown")
+    assert door and not door.HasAPI(UsdPhysics.CollisionAPI)
+    assert UsdShade.MaterialBindingAPI(door).ComputeBoundMaterial()[0]
 
     from importlib import import_module
 
