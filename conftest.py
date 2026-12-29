@@ -92,10 +92,7 @@ from dotenv import dotenv_values
 import pytest
 import tqdm
 
-# MuJoCo 4's USD plugin loads native libraries with RTLD_GLOBAL. On Linux,
-# importing it before Drake 1.49 aborts URDF collision parsing (invalid free).
-# Load Drake's parser first in environments that install it, before collection
-# imports any simulation modules. This is a native-library test workaround.
+# On Linux, MuJoCo USD's RTLD_GLOBAL libraries crash Drake's URDF parser unless Drake loads first.
 if platform.system() == "Linux" and importlib.util.find_spec("pydrake") is not None:
     import pydrake.multibody.parsing  # noqa: F401
 

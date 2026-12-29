@@ -51,6 +51,8 @@ def sensor_input(mocker):
             module.observations, "subscribe", side_effect=lambda cb: source.subscribe(cb).dispose
         )
         cleanup.callback(module.stop)
+        # Not deployed, so there are no camera devices to find: the queue starts without them.
+        mocker.patch("dimos.sim2.sensors.poses.when_scene_modules_started")
         module.start()
         _PoseSensorModule._configure(module, [])
         blocked, unblock = threading.Event(), threading.Event()

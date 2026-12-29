@@ -28,16 +28,29 @@ import subprocess
 from typing import Any
 
 import numpy as np
+from pydantic import BaseModel
 from scipy.spatial.transform import Rotation
 
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
+from dimos.sim2.constants import STANDARD_GRAVITY
 from dimos.sim2.devices import SimulatedRobot, validate
-from dimos.sim2.physics.dimsim.scene import PURPOSES, is_guide, stage_bodies
+from dimos.sim2.mujoco.names import short_names
+from dimos.sim2.physics.dimsim.scene import PURPOSES, stage_bodies
 from dimos.sim2.projection import LAYOUT, property_row
-from dimos.sim2.state import BODY_WIDTH, Rows
+from dimos.sim2.state import (
+    ANGULAR_ACCELERATION,
+    ANGULAR_VELOCITY,
+    BODY_WIDTH,
+    LINEAR_ACCELERATION,
+    LINEAR_VELOCITY,
+    ORIENTATION,
+    POSITION,
+    WORLD_PATH,
+    Rows,
+)
 from dimos.utils.deno import ensure_deno
 from dimos.utils.usd_utils.frames import world_frame_prims
 from dimos.utils.usd_utils.pxr import frame_name, load_pxr, open_stage
@@ -56,11 +69,30 @@ class PlanarServos:
     y_link: str
 
 
+class DimSimControllerConfig(BaseModel):
+    """The character controller that moves DimSim's robots, as DimSim's ServerPhysics sets it."""
+
+    # The gap kept from obstacles; larger snags less, smaller hugs walls closer.
+    offset_m: float = 0.05
+    # The tallest step a robot climbs, and the narrowest tread it needs to land on.
+    max_step_height_m: float = 0.25
+    min_step_width_m: float = 0.15
+    # How far down a robot snaps back to the ground after a step or a slope.
+    ground_snap_m: float = 0.5
+    # The steepest slope a robot climbs.
+    max_slope_deg: float = 45
+    # The largest piece of a turn checked for collisions at once; smaller catches thinner obstacles.
+    turn_check_deg: float = 2
+
+
 class DimSimBackend:
     """Select planar robots by their USD mount namespaces. Other rigid objects are props."""
 
-    def __init__(self, robots: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self, robots: tuple[str, ...] = (), controller: DimSimControllerConfig | None = None
+    ) -> None:
         self._robots = robots
+        self._controller = controller or DimSimControllerConfig()
         self._devices: dict[str, SimulatedRobot] = {}
         self._layout: NamedCbor | None = None
         self._world: subprocess.Popen[str] | None = None
@@ -81,12 +113,20 @@ class DimSimBackend:
         self._robots = tuple(mounts)
 
     def load(
-        self, scene: UsdModel, dt_ns: int, gravity_world: tuple[float, float, float] = (0, 0, -9.81)
+        self,
+        scene: UsdModel,
+        dt_ns: int,
+        gravity_world: tuple[float, float, float] = STANDARD_GRAVITY,
     ) -> None:
         if self._world is not None:
             raise RuntimeError("DimSim already loaded")
         self._pxr = pxr = load_pxr()
         self._stage = open_stage(scene.usd, root=scene.asset_root)
+        if (
+            pxr.UsdGeom.StageHasAuthoredMetersPerUnit(self._stage)
+            and pxr.UsdGeom.GetStageMetersPerUnit(self._stage) != 1
+        ):
+            raise ValueError("DimSim reads USD in meters; author metersPerUnit = 1")
         self._frames = {path: name for name, path in world_frame_prims(self._stage).items()}
         self._initial = {
             self._name(prim): _pose(pxr, prim)
@@ -104,25 +144,28 @@ class DimSimBackend:
         self.joint_ids = tuple(n for servo in self._servos.values() for n in servo.names)
         self.driven_joint_ids = self.joint_ids
         self.root_ids = tuple(b["name"] for b in bodies if "mass" in b)
-        if self._devices:
-            layout = [
-                [
-                    name,
-                    self.body_ids.index(servo.tip),
-                    [self.joint_ids.index(j) for j in servo.names],
-                    True,
-                    self._devices[name].odom_frame,
-                ]
-                for name, servo in self._servos.items()
+        layout: list[list[Any]] = [
+            [
+                name,
+                self.body_ids.index(servo.tip),
+                [self.joint_ids.index(joint) for joint in servo.names],
+                True,
+                self._devices[name].odom_frame if name in self._devices else None,
             ]
-            layout.extend(
-                [name, self.body_ids.index(name), [], False, None] for name in self.root_ids
-            )
-            self._layout = property_row("world", LAYOUT, layout)
+            for name, servo in self._servos.items()
+        ]
+        short = short_names(self.root_ids)
+        layout.extend(
+            [short[name], self.body_ids.index(name), [], False, None]
+            for name in self.root_ids
+            if short[name] not in self._servos
+        )
+        self._layout = property_row(WORLD_PATH, LAYOUT, layout)
         self._init = dict(
             op="init",
             timestep=dt_ns / 1e9,
             gravity=gravity_world,
+            controller=self._controller.model_dump(),
             bodies=bodies,
             meshes=meshes,
             robots=[box for _, box in robots.values()],
@@ -175,16 +218,22 @@ class DimSimBackend:
                 continue
             # Flatten a chain of fixed mounts into a single link-to-frame offset.
             base, tip = self._initial[link], self._initial[frame]
-            inverse = Rotation.from_quat(base[3:]).inv()
+            inverse = Rotation.from_quat(base[ORIENTATION]).inv()
             mounts.append(
                 (
                     link,
                     frame,
-                    inverse.apply(np.subtract(tip[:3], base[:3])),
-                    inverse * Rotation.from_quat(tip[3:]),
+                    inverse.apply(np.subtract(tip[POSITION], base[POSITION])),
+                    inverse * Rotation.from_quat(tip[ORIENTATION]),
                 )
             )
         return mounts
+
+    def interrupt(self) -> None:
+        """Unblock a call waiting on the worker, from any thread: the call then raises."""
+        process = self._world
+        if process is not None:
+            process.kill()
 
     def _name(self, prim: Any) -> str:
         path = str(prim.GetPath()).lstrip("/")
@@ -193,13 +242,11 @@ class DimSimBackend:
     def close(self) -> None:
         process, self._world = self._world, None
         if process is not None:
+            # The worker holds no state worth a clean exit.
+            process.kill()
+            process.wait()
             if process.stdin is not None:
                 process.stdin.close()
-            try:
-                process.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
             if process.stdout is not None:
                 process.stdout.close()
 
@@ -207,9 +254,12 @@ class DimSimBackend:
         process = self._world
         if process is None or process.stdin is None or process.stdout is None:
             raise RuntimeError("DimSim is closed")
-        process.stdin.write(json.dumps(request, allow_nan=False) + "\n")
-        process.stdin.flush()
-        line = process.stdout.readline()
+        try:
+            process.stdin.write(json.dumps(request, allow_nan=False) + "\n")
+            process.stdin.flush()
+            line = process.stdout.readline()
+        except OSError as error:
+            raise RuntimeError(f"DimSim exited ({process.poll()})") from error
         if not line:
             raise RuntimeError(f"DimSim exited ({process.poll()})")
         reply: dict[str, Any] = json.loads(line)
@@ -220,16 +270,23 @@ class DimSimBackend:
     def reset(self) -> None:
         self._commands = dict.fromkeys(self.joint_ids, 0.0)
         self._bodies = {
-            name: np.array((*pose, *([0.0] * 12))) for name, pose in self._initial.items()
+            name: np.array((*pose, *([0.0] * (BODY_WIDTH - ORIENTATION.stop))))
+            for name, pose in self._initial.items()
         }
         self._joints: dict[str, tuple[float, float]] = {}
         self._update(self._call(self._init))
 
     def place(self, body_id: str, pose: tuple[float, ...]) -> None:
-        if body_id not in self.root_ids or len(pose) != 7 or not np.isfinite(pose).all():
+        if (
+            body_id not in self.root_ids
+            or len(pose) != ORIENTATION.stop
+            or not np.isfinite(pose).all()
+        ):
             raise ValueError("place requires a free root and finite xyz/xyzw pose")
-        quaternion = Rotation.from_quat(pose[3:]).as_quat()
-        self._update(self._call(dict(op="place", name=body_id, pose=[*pose[:3], *quaternion])))
+        quaternion = Rotation.from_quat(pose[ORIENTATION]).as_quat()
+        self._update(
+            self._call(dict(op="place", name=body_id, pose=[*pose[POSITION], *quaternion]))
+        )
 
     def step(self) -> None:
         self._update(self._call({"op": "step"}))
@@ -247,29 +304,31 @@ class DimSimBackend:
 
         for link, frame, offset, orientation in self._mounts:
             base, mounted = self._bodies[link], self._bodies[frame]
-            rotation = Rotation.from_quat(base[3:7])
+            rotation = Rotation.from_quat(base[ORIENTATION])
             arm = rotation.apply(offset)
-            tangential = np.cross(base[10:13], arm)
+            tangential = np.cross(base[ANGULAR_VELOCITY], arm)
             mounted[:] = base
-            mounted[:3] += arm
-            mounted[3:7] = (rotation * orientation).as_quat()
-            mounted[7:10] += tangential
-            mounted[13:16] += np.cross(base[16:19], arm) + np.cross(base[10:13], tangential)
+            mounted[POSITION] += arm
+            mounted[ORIENTATION] = (rotation * orientation).as_quat()
+            mounted[LINEAR_VELOCITY] += tangential
+            mounted[LINEAR_ACCELERATION] += np.cross(base[ANGULAR_ACCELERATION], arm) + np.cross(
+                base[ANGULAR_VELOCITY], tangential
+            )
 
     def _observe_base(self, servo: PlanarServos, values: Rows, yaw: float) -> None:
         cosine, sine = math.cos(servo.mount_yaw), math.sin(servo.mount_yaw)
         axes = np.asarray([[cosine, sine], [-sine, cosine]])
-        xy = axes @ (values[:2] - servo.start[:2])
-        velocity = axes @ values[7:9]
-        acceleration = axes @ values[13:15]
+        xy = axes @ (values[POSITION][:2] - servo.start[:2])
+        velocity = axes @ values[LINEAR_VELOCITY][:2]
+        acceleration = axes @ values[LINEAR_ACCELERATION][:2]
         self._joints[servo.names[0]] = (float(xy[0]), float(velocity[0]))
         self._joints[servo.names[1]] = (float(xy[1]), float(velocity[1]))
-        self._joints[servo.names[2]] = (yaw - servo.start_yaw, float(values[12]))
-        for i, link in enumerate((servo.x_link, servo.y_link), 1):
+        self._joints[servo.names[2]] = (yaw - servo.start_yaw, float(values[ANGULAR_VELOCITY][2]))
+        for moved_axes, link in enumerate((servo.x_link, servo.y_link), 1):
             row = self._bodies[link]
-            row[:2] = self._initial[link][:2] + xy[:i] @ axes[:i]
-            row[7:9] = velocity[:i] @ axes[:i]
-            row[13:15] = acceleration[:i] @ axes[:i]
+            row[POSITION][:2] = self._initial[link][:2] + xy[:moved_axes] @ axes[:moved_axes]
+            row[LINEAR_VELOCITY][:2] = velocity[:moved_axes] @ axes[:moved_axes]
+            row[LINEAR_ACCELERATION][:2] = acceleration[:moved_axes] @ axes[:moved_axes]
         self._bodies[servo.tip] = values
 
     def read_bodies(self) -> Rows:
@@ -352,15 +411,16 @@ class DimSimBackend:
                 f"{robot_id}: no rigid body of it in the world; a robot is grafted into the "
                 f"world by mounting it, so mount it onto a frame of the scene"
             )
-        # Its frames are under its namespace on tf; its prims are named as its own layer names them.
-        x, y, yaw, moving = _planar_joints(pxr, robot_id, prims)
+        x_slider, y_slider, yaw_joint, moving, mount_yaw = _planar_joints(pxr, robot_id, prims)
         at = pxr.Usd.TimeCode.Default()
         placed = pxr.UsdGeom.Xformable(moving).ComputeLocalToWorldTransform(at)
-        mount = _joint_frame(pxr, x)
         inverse = placed.GetInverse()
         cache = pxr.UsdGeom.BBoxCache(at, PURPOSES)
         colliders = [p for p in prims if p.HasAPI(pxr.UsdPhysics.CollisionAPI)]
-        shaped = colliders or [p for p in prims if not is_guide(pxr, p)]
+        guide = pxr.UsdGeom.Tokens.guide
+        shaped = colliders or [
+            p for p in prims if pxr.UsdGeom.Imageable(p).ComputePurpose() != guide
+        ]
         corners = []
         for prim in shaped:
             if not prim.IsA(pxr.UsdGeom.Gprim):
@@ -375,22 +435,21 @@ class DimSimBackend:
         start = (x_start, y_start, z_start)
         start_yaw = _yaw(pxr, placed)
 
-        def joint_id(prim: Any) -> str:
-            return (
-                f"{robot_id}/{frame_name(prim)}" if robot_id in self._devices else self._name(prim)
-            )
-
+        names = tuple(
+            f"{robot_id}/{frame_name(joint)}" if robot_id in self._devices else self._name(joint)
+            for joint in (x_slider, y_slider, yaw_joint)
+        )
         servos = PlanarServos(
-            names=(joint_id(x), joint_id(y), joint_id(yaw)),
-            mount_yaw=_yaw(pxr, mount),
+            names=(names[0], names[1], names[2]),
+            mount_yaw=mount_yaw,
             start=start,
             start_yaw=start_yaw,
             tip=self._name(moving),
             x_link=self._name(
-                stage.GetPrimAtPath(pxr.UsdPhysics.Joint(x).GetBody1Rel().GetTargets()[0])
+                stage.GetPrimAtPath(pxr.UsdPhysics.Joint(x_slider).GetBody1Rel().GetTargets()[0])
             ),
             y_link=self._name(
-                stage.GetPrimAtPath(pxr.UsdPhysics.Joint(y).GetBody1Rel().GetTargets()[0])
+                stage.GetPrimAtPath(pxr.UsdPhysics.Joint(y_slider).GetBody1Rel().GetTargets()[0])
             ),
         )
         box = {
@@ -406,31 +465,64 @@ class DimSimBackend:
         return servos, box
 
 
-def _planar_joints(pxr: Any, robot_id: str, prims: Sequence[Any]) -> tuple[Any, Any, Any, Any]:
-    """A robot's slide along x, its slide along y and its turn about z, and the body the turn moves."""
-    found: dict[str, Any] = {}
+def _planar_joints(
+    pxr: Any, robot_id: str, prims: Sequence[Any]
+) -> tuple[Any, Any, Any, Any, float]:
+    """A robot's slide along x, its slide along y, its turn about z, the body the turn moves, and the yaw x slides along."""
+    found: dict[str, list[Any]] = {"x": [], "y": [], "yaw": []}
+    directions: dict[Any, Any] = {}
     for prim in prims:
-        if prim.IsA(pxr.UsdPhysics.PrismaticJoint):
-            axis = str(pxr.UsdPhysics.PrismaticJoint(prim).GetAxisAttr().Get())
-            found.setdefault(axis.lower(), prim)
-        elif prim.IsA(pxr.UsdPhysics.RevoluteJoint):
-            if str(pxr.UsdPhysics.RevoluteJoint(prim).GetAxisAttr().Get()) == "Z":
-                found.setdefault("yaw", prim)
-    missing = [kind for kind in ("x", "y", "yaw") if kind not in found]
-    if missing:
-        raise ValueError(
-            f"{robot_id}: the dimsim world moves a robot on three servos, a prismatic joint along "
-            f"X, one along Y and a revolute about Z, and it lacks {missing}"
+        if not prim.IsA(pxr.UsdPhysics.Joint) or prim.IsA(pxr.UsdPhysics.FixedJoint):
+            continue
+        if pxr.UsdPhysics.Joint(prim).GetJointEnabledAttr().Get() is False:
+            continue
+        typed = (
+            pxr.UsdPhysics.PrismaticJoint(prim)
+            if prim.IsA(pxr.UsdPhysics.PrismaticJoint)
+            else pxr.UsdPhysics.RevoluteJoint(prim)
+            if prim.IsA(pxr.UsdPhysics.RevoluteJoint)
+            else None
         )
-    targets = pxr.UsdPhysics.Joint(found["yaw"]).GetBody1Rel().GetTargets()
-    moving = found["yaw"].GetStage().GetPrimAtPath(targets[0]) if targets else None
+        if typed is None:
+            raise ValueError(f"{robot_id}: DimSim moves only x/y/yaw servos, not {prim.GetPath()}")
+        low, high = typed.GetLowerLimitAttr().Get(), typed.GetUpperLimitAttr().Get()
+        if any(limit is not None and math.isfinite(limit) for limit in (low, high)):
+            raise ValueError(
+                f"{robot_id}: DimSim's planar servos have no travel limits, {prim.GetPath()} does"
+            )
+        # The authored axis turns with the joint frame (localRot0), then with body0.
+        axis = pxr.Gf.Vec3d(*(float(token == str(typed.GetAxisAttr().Get())) for token in "XYZ"))
+        direction = _joint_frame(pxr, prim).TransformDir(axis).GetNormalized()
+        directions[prim] = direction
+        body0 = _joint_frame(pxr, prim, local=False)
+        local = body0.GetInverse().TransformDir(direction)
+        kind = (
+            ("x" if np.isclose(abs(local[0]), 1) else "y" if np.isclose(abs(local[1]), 1) else None)
+            if prim.IsA(pxr.UsdPhysics.PrismaticJoint)
+            else ("yaw" if np.isclose(local[2], 1) else None)
+        )
+        if kind is None:
+            raise ValueError(f"{robot_id}: {prim.GetPath()} is no x/y slide or turn about +z")
+        found[kind].append(prim)
+    wrong = [kind for kind, joints in found.items() if len(joints) != 1]
+    if wrong:
+        raise ValueError(
+            f"{robot_id}: the dimsim world moves a robot on exactly three servos, a prismatic joint "
+            f"along X, one along Y and a revolute about Z, and it has {wrong} missing or repeated"
+        )
+    (x_slider,), (y_slider,), (yaw_joint,) = found["x"], found["y"], found["yaw"]
+    x_direction, y_direction = directions[x_slider], directions[y_slider]
+    if not np.isclose(pxr.Gf.Cross(x_direction, y_direction)[2], 1):
+        raise ValueError(f"{robot_id}: its y slide must run 90 degrees left of its x slide")
+    targets = pxr.UsdPhysics.Joint(yaw_joint).GetBody1Rel().GetTargets()
+    moving = yaw_joint.GetStage().GetPrimAtPath(targets[0]) if targets else None
     if moving is None or not moving.IsValid():
-        raise ValueError(f"{robot_id}: its yaw joint {found['yaw'].GetPath()} turns no body")
-    return found["x"], found["y"], found["yaw"], moving
+        raise ValueError(f"{robot_id}: its yaw joint {yaw_joint.GetPath()} turns no body")
+    return x_slider, y_slider, yaw_joint, moving, math.atan2(x_direction[1], x_direction[0])
 
 
-def _joint_frame(pxr: Any, joint: Any) -> Any:
-    """Where a joint's body0 holds it, in the world."""
+def _joint_frame(pxr: Any, joint: Any, local: bool = True) -> Any:
+    """Where a joint's body0 holds it, in the world (body0's own frame when not ``local``)."""
     joined = pxr.UsdPhysics.Joint(joint)
     targets = joined.GetBody0Rel().GetTargets()
     at = pxr.Usd.TimeCode.Default()
@@ -440,6 +532,8 @@ def _joint_frame(pxr: Any, joint: Any) -> Any:
         if body is not None and body.IsValid()
         else pxr.Gf.Matrix4d(1.0)
     )
+    if not local:
+        return world
     position = joined.GetLocalPos0Attr().Get() or pxr.Gf.Vec3f(0, 0, 0)
     rotation = joined.GetLocalRot0Attr().Get() or pxr.Gf.Quatf(1, 0, 0, 0)
     local = pxr.Gf.Matrix4d().SetRotate(

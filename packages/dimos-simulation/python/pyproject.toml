@@ -30,7 +30,8 @@ dependencies = [
     "cbor2",
     "eclipse-zenoh", # habitat/server.py, which Habitat's own Python runs
     "mjcf-to-urdf>=0.1.1", # robot/assets/mjcf.py
-    "mujoco>=3.3.4",
+    "mujoco>=3.3.4; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+    "mujoco>=3.3.4,<4; sys_platform == 'darwin' and platform_machine == 'x86_64'", # MuJoCo 4 has no Intel Mac wheels
     "numpy",
     "Pillow",
     "pydantic",
@@ -43,11 +44,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The native USD reader registers with MuJoCo on import. Wheels cover CPython
-# 3.11–3.13 on macOS and Linux x86_64.
+# MuJoCo's native USD reader, only where it has wheels (CPython 3.11–3.13 on Apple Silicon and Linux x86_64).
 sim2 = [
-    "mujoco>=4; python_version >= '3.11' and python_version < '3.14' and (sys_platform != 'linux' or platform_machine != 'aarch64')",
-    "mujoco-usd>=4; python_version >= '3.11' and python_version < '3.14' and (sys_platform != 'linux' or platform_machine != 'aarch64')",
+    "mujoco>=4; python_version >= '3.11' and python_version < '3.14' and ((sys_platform == 'darwin' and platform_machine == 'arm64') or (sys_platform == 'linux' and platform_machine == 'x86_64'))",
+    "mujoco-usd>=4; python_version >= '3.11' and python_version < '3.14' and ((sys_platform == 'darwin' and platform_machine == 'arm64') or (sys_platform == 'linux' and platform_machine == 'x86_64'))",
 ]
 
 # The learned gaits of the Go2 (go2_legged/policy.py, mujoco/policy.py). Not a requirement:
