@@ -133,8 +133,7 @@ def test_the_observation_is_the_real_controller_s_frame(twin, monkeypatch):
     twin.act(NOW)
     (obs,) = session(twin).inputs
     frame = obs[:53]
-    # rl_deploy's basic_stair frame: gyro x 0.25, projected gravity, command (vx, vy, wz x 0.25), the legs' angles off the
-    # default pose and their speeds x 0.05 (hipx, hipy, knee in fours), the wheels' speeds x 0.05, the last action
+    # rl_deploy's basic_stair frame: gyro x 0.25, gravity, command (wz x 0.25), legs' angles off default and speeds x 0.05, wheel speeds x 0.05, last action
     gravity = [0.0, -math.sin(roll), -math.cos(roll)]
     # 0.6 m/s on 0x3003 is axis 0.3 (/REAL_STEER over 2), slewed by 0.04 a step, x command_max 2: 0.08 m/s first
     command = [0.08, 0.0, 0.0]
