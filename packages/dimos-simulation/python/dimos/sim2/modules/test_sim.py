@@ -36,6 +36,22 @@ def test_physics_advances_without_any_controller(make_sim):
     assert sim.status()["epoch"] == 0
 
 
+def test_independent_controllers_in_one_burst_reach_physics(make_sim, command):
+    sim, actions = make_sim(with_actions=True)
+    observation = sim.inspect()
+    commands = []
+    for name in observation.joint_truth.name:
+        if name.endswith("/slide_x"):
+            action = command(observation.header, names=(name,))
+            action.header.source_id = name
+            commands.append(action)
+    assert len(commands) == 2
+    for action in commands:
+        actions.publish(action)
+    wait_until(lambda: sim.status()["accepted_commands"] == 2, timeout=3)
+    assert sim.status()["rejected_commands"] == 0
+
+
 def test_delayed_valid_action_applies_without_rewinding_or_waiting(make_sim, command):
     sim = make_sim(joint_ids=("world/world/left_mount/cartesian_pusher/joints/slide_x",))
     sample = sim.inspect()
