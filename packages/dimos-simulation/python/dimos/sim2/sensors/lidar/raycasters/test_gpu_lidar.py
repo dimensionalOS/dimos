@@ -24,12 +24,14 @@ from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
 from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
 from dimos.sim2.sensors.lidar.modules.render_module import LidarRenderModule
+from dimos.sim2.sensors.lidar.raycasters import lidar_render
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import (
     GpuRaySceneRaycaster,
     PackedPointCloud2,
     _returns,
     gpu_ray_scene_native,
 )
+from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
 from dimos.sim2.sensors.lidar.raycasters.test_ray_scene import pushers  # noqa: F401
 from dimos.sim2.state import BODY_WIDTH
@@ -38,6 +40,18 @@ from dimos.simulation.sensors.airy import pattern as airy
 LIDAR_FRAME = "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/lidar"
 
 
+def test_auto_falls_back_only_when_native_backends_are_unavailable(mocker):
+    config = lidar_render.RaycastConfig(lidar_backend="auto")
+    mocker.patch.object(
+        lidar_render, "gpu_ray_scene_native", side_effect=RuntimeError("no adapter")
+    )
+    embree = mocker.patch.object(lidar_render, "ray_scene_native")
+    assert isinstance(config.make_raycaster(), RaySceneRaycaster)
+    embree.side_effect = ImportError("no extension")
+    assert isinstance(config.make_raycaster(), MujocoRaycaster)
+
+
+@pytest.mark.self_hosted
 def test_packed_cloud_encodes_its_bytes_and_decodes_its_points():
     rng = np.random.default_rng(0)
     points = rng.normal(size=(100, 3)).astype(np.float32)

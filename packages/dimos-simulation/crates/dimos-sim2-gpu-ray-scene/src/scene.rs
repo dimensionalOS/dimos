@@ -391,6 +391,11 @@ fn open(options: &Options) -> Result<(wgpu::Device, wgpu::Queue), Error> {
 pub fn adapter_info(options: &Options) -> Result<String, Error> {
     let (device, _) = open(options)?;
     let info = device.adapter_info();
+    // Software Vulkan can implement ray queries but is not an accelerator.
+    // The explicit GPU backend still supports it for parity tests.
+    if info.device_type == wgpu::DeviceType::Cpu {
+        return Err(error(format!("{} is a software adapter", info.name)));
+    }
     Ok(format!("{} ({:?})", info.name, info.backend))
 }
 

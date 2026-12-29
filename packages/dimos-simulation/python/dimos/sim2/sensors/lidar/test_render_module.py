@@ -127,6 +127,21 @@ def test_a_sweep_due_behind_a_queue_waits_and_a_newer_one_replaces_it(world, pos
     assert [m.ts for m in lidar.messages] == [pytest.approx(0.1)]
 
 
+def test_queued_sweep_cannot_cross_a_world_reset(world, poses, request):
+    render = LidarRenderModule(raycaster=MujocoRaycaster, lidars=("left",))
+    request.addfinalizer(render.dispose)
+    lidar = Recorder()
+    render.add_lidar(sensor("left"), lidar, Recorder(), "left")
+    render.open_sensor(world)
+    request.addfinalizer(render.close_sensor)
+    for tick in range(51):
+        render.acquire(moving(poses, tick), latest=False)
+    reset = moving(poses, 0)
+    reset.header.epoch += 1
+    render.acquire(reset)
+    assert not lidar.messages
+
+
 def test_lidars_leaving_out_different_bodies_get_a_scene_each(mujoco_usd, world, request):
     render = LidarRenderModule(raycaster=MujocoRaycaster, lidars=("left", "right", "camera"))
     request.addfinalizer(render.dispose)

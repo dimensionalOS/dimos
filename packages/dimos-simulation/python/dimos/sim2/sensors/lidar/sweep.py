@@ -78,6 +78,10 @@ class LidarSweep:
         self._sampling = Acquisition(c.scan_hz)
         self._epoch = -1
 
+    @property
+    def epoch(self) -> int:
+        return self._epoch
+
     def open(self, raycaster: Raycaster) -> None:
         """Cast on ``raycaster``, loaded with (at least) this lidar's excluded bodies."""
         self.raycaster = raycaster
