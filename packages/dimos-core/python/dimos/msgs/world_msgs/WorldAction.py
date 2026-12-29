@@ -16,11 +16,11 @@
 
 from __future__ import annotations
 
+from dimos.constants import NS_PER_SECOND
 from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.raw.world_msgs.CborKeyValueCommand import CborKeyValueCommand
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.WorldAction import WorldAction as LCMWorldAction
-from dimos.msgs.world_msgs.WorldObservations import NS_PER_SECOND
 
 
 class WorldAction(LCMWorldAction):  # type: ignore[misc]

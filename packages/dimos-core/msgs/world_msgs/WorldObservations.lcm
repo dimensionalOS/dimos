@@ -1,7 +1,6 @@
 package world_msgs;
 
-// What a simulated world observed at one step, for whichever entities it covers: all of them is a full update, some is a partial one, and a receiver applies the ids it gets.
-// Entities are int64 ids the world assigns (0 is the world itself); each one's name comes as its "path" key in cbor_key_values, in or before the first message with that id.
+// What a simulated world observed at one step, for whichever entities it covers: all of them is a full update, some is a partial one, and a receiver applies the ids it gets. Entities are ids the world assigns (0 is the world itself), and each one's name comes as its "path" key in cbor_key_values, in or before the first message with that id.
 struct WorldObservations {
     // Sim time plus the Unix time the sim started at
     std_msgs.Time timestamp;

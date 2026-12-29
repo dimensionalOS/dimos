@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from dimos.constants import NS_PER_SECOND
 from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.raw.world_msgs.BodyState import BodyState
 from dimos.msgs.raw.world_msgs.CborKeyValue import CborKeyValue
@@ -23,8 +24,6 @@ from dimos.msgs.raw.world_msgs.JointState import JointState
 from dimos.msgs.raw.world_msgs.WorldObservations import (
     WorldObservations as LCMWorldObservations,
 )
-
-NS_PER_SECOND = 1_000_000_000
 
 
 class WorldObservations(LCMWorldObservations):  # type: ignore[misc]

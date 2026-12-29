@@ -74,6 +74,8 @@ REGISTER_CHANNEL = "core/register"
 # What a native module's registration says it is; packages/dimos-core/crates/dimos-module/src/rpc.rs writes the same word.
 MODULE_REGISTRATION_KIND = "module"
 
+NS_PER_SECOND = 1_000_000_000
+
 # From https://github.com/lcm-proj/lcm.git
 LCM_MAX_CHANNEL_NAME_LENGTH = 63
 
