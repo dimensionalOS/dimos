@@ -17,7 +17,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io::{BufRead, Write};
-use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::fd::FromRawFd;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
 
@@ -237,26 +237,16 @@ fn answer(out: &mut impl Write, result: Result<serde_json::Value, String>) -> bo
 }
 
 fn main() {
-    let fd: i32 = match std::env::args().nth(1).and_then(|a| a.parse().ok()) {
-        Some(fd) => fd,
-        None => {
-            eprintln!("usage: sim2_usdcam <pixels fd>");
-            std::process::exit(2);
-        }
+    let fds: Vec<i32> = std::env::args()
+        .skip(1)
+        .filter_map(|a| a.parse().ok())
+        .collect();
+    let [pixels, answers] = fds[..] else {
+        eprintln!("usage: sim2_usdcam <pixels fd> <answers fd>");
+        std::process::exit(2);
     };
-    // SAFETY: the parent passes this descriptor to this process alone, open for reading and writing.
-    let pixels = unsafe { File::from_raw_fd(fd) };
-    // SAFETY: dup and dup2 on this process's own descriptors, so answers keep stdout and a library's prints go to stderr.
-    let answers = unsafe {
-        let answers = libc::dup(std::io::stdout().as_raw_fd());
-        if answers < 0
-            || libc::dup2(std::io::stderr().as_raw_fd(), std::io::stdout().as_raw_fd()) < 0
-        {
-            eprintln!("sim2_usdcam: could not set its answers apart from stdout");
-            std::process::exit(2);
-        }
-        File::from_raw_fd(answers)
-    };
+    // SAFETY: the parent passes these descriptors to this process alone (pixels read-write, answers write-only).
+    let (pixels, answers) = unsafe { (File::from_raw_fd(pixels), File::from_raw_fd(answers)) };
     let mut out = std::io::LineWriter::new(answers);
     let stdin = std::io::stdin();
     let mut lines = stdin.lock().lines();
