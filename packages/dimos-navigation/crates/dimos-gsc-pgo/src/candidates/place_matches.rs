@@ -26,7 +26,7 @@ pub(crate) struct PlaceMatch {
     pub(crate) keyframe: usize,
     pub(crate) rank: Option<usize>,
     pub(crate) score: f64,
-    /// The candidate's `guess_yaw` (NaN = none).
+    /// The heading from the source's body to the target's (`yaw_from_shift`; the message's `guess_yaw` negated; NaN = none).
     pub(crate) yaw: f64,
 }
 
@@ -129,7 +129,8 @@ impl GscPgo {
                 keyframe,
                 rank: usize::try_from(candidate.rank).ok(),
                 score: candidate.score,
-                yaw: candidate.guess_yaw,
+                // the message's yaw turns query points into the match's frame; inside GSC a match's yaw is yaw_from_shift's, its negation
+                yaw: -candidate.guess_yaw,
             };
             if candidate.proposed {
                 proposal = Some(found);
@@ -233,13 +234,13 @@ impl GscPgo {
         walked.sort_by_key(|candidate| candidate.rank);
         let look_alikes: Vec<(f64, f64)> = walked
             .iter()
-            .map(|candidate| (candidate.match_time, candidate.guess_yaw))
+            .map(|candidate| (candidate.match_time, -candidate.guess_yaw))
             .collect();
         if let Some(query) = self.keyframe_at(proposal.query_time) {
             self.take_cross_map(
                 query,
                 proposal.match_time,
-                proposal.guess_yaw,
+                -proposal.guess_yaw,
                 proposal.score,
                 &look_alikes,
             );

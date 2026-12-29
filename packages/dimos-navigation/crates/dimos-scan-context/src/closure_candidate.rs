@@ -264,7 +264,9 @@ fn candidates_at(
     }
     sent.into_iter()
         .map(|(found, proposed)| {
-            let half_yaw = found.yaw / 2.0;
+            // the message's guess places query points in the match's frame: the negation of yaw_from_shift's yaw
+            let guess_yaw = -found.yaw;
+            let half_yaw = guess_yaw / 2.0;
             ClosureCandidate {
                 match_time: match_times(found.keyframe),
                 guess_orientation_xyzw: [0.0, 0.0, half_yaw.sin(), half_yaw.cos()],
@@ -272,7 +274,7 @@ fn candidates_at(
                 score: score_of_distance(found.distance),
                 rank: found.rank.map_or(-1, |rank| rank as i32),
                 proposed,
-                guess_yaw: found.yaw,
+                guess_yaw,
                 ..base.clone()
             }
         })
