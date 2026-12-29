@@ -34,6 +34,17 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 
+def renderer_names(namespace: str, configured: str) -> set[str]:
+    """A shared renderer may live beside a device or above its mount namespace."""
+    if configured.startswith("/"):
+        return {configured.lstrip("/")}
+    names = {configured}
+    while namespace:
+        names.add(f"{namespace}/{configured}")
+        namespace = namespace.rpartition("/")[0]
+    return names
+
+
 class PoseSensorConfig(SceneConfig):
     pass
 
