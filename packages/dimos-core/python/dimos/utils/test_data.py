@@ -976,9 +976,13 @@ def test_reference_must_stay_inside_its_archive(tmp_path, monkeypatch, setting):
     monkeypatch.delenv("DIMOS_DATA_DIR", raising=False)
     monkeypatch.setenv(setting, str(tmp_path))
 
-    for member in ("../other", "link"):
-        with pytest.raises(ValueError, match="leaves its archive"):
-            data.get_data(f"{_NO_ARCHIVE}/{member}")
+    try:
+        for member in ("../other", "link"):
+            with pytest.raises(ValueError, match="leaves its archive"):
+                data.get_data(f"{_NO_ARCHIVE}/{member}")
+    finally:
+        # An installed archive is read-only, so pytest could not clean it up.
+        root.chmod(0o755)
 
 
 def test_packaged_reference_can_use_a_linked_hash_directory(tmp_path, monkeypatch):
@@ -1060,4 +1064,5 @@ def test_a_stored_archive_left_writable_by_a_stopped_fetch_is_made_read_only_wit
     assert data._get_stored_data(Path("abc123/scene.usda"), None).read_text() == "#usda 1.0\n"
     assert not unpacked.stat().st_mode & 0o222
     fetch.assert_not_called()
+    # So pytest can clean it up.
     unpacked.chmod(0o755)

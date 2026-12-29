@@ -15,6 +15,7 @@
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+import math
 from pathlib import Path
 import threading
 import uuid
@@ -38,6 +39,9 @@ from dimos.utils.usd_utils.assets import asset_hash, resolve_usd_assets
 from dimos.utils.usd_utils.layers import usd_under_namespace
 
 pytest.importorskip("pxr")
+
+# No give-up time, so a slow machine never fails a fetch; a lost message is asked for again each second.
+_UNHURRIED = {"timeout": math.inf, "reask_interval": 1.0}
 
 
 @contextmanager
@@ -87,7 +91,7 @@ def test_a_client_lays_the_files_out_so_its_layers_resolve_and_fetches_a_kept_fi
     with _providing(_robot(tmp_path / "robot"), namespace) as (files, announce, asked):
         # Asked before the files are announced: the request is sent again when they are.
         with ThreadPoolExecutor(max_workers=1) as pool:
-            fetching = pool.submit(fetch_hardware_files, namespace, cache)
+            fetching = pool.submit(fetch_hardware_files, namespace, cache, **_UNHURRIED)
             # A fetch that fails before asking ends the wait too, and result() raises its error.
             fetching.add_done_callback(lambda _: asked.set())
             asked.wait()
@@ -117,7 +121,7 @@ def test_a_client_lays_the_files_out_so_its_layers_resolve_and_fetches_a_kept_fi
 
         unsubscribe = listening.subscribe(listen)
         try:
-            assert fetch_hardware_files(namespace, cache) == usd
+            assert fetch_hardware_files(namespace, cache, **_UNHURRIED) == usd
             # The listener runs on its own thread, behind the client's: it has seen every reply once it sees one sent after them.
             listening.publish(File(marker, b""))
             drained.wait()
@@ -157,7 +161,7 @@ def Xform "robot"
     namespace = f"files_{uuid.uuid4().hex[:8]}"
     with _providing(robot, namespace) as (files, announce, _):
         announce()
-        usd = fetch_hardware_files(namespace, tmp_path / "cache")
+        usd = fetch_hardware_files(namespace, tmp_path / "cache", **_UNHURRIED)
         stage = Usd.Stage.Open(str(usd))
         assert stage.GetPrimAtPath(f"/{namespace}/robot/base")
 
@@ -177,7 +181,7 @@ def test_a_layer_also_called_root_usda_is_fetched_as_itself(tmp_path: Path) -> N
     namespace = f"files_{uuid.uuid4().hex[:8]}"
     with _providing(robot, namespace) as (_files, announce, _):
         announce()
-        usd = fetch_hardware_files(namespace, tmp_path / "cache")
+        usd = fetch_hardware_files(namespace, tmp_path / "cache", **_UNHURRIED)
         stage = Usd.Stage.Open(str(usd))
         assert stage.GetPrimAtPath(f"/{namespace}/robot/plate")
 
@@ -191,7 +195,7 @@ def test_a_relative_cache_still_links_to_its_files(
     monkeypatch.chdir(tmp_path)
     with _providing(_robot(tmp_path / "robot"), namespace) as (_files, announce, _):
         announce()
-        usd = fetch_hardware_files(namespace, Path("cache"))
+        usd = fetch_hardware_files(namespace, Path("cache"), **_UNHURRIED)
         stage = Usd.Stage.Open(str(usd))
         assert stage.GetPrimAtPath(f"/{namespace}/robot/arm/forearm")
 
@@ -213,7 +217,7 @@ def _answering(namespace: str, files: dict[str, bytes], cache: Path) -> list[str
 
     unsubscribe = requests.subscribe(answer)
     try:
-        fetch_hardware_files(namespace, cache)
+        fetch_hardware_files(namespace, cache, **_UNHURRIED)
     finally:
         unsubscribe()
         requests.stop()
@@ -282,7 +286,7 @@ def test_each_copy_of_a_part_gets_its_own_files_even_when_declared_or_alike(
     namespace = f"files_{uuid.uuid4().hex[:8]}"
     with _providing(root / "robot.usda", namespace) as (_files, announce, _):
         announce()
-        usd = fetch_hardware_files(namespace, tmp_path / "cache")
+        usd = fetch_hardware_files(namespace, tmp_path / "cache", **_UNHURRIED)
     # One mesh link per part copy, each beside the layer that names it.
     linked = sorted(path.read_bytes() for path in usd.parent.rglob("*.obj"))
     assert linked == sorted([_HULL, _HULL, _FOREARM])
@@ -334,7 +338,7 @@ def test_unversioned_files_do_not_change_an_earlier_tree(tmp_path: Path) -> None
         part.write_text(f'#usda 1.0\n(defaultPrim = "{name}")\ndef Xform "{name}" {{}}\n')
         with _providing(robot, namespace) as (_, announce, _):
             announce()
-            paths.append(fetch_hardware_files(namespace, tmp_path / "cache"))
+            paths.append(fetch_hardware_files(namespace, tmp_path / "cache", **_UNHURRIED))
     assert paths[0].read_bytes() == paths[1].read_bytes()
     assert paths[0] != paths[1]
     assert "first" in (paths[0].parent / "files/part.usda").read_text()
@@ -345,7 +349,7 @@ def test_fetch_stops_both_transports_if_response_start_fails(mocker, tmp_path):
     responses.start.side_effect = TimeoutError("partial start")
     mocker.patch.object(hardware_file_client, "make_transport", side_effect=[requests, responses])
     with pytest.raises(TimeoutError, match="partial start"):
-        fetch_hardware_files("robot", tmp_path)
+        fetch_hardware_files("robot", tmp_path, **_UNHURRIED)
     requests.stop.assert_called_once()
     responses.stop.assert_called_once()
 
@@ -387,7 +391,7 @@ _PART = b'#usda 1.0\n(\n    defaultPrim = "part"\n)\n\ndef Xform "part"\n{\n}\n'
 def test_a_lost_request_is_asked_again(mocker, tmp_path: Path) -> None:
     bus = _Bus({HARDWARE_USD: _REFERENCING_PART, "part.usda": _PART}, drop_first={"part.usda"})
     mocker.patch.object(hardware_file_client, "make_transport", side_effect=bus.transports(mocker))
-    usd = fetch_hardware_files("robot", tmp_path / "cache", reask_interval=0)
+    usd = fetch_hardware_files("robot", tmp_path / "cache", timeout=math.inf, reask_interval=0)
     assert (usd.parent / "part.usda").read_bytes() == _PART
     assert bus.asked.count("part.usda") == 2
 
@@ -406,7 +410,7 @@ def test_a_url_a_layer_names_is_not_asked_for(mocker, tmp_path: Path) -> None:
     root = b'#usda 1.0\n\ndef Xform "robot" (\n    prepend references = @omniverse://localhost/Robots/arm.usd@\n)\n{\n}\n'
     bus = _Bus({HARDWARE_USD: root})
     mocker.patch.object(hardware_file_client, "make_transport", side_effect=bus.transports(mocker))
-    fetch_hardware_files("robot", tmp_path / "cache")
+    fetch_hardware_files("robot", tmp_path / "cache", **_UNHURRIED)
     assert bus.asked == [HARDWARE_USD]
 
 

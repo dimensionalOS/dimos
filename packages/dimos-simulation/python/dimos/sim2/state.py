@@ -34,16 +34,21 @@ from numpy.typing import NDArray
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.cbor import NamedCbor, validate_cbor_entries
-from dimos.sim2.constants import UNIT_QUATERNION_TOLERANCE
+from dimos.sim2.constants import (
+    ENTITY_PATH_CACHE,
+    ID_BYTES,
+    NAMING_CACHE,
+    UNIT_QUATERNION_TOLERANCE,
+)
 
 Rows: TypeAlias = NDArray[np.float64]
-BODY_WIDTH = 19
 POSITION = slice(0, 3)
 ORIENTATION = slice(3, 7)
 LINEAR_VELOCITY = slice(7, 10)
 ANGULAR_VELOCITY = slice(10, 13)
 LINEAR_ACCELERATION = slice(13, 16)
 ANGULAR_ACCELERATION = slice(16, 19)
+BODY_WIDTH = ANGULAR_ACCELERATION.stop
 # A joint row's values, in order.
 JOINT_FIELDS = ("position", "velocity", "effort")
 JOINT_WIDTH = len(JOINT_FIELDS)
@@ -57,12 +62,12 @@ WORLD_PATH = "world"
 
 def hashed_id(text: str) -> int:
     """A name as a header id: the first 8 bytes of its UTF-8 sha256, as a big-endian signed int64."""
-    return int.from_bytes(sha256(text.encode()).digest()[:8], "big", signed=True)
+    return int.from_bytes(sha256(text.encode()).digest()[:ID_BYTES], "big", signed=True)
 
 
 def random_clock_id() -> int:
     """A new clock's SampleHeader.clock_id: a random int64."""
-    return int.from_bytes(secrets.token_bytes(8), "big", signed=True)
+    return int.from_bytes(secrets.token_bytes(ID_BYTES), "big", signed=True)
 
 
 def body_rows(state: WorldState) -> Rows:
@@ -81,7 +86,7 @@ def joint_rows(state: WorldState) -> Rows:
     return np.asarray(state.joint_values, dtype=np.float64).reshape(count, JOINT_WIDTH)
 
 
-@lru_cache(maxsize=65536)
+@lru_cache(maxsize=ENTITY_PATH_CACHE)
 def _path(raw: bytes) -> str:
     path = cbor2.loads(raw)
     if not isinstance(path, str) or not path:
@@ -120,7 +125,7 @@ def joint_names(state: WorldState) -> list[str]:
     return _named(state.joint_ids, entity_paths(state))
 
 
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=NAMING_CACHE)
 def naming(paths: tuple[str, ...]) -> tuple[dict[str, int], tuple[CborObservation, ...]]:
     """A producer's ids for ``paths`` (1, 2, ... in order) and the "path" observations naming them."""
     ids = {path: entity for entity, path in enumerate(paths, start=WORLD_ID + 1)}

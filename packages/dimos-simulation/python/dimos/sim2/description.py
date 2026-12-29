@@ -19,9 +19,12 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
+from pydantic import Field
+
 from dimos.core.module import ModuleConfig
 from dimos.hardware.hardware_file_client import fetch_hardware_files
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.constants import ID_BYTES
 from dimos.sim2.devices import meeting
 from dimos.sim2.protocols.devices import HardwareSpec
 from dimos.sim2.scene import check_same_units, check_spawn_fits, layer_file, overlay_usds
@@ -36,20 +39,29 @@ from dimos.utils.usd_utils.pxr import frame_path, layer_from, load_pxr, open_sta
 class SceneConfig(ModuleConfig):
     # A whole world USD (for a physics test); blueprints leave it empty and compose their HardwareModules.
     scene: UsdModel | Path | None = None
+    # Seconds composing may wait on the hardware files: raise it for a scene of many large meshes on a slow link.
+    hardware_fetch_timeout: float = Field(default=30.0, gt=0)
+    # Seconds between asking again for files still owed, as a request or reply can be lost on the bus.
+    hardware_reask_interval: float = Field(default=1.0, gt=0)
 
 
-def fetched_usd(namespace: str) -> str:
+def fetched_usd(namespace: str, config: SceneConfig) -> str:
     """Resolve the hardware file service's verified assets on this host."""
-    local = fetch_hardware_files(namespace)
+    local = fetch_hardware_files(
+        namespace,
+        timeout=config.hardware_fetch_timeout,
+        reask_interval=config.hardware_reask_interval,
+    )
     return resolve_usd_assets(local.read_text(), str(local.parent))
 
 
-def compose_scene(modules: Sequence[Any]) -> UsdModel:
+def compose_scene(modules: Sequence[Any], config: SceneConfig | None = None) -> UsdModel:
+    fetching = config or SceneConfig()
     hardware = meeting(HardwareSpec, modules)
 
     def fetch(module: Any) -> tuple[str, str | None]:
         namespace = module.instance_name.rpartition("/")[0]
-        return fetched_usd(namespace), module.attached_to()
+        return fetched_usd(namespace, fetching), module.attached_to()
 
     return compose_usds(safe_thread_map(hardware, fetch))
 
@@ -95,7 +107,7 @@ def scene_revision(scene: UsdModel) -> int:
     # And every file it reaches by content, as a dependency can change under the same name.
     for digest in sorted(_dependency_digests(materialize_scene(scene))):
         revision.update(digest)
-    return int.from_bytes(revision.digest()[:8], "big", signed=True)
+    return int.from_bytes(revision.digest()[:ID_BYTES], "big", signed=True)
 
 
 def _dependency_digests(scene: UsdModel) -> list[bytes]:

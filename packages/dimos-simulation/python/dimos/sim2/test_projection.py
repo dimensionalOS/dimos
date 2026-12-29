@@ -101,7 +101,7 @@ def test_mounted_device_keeps_sim_clock_and_commands_its_joints_by_id() -> None:
     assert seen.ts == last.acquired_at_wall_ns
     names, values = seen.joints(name)
     assert names == ["finger"] and values.tolist() == [[0.02, 0.0, 0.0]]
-    cmd = seen.action(JointTargets(name, ("finger",), position=(0.04,)))
+    cmd = seen.action(JointTargets(name, ("finger",), position=(0.04,)), valid_for_ns=1)
     message = ActionCommand.lcm_decode(cmd.lcm_encode())
     assert message.header.clock_id == last.header.clock_id
     assert message.apply_at_ns == last.header.time_ns

@@ -18,3 +18,13 @@ import numpy as np
 
 # How far an orientation quaternion's length may be from 1: 16 float32 rounding steps, a margin for poses from float32 code (sim2's own float64 poses are ~1e-15 off).
 UNIT_QUATERNION_TOLERANCE = 16 * float(np.finfo(np.float32).eps)
+# Bytes of a header or entity id: an int64.
+ID_BYTES = np.dtype(np.int64).itemsize
+# Entity paths remembered decoded: more than any scene has entities, so a steady stream never decodes one twice.
+ENTITY_PATH_CACHE = 65536
+# Producers whose path naming is remembered: a world has one physics producer, plus a few on a handoff.
+NAMING_CACHE = 8
+# CBOR observations larger than this are checked every time rather than remembered.
+REMEMBERED_OBSERVATION_BYTES = 64 * 1024
+# Valid observations remembered: with REMEMBERED_OBSERVATION_BYTES, at most 2 MiB.
+REMEMBERED_OBSERVATIONS = 32

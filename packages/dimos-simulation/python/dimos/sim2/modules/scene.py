@@ -37,7 +37,7 @@ class SimSceneConfig(HardwareModuleConfig):
     """A scene's mounts have no reading to ride on: they go out on tf at static_tf_rate_hz."""
 
     # Optional viewer ground truth, on its own topic, never on a robot's tf.
-    object_pose_rate_hz: float = Field(default=0, ge=0, le=60, allow_inf_nan=False)
+    object_pose_rate_hz: float = Field(default=0, ge=0, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def _check_spawn_points(self) -> "SimSceneConfig":

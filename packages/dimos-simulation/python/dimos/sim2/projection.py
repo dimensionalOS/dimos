@@ -56,8 +56,6 @@ WORLD = 0
 ROBOT = "robot"
 ODOM_FRAME = "odom_frame"
 LAYOUT = "hardware_layout"
-# A command outlives its measurement by one 10 Hz control period unless the caller says otherwise.
-COMMAND_VALIDITY_NS = 100_000_000
 
 
 def property_row(entity: str, key: str, value: Any) -> NamedCbor:
@@ -280,10 +278,8 @@ class DeviceState:
         while True:
             yield await self._next(timer)
 
-    def action(
-        self, target: "JointTargets", *, valid_for_ns: int = COMMAND_VALIDITY_NS
-    ) -> ActionCommand:
-        """Schedule measured-device control on the current simulation clock."""
+    def action(self, target: "JointTargets", *, valid_for_ns: int) -> ActionCommand:
+        """Schedule measured-device control on the current simulation clock, valid for ``valid_for_ns`` (the caller's control period)."""
         with self.lock:
             state = self._mirrored.current
             if state is None:

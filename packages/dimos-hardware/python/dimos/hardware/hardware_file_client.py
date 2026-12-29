@@ -38,10 +38,6 @@ from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 logger = setup_logger()
 
 HARDWARE_FILES_CACHE = CACHE_DIR / "hardware_files"
-# Seconds a whole fetch may take before it fails: raise it for a scene of many large meshes on a slow link.
-FETCH_TIMEOUT = 30.0
-# Seconds between asking again for what is still owed, as a request or reply can be lost (the Rust loader's reask_interval).
-REASK_INTERVAL = 1.0
 
 
 def hardware_file_topics(namespace: str) -> tuple[str, str]:
@@ -89,10 +85,11 @@ def version_hashes(version: object, paths: Iterable[str]) -> dict[str, str] | No
 def fetch_hardware_files(
     namespace: str,
     cache: Path = HARDWARE_FILES_CACHE,
-    timeout: float = FETCH_TIMEOUT,
-    reask_interval: float = REASK_INTERVAL,
+    *,
+    timeout: float,
+    reask_interval: float,
 ) -> Path:
-    """The local ``root.usda`` of the HardwareModule in ``namespace``, with every file it reaches under ``files/`` beside it."""
+    """The local ``root.usda`` of the HardwareModule in ``namespace``, with every file it reaches under ``files/`` beside it; gives up after ``timeout`` s, asking again every ``reask_interval`` s for what is owed."""
     request_topic, response_topic = hardware_file_topics(namespace)
     requests = make_transport(request_topic, String)
     responses = make_transport(response_topic, File)
