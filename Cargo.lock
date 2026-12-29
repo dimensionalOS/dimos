@@ -7630,7 +7630,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ad9c5423459fa2f729b8d9235fab810aa29628b171467744fc86d21460ad70d"
 dependencies = [
  "anyhow",
- "itertools 0.13.0",
+ "itertools 0.15.0",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -10063,9 +10063,9 @@ dependencies = [
 
 [[package]]
 name = "usdcam"
-version = "0.2.8"
+version = "0.2.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "62f2080da53d825a7ef41f24b2982fe463ea787986fb7d003b15e35000ea5648"
+checksum = "2ec85ae40d9dea2d975b4d1c08dd2647656ac2f4b7c606308b1b6e84af560baa"
 dependencies = [
  "bevy",
  "bevy_gaussian_splatting",
