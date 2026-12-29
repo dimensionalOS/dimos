@@ -44,7 +44,7 @@ trait TfLookup {
 
 impl TfLookup for Tf {
     fn newest(&self, parent: &str, child: &str) -> Option<f64> {
-        self.get_latest(parent, child).map(|t| t.ts)
+        self.get_latest(parent, child).map(|sample| sample.ts)
     }
     fn transform(
         &self,
@@ -58,9 +58,9 @@ impl TfLookup for Tf {
             Some(tolerance) => lookup.tolerance(tolerance),
             None => lookup,
         };
-        lookup
-            .get()
-            .map(|t| Isometry3::from_parts(Translation3::from(t.translation()), t.rotation()))
+        lookup.get().map(|sample| {
+            Isometry3::from_parts(Translation3::from(sample.translation()), sample.rotation())
+        })
     }
 }
 
@@ -108,15 +108,16 @@ fn match_scan(
     let points = scan
         .points
         .iter()
-        .map(|p| {
-            let q = mount * dimos_module::nalgebra::Point3::new(p[0], p[1], p[2]);
-            [q.x, q.y, q.z]
+        .map(|point| {
+            let transformed =
+                mount * dimos_module::nalgebra::Point3::new(point[0], point[1], point[2]);
+            [transformed.x, transformed.y, transformed.z]
         })
         .collect();
     let rotation_matrix = pose.rotation.to_rotation_matrix();
     let translation = pose.translation.vector;
     let mut pose = PoseWithTime::new(
-        std::array::from_fn(|i| std::array::from_fn(|j| rotation_matrix[(i, j)])),
+        std::array::from_fn(|row| std::array::from_fn(|col| rotation_matrix[(row, col)])),
         [translation.x, translation.y, translation.z],
     );
     let sec = scan.ts.floor();
@@ -237,8 +238,18 @@ mod tests {
     }
 
     impl FakeTf {
-        fn add(&mut self, parent: &'static str, child: &'static str, ts: f64, x: f64, yaw: f64) {
-            let iso = Isometry3::new(Vector3::new(x, 0.0, 0.0), Vector3::new(0.0, 0.0, yaw));
+        fn add(
+            &mut self,
+            parent: &'static str,
+            child: &'static str,
+            ts: f64,
+            x_offset: f64,
+            yaw: f64,
+        ) {
+            let iso = Isometry3::new(
+                Vector3::new(x_offset, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, yaw),
+            );
             self.edges.push((parent, child, ts, iso));
         }
     }
@@ -247,10 +258,11 @@ mod tests {
         fn newest(&self, parent: &str, child: &str) -> Option<f64> {
             self.edges
                 .iter()
-                .filter(|(p, c, _, _)| {
-                    (*p == parent && *c == child) || (*p == child && *c == parent)
+                .filter(|(edge_parent, edge_child, _, _)| {
+                    (*edge_parent == parent && *edge_child == child)
+                        || (*edge_parent == child && *edge_child == parent)
                 })
-                .map(|(_, _, t, _)| *t)
+                .map(|(_, _, edge_time, _)| *edge_time)
                 .reduce(f64::max)
         }
         fn transform(
@@ -265,15 +277,24 @@ mod tests {
             }
             self.edges
                 .iter()
-                .filter_map(|(p, c, t, iso)| {
-                    match (*p == parent, *c == child, *p == child, *c == parent) {
-                        (true, true, _, _) => Some((*t, *iso)),
-                        (_, _, true, true) => Some((*t, iso.inverse())),
+                .filter_map(|(edge_parent, edge_child, edge_time, iso)| {
+                    match (
+                        *edge_parent == parent,
+                        *edge_child == child,
+                        *edge_parent == child,
+                        *edge_child == parent,
+                    ) {
+                        (true, true, _, _) => Some((*edge_time, *iso)),
+                        (_, _, true, true) => Some((*edge_time, iso.inverse())),
                         _ => None,
                     }
                 })
-                .filter(|(t, _)| tolerance.is_none_or(|tol| (t - ts).abs() <= tol))
-                .min_by(|a, b| (a.0 - ts).abs().total_cmp(&(b.0 - ts).abs()))
+                .filter(|(edge_time, _)| tolerance.is_none_or(|tol| (edge_time - ts).abs() <= tol))
+                .min_by(|candidate_a, candidate_b| {
+                    (candidate_a.0 - ts)
+                        .abs()
+                        .total_cmp(&(candidate_b.0 - ts).abs())
+                })
                 .map(|(_, iso)| iso)
         }
     }
@@ -355,7 +376,7 @@ mod tests {
             assert!(push_waiting_scan(&mut state, scan(ts, "base_link"), 2));
         }
         assert!(!push_waiting_scan(&mut state, scan(2.5, "base_link"), 2));
-        let queued: Vec<f64> = state.waiting_scans.iter().map(|s| s.ts).collect();
+        let queued: Vec<f64> = state.waiting_scans.iter().map(|scan| scan.ts).collect();
         assert_eq!(queued, [2.0, 3.0]);
     }
 }

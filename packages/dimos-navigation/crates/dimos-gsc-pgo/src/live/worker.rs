@@ -52,8 +52,8 @@ pub(crate) struct Worker {
 
 impl Worker {
     fn publish<T>(&self, out: &Output<T>, msg: &T, what: &str) {
-        if let Err(e) = self.rt.block_on(out.publish(msg)) {
-            error!(error = %e, "{what} failed to publish");
+        if let Err(error) = self.rt.block_on(out.publish(msg)) {
+            error!(error = %error, "{what} failed to publish");
         }
     }
 
@@ -66,7 +66,9 @@ impl Worker {
         self.publish(&self.premap_keyframe_count, &count, "premap_keyframe_count");
         for (time, cloud) in &clouds {
             let stamp = std::time::Duration::from_secs_f64(time.max(0.0));
-            let points = cloud.as_deref().map_or(&[][..], |c| &c[..]);
+            let points = cloud
+                .as_deref()
+                .map_or(&[][..], |loaded_cloud| &loaded_cloud[..]);
             let msg = build_xyz_cloud(
                 points,
                 stamp.as_secs() as i32,
@@ -78,12 +80,12 @@ impl Worker {
     }
 
     pub(crate) fn run(self) {
-        if let Err(e) = rayon::ThreadPoolBuilder::new()
+        if let Err(error) = rayon::ThreadPoolBuilder::new()
             .num_threads(self.config.worker_threads)
-            .thread_name(|i| format!("gsc-worker-{i}"))
+            .thread_name(|index| format!("gsc-worker-{index}"))
             .build_global()
         {
-            warn!(error = %e, "could not cap the worker threads");
+            warn!(error = %error, "could not cap the worker threads");
         }
         let mut pgo = GscPgo::new(self.config.pgo());
         // a prior map to relocalize against; its landmarks numbered as the landmark_factor input numbers live sightings
@@ -105,7 +107,7 @@ impl Worker {
                     );
                     pgo.load_premap(premap);
                 }
-                Err(e) => error!(error = %e, "premap not loaded; running without it"),
+                Err(error) => error!(error = %error, "premap not loaded; running without it"),
             }
         }
         let (state, wake) = (Arc::clone(&self.state), Arc::clone(&self.wake));
@@ -119,7 +121,7 @@ impl Worker {
         // identity until the first correction, so map -> odom resolves from the start
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_secs_f64());
+            .map_or(0.0, |duration| duration.as_secs_f64());
         self.publish_tf(&mat3::identity(), &[0.0; 3], now, &frame_id, &odom_frame);
 
         let publisher = GraphPublisher::spawn(&self, frame_id.clone());
@@ -128,6 +130,9 @@ impl Worker {
         let mut closures_logged = 0usize;
         let mut timings_logged = 0usize;
         let mut edges_sent = 0usize;
+        // the newest scan's stamp, the shortest gap between scans and the count: shutdown sends one shortest gap after the newest
+        let (mut newest_scan_time, mut shortest_scan_gap, mut scans_posed) =
+            (0.0f64, f64::INFINITY, 0usize);
 
         while !self.stop.load(Ordering::Relaxed) {
             // finished work moves on even without scans: a solve is adopted, a match or verification lands, a zip starts or lands
@@ -147,29 +152,35 @@ impl Worker {
                 )
             };
             if !fixes.is_empty() || !sightings.is_empty() {
-                for f in fixes {
-                    pgo.add_coordinate_factor(f.ts, f.frame, f.lever, f.position, f.covariance);
+                for fix in fixes {
+                    pgo.add_coordinate_factor(
+                        fix.ts,
+                        fix.frame,
+                        fix.lever,
+                        fix.position,
+                        fix.covariance,
+                    );
                 }
-                for s in sightings {
-                    match s.sighting {
+                for landmark_fix in sightings {
+                    match landmark_fix.sighting {
                         Some(sighting) => pgo.replace_landmark_factor(
                             sighting,
                             (
-                                s.ts,
-                                s.landmark,
-                                s.rotation,
-                                s.position,
-                                s.information,
-                                s.inlier_probability,
+                                landmark_fix.ts,
+                                landmark_fix.landmark,
+                                landmark_fix.rotation,
+                                landmark_fix.position,
+                                landmark_fix.information,
+                                landmark_fix.inlier_probability,
                             ),
                         ),
                         None => pgo.add_landmark_factor(
-                            s.ts,
-                            s.landmark,
-                            s.rotation,
-                            s.position,
-                            s.information,
-                            s.inlier_probability,
+                            landmark_fix.ts,
+                            landmark_fix.landmark,
+                            landmark_fix.rotation,
+                            landmark_fix.position,
+                            landmark_fix.information,
+                            landmark_fix.inlier_probability,
                         ),
                     }
                 }
@@ -220,6 +231,11 @@ impl Worker {
             };
 
             let cur_time = cloud_with_pose.pose.second;
+            if scans_posed > 0 && cur_time > newest_scan_time {
+                shortest_scan_gap = shortest_scan_gap.min(cur_time - newest_scan_time);
+            }
+            newest_scan_time = newest_scan_time.max(cur_time);
+            scans_posed += 1;
 
             let keyframe = pgo.add_key_pose(&cloud_with_pose);
             if let Some((scan, overlap)) = pgo.pressure() {
@@ -287,26 +303,43 @@ impl Worker {
                     "scan_queue": scan_queue,
                     "closure_search_running": pgo.closure_search_running(),
                     "solve_running": pgo.solve_started().is_some(),
-                    "stage_seconds": pgo.stage_seconds().iter().map(|(k, v)| (k.to_string(), *v)).collect::<std::collections::BTreeMap<_, _>>(),
+                    "stage_seconds": pgo.stage_seconds().iter().map(|(stage, seconds)| (stage.to_string(), *seconds)).collect::<std::collections::BTreeMap<_, _>>(),
                 }),
             );
         }
         let finish_moved = pgo.finish();
         pgo.overshoot_report();
-        let last_time = pgo.key_poses().last().map_or(0.0, |kp| kp.time);
-        // shutdown can still move the graph (a landing solve or closure), so it goes out before the publisher stops
-        if finish_moved {
-            publisher.send(&pgo, true, last_time);
-            self.log_solve(&pgo, last_time);
-        }
-        // a premap placed during shutdown gets its frame; an edge already on tf keeps its earlier sample
-        for (parent, child, rotation, translation) in
-            pgo.premap_transforms(&frame_id, &self.config.premap_world_frame)
-        {
-            self.publish_tf(&rotation, &translation, last_time, &parent, &child);
+        // with no scan posed there is no graph, and a stamp from no scan would read as a clock reset
+        if scans_posed > 0 {
+            // everything sent at shutdown shares one stamp, the shortest gap between scans after the newest: tf keeps the first sample of a stamp (so a tie with the last scan's would hide a change shutdown made), and no outage is ever the shortest gap, so it stays inside every tf window; with one distinct scan stamp there is nothing shorter to step by, so it ties
+            let scan_period = if shortest_scan_gap.is_finite() {
+                shortest_scan_gap
+            } else {
+                0.0
+            };
+            let shutdown_time = (newest_scan_time + scan_period)
+                .max(pgo.key_poses().last().map_or(0.0, |kp| kp.time));
+            // shutdown can still move the graph (a landing solve or closure), so it goes out before the publisher stops
+            if finish_moved {
+                publisher.send(&pgo, true, shutdown_time);
+                self.log_solve(&pgo, shutdown_time);
+            }
+            // the final graph's frames at its stamp: the map -> odometry correction and each premap edge
+            self.publish_tf(
+                &pgo.rotation_offset(),
+                &pgo.translation_offset(),
+                shutdown_time,
+                &frame_id,
+                &odom_frame,
+            );
+            for (parent, child, rotation, translation) in
+                pgo.premap_transforms(&frame_id, &self.config.premap_world_frame)
+            {
+                self.publish_tf(&rotation, &translation, shutdown_time, &parent, &child);
+            }
         }
         self.publish_closure_edges(&pgo, &mut edges_sent, &frame_id);
-        self.log_odometry_drift(&pgo, last_time);
+        self.log_odometry_drift(&pgo, newest_scan_time);
     }
 
     fn log(&self, kind: &str, ts: f64, mut fields: serde_json::Value) {
@@ -343,10 +376,13 @@ impl Worker {
             self.log_odometry_drift(pgo, ts);
         }
         let closures = pgo.committed_closures();
-        let judged = closures.iter().filter(|c| !c.gnc_weight.is_nan()).count();
+        let judged = closures
+            .iter()
+            .filter(|closure| !closure.gnc_weight.is_nan())
+            .count();
         let kept = closures
             .iter()
-            .filter(|c| c.gnc_weight > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT)
+            .filter(|closure| closure.gnc_weight > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT)
             .count();
         self.log(
             "solve",
@@ -358,8 +394,8 @@ impl Worker {
                 "graph_error": pgo.graph_error(),
                 "keyframes": pgo.key_poses().len(),
                 // landmark ids index `landmark_factor` names
-                "landmarks": pgo.landmarks().iter().map(|(id, _, p)| serde_json::json!([id, p])).collect::<Vec<_>>(),
-                "world_alignment": pgo.world_alignment().iter().map(|(f, yaw, t)| serde_json::json!([f, yaw, t])).collect::<Vec<_>>(),
+                "landmarks": pgo.landmarks().iter().map(|(id, _, position)| serde_json::json!([id, position])).collect::<Vec<_>>(),
+                "world_alignment": pgo.world_alignment().iter().map(|(frame, yaw, translation)| serde_json::json!([frame, yaw, translation])).collect::<Vec<_>>(),
             }),
         );
     }
@@ -369,17 +405,17 @@ impl Worker {
         let kept = pgo
             .committed_closures()
             .iter()
-            .filter(|c| c.gnc_weight > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT)
+            .filter(|closure| closure.gnc_weight > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT)
             .count();
         if kept > 0 {
             let (drift, measured) = pgo.odometry_error_estimate_for_next_run();
             let mut fields = serde_json::Map::new();
             // next run's robot_calibration: the measured odometry error estimate
             let mut table = serde_json::Map::new();
-            for (k, source) in ["xy", "z", "yaw", "tilt"].iter().enumerate() {
-                table.insert(format!("{source}_per_sqrt_m"), drift[k][0].into());
-                table.insert(format!("{source}_per_sqrt_rad"), drift[k][1].into());
-                fields.insert(format!("{source}_measured"), measured[k].into());
+            for (component, source) in ["xy", "z", "yaw", "tilt"].iter().enumerate() {
+                table.insert(format!("{source}_per_sqrt_m"), drift[component][0].into());
+                table.insert(format!("{source}_per_sqrt_rad"), drift[component][1].into());
+                fields.insert(format!("{source}_measured"), measured[component].into());
             }
             fields.insert(
                 "robot_calibration".into(),
@@ -455,14 +491,14 @@ impl Worker {
         let iso = Isometry3::from_parts(
             Translation3::new(translation[0], translation[1], translation[2]),
             UnitQuaternion::from_rotation_matrix(&Rotation3::from_matrix_unchecked(
-                Matrix3::from_fn(|i, j| rotation[i][j]),
+                Matrix3::from_fn(|row, col| rotation[row][col]),
             )),
         );
-        if let Err(e) = self
+        if let Err(error) = self
             .rt
             .block_on(self.tf.publish(&[Transform::new(parent, child, ts, iso)]))
         {
-            error!(error = %e, "tf failed to publish");
+            error!(error = %error, "tf failed to publish");
         }
     }
 }

@@ -35,14 +35,14 @@ pub struct LocationConstraint {
 struct Reader<'a>(&'a [u8]);
 
 impl Reader<'_> {
-    fn take(&mut self, n: usize) -> io::Result<&[u8]> {
-        if self.0.len() < n {
+    fn take(&mut self, byte_count: usize) -> io::Result<&[u8]> {
+        if self.0.len() < byte_count {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "LocationConstraint too short",
             ));
         }
-        let (head, rest) = self.0.split_at(n);
+        let (head, rest) = self.0.split_at(byte_count);
         self.0 = rest;
         Ok(head)
     }
@@ -60,7 +60,7 @@ impl Reader<'_> {
                 .expect("4 bytes"),
         ) as usize;
         String::from_utf8(self.take(length)?.to_vec())
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
     }
 }
 
@@ -114,7 +114,7 @@ mod tests {
             bytes.extend((text.len() as u32).to_be_bytes());
             bytes.extend(text.as_bytes());
         }
-        for value in (0..43).map(|i| i as f64) {
+        for value in (0..43).map(|index| index as f64) {
             bytes.extend(value.to_be_bytes());
         }
         bytes.extend(3u32.to_be_bytes());

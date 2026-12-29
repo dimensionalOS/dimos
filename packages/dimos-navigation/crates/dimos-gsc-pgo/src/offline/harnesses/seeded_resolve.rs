@@ -30,7 +30,7 @@ struct Chain {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let run = std::path::Path::new(&args[1]);
-    let step: usize = args.get(2).map_or(1, |s| s.parse().unwrap());
+    let step: usize = args.get(2).map_or(1, |text| text.parse().unwrap());
     let json: serde_json::Value =
         serde_json::from_slice(&std::fs::read(run.join("a.json")).unwrap()).unwrap();
     let mut config_json = json["config"]["pgo"].clone();
@@ -44,35 +44,35 @@ fn main() {
         .as_chunks::<8>()
         .0
         .iter()
-        .map(|c| f64::from_le_bytes(*c))
+        .map(|chunk| f64::from_le_bytes(*chunk))
         .collect();
     let poses: Vec<(Mat3, Vec3)> = values
         .as_chunks::<15>()
         .0
         .iter()
-        .map(|r| {
+        .map(|record| {
             (
-                mat3::mat_from_quat(&[r[7], r[4], r[5], r[6]]),
-                [r[1], r[2], r[3]],
+                mat3::mat_from_quat(&[record[7], record[4], record[5], record[6]]),
+                [record[1], record[2], record[3]],
             )
         })
         .collect();
     let odometry: Vec<Edge> = poses
         .windows(2)
         .enumerate()
-        .map(|(i, p)| {
-            let back = mat3::transpose(&p[0].0);
-            let [xy, z, yaw, tilt] = motion_variances(
+        .map(|(index, window)| {
+            let back = mat3::transpose(&window[0].0);
+            let [xy, z_variance, yaw, tilt] = motion_variances(
                 &config,
-                mat3::norm(&mat3::sub(&p[1].1, &p[0].1)),
-                mat3::angular_distance(&p[0].0, &p[1].0),
+                mat3::norm(&mat3::sub(&window[1].1, &window[0].1)),
+                mat3::angular_distance(&window[0].0, &window[1].0),
             );
             Edge {
-                from: i,
-                to: i + 1,
-                rotation: mat3::mat_mul(&back, &p[1].0),
-                translation: mat3::mat_vec(&back, &mat3::sub(&p[1].1, &p[0].1)),
-                variances: [tilt, tilt, yaw, xy, xy, z],
+                from: index,
+                to: index + 1,
+                rotation: mat3::mat_mul(&back, &window[1].0),
+                translation: mat3::mat_vec(&back, &mat3::sub(&window[1].1, &window[0].1)),
+                variances: [tilt, tilt, yaw, xy, xy, z_variance],
                 noise: None,
             }
         })
@@ -81,12 +81,15 @@ fn main() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|e| Edge {
-            from: e["target_id"].as_u64().unwrap() as usize,
-            to: e["source_id"].as_u64().unwrap() as usize,
-            rotation: serde_json::from_value(e["rotation"].clone()).unwrap(),
-            translation: serde_json::from_value(e["translation"].clone()).unwrap(),
-            variances: [e["score"].as_f64().unwrap().max(MIN_CLOSURE_VARIANCE); 6],
+        .map(|edge_json| Edge {
+            from: edge_json["target_id"].as_u64().unwrap() as usize,
+            to: edge_json["source_id"].as_u64().unwrap() as usize,
+            rotation: serde_json::from_value(edge_json["rotation"].clone()).unwrap(),
+            translation: serde_json::from_value(edge_json["translation"].clone()).unwrap(),
+            variances: [edge_json["score"]
+                .as_f64()
+                .unwrap()
+                .max(MIN_CLOSURE_VARIANCE); 6],
             noise: None,
         })
         .collect();
@@ -105,16 +108,17 @@ fn main() {
     }
     for &count in &ends {
         let edges = &closures[..count];
-        let n = edges
+        let keyframe_count = edges
             .iter()
-            .map(|e| e.from.max(e.to) + 1)
+            .map(|edge| edge.from.max(edge.to) + 1)
             .max()
             .unwrap_or(1)
             .max(2);
-        let free: Vec<bool> = (0..n).map(|k| k > 0).collect();
+        let free: Vec<bool> = (0..keyframe_count).map(|keyframe| keyframe > 0).collect();
         let mut solutions: Vec<Solution> = Vec::new();
         for (way, chain) in chains.iter_mut().enumerate() {
-            let (rotations, positions): (Vec<Mat3>, Vec<Vec3>) = poses[..n].iter().copied().unzip();
+            let (rotations, positions): (Vec<Mat3>, Vec<Vec3>) =
+                poses[..keyframe_count].iter().copied().unzip();
             let mut seed_start = Vec::new();
             if way > 0 {
                 if let Some((before, previous)) = &chain.previous {
@@ -126,15 +130,15 @@ fn main() {
                         &previous.positions[last],
                         &mat3::mat_vec(&ride_rotation, &poses[last].1),
                     );
-                    seed_start = (0..n)
-                        .map(|k| {
-                            if k < *before {
-                                (previous.rotations[k], previous.positions[k])
+                    seed_start = (0..keyframe_count)
+                        .map(|keyframe| {
+                            if keyframe < *before {
+                                (previous.rotations[keyframe], previous.positions[keyframe])
                             } else {
                                 (
-                                    mat3::mat_mul(&ride_rotation, &poses[k].0),
+                                    mat3::mat_mul(&ride_rotation, &poses[keyframe].0),
                                     mat3::add(
-                                        &mat3::mat_vec(&ride_rotation, &poses[k].1),
+                                        &mat3::mat_vec(&ride_rotation, &poses[keyframe].1),
                                         &ride_translation,
                                     ),
                                 )
@@ -165,21 +169,29 @@ fn main() {
                 &rotations,
                 &positions,
                 &free,
-                &odometry[..n - 1],
+                &odometry[..keyframe_count - 1],
                 edges,
                 &solve_config,
             );
             chain.seconds.push(started.elapsed().as_secs_f64());
-            chain
-                .iterations
-                .push(solution.trace.as_ref().map_or(0, |t| t.gnc_iterations));
+            chain.iterations.push(
+                solution
+                    .trace
+                    .as_ref()
+                    .map_or(0, |trace| trace.gnc_iterations),
+            );
             solutions.push(solution);
         }
         let gaps: Vec<f64> = solutions
             .iter()
-            .map(|s| {
-                (0..n)
-                    .map(|k| mat3::norm(&mat3::sub(&s.positions[k], &solutions[0].positions[k])))
+            .map(|solution| {
+                (0..keyframe_count)
+                    .map(|keyframe| {
+                        mat3::norm(&mat3::sub(
+                            &solution.positions[keyframe],
+                            &solutions[0].positions[keyframe],
+                        ))
+                    })
                     .fold(0.0, f64::max)
             })
             .collect();
@@ -190,14 +202,15 @@ fn main() {
             worst_gap[way] = worst_gap[way].max(gaps[way]);
             final_gap[way] = gaps[way];
         }
-        let kept = |s: &Solution| {
-            s.closure_weights
+        let kept = |solution: &Solution| {
+            solution
+                .closure_weights
                 .iter()
-                .filter(|&&w| w > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT)
+                .filter(|&&weight| weight > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT)
                 .count()
         };
         println!(
-            "{{\"closures\":{count},\"keyframes\":{n},\"seconds\":[{:.4},{:.4}],\"gnc_iterations\":[{},{}],\"kept\":[{},{}],\"gap_m\":[{:.3},{:.3}],\"error\":[{:.3},{:.3}],\"converged\":[{},{}],\"seeded\":[{},{}]}}",
+            "{{\"closures\":{count},\"keyframes\":{keyframe_count},\"seconds\":[{:.4},{:.4}],\"gnc_iterations\":[{},{}],\"kept\":[{},{}],\"gap_m\":[{:.3},{:.3}],\"error\":[{:.3},{:.3}],\"converged\":[{},{}],\"seeded\":[{},{}]}}",
             chains[0].seconds.last().unwrap(),
             chains[1].seconds.last().unwrap(),
             chains[0].iterations.last().unwrap(),
@@ -215,7 +228,7 @@ fn main() {
         );
         for (chain, solution) in chains.iter_mut().zip(solutions) {
             chain.seeded += solution.seeded as usize;
-            chain.previous = Some((n, solution));
+            chain.previous = Some((keyframe_count, solution));
         }
     }
     let median = |values: &[f64]| {
@@ -225,7 +238,7 @@ fn main() {
     };
     for (way, name) in ["odometry", "poses"].iter().enumerate() {
         let chain = &chains[way];
-        let iterations: Vec<f64> = chain.iterations.iter().map(|&i| i as f64).collect();
+        let iterations: Vec<f64> = chain.iterations.iter().map(|&count| count as f64).collect();
         println!(
             "SUMMARY {name}: solves {} (seeded {}) total {:.2} s median {:.4} s max {:.3} s, GNC iterations median {} max {}, kept differs from odometry-start in {} solves, largest gap {:.3} m, final gap {:.3} m",
             chain.seconds.len(),

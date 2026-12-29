@@ -128,90 +128,97 @@ impl GscPgo {
             return;
         }
         self.zip_through = committed;
-        let n = self.key_poses.len();
+        let keyframe_count = self.key_poses.len();
         // the stretch starts at the newest full solve or the fresh loops' newer ends, whichever is older
         let newest_end = (fresh_from..committed)
-            .map(|i| {
-                let fixed = self.committed_closures.fixed(i);
+            .map(|closure_index| {
+                let fixed = self.committed_closures.fixed(closure_index);
                 fixed.source_id.max(fixed.target_id)
             })
             .min()
-            .unwrap_or(n);
+            .unwrap_or(keyframe_count);
         let start = self.full_solved_keyframes.min(newest_end).saturating_sub(1);
-        if start + 1 >= n {
+        if start + 1 >= keyframe_count {
             return;
         }
         // every closure with an end in the window, none a solve rejected; an end before it is held where the map has it
         let inside: Vec<usize> = (0..committed)
-            .filter(|&i| {
-                let fixed = self.committed_closures.fixed(i);
+            .filter(|&closure_index| {
+                let fixed = self.committed_closures.fixed(closure_index);
                 fixed.target_id.max(fixed.source_id) >= start
-                    && fixed.source_id < n
-                    && fixed.target_id < n
+                    && fixed.source_id < keyframe_count
+                    && fixed.target_id < keyframe_count
                     && self
                         .committed_closures
-                        .weight(i)
+                        .weight(closure_index)
                         .partial_cmp(&crate::solve::gnc::KEPT_WEIGHT)
                         .is_none_or(std::cmp::Ordering::is_gt)
             })
             .collect();
         let mut outside: Vec<usize> = inside
             .iter()
-            .flat_map(|&i| {
-                let fixed = self.committed_closures.fixed(i);
+            .flat_map(|&closure_index| {
+                let fixed = self.committed_closures.fixed(closure_index);
                 [fixed.target_id, fixed.source_id]
             })
-            .filter(|&k| k < start)
+            .filter(|&keyframe| keyframe < start)
             .collect();
         outside.sort_unstable();
         outside.dedup();
         let all: Vec<usize> = (0..committed).collect();
-        let nodes = n - start + outside.len();
+        let nodes = keyframe_count - start + outside.len();
         let costs = &self.config.deterministic_config;
         let zip_raw = costs.zip_scans_fixed_overhead
             + costs.zip_scans_per_keyframe * nodes as f64
             + costs.zip_scans_per_closure * inside.len() as f64;
-        let (full_raw, _) = self.solve_estimate_scans(n, &all);
+        let (full_raw, _) = self.solve_estimate_scans(keyframe_count, &all);
         // only once a full solve would hold the map back longer than the zip
         if hold_scans(zip_raw) >= hold_scans(full_raw) {
             return;
         }
         let config = &self.config;
-        let node = |k: usize| match k.checked_sub(start) {
+        let node = |keyframe: usize| match keyframe.checked_sub(start) {
             Some(index) => index,
-            None => n - start + outside.binary_search(&k).expect("an outside end"),
+            None => {
+                keyframe_count - start + outside.binary_search(&keyframe).expect("an outside end")
+            }
         };
-        let shift = |e: Edge| Edge {
-            from: node(e.from),
-            to: node(e.to),
-            ..e
+        let shift = |edge: Edge| Edge {
+            from: node(edge.from),
+            to: node(edge.to),
+            ..edge
         };
         let odometry: Vec<Edge> = odometry_edges(&self.key_poses, config)
             .into_iter()
-            .filter(|e| e.from >= start)
+            .filter(|edge| edge.from >= start)
             .map(shift)
             .collect();
-        let closures: Vec<Edge> =
-            closure_edges(inside.iter().map(|&i| self.committed_closures.get(i)))
-                .into_iter()
-                .map(shift)
-                .collect();
+        let closures: Vec<Edge> = closure_edges(
+            inside
+                .iter()
+                .map(|&closure_index| self.committed_closures.get(closure_index)),
+        )
+        .into_iter()
+        .map(shift)
+        .collect();
         let ends: Vec<(usize, usize)> = inside
             .iter()
-            .map(|&i| {
+            .map(|&closure_index| {
                 (
-                    self.committed_closures.fixed(i).target_id,
-                    self.committed_closures.fixed(i).source_id,
+                    self.committed_closures.fixed(closure_index).target_id,
+                    self.committed_closures.fixed(closure_index).source_id,
                 )
             })
             .collect();
         let closures = pass_grouped(&closures, &ends, config);
         // the window starts where the map has it: the held keyframe and the rest, newer ones riding its correction
-        let (rotations, positions): (Vec<_>, Vec<_>) = (start..n)
+        let (rotations, positions): (Vec<_>, Vec<_>) = (start..keyframe_count)
             .chain(outside.iter().copied())
-            .map(|k| self.key_poses.global(k))
+            .map(|keyframe| self.key_poses.global(keyframe))
             .unzip();
-        let free: Vec<bool> = (0..nodes).map(|k| k > 0 && k < n - start).collect();
+        let free: Vec<bool> = (0..nodes)
+            .map(|node_index| node_index > 0 && node_index < keyframe_count - start)
+            .collect();
         let solve_config = SolveConfig {
             covariance_tip: None,
             gnc_inlier_probability: config.closure_gnc_inlier_probability,
@@ -256,7 +263,7 @@ impl GscPgo {
             handle,
             finished,
             start,
-            keyframes: n,
+            keyframes: keyframe_count,
             nodes,
             closures: inside,
             committed,
@@ -267,16 +274,25 @@ impl GscPgo {
     }
 
     /// Adopt a zip solve: the window takes its poses and newer keyframes ride its newest keyframe's correction.
-    fn adopt_zip(&mut self, start: usize, n: usize, closures: &[usize], solution: Solution) {
-        let (mut rotations, mut positions): (Vec<_>, Vec<_>) =
-            (0..start).map(|k| self.key_poses.global(k)).unzip();
-        rotations.extend_from_slice(&solution.rotations[..n - start]);
-        positions.extend_from_slice(&solution.positions[..n - start]);
-        let newest = self.key_poses.fixed(n - 1);
-        self.rotation_offset =
-            mat3::mat_mul(&rotations[n - 1], &mat3::transpose(&newest.rotation_local));
+    fn adopt_zip(
+        &mut self,
+        start: usize,
+        keyframe_count: usize,
+        closures: &[usize],
+        solution: Solution,
+    ) {
+        let (mut rotations, mut positions): (Vec<_>, Vec<_>) = (0..start)
+            .map(|keyframe| self.key_poses.global(keyframe))
+            .unzip();
+        rotations.extend_from_slice(&solution.rotations[..keyframe_count - start]);
+        positions.extend_from_slice(&solution.positions[..keyframe_count - start]);
+        let newest = self.key_poses.fixed(keyframe_count - 1);
+        self.rotation_offset = mat3::mat_mul(
+            &rotations[keyframe_count - 1],
+            &mat3::transpose(&newest.rotation_local),
+        );
         self.translation_offset = mat3::sub(
-            &positions[n - 1],
+            &positions[keyframe_count - 1],
             &mat3::mat_vec(&self.rotation_offset, &newest.translation_local),
         );
         self.key_poses.adopt(
@@ -288,18 +304,18 @@ impl GscPgo {
             self.translation_offset,
         );
         let mut weights: Vec<f64> = (0..self.committed_closures.len())
-            .map(|i| self.committed_closures.weight(i))
+            .map(|closure_index| self.committed_closures.weight(closure_index))
             .collect();
-        for (&i, &weight) in closures.iter().zip(&solution.closure_weights) {
-            if !weights[i].is_nan() {
+        for (&closure_index, &weight) in closures.iter().zip(&solution.closure_weights) {
+            if !weights[closure_index].is_nan() {
                 continue;
             }
             // only a loop the stretch takes counts; one it can't absorb (a big loop) is left to GNC, never rejected here
             if weight <= crate::solve::gnc::KEPT_WEIGHT {
                 continue;
             }
-            weights[i] = weight;
-            let fixed = *self.committed_closures.fixed(i);
+            weights[closure_index] = weight;
+            let fixed = *self.committed_closures.fixed(closure_index);
             self.push_edge(
                 fixed.source_id,
                 fixed.target_id,

@@ -126,7 +126,7 @@ class ClosureCandidate(Timestamped):
 
     def lcm_encode(self) -> bytes:
         source = self.source.encode("utf-8")
-        p = self.guess
+        guess = self.guess
         parts: list[bytes] = [
             struct.pack(">d", self.ts),
             struct.pack(">I", len(source)),
@@ -135,13 +135,13 @@ class ClosureCandidate(Timestamped):
                 ">9d",
                 self.query_time,
                 self.match_time,
-                p.position.x,
-                p.position.y,
-                p.position.z,
-                p.orientation.x,
-                p.orientation.y,
-                p.orientation.z,
-                p.orientation.w,
+                guess.position.x,
+                guess.position.y,
+                guess.position.z,
+                guess.orientation.x,
+                guess.orientation.y,
+                guess.orientation.z,
+                guess.orientation.w,
             ),
             struct.pack(f">{_COVARIANCE_LENGTH}d", *self.guess_covariance),
             struct.pack(

@@ -194,7 +194,7 @@ def takes_scan_context(pgo_eval: Path) -> bool:
 
 def run(args: argparse.Namespace) -> None:
     names = list(RECORDINGS) if args.recordings == "all" else args.recordings.split(",")
-    if unknown := [n for n in names if n not in RECORDINGS]:
+    if unknown := [name for name in names if name not in RECORDINGS]:
         sys.exit(f"unknown recordings {unknown}; known: {', '.join(RECORDINGS)}")
     overrides = parse_dbs(args.db)
     sides = {
@@ -217,13 +217,23 @@ def run(args: argparse.Namespace) -> None:
             timings = [timing] if timing else RECORDINGS[name].get("timings", [DEFAULT_TIMING])
             # --only-timing: of a recording's own timings, run only these (e.g. mac: no <map>_jetson copy)
             if args.only_timing:
-                timings = [t for t in timings if t in args.only_timing.split(",")]
-            for t in timings:
+                timings = [
+                    timing_name
+                    for timing_name in timings
+                    if timing_name in args.only_timing.split(",")
+                ]
+            for timing_name in timings:
                 # a timing other than the default is its own map dir (huge_l1_jetson)
                 map_dir = (
-                    args.out / side / (name if t == DEFAULT_TIMING else f"{name}_{Path(t).stem}")
+                    args.out
+                    / side
+                    / (
+                        name
+                        if timing_name == DEFAULT_TIMING
+                        else f"{name}_{Path(timing_name).stem}"
+                    )
                 )
-                config = side_config(t, overlay, files)
+                config = side_config(timing_name, overlay, files)
                 if args.nondeterministic:
                     config["mode"] = "fast"
                 # scan context runs as its module would, in lockstep beside the replay
@@ -235,7 +245,7 @@ def run(args: argparse.Namespace) -> None:
                         db,
                         map_dir,
                         config,
-                        t,
+                        timing_name,
                         args.stationary_tail_s,
                         args.nondeterministic,
                         extra_args,
@@ -319,9 +329,12 @@ def print_table(scores: dict[str, Any]) -> None:
     print(
         f"{'map':24} {'side':5}" + "".join(f"{header:>11}" for header in [*columns, "overshoots"])
     )
-    for key in sorted(scores, key=lambda k: (k.split("/", 1)[1], k)):
+    for key in sorted(scores, key=lambda score_key: (score_key.split("/", 1)[1], score_key)):
         entry = scores[key]
-        overshoots = sum(o for o, _ in (entry["summary"].get("overshoots") or {}).values())
+        overshoots = sum(
+            overshoot_count
+            for overshoot_count, _ in (entry["summary"].get("overshoots") or {}).values()
+        )
         side, name = key.split("/", 1)
         print(
             f"{name:24} {side:5}"
@@ -426,27 +439,27 @@ def main() -> None:
         help="comma-separated timing names (mac, jetson): of each recording's own timings, run only these",
     )
     add_score_flags(run_parser)
-    s = commands.add_parser("score", help="(re)score <out>/{cand,base}/<map>/")
-    s.add_argument("out", type=Path)
-    s.add_argument("--write", type=Path, help="scores file (default <out>/scores.json)")
-    s.add_argument(
+    score_parser = commands.add_parser("score", help="(re)score <out>/{cand,base}/<map>/")
+    score_parser.add_argument("out", type=Path)
+    score_parser.add_argument("--write", type=Path, help="scores file (default <out>/scores.json)")
+    score_parser.add_argument(
         "--db",
         action="append",
         default=[],
         metavar="NAME=PATH",
         help="db for GT/tags instead of the run's --db",
     )
-    add_score_flags(s)
-    t = commands.add_parser(
+    add_score_flags(score_parser)
+    timing_parser = commands.add_parser(
         "timing", help="per-job timing, cand vs base: slower or worse-scaling stages"
     )
-    t.add_argument("out", type=Path)
-    t.add_argument(
+    timing_parser.add_argument("out", type=Path)
+    timing_parser.add_argument(
         "--timing-files",
         default=f"mac={HERE / 'mac.json'},jetson={HERE / 'jetson.json'}",
         help="NAME=FILE,...: what each timing file assumes relative to the first (not measured)",
     )
-    t.add_argument(
+    timing_parser.add_argument(
         "--false-flag-rate",
         type=float,
         default=0.05,
@@ -461,7 +474,8 @@ def main() -> None:
         report = timing_report.compare(args.out, args.false_flag_rate)
         (args.out / "timing.json").write_text(json.dumps(report, indent=1) + "\n")
         files = {
-            n: Path(p) for n, p in (pair.split("=", 1) for pair in args.timing_files.split(","))
+            name: Path(path)
+            for name, path in (pair.split("=", 1) for pair in args.timing_files.split(","))
         }
         timing_report.print_report(report, timing_report.implied_by(files))
 

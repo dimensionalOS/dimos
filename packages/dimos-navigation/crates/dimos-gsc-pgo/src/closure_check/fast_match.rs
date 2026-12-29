@@ -73,12 +73,14 @@ impl ClosureSearch {
 
         // uninformative gate: when the graph is already surer of the two ends' relative position than ICP's fitness, the closure adds nothing
         let odometry_step = self.mean_step_xy_variance;
-        let step = |a: usize, b: usize| a.abs_diff(b) as f64 * odometry_step;
+        let step = |first_keyframe: usize, second_keyframe: usize| {
+            first_keyframe.abs_diff(second_keyframe) as f64 * odometry_step
+        };
         let by_graph = diag
             .innovation_covariance
             .iter()
             .flatten()
-            .all(|v| v.is_finite());
+            .all(|value| value.is_finite());
         let known: Mat3 = if by_graph {
             // the graph's covariance of the two ends' offset (heading swing and solved closures included)
             diag.innovation_covariance
@@ -87,13 +89,20 @@ impl ClosureSearch {
             let isotropic =
                 self.kept_closures
                     .iter()
-                    .fold(step(cur_idx, target_idx), |known, l| {
-                        let weakest = mat3::jacobi_eigen(l.covariance_block(3, 3)).0[2];
-                        let via =
-                            |a: usize, b: usize| step(target_idx, a) + weakest + step(cur_idx, b);
-                        known.min(via(l.from, l.to)).min(via(l.to, l.from))
+                    .fold(step(cur_idx, target_idx), |known, closure| {
+                        let weakest = mat3::jacobi_eigen(closure.covariance_block(3, 3)).0[2];
+                        let via = |first_endpoint: usize, second_endpoint: usize| {
+                            step(target_idx, first_endpoint)
+                                + weakest
+                                + step(cur_idx, second_endpoint)
+                        };
+                        known
+                            .min(via(closure.from, closure.to))
+                            .min(via(closure.to, closure.from))
                     });
-            std::array::from_fn(|i| std::array::from_fn(|j| if i == j { isotropic } else { 0.0 }))
+            std::array::from_fn(|row| {
+                std::array::from_fn(|column| if row == column { isotropic } else { 0.0 })
+            })
         };
         let (t0, built_before) = (std::time::Instant::now(), built_s.get());
         // the clouds' surface thickness (the sd off a point's surface patch, as the likelihood's width), which sets the gates
@@ -207,8 +216,9 @@ impl ClosureSearch {
         }
         // the closure's translation covariance in world axes, as the graph takes it (`measured_noise`)
         let target_rotation = self.key_poses.rotation(target_idx);
-        let translation_block: Mat3 =
-            std::array::from_fn(|i| std::array::from_fn(|j| noise.covariance[3 + i][3 + j]));
+        let translation_block: Mat3 = std::array::from_fn(|row| {
+            std::array::from_fn(|column| noise.covariance[3 + row][3 + column])
+        });
         let closure_covariance = mat3::mat_mul(
             &mat3::mat_mul(&target_rotation, &translation_block),
             &mat3::transpose(&target_rotation),
@@ -336,16 +346,19 @@ impl ClosureSearch {
 
 /// Axis times angle (rad) of a rotation matrix, the angle in [0, pi].
 fn rotation_vector(rotation: &mat3::Mat3) -> mat3::Vec3 {
-    let q = mat3::quat_from_mat(rotation);
-    let (w, v) = if q[0] < 0.0 {
-        (-q[0], [-q[1], -q[2], -q[3]])
+    let quaternion = mat3::quat_from_mat(rotation);
+    let (scalar, vector) = if quaternion[0] < 0.0 {
+        (
+            -quaternion[0],
+            [-quaternion[1], -quaternion[2], -quaternion[3]],
+        )
     } else {
-        (q[0], [q[1], q[2], q[3]])
+        (quaternion[0], [quaternion[1], quaternion[2], quaternion[3]])
     };
-    let half_sine = mat3::norm(&v);
+    let half_sine = mat3::norm(&vector);
     if half_sine == 0.0 {
         [0.0; 3]
     } else {
-        mat3::scale(&v, 2.0 * half_sine.atan2(w) / half_sine)
+        mat3::scale(&vector, 2.0 * half_sine.atan2(scalar) / half_sine)
     }
 }

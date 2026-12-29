@@ -98,7 +98,7 @@ impl<T> Appended<T> {
         self.arena.get(index)
     }
     pub fn last(&self) -> Option<&T> {
-        self.len.checked_sub(1).map(|k| self.arena.get(k))
+        self.len.checked_sub(1).map(|index| self.arena.get(index))
     }
     /// Append (only through the one handle that owns the sequence; snapshots never see past their length).
     pub(crate) fn push(&mut self, value: T) {
@@ -202,18 +202,21 @@ impl KeyFrames {
     pub fn is_empty(&self) -> bool {
         self.fixed.is_empty()
     }
-    pub fn fixed(&self, k: usize) -> &KeyFixed {
-        self.fixed.get(k)
+    pub fn fixed(&self, keyframe_id: usize) -> &KeyFixed {
+        self.fixed.get(keyframe_id)
     }
-    /// Keyframe `k`'s box around its scans, in its own frame (`KeyFixed::scan_box`).
-    pub fn scan_box(&self, k: usize) -> [f32; 6] {
-        self.fixed.get(k).scan_box
+    /// Keyframe `keyframe_id`'s box around its scans, in its own frame (`KeyFixed::scan_box`).
+    pub fn scan_box(&self, keyframe_id: usize) -> [f32; 6] {
+        self.fixed.get(keyframe_id).scan_box
     }
-    pub fn global(&self, k: usize) -> (Mat3, Vec3) {
-        if k < self.solved.rotations.len() {
-            return (self.solved.rotations[k], self.solved.positions[k]);
+    pub fn global(&self, keyframe_id: usize) -> (Mat3, Vec3) {
+        if keyframe_id < self.solved.rotations.len() {
+            return (
+                self.solved.rotations[keyframe_id],
+                self.solved.positions[keyframe_id],
+            );
         }
-        let fixed = self.fixed.get(k);
+        let fixed = self.fixed.get(keyframe_id);
         (
             mat3::mat_mul(&self.ride_rotation, &fixed.rotation_local),
             mat3::add(
@@ -226,61 +229,73 @@ impl KeyFrames {
     pub fn solved_len(&self) -> usize {
         self.solved.rotations.len()
     }
-    pub fn position(&self, k: usize) -> Vec3 {
-        self.global(k).1
+    pub fn position(&self, keyframe_id: usize) -> Vec3 {
+        self.global(keyframe_id).1
     }
-    pub fn rotation(&self, k: usize) -> Mat3 {
-        self.global(k).0
+    pub fn rotation(&self, keyframe_id: usize) -> Mat3 {
+        self.global(keyframe_id).0
     }
-    /// Keyframe `k` whole (its cloud shared).
-    pub fn get(&self, k: usize) -> KeyPoseWithCloud {
-        let fixed = self.fixed.get(k);
-        let (rotation_global, translation_global) = self.global(k);
+    /// Keyframe `keyframe_id` whole (its cloud shared).
+    pub fn get(&self, keyframe_id: usize) -> KeyPoseWithCloud {
+        let fixed = self.fixed.get(keyframe_id);
+        let (rotation_global, translation_global) = self.global(keyframe_id);
         KeyPoseWithCloud {
             rotation_local: fixed.rotation_local,
             translation_local: fixed.translation_local,
             rotation_global,
             translation_global,
             time: fixed.time,
-            body_cloud: self.body_cloud(k),
+            body_cloud: self.body_cloud(keyframe_id),
         }
     }
-    /// Whether keyframe `k` was simplified away as this snapshot sees it (its cloud gone).
-    pub fn is_removed(&self, k: usize) -> bool {
-        self.fixed.get(k).removed_at.load(Ordering::Acquire) <= self.removals
+    /// Whether keyframe `keyframe_id` was simplified away as this snapshot sees it (its cloud gone).
+    pub fn is_removed(&self, keyframe_id: usize) -> bool {
+        self.fixed
+            .get(keyframe_id)
+            .removed_at
+            .load(Ordering::Acquire)
+            <= self.removals
     }
-    /// Keyframe `k`'s body-frame cloud; None without one or once simplified away (as this snapshot sees it).
-    pub fn body_cloud(&self, k: usize) -> Option<Arc<PointCloud>> {
-        if self.is_removed(k) {
+    /// Keyframe `keyframe_id`'s body-frame cloud; None without one or once simplified away (as this snapshot sees it).
+    pub fn body_cloud(&self, keyframe_id: usize) -> Option<Arc<PointCloud>> {
+        if self.is_removed(keyframe_id) {
             return None;
         }
-        self.fixed.get(k).heavy.lock().unwrap().body_cloud.clone()
+        self.fixed
+            .get(keyframe_id)
+            .heavy
+            .lock()
+            .unwrap()
+            .body_cloud
+            .clone()
     }
-    /// Simplify keyframe `k` away from newer snapshots; returns the guard older snapshots hold (`release` it once no one else does).
-    pub(crate) fn remove(&mut self, k: usize) -> Arc<()> {
+    /// Simplify keyframe `keyframe_id` away from newer snapshots; returns the guard older snapshots hold (`release` it once no one else does).
+    pub(crate) fn remove(&mut self, keyframe_id: usize) -> Arc<()> {
         self.removals += 1;
         self.fixed
-            .get(k)
+            .get(keyframe_id)
             .removed_at
             .store(self.removals, Ordering::Release);
         std::mem::replace(&mut self.guard, Arc::new(()))
     }
     /// Free a removed keyframe's cloud (no snapshot that could read it is left).
-    pub(crate) fn release(&self, k: usize) {
-        let mut heavy = self.fixed.get(k).heavy.lock().unwrap();
+    pub(crate) fn release(&self, keyframe_id: usize) {
+        let mut heavy = self.fixed.get(keyframe_id).heavy.lock().unwrap();
         heavy.body_cloud = None;
     }
     pub fn last(&self) -> Option<KeyPoseWithCloud> {
-        self.len().checked_sub(1).map(|k| self.get(k))
+        self.len()
+            .checked_sub(1)
+            .map(|keyframe_id| self.get(keyframe_id))
     }
     pub fn iter(&self) -> impl Iterator<Item = KeyPoseWithCloud> + '_ {
-        (0..self.len()).map(|k| self.get(k))
+        (0..self.len()).map(|keyframe_id| self.get(keyframe_id))
     }
     pub fn range(
         &self,
         range: std::ops::Range<usize>,
     ) -> impl Iterator<Item = KeyPoseWithCloud> + '_ {
-        range.map(|k| self.get(k))
+        range.map(|keyframe_id| self.get(keyframe_id))
     }
     pub(crate) fn push(&mut self, fixed: KeyFixed) {
         self.fixed.push(fixed);
@@ -326,15 +341,15 @@ impl Closures {
     pub fn is_empty(&self) -> bool {
         self.fixed.is_empty()
     }
-    pub fn fixed(&self, i: usize) -> &ClosureFixed {
-        self.fixed.get(i)
+    pub fn fixed(&self, closure_id: usize) -> &ClosureFixed {
+        self.fixed.get(closure_id)
     }
-    /// Closure `i`'s weight from the newest adopted solve (NaN until a solve has judged it).
-    pub fn weight(&self, i: usize) -> f64 {
-        self.weights.get(i).copied().unwrap_or(f64::NAN)
+    /// Closure `closure_id`'s weight from the newest adopted solve (NaN until a solve has judged it).
+    pub fn weight(&self, closure_id: usize) -> f64 {
+        self.weights.get(closure_id).copied().unwrap_or(f64::NAN)
     }
-    pub fn get(&self, i: usize) -> CommittedClosure {
-        let fixed = self.fixed.get(i);
+    pub fn get(&self, closure_id: usize) -> CommittedClosure {
+        let fixed = self.fixed.get(closure_id);
         CommittedClosure {
             source_id: fixed.source_id,
             target_id: fixed.target_id,
@@ -342,11 +357,11 @@ impl Closures {
             translation_offset: fixed.translation_offset,
             score: fixed.score,
             noise: fixed.noise,
-            gnc_weight: self.weight(i),
+            gnc_weight: self.weight(closure_id),
         }
     }
     pub fn iter(&self) -> impl Iterator<Item = CommittedClosure> + '_ {
-        (0..self.len()).map(|i| self.get(i))
+        (0..self.len()).map(|closure_id| self.get(closure_id))
     }
     pub(crate) fn push(&mut self, fixed: ClosureFixed) {
         self.fixed.push(fixed);
@@ -367,9 +382,13 @@ mod arena_tests {
         assert_eq!(locate(0), (0, 0));
         assert_eq!((locate(1), locate(2), locate(3)), ((1, 0), (1, 1), (2, 0)));
         for index in 1..5000usize {
-            let ((a, i), (b, j)) = (locate(index - 1), locate(index));
+            let ((previous_segment, previous_slot), (segment, slot)) =
+                (locate(index - 1), locate(index));
             assert!(
-                (b == a && j == i + 1) || (b == a + 1 && j == 0 && i + 1 == 1 << a),
+                (segment == previous_segment && slot == previous_slot + 1)
+                    || (segment == previous_segment + 1
+                        && slot == 0
+                        && previous_slot + 1 == 1 << previous_segment),
                 "{index}"
             );
         }
@@ -378,13 +397,13 @@ mod arena_tests {
             (usize::BITS as usize - 1, (1 << (usize::BITS - 1)) - 1)
         );
         let mut sequence = Appended::default();
-        for k in 0..3000usize {
-            sequence.push(k * 7);
+        for index in 0..3000usize {
+            sequence.push(index * 7);
         }
         let snapshot = sequence.clone();
         sequence.push(1);
         assert_eq!(snapshot.len(), 3000);
-        assert!((0..3000).all(|k| snapshot[k] == k * 7));
+        assert!((0..3000).all(|index| snapshot[index] == index * 7));
         assert_eq!(sequence[3000], 1);
     }
 }

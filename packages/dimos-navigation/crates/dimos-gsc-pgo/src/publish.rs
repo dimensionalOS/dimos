@@ -75,14 +75,14 @@ fn put_keyframe_record(
     rotation: &Mat3,
     translation: &Vec3,
 ) {
-    let q = mat3::quat_from_mat(rotation);
-    for v in translation {
-        data.extend_from_slice(&(*v as f32).to_le_bytes());
+    let quaternion = mat3::quat_from_mat(rotation);
+    for component in translation {
+        data.extend_from_slice(&(*component as f32).to_le_bytes());
     }
     data.extend_from_slice(&(id as u32).to_le_bytes());
     data.extend_from_slice(&ts.to_le_bytes());
-    for v in [q[1], q[2], q[3], q[0]] {
-        data.extend_from_slice(&(v as f32).to_le_bytes());
+    for component in [quaternion[1], quaternion[2], quaternion[3], quaternion[0]] {
+        data.extend_from_slice(&(component as f32).to_le_bytes());
     }
 }
 
@@ -102,15 +102,15 @@ fn record_cloud(fields: &[(&str, u8)], data: Vec<u8>, frame_id: &str, ts: f64) -
             field
         })
         .collect();
-    let n = data.len() as i32 / offset.max(1);
+    let record_count = data.len() as i32 / offset.max(1);
     PointCloud2 {
         header: make_header(frame_id, ts),
         height: 1,
-        width: n,
+        width: record_count,
         fields,
         is_bigendian: false,
         point_step: offset,
-        row_step: offset * n,
+        row_step: offset * record_count,
         data,
         is_dense: true,
     }
@@ -128,10 +128,10 @@ const fn field_bytes(datatype: u8) -> usize {
 /// Bytes of one packed record with these fields.
 const fn record_bytes(fields: &[(&str, u8)]) -> usize {
     let mut total = 0;
-    let mut i = 0;
-    while i < fields.len() {
-        total += field_bytes(fields[i].1);
-        i += 1;
+    let mut field_index = 0;
+    while field_index < fields.len() {
+        total += field_bytes(fields[field_index].1);
+        field_index += 1;
     }
     total
 }
@@ -183,17 +183,17 @@ pub fn build_new_keyframe_records(
     let mut data = Vec::with_capacity(
         range.len() * (record_bytes(&KEYFRAME_FIELDS) + record_bytes(&BOX_FIELDS)),
     );
-    for k in range {
-        let kp = key_poses.get(k);
+    for keyframe in range {
+        let kp = key_poses.get(keyframe);
         put_keyframe_record(
             &mut data,
-            k,
+            keyframe,
             kp.time,
             &kp.rotation_local,
             &kp.translation_local,
         );
-        for v in key_poses.scan_box(k) {
-            data.extend_from_slice(&v.to_le_bytes());
+        for value in key_poses.scan_box(keyframe) {
+            data.extend_from_slice(&value.to_le_bytes());
         }
     }
     let fields: Vec<(&str, u8)> = KEYFRAME_FIELDS.iter().chain(&BOX_FIELDS).copied().collect();
@@ -218,10 +218,10 @@ pub fn build_xyz_cloud(cloud: &[[f32; 3]], sec: i32, nsec: u32, frame_id: &str) 
 /// pose_graph as packed records, one per keyframe at its current pose.
 pub fn build_pose_graph_records(key_poses: &KeyFrames, ts: f64, frame_id: &str) -> PointCloud2 {
     let mut data = Vec::with_capacity(key_poses.len() * record_bytes(&KEYFRAME_FIELDS));
-    for (i, kp) in key_poses.iter().enumerate() {
+    for (keyframe_index, kp) in key_poses.iter().enumerate() {
         put_keyframe_record(
             &mut data,
-            i,
+            keyframe_index,
             kp.time,
             &kp.rotation_global,
             &kp.translation_global,
@@ -240,10 +240,10 @@ pub fn build_loop_closure_records(
 ) -> PointCloud2 {
     let count = changes.len() / POSE_CHANGE_RECORD_BYTES;
     let mut closed_with = vec![CLOSED_WITH_NONE; count];
-    for &(a, b) in closed_pairs {
-        if a < count && b < count {
-            closed_with[a] = b as u32;
-            closed_with[b] = a as u32;
+    for &(keyframe_a, keyframe_b) in closed_pairs {
+        if keyframe_a < count && keyframe_b < count {
+            closed_with[keyframe_a] = keyframe_b as u32;
+            closed_with[keyframe_b] = keyframe_a as u32;
         }
     }
     let mut data =
@@ -317,8 +317,8 @@ impl GraphOutputs {
         if let Some(changes) = self.heard.take_changes(key_poses) {
             self.version += 1;
             let closed_pairs: Vec<(usize, usize)> = (self.closures_reported..closures.len())
-                .map(|i| closures.fixed(i))
-                .map(|c| (c.source_id, c.target_id))
+                .map(|closure_index| closures.fixed(closure_index))
+                .map(|closure| (closure.source_id, closure.target_id))
                 .collect();
             self.closures_reported = closures.len();
             let records =
@@ -351,7 +351,7 @@ impl HeardPoses {
     /// Keyframes added since the last call: consumers hold their scans where the current offset put them.
     pub fn add_new(&mut self, key_poses: &KeyFrames) {
         self.poses
-            .extend((self.poses.len()..key_poses.len()).map(|k| key_poses.global(k)));
+            .extend((self.poses.len()..key_poses.len()).map(|keyframe| key_poses.global(keyframe)));
     }
 
     /// Per keyframe moved past min_shift_m / min_turn_rad since last heard: pre-pose + delta (post = delta * pre); small moves accumulate.
@@ -370,7 +370,7 @@ impl HeardPoses {
         }
         let count = self.poses.len().min(key_poses.len());
         let mut data = Vec::with_capacity(count * POSE_CHANGE_RECORD_BYTES);
-        for (i, ((pre_rotation, pre_translation), post)) in
+        for (keyframe_index, ((pre_rotation, pre_translation), post)) in
             self.poses.iter().zip(key_poses.iter()).enumerate()
         {
             let rotation_delta =
@@ -379,13 +379,19 @@ impl HeardPoses {
                 &post.translation_global,
                 &mat3::mat_vec(&rotation_delta, pre_translation),
             );
-            put_keyframe_record(&mut data, i, post.time, pre_rotation, pre_translation);
-            let q = mat3::quat_from_mat(&rotation_delta);
-            for v in translation_delta {
-                data.extend_from_slice(&(v as f32).to_le_bytes());
+            put_keyframe_record(
+                &mut data,
+                keyframe_index,
+                post.time,
+                pre_rotation,
+                pre_translation,
+            );
+            let quaternion = mat3::quat_from_mat(&rotation_delta);
+            for component in translation_delta {
+                data.extend_from_slice(&(component as f32).to_le_bytes());
             }
-            for v in [q[1], q[2], q[3], q[0]] {
-                data.extend_from_slice(&(v as f32).to_le_bytes());
+            for component in [quaternion[1], quaternion[2], quaternion[3], quaternion[0]] {
+                data.extend_from_slice(&(component as f32).to_le_bytes());
             }
         }
         self.poses = key_poses
@@ -415,12 +421,12 @@ pub fn write_keyframes(path: &Path, key_poses: &KeyFrames) -> std::io::Result<()
             (&kp.rotation_local, &kp.translation_local),
             (&kp.rotation_global, &kp.translation_global),
         ] {
-            let q = mat3::quat_from_mat(rotation);
+            let quaternion = mat3::quat_from_mat(rotation);
             values.extend_from_slice(translation);
-            values.extend_from_slice(&[q[1], q[2], q[3], q[0]]);
+            values.extend_from_slice(&[quaternion[1], quaternion[2], quaternion[3], quaternion[0]]);
         }
-        for v in values {
-            bytes.extend_from_slice(&v.to_le_bytes());
+        for value in values {
+            bytes.extend_from_slice(&value.to_le_bytes());
         }
     }
     let mut tmp = path.as_os_str().to_owned();

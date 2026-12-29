@@ -82,14 +82,14 @@ impl GscPgo {
                     .iter()
                     .copied()
                     .enumerate()
-                    .filter(|&(i, weight)| closures.weight(i) != weight)
+                    .filter(|&(closure, weight)| closures.weight(closure) != weight)
                     .collect();
                 let longest_kept = weights
                     .iter()
                     .enumerate()
                     .filter(|(_, &weight)| weight > crate::solve::gnc::KEPT_WEIGHT)
-                    .map(|(i, _)| {
-                        let fixed = closures.fixed(i);
+                    .map(|(closure, _)| {
+                        let fixed = closures.fixed(closure);
                         fixed.source_id.abs_diff(fixed.target_id)
                     })
                     .max()

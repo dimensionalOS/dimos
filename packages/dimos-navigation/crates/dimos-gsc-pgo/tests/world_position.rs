@@ -31,15 +31,18 @@ fn fixes(
 ) -> Vec<PositionPrior> {
     keyframes
         .enumerate()
-        .map(|(i, k)| {
-            let stream = (i * 7 + frame as usize * 3) as f64;
+        .map(|(fix_index, keyframe_index)| {
+            let stream = (fix_index * 7 + frame as usize * 3) as f64;
             let wobble = [sigma * stream.sin(), sigma * (stream * 1.7).cos(), 0.0];
             PositionPrior {
-                keyframe: k,
+                keyframe: keyframe_index,
                 frame,
                 lever: [0.0; 3],
                 world: mat3::add(
-                    &mat3::add(&mat3::mat_vec(&mat3::rot_z(yaw), &truth[k].1), &shift),
+                    &mat3::add(
+                        &mat3::mat_vec(&mat3::rot_z(yaw), &truth[keyframe_index].1),
+                        &shift,
+                    ),
                     &wobble,
                 ),
                 covariance: [
@@ -82,7 +85,7 @@ fn world_positions_pull_a_drifting_path_onto_the_world() {
     let (world_yaw, world_shift) = (0.7, [100.0, 50.0, 3.0]);
     let mut priors = fixes(&truth, (0..N).step_by(10), 0, world_yaw, world_shift, 0.5);
     priors[5].world = mat3::add(&priors[5].world, &[30.0, -20.0, 0.0]);
-    let free: Vec<bool> = (0..N).map(|k| k > 0).collect();
+    let free: Vec<bool> = (0..N).map(|keyframe_index| keyframe_index > 0).collect();
     let solution = solve_with_priors(
         &rotations,
         &positions,
@@ -105,17 +108,22 @@ fn world_positions_pull_a_drifting_path_onto_the_world() {
         "the 30 m outlier is voted out"
     );
     assert_eq!(
-        solution.prior_weights.iter().filter(|&&w| w == 1.0).count(),
+        solution
+            .prior_weights
+            .iter()
+            .filter(|&&weight| weight == 1.0)
+            .count(),
         priors.len() - 1
     );
-    let to_world = |p: &Vec3| mat3::add(&mat3::mat_vec(&mat3::rot_z(world_yaw), p), &world_shift);
+    let to_world =
+        |point: &Vec3| mat3::add(&mat3::mat_vec(&mat3::rot_z(world_yaw), point), &world_shift);
     let worst = (0..N)
-        .map(|k| {
+        .map(|keyframe_index| {
             let placed = mat3::add(
-                &mat3::mat_vec(&mat3::rot_z(yaw), &solution.positions[k]),
+                &mat3::mat_vec(&mat3::rot_z(yaw), &solution.positions[keyframe_index]),
                 &shift,
             );
-            mat3::norm(&mat3::sub(&to_world(&truth[k].1), &placed))
+            mat3::norm(&mat3::sub(&to_world(&truth[keyframe_index].1), &placed))
         })
         .fold(0.0, f64::max);
     eprintln!("dead-reckoned end off {drifted_end:.1} m; with world positions worst keyframe off {worst:.2} m");
@@ -145,7 +153,7 @@ fn two_world_frames_each_get_their_own_alignment() {
         mocap_shift,
         0.05,
     ));
-    let free: Vec<bool> = (0..N).map(|k| k > 0).collect();
+    let free: Vec<bool> = (0..N).map(|keyframe_index| keyframe_index > 0).collect();
     let solution = solve_with_priors(
         &rotations,
         &positions,
@@ -157,17 +165,17 @@ fn two_world_frames_each_get_their_own_alignment() {
         &config(),
     );
 
-    let find = |f: u32| {
+    let find = |frame: u32| {
         *solution
             .world_alignment
             .iter()
-            .find(|a| a.0 == f)
-            .unwrap_or_else(|| panic!("frame {f} aligned"))
+            .find(|alignment| alignment.0 == frame)
+            .unwrap_or_else(|| panic!("frame {frame} aligned"))
     };
     let ((_, gps_fit, gps_t), (_, mocap_fit, mocap_t)) = (find(0), find(1));
     // the two frames' relative pose is fully determined by the data: GPS -> mocap
-    let wrap = |a: f64| {
-        (a + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI
+    let wrap = |angle: f64| {
+        (angle + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI
     };
     let relative_yaw = mocap_fit - gps_fit;
     let yaw_error = wrap(relative_yaw - (mocap_yaw - gps_yaw));
@@ -194,7 +202,7 @@ fn two_world_frames_each_get_their_own_alignment() {
         "GPS -> mocap off {overlap_error} m inside the mocap volume"
     );
     assert!(
-        solution.prior_weights.iter().all(|&w| w == 1.0),
+        solution.prior_weights.iter().all(|&weight| weight == 1.0),
         "no fix is an outlier here"
     );
 }
@@ -208,13 +216,13 @@ fn an_off_center_antenna_is_placed_through_its_lever_arm() {
     let lever = [0.6, 0.0, 0.3];
     let (world_yaw, world_shift) = (0.7, [100.0, 50.0, 3.0]);
     let mut priors = fixes(&truth, (0..N).step_by(5), 0, world_yaw, world_shift, 0.1);
-    for p in priors.iter_mut() {
-        let body_yaw = truth[p.keyframe].0;
+    for prior in priors.iter_mut() {
+        let body_yaw = truth[prior.keyframe].0;
         let offset = mat3::mat_vec(&mat3::rot_z(world_yaw + body_yaw), &lever);
-        p.world = mat3::add(&p.world, &offset);
-        p.lever = lever;
+        prior.world = mat3::add(&prior.world, &offset);
+        prior.lever = lever;
     }
-    let free: Vec<bool> = (0..N).map(|k| k > 0).collect();
+    let free: Vec<bool> = (0..N).map(|keyframe_index| keyframe_index > 0).collect();
     let solution = solve_with_priors(
         &rotations,
         &positions,
@@ -230,17 +238,18 @@ fn an_off_center_antenna_is_placed_through_its_lever_arm() {
         .first()
         .expect("the priors pin the heading");
     assert!(
-        solution.prior_weights.iter().all(|&w| w == 1.0),
+        solution.prior_weights.iter().all(|&weight| weight == 1.0),
         "no fix is an outlier"
     );
-    let to_world = |p: &Vec3| mat3::add(&mat3::mat_vec(&mat3::rot_z(world_yaw), p), &world_shift);
+    let to_world =
+        |point: &Vec3| mat3::add(&mat3::mat_vec(&mat3::rot_z(world_yaw), point), &world_shift);
     let worst = (0..N)
-        .map(|k| {
+        .map(|keyframe_index| {
             let placed = mat3::add(
-                &mat3::mat_vec(&mat3::rot_z(yaw), &solution.positions[k]),
+                &mat3::mat_vec(&mat3::rot_z(yaw), &solution.positions[keyframe_index]),
                 &shift,
             );
-            mat3::norm(&mat3::sub(&to_world(&truth[k].1), &placed))
+            mat3::norm(&mat3::sub(&to_world(&truth[keyframe_index].1), &placed))
         })
         .fold(0.0, f64::max);
     eprintln!("antenna lever arm: dead-reckoned end off {drifted_end:.1} m, worst body origin off {worst:.2} m");

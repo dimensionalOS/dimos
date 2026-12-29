@@ -27,37 +27,37 @@ pub fn noise_and_spacing(
 ) -> (f64, f64) {
     let step = (cloud.len() / samples.max(1)).max(1);
     let (mut thickness, mut gaps) = (Vec::new(), Vec::new());
-    for p in cloud.iter().step_by(step) {
-        let neighbours = tree.knn(p, super::SURFACE_PATCH);
-        if let Some(&(_, d)) = neighbours.get(1) {
-            gaps.push((d as f64).sqrt());
+    for point in cloud.iter().step_by(step) {
+        let neighbours = tree.knn(point, super::SURFACE_PATCH);
+        if let Some(&(_, squared_distance)) = neighbours.get(1) {
+            gaps.push((squared_distance as f64).sqrt());
         }
         if neighbours.len() >= 3 {
             thickness.push(least_spread(cloud, &neighbours).max(0.0).sqrt());
         }
     }
-    let median = |mut v: Vec<f64>| {
-        v.sort_by(f64::total_cmp);
-        v.get(v.len() / 2).copied().unwrap_or(0.0)
+    let median = |mut values: Vec<f64>| {
+        values.sort_by(f64::total_cmp);
+        values.get(values.len() / 2).copied().unwrap_or(0.0)
     };
     (median(thickness), median(gaps))
 }
 
 /// The variance of `neighbours` along their least-spread direction.
 fn least_spread(cloud: &[[f32; 3]], neighbours: &[(usize, f32)]) -> f64 {
-    let n = neighbours.len() as f64;
+    let count = neighbours.len() as f64;
     let mut mean = [0.0; 3];
-    for &(i, _) in neighbours {
-        for k in 0..3 {
-            mean[k] += cloud[i][k] as f64 / n;
+    for &(index, _) in neighbours {
+        for axis in 0..3 {
+            mean[axis] += cloud[index][axis] as f64 / count;
         }
     }
     let mut covariance = [[0.0; 3]; 3];
-    for &(i, _) in neighbours {
-        let d = [0, 1, 2].map(|k| cloud[i][k] as f64 - mean[k]);
-        for a in 0..3 {
-            for b in 0..3 {
-                covariance[a][b] += d[a] * d[b] / n;
+    for &(index, _) in neighbours {
+        let deviation = [0, 1, 2].map(|axis| cloud[index][axis] as f64 - mean[axis]);
+        for row in 0..3 {
+            for col in 0..3 {
+                covariance[row][col] += deviation[row] * deviation[col] / count;
             }
         }
     }
@@ -66,19 +66,19 @@ fn least_spread(cloud: &[[f32; 3]], neighbours: &[(usize, f32)]) -> f64 {
 
 /// The least-spread direction (unit surface normal) of `neighbours`.
 pub(crate) fn least_spread_direction(cloud: &[[f32; 3]], neighbours: &[(usize, f32)]) -> [f64; 3] {
-    let n = neighbours.len() as f64;
+    let count = neighbours.len() as f64;
     let mut mean = [0.0; 3];
-    for &(i, _) in neighbours {
-        for k in 0..3 {
-            mean[k] += cloud[i][k] as f64 / n;
+    for &(index, _) in neighbours {
+        for axis in 0..3 {
+            mean[axis] += cloud[index][axis] as f64 / count;
         }
     }
     let mut covariance = [[0.0; 3]; 3];
-    for &(i, _) in neighbours {
-        let d = [0, 1, 2].map(|k| cloud[i][k] as f64 - mean[k]);
-        for a in 0..3 {
-            for b in 0..3 {
-                covariance[a][b] += d[a] * d[b] / n;
+    for &(index, _) in neighbours {
+        let deviation = [0, 1, 2].map(|axis| cloud[index][axis] as f64 - mean[axis]);
+        for row in 0..3 {
+            for col in 0..3 {
+                covariance[row][col] += deviation[row] * deviation[col] / count;
             }
         }
     }
@@ -105,24 +105,24 @@ impl RangeBins {
             elevation_bins,
             ranges: vec![0.0; azimuth_bins * elevation_bins],
         };
-        for q in body {
-            let q = q.map(|v| v as f64);
-            if let Some((bin, range)) = bins.bin(&q) {
-                let r = &mut bins.ranges[bin];
-                if *r == 0.0 || (range as f32) < *r {
-                    *r = range as f32;
+        for point in body {
+            let point = point.map(|component| component as f64);
+            if let Some((bin, range)) = bins.bin(&point) {
+                let stored = &mut bins.ranges[bin];
+                if *stored == 0.0 || (range as f32) < *stored {
+                    *stored = range as f32;
                 }
             }
         }
         bins
     }
-    fn bin(&self, q: &[f64; 3]) -> Option<(usize, f64)> {
-        let range = mat3::norm(q);
+    fn bin(&self, point: &[f64; 3]) -> Option<(usize, f64)> {
+        let range = mat3::norm(point);
         if range == 0.0 {
             return None;
         }
-        let azimuth = q[1].atan2(q[0]) + std::f64::consts::PI;
-        let elevation = (q[2] / range).clamp(-1.0, 1.0).acos();
+        let azimuth = point[1].atan2(point[0]) + std::f64::consts::PI;
+        let elevation = (point[2] / range).clamp(-1.0, 1.0).acos();
         let azimuth_bin = ((azimuth / self.step) as usize).min(self.azimuth_bins - 1);
         let elevation_bin = ((elevation / self.step) as usize).min(self.elevation_bins - 1);
         Some((elevation_bin * self.azimuth_bins + azimuth_bin, range))
@@ -144,16 +144,16 @@ impl RangeImage {
             bins,
         }
     }
-    fn bin(&self, q: &[f64; 3]) -> Option<(usize, f64)> {
-        self.bins.bin(q)
+    fn bin(&self, point: &[f64; 3]) -> Option<(usize, f64)> {
+        self.bins.bin(point)
     }
-    /// Whether this scan's return in `p`'s direction is farther than `p` by more than bin width + `width`.
-    pub fn sees_through(&self, p: &[f32; 3], width: f64) -> bool {
-        let q = mat3::mat_vec(
+    /// Whether this scan's return in `point`'s direction is farther than `point` by more than bin width + `width`.
+    pub fn sees_through(&self, point: &[f32; 3], width: f64) -> bool {
+        let sensor_point = mat3::mat_vec(
             &self.world_to_sensor,
-            &mat3::sub(&p.map(|v| v as f64), &self.origin),
+            &mat3::sub(&point.map(|component| component as f64), &self.origin),
         );
-        let Some((bin, range)) = self.bin(&q) else {
+        let Some((bin, range)) = self.bin(&sensor_point) else {
             return false;
         };
         let surface = self.bins.ranges[bin] as f64;
@@ -191,7 +191,12 @@ pub fn likelihood_ratio(
     let (target_noise, target_gap) = noise_and_spacing(target, target_tree, samples);
     let magnitude = (source
         .iter()
-        .map(|p| p.iter().map(|&v| (v as f64).powi(2)).sum::<f64>())
+        .map(|point| {
+            point
+                .iter()
+                .map(|&component| (component as f64).powi(2))
+                .sum::<f64>()
+        })
         .sum::<f64>()
         / source.len() as f64)
         .sqrt();
@@ -203,20 +208,20 @@ pub fn likelihood_ratio(
     let log_bad = (1.0 / reach).ln();
     let ratios: Vec<f64> = source
         .par_iter()
-        .filter_map(|p| {
-            let squared = target_tree.nearest(p)?.1 as f64;
-            let d = match visible {
+        .filter_map(|point| {
+            let squared = target_tree.nearest(point)?.1 as f64;
+            let distance = match visible {
                 Some(views) => {
                     if squared > inlier_squared_distance
-                        && !views.iter().any(|v| v.sees_through(p, width))
+                        && !views.iter().any(|view| view.sees_through(point, width))
                     {
                         return None;
                     }
                     squared.sqrt().min(reach)
                 }
-                None => Some(squared.sqrt()).filter(|&d| d < reach)?,
+                None => Some(squared.sqrt()).filter(|&distance| distance < reach)?,
             };
-            Some(log_good_peak - d * d / (2.0 * width * width) - log_bad)
+            Some(log_good_peak - distance * distance / (2.0 * width * width) - log_bad)
         })
         .collect();
     if ratios.is_empty() {

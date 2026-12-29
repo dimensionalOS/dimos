@@ -74,23 +74,27 @@ fn for_each_row(
     let blob_table = quote_ident(&format!("{stream}_blob"))?;
     // sort only the small metadata, then fetch each blob by id: sorting joined blobs spills the stream to a temp b-tree (GBs)
     let sql = format!("SELECT id, ts FROM {table} ORDER BY ts");
-    let mut statement = connection.prepare(&sql).map_err(|e| e.to_string())?;
-    let mut rows = statement.query([]).map_err(|e| e.to_string())?;
+    let mut statement = connection
+        .prepare(&sql)
+        .map_err(|error| error.to_string())?;
+    let mut rows = statement.query([]).map_err(|error| error.to_string())?;
     let mut blob_statement = connection
         .prepare(&format!("SELECT data FROM {blob_table} WHERE id = ?1"))
-        .map_err(|e| e.to_string())?;
+        .map_err(|error| error.to_string())?;
     let mut first_ts = None;
-    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
-        let id: i64 = row.get(0).map_err(|e| e.to_string())?;
-        let ts: f64 = row.get(1).map_err(|e| e.to_string())?;
+    while let Some(row) = rows.next().map_err(|error| error.to_string())? {
+        let id: i64 = row.get(0).map_err(|error| error.to_string())?;
+        let ts: f64 = row.get(1).map_err(|error| error.to_string())?;
         // rows come in time order: past `until_s` of the stream there is nothing more to visit
         if ts - *first_ts.get_or_insert(ts) > until_s {
             break;
         }
-        let mut blob_rows = blob_statement.query([id]).map_err(|e| e.to_string())?;
-        if let Some(blob_row) = blob_rows.next().map_err(|e| e.to_string())? {
-            let data = blob_row.get_ref(0).map_err(|e| e.to_string())?;
-            visit(ts, data.as_blob().map_err(|e| e.to_string())?)?;
+        let mut blob_rows = blob_statement
+            .query([id])
+            .map_err(|error| error.to_string())?;
+        if let Some(blob_row) = blob_rows.next().map_err(|error| error.to_string())? {
+            let data = blob_row.get_ref(0).map_err(|error| error.to_string())?;
+            visit(ts, data.as_blob().map_err(|error| error.to_string())?)?;
         }
     }
     Ok(())
@@ -233,8 +237,11 @@ impl Rigid {
     pub fn is_identity(&self) -> bool {
         let rotation = &self.rotation;
         let identity = mat3::identity();
-        (0..3).all(|a| (0..3).all(|b| (rotation[a][b] - identity[a][b]).abs() < IDENTITY_TOLERANCE))
-            && mat3::norm(&self.translation) < IDENTITY_TOLERANCE
+        (0..3).all(|row| {
+            (0..3).all(|column| {
+                (rotation[row][column] - identity[row][column]).abs() < IDENTITY_TOLERANCE
+            })
+        }) && mat3::norm(&self.translation) < IDENTITY_TOLERANCE
     }
 }
 
@@ -260,7 +267,7 @@ impl TfTree {
                 [],
                 |row| row.get(0),
             )
-            .map_err(|e| e.to_string())?;
+            .map_err(|error| error.to_string())?;
         let mut tree = TfTree { edges: Vec::new() };
         if has_tf {
             for_each_row(connection, "tf", f64::INFINITY, |_, data| {
@@ -282,24 +289,31 @@ impl TfTree {
             return;
         };
         for stamped in &message.transforms {
-            let t = &stamped.transform.translation;
-            let q = &stamped.transform.rotation;
+            let translation = &stamped.transform.translation;
+            let quaternion = &stamped.transform.rotation;
             let transform = Rigid {
-                rotation: mat3::mat_from_quat(&[q.w, q.x, q.y, q.z]),
-                translation: [t.x, t.y, t.z],
+                rotation: mat3::mat_from_quat(&[
+                    quaternion.w,
+                    quaternion.x,
+                    quaternion.y,
+                    quaternion.z,
+                ]),
+                translation: [translation.x, translation.y, translation.z],
             };
             let (parent, child) = (&stamped.header.frame_id, &stamped.child_frame_id);
             match self
                 .edges
                 .iter_mut()
-                .find(|e| e.parent == *parent && e.child == *child)
+                .find(|edge| edge.parent == *parent && edge.child == *child)
             {
                 Some(edge) => {
-                    let same = (0..3).all(|a| {
-                        (edge.transform.translation[a] - transform.translation[a]).abs()
+                    let same = (0..3).all(|row| {
+                        (edge.transform.translation[row] - transform.translation[row]).abs()
                             < STATIC_EDGE_TOLERANCE
-                            && (0..3).all(|b| {
-                                (edge.transform.rotation[a][b] - transform.rotation[a][b]).abs()
+                            && (0..3).all(|column| {
+                                (edge.transform.rotation[row][column]
+                                    - transform.rotation[row][column])
+                                    .abs()
                                     < STATIC_EDGE_TOLERANCE
                             })
                     });
@@ -326,7 +340,7 @@ impl TfTree {
         while next < reached.len() {
             let (frame, to_frame) = reached[next].clone();
             next += 1;
-            for edge in self.edges.iter().filter(|e| e.constant) {
+            for edge in self.edges.iter().filter(|edge| edge.constant) {
                 let (neighbour, step) = if edge.child == frame {
                     (&edge.parent, edge.transform)
                 } else if edge.parent == frame {
@@ -334,7 +348,10 @@ impl TfTree {
                 } else {
                     continue;
                 };
-                if reached.iter().any(|(f, _)| f == neighbour) {
+                if reached
+                    .iter()
+                    .any(|(reached_frame, _)| reached_frame == neighbour)
+                {
                     continue;
                 }
                 let to_neighbour = step.compose(&to_frame);
@@ -347,16 +364,16 @@ impl TfTree {
         let moving: Vec<String> = self
             .edges
             .iter()
-            .filter(|e| !e.constant)
-            .map(|e| format!("{}->{}", e.parent, e.child))
+            .filter(|edge| !edge.constant)
+            .map(|edge| format!("{}->{}", edge.parent, edge.child))
             .collect();
         Err(format!(
             "the recording's tf has no fixed transform from {source:?} to {target:?} \
              (its static edges: {:?}; moving edges, not used: {moving:?})",
             self.edges
                 .iter()
-                .filter(|e| e.constant)
-                .map(|e| format!("{}->{}", e.parent, e.child))
+                .filter(|edge| edge.constant)
+                .map(|edge| format!("{}->{}", edge.parent, edge.child))
                 .collect::<Vec<_>>()
         ))
     }
@@ -419,12 +436,15 @@ mod tests {
         let round_trip = down.compose(&back);
         assert!(mat3::norm(&round_trip.translation) < 1e-12);
         assert!(mat3::angular_distance(&round_trip.rotation, &mat3::identity()) < 1e-9);
-        let p = [1.0, 2.0, 3.0];
+        let point = [1.0, 2.0, 3.0];
         let via_base = mat3::sub(
-            &mat3::mat_vec(&mat3::transpose(&pitch), &mat3::sub(&p, &[-0.1, 0.0, -0.3])),
+            &mat3::mat_vec(
+                &mat3::transpose(&pitch),
+                &mat3::sub(&point, &[-0.1, 0.0, -0.3]),
+            ),
             &[0.2, 0.0, 0.0],
         );
-        let direct = mat3::add(&mat3::mat_vec(&down.rotation, &p), &down.translation);
+        let direct = mat3::add(&mat3::mat_vec(&down.rotation, &point), &down.translation);
         assert!(mat3::norm(&mat3::sub(&via_base, &direct)) < 1e-12);
         assert!(tree.lookup("odom", "base_link").is_err());
     }

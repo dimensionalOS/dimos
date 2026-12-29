@@ -48,7 +48,9 @@ def summary(records: list[dict[str, Any]], worst: int) -> dict[str, Any]:
 
 def describe(record: dict[str, Any]) -> str:
     """One line: stage, where, what it was sized by, estimate vs measured, the wait."""
-    inputs = ", ".join(f"{k} {v:g}" for k, v in record["inputs"].items())
+    inputs = ", ".join(
+        f"{input_name} {input_value:g}" for input_name, input_value in record["inputs"].items()
+    )
     return (
         f"{record['stage']} at keyframe {record['keyframe']} (data t {record['data_time']:.1f}): "
         f"{record['measured_s']:.3f} s vs a hold of {record['hold_scans']} scans ({record['spanned_s']:.3f} s; "
@@ -58,7 +60,7 @@ def describe(record: dict[str, Any]) -> str:
 
 def print_report(scores: dict[str, Any]) -> None:
     """Per map and side: overshoots per stage, the wait they caused, and the worst few with their locations."""
-    for key in sorted(scores, key=lambda k: (k.split("/", 1)[1], k)):
+    for key in sorted(scores, key=lambda score_key: (score_key.split("/", 1)[1], score_key)):
         report = scores[key].get("overshoot_records")
         if report is None:
             continue

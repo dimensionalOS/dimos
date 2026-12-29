@@ -36,7 +36,7 @@ def _candidate(**overrides: object) -> ClosureCandidate:
         "query_time": 1781565207.25,
         "match_time": 1781565101.125,
         "guess": guess,
-        "guess_covariance": [float(i) for i in range(36)],
+        "guess_covariance": [float(entry) for entry in range(36)],
         "score": 0.875,
         "look_alikes": 3,
         "distinctiveness": 0.4,

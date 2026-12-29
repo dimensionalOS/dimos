@@ -25,31 +25,40 @@ fn residuals_measure_translation_and_heading_noise_apart() {
     // laps of a 20 m square, 1 m keyframes, exact closures at every corner after the first lap
     let (true_xy, true_yaw) = (4e-6_f64, 2e-5_f64);
     let (reported_xy, reported_yaw) = (true_xy * 25.0, true_yaw / 7.0);
-    let n = 400;
+    let keyframe_count = 400;
     let truth: Vec<(f64, Vec3)> = {
         let mut out = vec![(0.0, [0.0; 3])];
-        for k in 1..n {
-            let (yaw, p) = out[k - 1];
-            let turn = if k % 20 == 0 {
+        for keyframe_index in 1..keyframe_count {
+            let (yaw, position) = out[keyframe_index - 1];
+            let turn = if keyframe_index % 20 == 0 {
                 std::f64::consts::FRAC_PI_2
             } else {
                 0.0
             };
-            out.push((yaw + turn, mat3::add(&p, &[yaw.cos(), yaw.sin(), 0.0])));
+            out.push((
+                yaw + turn,
+                mat3::add(&position, &[yaw.cos(), yaw.sin(), 0.0]),
+            ));
         }
         out
     };
-    let odometry: Vec<Edge> = (1..n)
-        .map(|k| {
-            let ((yaw_a, a), (yaw_b, b)) = (truth[k - 1], truth[k]);
-            let step = mat3::mat_vec(&mat3::transpose(&mat3::rot_z(yaw_a)), &mat3::sub(&b, &a));
+    let odometry: Vec<Edge> = (1..keyframe_count)
+        .map(|keyframe_index| {
+            let ((yaw_a, position_a), (yaw_b, position_b)) =
+                (truth[keyframe_index - 1], truth[keyframe_index]);
+            let step = mat3::mat_vec(
+                &mat3::transpose(&mat3::rot_z(yaw_a)),
+                &mat3::sub(&position_b, &position_a),
+            );
             Edge {
-                from: k - 1,
-                to: k,
-                rotation: mat3::rot_z(yaw_b - yaw_a + true_yaw.sqrt() * normal(k, 1.0)),
+                from: keyframe_index - 1,
+                to: keyframe_index,
+                rotation: mat3::rot_z(
+                    yaw_b - yaw_a + true_yaw.sqrt() * normal(keyframe_index, 1.0),
+                ),
                 translation: [
-                    step[0] + true_xy.sqrt() * normal(k, 2.0),
-                    step[1] + true_xy.sqrt() * normal(k, 3.0),
+                    step[0] + true_xy.sqrt() * normal(keyframe_index, 2.0),
+                    step[1] + true_xy.sqrt() * normal(keyframe_index, 3.0),
                     0.0,
                 ],
                 variances: [1e-8, 1e-8, reported_yaw, reported_xy, reported_xy, 1e-8],
@@ -59,19 +68,22 @@ fn residuals_measure_translation_and_heading_noise_apart() {
         .collect();
     let (mut rotations, mut positions): (Vec<Mat3>, Vec<Vec3>) =
         (vec![mat3::identity()], vec![[0.0; 3]]);
-    for e in &odometry {
-        let (r, p) = (rotations[e.from], positions[e.from]);
-        rotations.push(mat3::mat_mul(&r, &e.rotation));
-        positions.push(mat3::add(&p, &mat3::mat_vec(&r, &e.translation)));
+    for edge in &odometry {
+        let (rotation, position) = (rotations[edge.from], positions[edge.from]);
+        rotations.push(mat3::mat_mul(&rotation, &edge.rotation));
+        positions.push(mat3::add(
+            &position,
+            &mat3::mat_vec(&rotation, &edge.translation),
+        ));
     }
-    let closures: Vec<Edge> = (80..n)
+    let closures: Vec<Edge> = (80..keyframe_count)
         .step_by(20)
-        .map(|k| {
-            let target = k % 80;
-            let ((yaw_t, pt), (yaw_s, ps)) = (truth[target], truth[k]);
+        .map(|keyframe_index| {
+            let target = keyframe_index % 80;
+            let ((yaw_t, pt), (yaw_s, ps)) = (truth[target], truth[keyframe_index]);
             Edge {
                 from: target,
-                to: k,
+                to: keyframe_index,
                 rotation: mat3::rot_z(yaw_s - yaw_t),
                 translation: mat3::mat_vec(
                     &mat3::transpose(&mat3::rot_z(yaw_t)),
@@ -82,7 +94,9 @@ fn residuals_measure_translation_and_heading_noise_apart() {
             }
         })
         .collect();
-    let free: Vec<bool> = (0..n).map(|k| k > 0).collect();
+    let free: Vec<bool> = (0..keyframe_count)
+        .map(|keyframe_index| keyframe_index > 0)
+        .collect();
     let config = SolveConfig {
         covariance_tip: None,
         gnc_inlier_probability: 0.95,
@@ -111,14 +125,14 @@ fn residuals_measure_translation_and_heading_noise_apart() {
         for (source, ks) in [(0, [3, 4].as_slice()), (2, [2].as_slice())] {
             let ratio = evidence[source].0 / evidence[source].1;
             scale[source] *= ratio;
-            for e in odometry.iter_mut() {
-                for &k in ks {
-                    e.variances[k] *= ratio;
+            for edge in odometry.iter_mut() {
+                for &variance_index in ks {
+                    edge.variances[variance_index] *= ratio;
                 }
             }
         }
     }
-    let ratio = |c: usize| scale[c];
+    let ratio = |source: usize| scale[source];
     eprintln!(
         "xy: x{:.3} of reported (true 1/25 = 0.04, redundancy {:.1}); yaw: x{:.2} (true 7, redundancy {:.1})",
         ratio(0),

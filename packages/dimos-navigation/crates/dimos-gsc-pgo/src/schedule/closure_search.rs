@@ -82,10 +82,10 @@ impl SearchPool {
         let (jobs, queue) = channel::<Work>();
         let queue: Arc<Mutex<Receiver<Work>>> = Arc::new(Mutex::new(queue));
         let workers = (0..workers.max(1))
-            .map(|i| {
+            .map(|worker_index| {
                 let queue = queue.clone();
                 std::thread::Builder::new()
-                    .name(format!("{name}-{i}"))
+                    .name(format!("{name}-{worker_index}"))
                     .spawn(move || loop {
                         let next = queue.lock().expect("search queue").recv();
                         let Ok(work) = next else {
@@ -199,10 +199,15 @@ impl GscPgo {
         {
             // lowest scan-context distance, ties by arrival
             let best = (0..self.sc_buffer.len())
-                .min_by(|&a, &b| {
-                    let (pa, oa) = (&self.sc_buffer[a].0, self.sc_buffer[a].1);
-                    let (pb, ob) = (&self.sc_buffer[b].0, self.sc_buffer[b].1);
-                    pa.similarity.total_cmp(&pb.similarity).then(oa.cmp(&ob))
+                .min_by(|&left, &right| {
+                    let (left_proposal, left_order) =
+                        (&self.sc_buffer[left].0, self.sc_buffer[left].1);
+                    let (right_proposal, right_order) =
+                        (&self.sc_buffer[right].0, self.sc_buffer[right].1);
+                    left_proposal
+                        .similarity
+                        .total_cmp(&right_proposal.similarity)
+                        .then(left_order.cmp(&right_order))
                 })
                 .expect("not empty");
             let (proposal, _) = self.sc_buffer.remove(best);
@@ -211,10 +216,15 @@ impl GscPgo {
         }
         while self.sc_buffer.len() > self.config.sc_buffer_size {
             let worst = (0..self.sc_buffer.len())
-                .max_by(|&a, &b| {
-                    let (pa, oa) = (&self.sc_buffer[a].0, self.sc_buffer[a].1);
-                    let (pb, ob) = (&self.sc_buffer[b].0, self.sc_buffer[b].1);
-                    pa.similarity.total_cmp(&pb.similarity).then(oa.cmp(&ob))
+                .max_by(|&left, &right| {
+                    let (left_proposal, left_order) =
+                        (&self.sc_buffer[left].0, self.sc_buffer[left].1);
+                    let (right_proposal, right_order) =
+                        (&self.sc_buffer[right].0, self.sc_buffer[right].1);
+                    left_proposal
+                        .similarity
+                        .total_cmp(&right_proposal.similarity)
+                        .then(left_order.cmp(&right_order))
                 })
                 .expect("not empty");
             let (proposal, _) = self.sc_buffer.remove(worst);
@@ -249,10 +259,10 @@ impl GscPgo {
     /// Index of the verification entry to drop (`drop_verification`), against the committed closures' ends.
     fn verification_drop(&self) -> usize {
         let committed: Vec<(usize, usize)> = (0..self.committed_closures.len())
-            .map(|i| {
+            .map(|closure_id| {
                 (
-                    self.committed_closures.fixed(i).target_id,
-                    self.committed_closures.fixed(i).source_id,
+                    self.committed_closures.fixed(closure_id).target_id,
+                    self.committed_closures.fixed(closure_id).source_id,
                 )
             })
             .collect();
@@ -552,15 +562,15 @@ impl GscPgo {
     fn fast_match_estimate_raw_scans(&self, search: &ClosureSearch) -> (f64, usize, usize) {
         let config = &self.config;
         let resolution = config.submap_resolution;
-        let points = |k: usize| {
+        let points = |keyframe_id: usize| {
             search
                 .key_poses
-                .get(k)
+                .get(keyframe_id)
                 .body_cloud
                 .as_ref()
                 .map_or(0, |body| {
                     self.keyframe_clouds
-                        .get(k, body)
+                        .get(keyframe_id, body)
                         .voxelized(resolution)
                         .len()
                 })
@@ -586,11 +596,11 @@ impl GscPgo {
 /// Index of the entry (odds, dispatch order, ends) with the highest odds, earlier dispatch winning ties.
 fn best_verification(entries: &[(f64, u64, (usize, usize))]) -> usize {
     (0..entries.len())
-        .max_by(|&a, &b| {
-            entries[a]
+        .max_by(|&left, &right| {
+            entries[left]
                 .0
-                .total_cmp(&entries[b].0)
-                .then(entries[b].1.cmp(&entries[a].1))
+                .total_cmp(&entries[right].0)
+                .then(entries[right].1.cmp(&entries[left].1))
         })
         .expect("not empty")
 }
@@ -601,7 +611,7 @@ fn drop_verification(
     committed: &[(usize, usize)],
     span: usize,
 ) -> usize {
-    let represented = |i: usize| {
+    let represented = |entry_index: usize| {
         let others: Vec<(usize, usize)> = committed
             .iter()
             .copied()
@@ -609,21 +619,21 @@ fn drop_verification(
                 entries
                     .iter()
                     .enumerate()
-                    .filter(|&(k, _)| k != i)
-                    .map(|(_, e)| e.2),
+                    .filter(|&(candidate_index, _)| candidate_index != entry_index)
+                    .map(|(_, entry)| entry.2),
             )
             .collect();
-        span > 0 && crate::solve::edges::in_pass_group_of(entries[i].2, &others, span)
+        span > 0 && crate::solve::edges::in_pass_group_of(entries[entry_index].2, &others, span)
     };
     let lowest = |pool: &mut dyn Iterator<Item = usize>| {
-        pool.min_by(|&a, &b| {
-            entries[a]
+        pool.min_by(|&left, &right| {
+            entries[left]
                 .0
-                .total_cmp(&entries[b].0)
-                .then(entries[b].1.cmp(&entries[a].1))
+                .total_cmp(&entries[right].0)
+                .then(entries[right].1.cmp(&entries[left].1))
         })
     };
-    lowest(&mut (0..entries.len()).filter(|&i| represented(i)))
+    lowest(&mut (0..entries.len()).filter(|&entry_index| represented(entry_index)))
         .or_else(|| lowest(&mut (0..entries.len())))
         .expect("not empty")
 }

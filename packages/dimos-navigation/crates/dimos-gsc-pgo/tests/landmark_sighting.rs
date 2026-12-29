@@ -28,15 +28,15 @@ fn bearing_and_range(
     bearing_variance: f64,
     range_variance: f64,
 ) -> (Vec3, Mat3) {
-    let b = mat3::scale(direction, 1.0 / mat3::norm(direction));
+    let bearing = mat3::scale(direction, 1.0 / mat3::norm(direction));
     let across = range * range * bearing_variance;
-    let covariance = std::array::from_fn(|i| {
-        std::array::from_fn(|j| {
-            let along = b[i] * b[j];
-            range_variance * along + across * ((i == j) as u8 as f64 - along)
+    let covariance = std::array::from_fn(|row| {
+        std::array::from_fn(|col| {
+            let along = bearing[row] * bearing[col];
+            range_variance * along + across * ((row == col) as u8 as f64 - along)
         })
     });
-    (mat3::scale(&b, range), covariance)
+    (mat3::scale(&bearing, range), covariance)
 }
 
 #[test]
@@ -44,13 +44,18 @@ fn bearings_with_rough_ranges_pull_a_drifting_path_back() {
     let truth = truth();
     let (edges, rotations, positions) = odometry(&truth);
     let drifted = (0..N)
-        .map(|k| mat3::norm(&mat3::sub(&positions[k], &truth[k].1)))
+        .map(|keyframe_index| {
+            mat3::norm(&mat3::sub(
+                &positions[keyframe_index],
+                &truth[keyframe_index].1,
+            ))
+        })
         .fold(0.0, f64::max);
     // three posts seen from every keyframe within 35 m: bearing to 0.01 rad, range only to within half of itself
     let posts: [Vec3; 3] = [[20.0, -10.0, 2.0], [55.0, 25.0, 2.0], [-12.0, 30.0, 2.0]];
     let bearing_sigma: f64 = 0.01;
     let mut sightings = Vec::new();
-    for (k, &(yaw, at)) in truth.iter().enumerate() {
+    for (keyframe_index, &(yaw, at)) in truth.iter().enumerate() {
         for (landmark, post) in posts.iter().enumerate() {
             let body = mat3::mat_vec(&mat3::transpose(&mat3::rot_z(yaw)), &mat3::sub(post, &at));
             let range = mat3::norm(&body);
@@ -58,26 +63,31 @@ fn bearings_with_rough_ranges_pull_a_drifting_path_back() {
                 continue;
             }
             // the bearing off by up to its sigma about the vertical, the range by up to its sigma
-            let off = noise(k * 3 + landmark, 4.0) * bearing_sigma;
+            let off = noise(keyframe_index * 3 + landmark, 4.0) * bearing_sigma;
             let direction = mat3::mat_vec(&mat3::rot_z(off), &mat3::scale(&body, 1.0 / range));
             let range_sigma = 0.5 * range;
-            let guessed = range + noise(k * 3 + landmark, 5.0) * range_sigma;
+            let guessed = range + noise(keyframe_index * 3 + landmark, 5.0) * range_sigma;
             let (position, covariance) = bearing_and_range(
                 &direction,
                 guessed,
                 bearing_sigma.powi(2),
                 range_sigma.powi(2),
             );
-            sightings.push(LandmarkSighting::point(k, landmark, position, covariance));
+            sightings.push(LandmarkSighting::point(
+                keyframe_index,
+                landmark,
+                position,
+                covariance,
+            ));
         }
     }
     // a wrong data association: a sighting of post 0 labelled post 1
     let wrong = sightings
         .iter()
-        .position(|s| s.landmark == 0 && s.keyframe > 100)
+        .position(|sighting| sighting.landmark == 0 && sighting.keyframe > 100)
         .expect("post 0 seen late");
     sightings[wrong].landmark = 1;
-    let free: Vec<bool> = (0..N).map(|k| k > 0).collect();
+    let free: Vec<bool> = (0..N).map(|keyframe_index| keyframe_index > 0).collect();
     let config = SolveConfig {
         covariance_tip: None,
         gnc_inlier_probability: 0.95,
@@ -107,12 +117,17 @@ fn bearings_with_rough_ranges_pull_a_drifting_path_back() {
         &config,
     );
     let worst = (0..N)
-        .map(|k| mat3::norm(&mat3::sub(&solution.positions[k], &truth[k].1)))
+        .map(|keyframe_index| {
+            mat3::norm(&mat3::sub(
+                &solution.positions[keyframe_index],
+                &truth[keyframe_index].1,
+            ))
+        })
         .fold(0.0, f64::max);
     let post_error = posts
         .iter()
         .zip(&solution.landmarks)
-        .map(|(p, l)| mat3::norm(&mat3::sub(p, l)))
+        .map(|(post, landmark_position)| mat3::norm(&mat3::sub(post, landmark_position)))
         .fold(0.0, f64::max);
     eprintln!(
         "{} sightings; dead-reckoned worst {drifted:.2} m, with sightings {worst:.2} m; posts off at most {post_error:.2} m",
@@ -126,7 +141,7 @@ fn bearings_with_rough_ranges_pull_a_drifting_path_back() {
         solution
             .sighting_weights
             .iter()
-            .filter(|&&w| w == 1.0)
+            .filter(|&&weight| weight == 1.0)
             .count()
             >= sightings.len() - 2,
         "nearly every sighting kept"
@@ -147,9 +162,9 @@ fn one_tag_seen_at_both_ends_closes_heading_and_position() {
     // a full-pose tag near the start, seen only from the first and last 3 keyframes, pins heading as a point cannot
     let truth = truth();
     let (edges, rotations, positions) = odometry(&truth);
-    let heading = |r: &Mat3| r[1][0].atan2(r[0][0]);
-    let wrap = |a: f64| {
-        (a + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI
+    let heading = |rotation: &Mat3| rotation[1][0].atan2(rotation[0][0]);
+    let wrap = |angle: f64| {
+        (angle + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI
     };
     let last = N - 1;
     let drifted_heading = wrap(heading(&rotations[last]) - truth[last].0).abs();
@@ -157,24 +172,24 @@ fn one_tag_seen_at_both_ends_closes_heading_and_position() {
     let (tag_yaw, tag): (f64, Vec3) = (2.0, [2.0, -3.0, 1.0]);
     let (position_sigma, rotation_sigma) = (0.02_f64, 0.01_f64);
     let mut covariance = [[0.0; 6]; 6];
-    for i in 0..3 {
-        covariance[i][i] = rotation_sigma.powi(2);
-        covariance[3 + i][3 + i] = position_sigma.powi(2);
+    for axis in 0..3 {
+        covariance[axis][axis] = rotation_sigma.powi(2);
+        covariance[3 + axis][3 + axis] = position_sigma.powi(2);
     }
     let sightings: Vec<LandmarkSighting> = (0..3)
         .chain(last - 2..=last)
-        .map(|k| {
-            let (yaw, at) = truth[k];
+        .map(|keyframe_index| {
+            let (yaw, at) = truth[keyframe_index];
             let back = mat3::transpose(&mat3::rot_z(yaw));
             LandmarkSighting {
-                keyframe: k,
+                keyframe: keyframe_index,
                 landmark: 0,
-                rotation: mat3::rot_z(tag_yaw - yaw + noise(k, 7.0) * rotation_sigma),
+                rotation: mat3::rot_z(tag_yaw - yaw + noise(keyframe_index, 7.0) * rotation_sigma),
                 position: mat3::add(
                     &mat3::mat_vec(&back, &mat3::sub(&tag, &at)),
                     &[
-                        noise(k, 8.0) * position_sigma,
-                        noise(k, 9.0) * position_sigma,
+                        noise(keyframe_index, 8.0) * position_sigma,
+                        noise(keyframe_index, 9.0) * position_sigma,
                         0.0,
                     ],
                 ),
@@ -183,7 +198,7 @@ fn one_tag_seen_at_both_ends_closes_heading_and_position() {
             }
         })
         .collect();
-    let free: Vec<bool> = (0..N).map(|k| k > 0).collect();
+    let free: Vec<bool> = (0..N).map(|keyframe_index| keyframe_index > 0).collect();
     let config = SolveConfig {
         covariance_tip: None,
         gnc_inlier_probability: 0.95,
@@ -220,7 +235,10 @@ fn one_tag_seen_at_both_ends_closes_heading_and_position() {
          tag heading off {tag_heading:.3} rad"
     );
     assert!(
-        solution.sighting_weights.iter().all(|&w| w == 1.0),
+        solution
+            .sighting_weights
+            .iter()
+            .all(|&weight| weight == 1.0),
         "every sighting kept"
     );
     assert!(
@@ -245,8 +263,8 @@ fn unknown_dimensions_carry_no_information() {
     covariance[0][0] = -1.0;
     covariance[1][1] = f64::INFINITY;
     covariance[2][2] = 4.0;
-    for (i, row) in covariance.iter_mut().enumerate().skip(3) {
-        row[i] = 0.25;
+    for (axis, row) in covariance.iter_mut().enumerate().skip(3) {
+        row[axis] = 0.25;
     }
     covariance[3][4] = 0.1;
     covariance[4][3] = 0.1;
@@ -254,7 +272,7 @@ fn unknown_dimensions_carry_no_information() {
     assert!(information[0]
         .iter()
         .chain(&information[1])
-        .all(|&v| v == 0.0));
+        .all(|&value| value == 0.0));
     assert!((information[2][2] - 0.25).abs() < 1e-12);
     let det = 0.25 * 0.25 - 0.1 * 0.1;
     assert!((information[3][3] - 0.25 / det).abs() < 1e-9);
@@ -294,13 +312,17 @@ fn factors_before_the_first_keyframe_wait_for_it() {
 fn drifted_loop_tag_spread() -> (f64, f64) {
     let steps = 800;
     let truth: Vec<(f64, Vec3)> = (0..steps)
-        .map(|k| {
-            let (side, along) = (k / 200, (k % 200) as f64);
+        .map(|keyframe_index| {
+            let (side, along) = (keyframe_index / 200, (keyframe_index % 200) as f64);
             let yaw = side as f64 * std::f64::consts::FRAC_PI_2;
-            let c = [[0.0, 0.0], [200.0, 0.0], [200.0, 200.0], [0.0, 200.0]][side];
+            let corner = [[0.0, 0.0], [200.0, 0.0], [200.0, 200.0], [0.0, 200.0]][side];
             (
                 yaw,
-                [c[0] + along * yaw.cos(), c[1] + along * yaw.sin(), 0.0],
+                [
+                    corner[0] + along * yaw.cos(),
+                    corner[1] + along * yaw.sin(),
+                    0.0,
+                ],
             )
         })
         .collect();
@@ -308,15 +330,18 @@ fn drifted_loop_tag_spread() -> (f64, f64) {
     // the heading's steady drift over the loop: 16x the sd the odometry states for it
     let heading_bias = 16.0 * heading_sigma / (steps as f64).sqrt();
     let edges: Vec<Edge> = (1..steps)
-        .map(|k| {
-            let ((yaw_a, a), (yaw_b, b)) = (truth[k - 1], truth[k]);
+        .map(|keyframe_index| {
+            let ((yaw_a, position_a), (yaw_b, position_b)) =
+                (truth[keyframe_index - 1], truth[keyframe_index]);
             Edge {
-                from: k - 1,
-                to: k,
-                rotation: mat3::rot_z(yaw_b - yaw_a + heading_bias + noise(k, 1.0) * heading_sigma),
+                from: keyframe_index - 1,
+                to: keyframe_index,
+                rotation: mat3::rot_z(
+                    yaw_b - yaw_a + heading_bias + noise(keyframe_index, 1.0) * heading_sigma,
+                ),
                 translation: mat3::mat_vec(
                     &mat3::transpose(&mat3::rot_z(yaw_a)),
-                    &mat3::sub(&b, &a),
+                    &mat3::sub(&position_b, &position_a),
                 ),
                 variances: [
                     1e-8,
@@ -331,25 +356,28 @@ fn drifted_loop_tag_spread() -> (f64, f64) {
         })
         .collect();
     let (mut rotations, mut positions) = (vec![mat3::identity()], vec![[0.0; 3]]);
-    for e in &edges {
-        let (r, p) = (rotations[e.from], positions[e.from]);
-        rotations.push(mat3::mat_mul(&r, &e.rotation));
-        positions.push(mat3::add(&p, &mat3::mat_vec(&r, &e.translation)));
+    for edge in &edges {
+        let (rotation, position) = (rotations[edge.from], positions[edge.from]);
+        rotations.push(mat3::mat_mul(&rotation, &edge.rotation));
+        positions.push(mat3::add(
+            &position,
+            &mat3::mat_vec(&rotation, &edge.translation),
+        ));
     }
     let tag: Vec3 = [3.0, -2.0, 0.5];
     let sigma: f64 = 0.05;
     let seen: Vec<usize> = (0..3).chain(steps - 3..steps).collect();
     let sightings: Vec<LandmarkSighting> = seen
         .iter()
-        .map(|&k| {
-            let (yaw, at) = truth[k];
+        .map(|&keyframe_index| {
+            let (yaw, at) = truth[keyframe_index];
             let body = mat3::mat_vec(&mat3::transpose(&mat3::rot_z(yaw)), &mat3::sub(&tag, &at));
             LandmarkSighting::point(
-                k,
+                keyframe_index,
                 0,
                 body,
-                std::array::from_fn(|i| {
-                    std::array::from_fn(|j| (i == j) as u8 as f64 * sigma * sigma)
+                std::array::from_fn(|row| {
+                    std::array::from_fn(|col| (row == col) as u8 as f64 * sigma * sigma)
                 }),
             )
         })
@@ -357,9 +385,9 @@ fn drifted_loop_tag_spread() -> (f64, f64) {
     let spread = |inlier_probability: f64| {
         let sightings: Vec<LandmarkSighting> = sightings
             .iter()
-            .map(|s| LandmarkSighting {
+            .map(|sighting| LandmarkSighting {
                 inlier_probability,
-                ..*s
+                ..*sighting
             })
             .collect();
         let config = SolveConfig {
@@ -380,7 +408,9 @@ fn drifted_loop_tag_spread() -> (f64, f64) {
                 .world_position_yaw_min_spread_over_noise,
             trace: false,
         };
-        let free: Vec<bool> = (0..steps).map(|k| k > 0).collect();
+        let free: Vec<bool> = (0..steps)
+            .map(|keyframe_index| keyframe_index > 0)
+            .collect();
         let solution = solve_with_priors(
             &rotations,
             &positions,
@@ -393,16 +423,20 @@ fn drifted_loop_tag_spread() -> (f64, f64) {
         );
         let world: Vec<Vec3> = sightings
             .iter()
-            .map(|s| {
+            .map(|sighting| {
                 mat3::add(
-                    &solution.positions[s.keyframe],
-                    &mat3::mat_vec(&solution.rotations[s.keyframe], &s.position),
+                    &solution.positions[sighting.keyframe],
+                    &mat3::mat_vec(&solution.rotations[sighting.keyframe], &sighting.position),
                 )
             })
             .collect();
         world
             .iter()
-            .flat_map(|a| world.iter().map(move |b| mat3::norm(&mat3::sub(a, b))))
+            .flat_map(|point_a| {
+                world
+                    .iter()
+                    .map(move |point_b| mat3::norm(&mat3::sub(point_a, point_b)))
+            })
             .fold(0.0, f64::max)
     };
     (spread(1.0), spread(f64::NAN))

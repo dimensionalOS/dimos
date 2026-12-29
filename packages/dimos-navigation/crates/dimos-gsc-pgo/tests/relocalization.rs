@@ -26,12 +26,12 @@ use dimos_gsc_pgo::solve::{Edge, Noise};
 fn hall() -> Vec<Vec3> {
     let mut points = Vec::new();
     let steps = |from: f64, to: f64| {
-        let n = ((to - from) / 0.1).round() as usize;
-        (0..=n).map(move |i| from + i as f64 * 0.1)
+        let step_count = ((to - from) / 0.1).round() as usize;
+        (0..=step_count).map(move |step_index| from + step_index as f64 * 0.1)
     };
-    for x in steps(-30.0, 30.0) {
-        for y in steps(-5.0, 5.0) {
-            points.push([x, y, 0.0]);
+    for floor_x in steps(-30.0, 30.0) {
+        for floor_y in steps(-5.0, 5.0) {
+            points.push([floor_x, floor_y, 0.0]);
         }
     }
     let mut pillars: Vec<(f64, f64, f64)> = Vec::new();
@@ -49,17 +49,17 @@ fn hall() -> Vec<Vec3> {
         (25.0, 0.8, 0.45),
         (28.0, -3.5, 0.8),
     ]);
-    for z in steps(0.0, 2.0) {
-        for x in steps(-30.0, 30.0) {
-            points.extend([[x, -5.0, z], [x, 5.0, z]]);
+    for height in steps(0.0, 2.0) {
+        for floor_x in steps(-30.0, 30.0) {
+            points.extend([[floor_x, -5.0, height], [floor_x, 5.0, height]]);
         }
         for (cx, cy, half) in &pillars {
-            for s in steps(-half, *half) {
+            for edge_offset in steps(-half, *half) {
                 points.extend([
-                    [cx + s, cy - half, z],
-                    [cx + s, cy + half, z],
-                    [cx - half, cy + s, z],
-                    [cx + half, cy + s, z],
+                    [cx + edge_offset, cy - half, height],
+                    [cx + edge_offset, cy + half, height],
+                    [cx - half, cy + edge_offset, height],
+                    [cx + half, cy + edge_offset, height],
                 ]);
             }
         }
@@ -72,8 +72,10 @@ fn cloud(world: &[Vec3], yaw: f64, at: Vec3) -> Vec<[f32; 3]> {
     let to_body = mat3::transpose(&mat3::rot_z(yaw));
     world
         .iter()
-        .filter(|p| mat3::norm(&mat3::sub(p, &at)) < 8.0)
-        .map(|p| mat3::mat_vec(&to_body, &mat3::sub(p, &at)).map(|v| v as f32))
+        .filter(|point| mat3::norm(&mat3::sub(point, &at)) < 8.0)
+        .map(|point| {
+            mat3::mat_vec(&to_body, &mat3::sub(point, &at)).map(|component| component as f32)
+        })
         .collect()
 }
 
@@ -87,10 +89,10 @@ fn premap(world: &[Vec3]) -> Premap {
     let (placement_rotation, placement_translation) = truth();
     let back = mat3::transpose(&placement_rotation);
     let keyframes: Vec<PremapKeyframe> = (0..=112)
-        .map(|i| {
-            let at = [-28.0 + 0.5 * i as f64, 0.0, 0.5];
+        .map(|keyframe_index| {
+            let at = [-28.0 + 0.5 * keyframe_index as f64, 0.0, 0.5];
             PremapKeyframe {
-                time: 5000.0 + i as f64,
+                time: 5000.0 + keyframe_index as f64,
                 rotation: back,
                 position: mat3::mat_vec(&back, &mat3::sub(&at, &placement_translation)),
                 cloud: Some(Arc::new(cloud(world, 0.0, at))),
@@ -98,8 +100,8 @@ fn premap(world: &[Vec3]) -> Premap {
             }
         })
         .collect();
-    let noise = Noise::from_covariance(&std::array::from_fn(|i| {
-        std::array::from_fn(|j| match (i == j, i) {
+    let noise = Noise::from_covariance(&std::array::from_fn(|row| {
+        std::array::from_fn(|col| match (row == col, row) {
             (false, _) => 0.0,
             (true, 3 | 4) => 1e-4,
             (true, _) => 1e-6,
@@ -109,11 +111,11 @@ fn premap(world: &[Vec3]) -> Premap {
     let odometry_edges = keyframes
         .windows(2)
         .enumerate()
-        .map(|(i, pair)| {
+        .map(|(window_index, pair)| {
             let from_back = mat3::transpose(&pair[0].rotation);
             Edge::correlated(
-                i,
-                i + 1,
+                window_index,
+                window_index + 1,
                 mat3::mat_mul(&from_back, &pair[1].rotation),
                 mat3::mat_vec(&from_back, &mat3::sub(&pair[1].position, &pair[0].position)),
                 noise,
@@ -162,10 +164,10 @@ fn walk(candidates: &[(f64, f64)], tf_mode: PremapTfMode) -> GscPgo {
     pgo.set_wait_for_due_jobs(true);
     pgo.load_premap(premap(&world));
     let mut sent = vec![false; candidates.len()];
-    for i in 0..=560 {
-        let x = -28.0 + 0.1 * i as f64;
-        let time = 0.1 * i as f64;
-        let at = [x, 0.0, 0.5];
+    for step_index in 0..=560 {
+        let current_x = -28.0 + 0.1 * step_index as f64;
+        let time = 0.1 * step_index as f64;
+        let at = [current_x, 0.0, 0.5];
         let mut pose = PoseWithTime::new(mat3::identity(), at);
         pose.set_time(time.floor() as i32, (time.fract() * 1e9).round() as u32);
         let scan = CloudWithPose {
@@ -174,10 +176,10 @@ fn walk(candidates: &[(f64, f64)], tf_mode: PremapTfMode) -> GscPgo {
         };
         if pgo.add_key_pose(&scan) {
             let kf_time = pgo.key_poses().last().unwrap().time;
-            for (k, &(live_x, offset)) in candidates.iter().enumerate() {
-                if !sent[k] && x >= live_x {
-                    sent[k] = true;
-                    let target = ((x + offset + 28.0) / 0.5).round() as usize;
+            for (candidate_index, &(live_x, offset)) in candidates.iter().enumerate() {
+                if !sent[candidate_index] && current_x >= live_x {
+                    sent[candidate_index] = true;
+                    let target = ((current_x + offset + 28.0) / 0.5).round() as usize;
                     pgo.add_closure_candidate(cross_map(kf_time, target));
                 }
             }
@@ -194,15 +196,16 @@ fn poses(pgo: &GscPgo) -> Vec<[u64; 6]> {
     pgo.key_poses()
         .iter()
         .map(|kp| {
-            let [a, b, c] = kp.translation_global.map(f64::to_bits);
-            let r = kp.rotation_global;
+            let [translation_x, translation_y, translation_z] =
+                kp.translation_global.map(f64::to_bits);
+            let rotation = kp.rotation_global;
             [
-                a,
-                b,
-                c,
-                r[0][0].to_bits(),
-                r[0][1].to_bits(),
-                r[1][0].to_bits(),
+                translation_x,
+                translation_y,
+                translation_z,
+                rotation[0][0].to_bits(),
+                rotation[0][1].to_bits(),
+                rotation[1][0].to_bits(),
             ]
         })
         .collect()
@@ -216,7 +219,7 @@ fn one_false_cross_map_candidate_changes_nothing() {
     let outcomes: Vec<&str> = with_false
         .relocalization_events()
         .iter()
-        .map(|e| e.outcome)
+        .map(|event| event.outcome)
         .collect();
     assert_eq!(
         outcomes,
@@ -231,8 +234,12 @@ fn one_false_cross_map_candidate_changes_nothing() {
         with_false.translation_offset().map(f64::to_bits)
     );
     assert_eq!(
-        baseline.rotation_offset().map(|r| r.map(f64::to_bits)),
-        with_false.rotation_offset().map(|r| r.map(f64::to_bits))
+        baseline
+            .rotation_offset()
+            .map(|rotation| rotation.map(f64::to_bits)),
+        with_false
+            .rotation_offset()
+            .map(|rotation| rotation.map(f64::to_bits))
     );
 }
 
@@ -244,9 +251,9 @@ fn separated_agreeing_cross_map_fits_place_the_premap() {
     let events: Vec<(&str, usize)> = pgo
         .relocalization_events()
         .iter()
-        .map(|e| (e.outcome, e.source))
+        .map(|event| (event.outcome, event.source))
         .collect();
-    let outcome_count = |outcome: &str| events.iter().filter(|e| e.0 == outcome).count();
+    let outcome_count = |outcome: &str| events.iter().filter(|event| event.0 == outcome).count();
     assert_eq!(outcome_count("hypothesis"), 3, "{events:?}");
     assert_eq!(outcome_count("anchor"), 2, "{events:?}");
     assert_eq!(outcome_count("accepted"), 1, "{events:?}");
@@ -291,7 +298,10 @@ fn separated_agreeing_cross_map_fits_place_the_premap() {
     // tf, relocalization_module: world -> map/v1 at the first placement, world -> map the correction since
     let module = walk(&candidates, PremapTfMode::RelocalizationModule);
     let tf = module.premap_transforms("map", "world");
-    let frames: Vec<(&str, &str)> = tf.iter().map(|t| (t.0.as_str(), t.1.as_str())).collect();
+    let frames: Vec<(&str, &str)> = tf
+        .iter()
+        .map(|transform| (transform.0.as_str(), transform.1.as_str()))
+        .collect();
     assert_eq!(frames, vec![("world", "map/v1"), ("world", "map")]);
     let module_placement = module.premap_placement().unwrap();
     assert_eq!(tf[0].3, module_placement.first_translation);
@@ -324,33 +334,33 @@ fn walk_with_tags(premap_tags: &[u64]) -> GscPgo {
         [0.0, variance, 0.0],
         [0.0, 0.0, variance],
     ];
-    for &(id, [x, y]) in TAGS.iter().filter(|(id, _)| premap_tags.contains(id)) {
-        let world_position = [x, y, 1.0];
+    for &(id, [tag_x, tag_y]) in TAGS.iter().filter(|(id, _)| premap_tags.contains(id)) {
+        let world_position = [tag_x, tag_y, 1.0];
         with_tags.landmarks.push(PremapLandmark {
             id,
-            time: 5000.0 + ((x + 28.0) / 0.5).round(),
+            time: 5000.0 + ((tag_x + 28.0) / 0.5).round(),
             position: mat3::mat_vec(&back, &mat3::sub(&world_position, &placement_translation)),
             covariance: mat3::mat_mul(&mat3::mat_mul(&back, &covariance), &placement_rotation),
         });
     }
     pgo.load_premap(with_tags);
     let mut information = [[0.0; 6]; 6];
-    for i in 0..3 {
-        information[3 + i][3 + i] = 1.0 / variance;
+    for axis_index in 0..3 {
+        information[3 + axis_index][3 + axis_index] = 1.0 / variance;
     }
     let mut seen = [false; TAGS.len()];
-    for i in 0..=560 {
-        let x = -28.0 + 0.1 * i as f64;
-        let time = 0.1 * i as f64;
-        let at = [x, 0.0, 0.5];
-        for (t, &(id, [tx, ty])) in TAGS.iter().enumerate() {
-            if !seen[t] && x >= tx {
-                seen[t] = true;
+    for step_index in 0..=560 {
+        let current_x = -28.0 + 0.1 * step_index as f64;
+        let time = 0.1 * step_index as f64;
+        let at = [current_x, 0.0, 0.5];
+        for (tag_index, &(id, [tx, ty])) in TAGS.iter().enumerate() {
+            if !seen[tag_index] && current_x >= tx {
+                seen[tag_index] = true;
                 pgo.add_landmark_factor(
                     time,
                     id,
                     mat3::identity(),
-                    [tx - x, ty, 0.5],
+                    [tx - current_x, ty, 0.5],
                     information,
                     0.9999,
                 );
@@ -412,10 +422,10 @@ fn with_a_premap_place_recognition_sees_the_keyframes_before() {
             pgo.load_premap(premap(&world));
         }
         let mut sizes = Vec::new();
-        for i in 0..60 {
-            let at = [-28.0 + 0.1 * i as f64, 0.0, 0.5];
+        for scan_index in 0..60 {
+            let at = [-28.0 + 0.1 * scan_index as f64, 0.0, 0.5];
             let mut pose = PoseWithTime::new(mat3::identity(), at);
-            pose.set_time(i / 10, (i % 10) as u32 * 100_000_000);
+            pose.set_time(scan_index / 10, (scan_index % 10) as u32 * 100_000_000);
             let scan = CloudWithPose {
                 cloud: Some(Arc::new(cloud(&world, 0.0, at))),
                 pose,

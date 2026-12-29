@@ -101,13 +101,17 @@ pub struct ClosureSearchResult {
 impl ClosureSearchResult {
     /// The cost fields of its diagnostics, from its timing (seconds, NaN where a step did not run).
     pub(crate) fn finalize_costs(&mut self) {
-        let (t, diag) = (&self.timing, &mut self.diag);
+        let (timing, diag) = (&self.timing, &mut self.diag);
         let ran = |seconds: f64, ran: bool| if ran { seconds } else { f64::NAN };
-        diag.cost_submap_s = t.submap_s;
-        diag.cost_icp_s = ran(t.icp_s, !diag.icp_fitness.is_nan());
-        diag.cost_extension_s = ran(t.extended_icp_s, !diag.cost_extension_rounds_s.is_empty());
-        diag.cost_search_s = t.search_s;
-        diag.cost_gates_s = t.search_s - t.submap_s - t.icp_s - t.extended_icp_s;
+        diag.cost_submap_s = timing.submap_s;
+        diag.cost_icp_s = ran(timing.icp_s, !diag.icp_fitness.is_nan());
+        diag.cost_extension_s = ran(
+            timing.extended_icp_s,
+            !diag.cost_extension_rounds_s.is_empty(),
+        );
+        diag.cost_search_s = timing.search_s;
+        diag.cost_gates_s =
+            timing.search_s - timing.submap_s - timing.icp_s - timing.extended_icp_s;
     }
     /// A match the verification buffer dropped (`verification_buffer_slots`): a rejection.
     pub(crate) fn dropped(pending: PendingExtension) -> ClosureSearchResult {
@@ -171,14 +175,18 @@ impl ClosureSearch {
         self.mean_step_xy_variance =
             crate::solve::mean_step_variances(&self.key_poses, &self.config)[0];
         // kept, or not judged yet
-        self.kept_closures =
-            closure_edges(self.closures.iter().filter(|l| {
-                l.gnc_weight.is_nan() || l.gnc_weight > crate::solve::gnc::KEPT_WEIGHT
-            }));
+        self.kept_closures = closure_edges(self.closures.iter().filter(|closure| {
+            closure.gnc_weight.is_nan() || closure.gnc_weight > crate::solve::gnc::KEPT_WEIGHT
+        }));
         self.judged_yanks = (0..self.closures.len())
-            .map(|i| (self.closures.fixed(i).yank_stdevs, self.closures.weight(i)))
-            .filter(|(z, weight)| !weight.is_nan() && z.is_finite())
-            .map(|(z, weight)| (z, weight > crate::solve::gnc::KEPT_WEIGHT))
+            .map(|index| {
+                (
+                    self.closures.fixed(index).yank_stdevs,
+                    self.closures.weight(index),
+                )
+            })
+            .filter(|(yank_stdevs, weight)| !weight.is_nan() && yank_stdevs.is_finite())
+            .map(|(yank_stdevs, weight)| (yank_stdevs, weight > crate::solve::gnc::KEPT_WEIGHT))
             .collect();
         let (source_id, target_idx) = (self.diag.source_id, self.target_idx);
         let inputs = crate::loop_overlap::OverlapInputs {
@@ -218,10 +226,10 @@ impl ClosureSearch {
         let model = inputs.overlap_model(self.diag.source_id);
         places
             .iter()
-            .map(|&k| {
+            .map(|&keyframe| {
                 model
                     .as_ref()
-                    .map_or([[f64::NAN; 3]; 3], |model| model.relative(k))
+                    .map_or([[f64::NAN; 3]; 3], |model| model.relative(keyframe))
             })
             .collect()
     }
@@ -448,9 +456,11 @@ impl ClosureSearch {
         }
         let views: Vec<connection_fit::RangeImage> = target_ids
             .iter()
-            .filter_map(|&k| {
-                let key_pose = &self.key_poses.get(k);
-                let cloud = self.keyframe_clouds.get(k, key_pose.body_cloud.as_ref()?);
+            .filter_map(|&keyframe| {
+                let key_pose = &self.key_poses.get(keyframe);
+                let cloud = self
+                    .keyframe_clouds
+                    .get(keyframe, key_pose.body_cloud.as_ref()?);
                 Some(connection_fit::RangeImage::at(
                     cloud.bins(),
                     &key_pose.rotation_global,
@@ -465,7 +475,7 @@ impl ClosureSearch {
     pub(crate) fn icp_key_suffix(&self) -> String {
         // each tag marks an ICP behaviour change, so entries cached before it miss
         format!(
-            ":ne:fp:fg:cf:pn{}{}{}{}",
+            ":ne:fp:fg:cf:pn:sh{}{}{}{}",
             self.config.closure_gnc_inlier_probability,
             if self.config.closure_icp_point_to_plane {
                 ":pl"
@@ -526,8 +536,16 @@ impl GscPgo {
         diag.learned_odometry_error_estimate = self.learned_odometry_error_estimate();
         let source_position = self.key_poses.position(diag.source_id);
         let target_position = self.key_poses.position(target_idx);
-        // ICP seeds the source at the target's position turned by the candidate's yaw (after long drift its own position wouldn't overlap)
-        let mut init_rotation = mat3::rot_z(seed_yaw);
+        // ICP seeds the source at the target's position (after long drift its own position wouldn't overlap); the clouds already carry each keyframe's heading, so a place match turns the source only by where its measured body heading disagrees with the graph's: target · Rz(-yaw) · sourceᵀ
+        let mut init_rotation = seed_yaw.map_or(mat3::identity(), |yaw| {
+            mat3::mat_mul(
+                &mat3::mat_mul(
+                    &self.key_poses.get(target_idx).rotation_global,
+                    &mat3::rot_z(-yaw),
+                ),
+                &mat3::transpose(&self.key_poses.get(diag.source_id).rotation_global),
+            )
+        });
         let mut init_translation = mat3::sub(
             &target_position,
             &mat3::mat_vec(&init_rotation, &source_position),

@@ -18,13 +18,19 @@ use std::path::PathBuf;
 
 /// A CSV file's non-blank, non-`#` lines, each with its numbers.
 pub(crate) fn csv_rows(path: &PathBuf) -> Result<Vec<(String, Vec<f64>)>, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let text =
+        std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
     text.lines()
-        .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
+        .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
         .map(|line| {
             let numbers: Result<Vec<f64>, String> = line
                 .split(',')
-                .map(|x| x.trim().parse::<f64>().map_err(|e| format!("{line}: {e}")))
+                .map(|field| {
+                    field
+                        .trim()
+                        .parse::<f64>()
+                        .map_err(|error| format!("{line}: {error}"))
+                })
                 .collect();
             Ok((line.to_string(), numbers?))
         })
@@ -53,25 +59,27 @@ pub(crate) fn read_landmark_sightings(path: &PathBuf) -> Result<Vec<LandmarkSigh
             _ => (&row[..], f64::NAN),
         };
         // 16 / 46 values lead with the publish time and sighting id; 14 / 44 are sighted and published at once
-        let (published, sighting, v) = match row.len() {
+        let (published, sighting, values) = match row.len() {
             16 | 46 => (row[0], Some(row[1] as u64), &row[2..]),
             _ => (row[0], None, row),
         };
-        let position = [v[2], v[3], v[4]];
-        let (rotation, information) = match v.len() {
+        let position = [values[2], values[3], values[4]];
+        let (rotation, information) = match values.len() {
             14 => {
                 let point = dimos_gsc_pgo::solve::landmarks::LandmarkSighting::point(
                     0,
                     0,
                     position,
-                    std::array::from_fn(|i| std::array::from_fn(|j| v[5 + 3 * i + j])),
+                    std::array::from_fn(|row| {
+                        std::array::from_fn(|column| values[5 + 3 * row + column])
+                    }),
                 );
                 (point.rotation, point.information)
             }
             44 => (
-                rotation_vector([v[5], v[6], v[7]]),
-                dimos_gsc_pgo::solve::landmarks::known_inverse(&std::array::from_fn(|i| {
-                    std::array::from_fn(|j| v[8 + 6 * i + j])
+                rotation_vector([values[5], values[6], values[7]]),
+                dimos_gsc_pgo::solve::landmarks::known_inverse(&std::array::from_fn(|row| {
+                    std::array::from_fn(|column| values[8 + 6 * row + column])
                 })),
             ),
             _ => {
@@ -85,8 +93,8 @@ pub(crate) fn read_landmark_sightings(path: &PathBuf) -> Result<Vec<LandmarkSigh
         sightings.push((
             published,
             sighting,
-            v[0],
-            v[1] as u64,
+            values[0],
+            values[1] as u64,
             rotation,
             position,
             information,
@@ -94,7 +102,7 @@ pub(crate) fn read_landmark_sightings(path: &PathBuf) -> Result<Vec<LandmarkSigh
         ));
     }
     // stable: a sighting's republishes keep their file order
-    sightings.sort_by(|a, b| a.0.total_cmp(&b.0));
+    sightings.sort_by(|sighting_a, sighting_b| sighting_a.0.total_cmp(&sighting_b.0));
     Ok(sightings)
 }
 
@@ -104,13 +112,20 @@ const IDENTITY_ANGLE: f64 = 1e-12;
 /// `--world-positions` columns: time, frame, xyz, row-major 3x3 covariance, lever xyz.
 const WORLD_POSITION_COLUMNS: usize = 17;
 
-/// Rotation by axis-angle `w` (Rodrigues).
-pub(crate) fn rotation_vector(w: [f64; 3]) -> [[f64; 3]; 3] {
-    let angle = (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt();
+/// Rotation by axis-angle `axis_angle` (Rodrigues).
+pub(crate) fn rotation_vector(axis_angle: [f64; 3]) -> [[f64; 3]; 3] {
+    let angle = (axis_angle[0] * axis_angle[0]
+        + axis_angle[1] * axis_angle[1]
+        + axis_angle[2] * axis_angle[2])
+        .sqrt();
     if angle < IDENTITY_ANGLE {
         return dimos_gsc_pgo::mat3::identity();
     }
-    let axis = [w[0] / angle, w[1] / angle, w[2] / angle];
+    let axis = [
+        axis_angle[0] / angle,
+        axis_angle[1] / angle,
+        axis_angle[2] / angle,
+    ];
     let half = angle / 2.0;
     dimos_gsc_pgo::mat3::mat_from_quat(&[
         half.cos(),
@@ -126,24 +141,24 @@ pub(crate) type WorldPositionFix = (f64, u32, [f64; 3], [f64; 3], [[f64; 3]; 3])
 /// The fixes of a `--world-positions` file, in time order.
 pub(crate) fn read_world_positions(path: &PathBuf) -> Result<Vec<WorldPositionFix>, String> {
     let mut fixes = Vec::new();
-    for (line, v) in csv_rows(path)? {
-        if v.len() != WORLD_POSITION_COLUMNS {
+    for (line, values) in csv_rows(path)? {
+        if values.len() != WORLD_POSITION_COLUMNS {
             return Err(format!(
                 "{line}: needs {WORLD_POSITION_COLUMNS} values (time, frame, xyz, 3x3 covariance, lever xyz)"
             ));
         }
         fixes.push((
-            v[0],
-            v[1] as u32,
-            [v[14], v[15], v[16]],
-            [v[2], v[3], v[4]],
+            values[0],
+            values[1] as u32,
+            [values[14], values[15], values[16]],
+            [values[2], values[3], values[4]],
             [
-                [v[5], v[6], v[7]],
-                [v[8], v[9], v[10]],
-                [v[11], v[12], v[13]],
+                [values[5], values[6], values[7]],
+                [values[8], values[9], values[10]],
+                [values[11], values[12], values[13]],
             ],
         ));
     }
-    fixes.sort_by(|a, b| a.0.total_cmp(&b.0));
+    fixes.sort_by(|fix_a, fix_b| fix_a.0.total_cmp(&fix_b.0));
     Ok(fixes)
 }

@@ -33,8 +33,8 @@ pub use crate::state::GscPgo;
 
 impl GscPgo {
     pub fn new(config: Config) -> GscPgo {
-        if let Err(e) = config.validate() {
-            panic!("gsc_pgo config: {e}");
+        if let Err(error) = config.validate() {
+            panic!("gsc_pgo config: {error}");
         }
         GscPgo {
             config,
@@ -160,7 +160,7 @@ impl GscPgo {
             && self
                 .committed_closures
                 .iter()
-                .any(|c| c.gnc_weight > crate::solve::gnc::KEPT_WEIGHT)
+                .any(|closure| closure.gnc_weight > crate::solve::gnc::KEPT_WEIGHT)
         {
             self.learned_evidence_requested = true;
             self.evidence_solve_due = true;

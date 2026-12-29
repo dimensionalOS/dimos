@@ -21,81 +21,86 @@ pub fn identity() -> Mat3 {
     [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
 }
 
-pub fn mat_mul(a: &Mat3, b: &Mat3) -> Mat3 {
+pub fn mat_mul(left: &Mat3, right: &Mat3) -> Mat3 {
     let mut out = [[0.0; 3]; 3];
-    for i in 0..3 {
-        for j in 0..3 {
-            for (k, b_row) in b.iter().enumerate() {
-                out[i][j] += a[i][k] * b_row[j];
+    for row in 0..3 {
+        for column in 0..3 {
+            for (shared_index, b_row) in right.iter().enumerate() {
+                out[row][column] += left[row][shared_index] * b_row[column];
             }
         }
     }
     out
 }
 
-pub fn transpose(a: &Mat3) -> Mat3 {
+pub fn transpose(matrix: &Mat3) -> Mat3 {
     let mut out = [[0.0; 3]; 3];
-    for i in 0..3 {
-        for j in 0..3 {
-            out[i][j] = a[j][i];
+    for row in 0..3 {
+        for column in 0..3 {
+            out[row][column] = matrix[column][row];
         }
     }
     out
 }
 
-pub fn mat_vec(a: &Mat3, v: &Vec3) -> Vec3 {
+pub fn mat_vec(matrix: &Mat3, vector: &Vec3) -> Vec3 {
     let mut out = [0.0; 3];
-    for i in 0..3 {
-        for j in 0..3 {
-            out[i] += a[i][j] * v[j];
+    for row in 0..3 {
+        for column in 0..3 {
+            out[row] += matrix[row][column] * vector[column];
         }
     }
     out
 }
 
-pub fn add(a: &Vec3, b: &Vec3) -> Vec3 {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+pub fn add(left: &Vec3, right: &Vec3) -> Vec3 {
+    [left[0] + right[0], left[1] + right[1], left[2] + right[2]]
 }
 
-pub fn sub(a: &Vec3, b: &Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+pub fn sub(left: &Vec3, right: &Vec3) -> Vec3 {
+    [left[0] - right[0], left[1] - right[1], left[2] - right[2]]
 }
 
-pub fn scale(v: &Vec3, k: f64) -> Vec3 {
-    [v[0] * k, v[1] * k, v[2] * k]
+pub fn scale(vector: &Vec3, scalar: f64) -> Vec3 {
+    [vector[0] * scalar, vector[1] * scalar, vector[2] * scalar]
 }
 
-pub fn norm(v: &Vec3) -> f64 {
-    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+pub fn norm(vector: &Vec3) -> f64 {
+    (vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2]).sqrt()
 }
 
-/// The cross-product matrix: `skew(v) * u == v x u`.
-pub fn skew(v: &Vec3) -> Mat3 {
-    [[0.0, -v[2], v[1]], [v[2], 0.0, -v[0]], [-v[1], v[0], 0.0]]
+/// The cross-product matrix: `skew(vector) * u == vector x u`.
+pub fn skew(vector: &Vec3) -> Mat3 {
+    [
+        [0.0, -vector[2], vector[1]],
+        [vector[2], 0.0, -vector[0]],
+        [-vector[1], vector[0], 0.0],
+    ]
 }
 
-pub fn add_mat(a: &Mat3, b: &Mat3) -> Mat3 {
-    std::array::from_fn(|i| std::array::from_fn(|j| a[i][j] + b[i][j]))
+pub fn add_mat(left: &Mat3, right: &Mat3) -> Mat3 {
+    std::array::from_fn(|row| std::array::from_fn(|column| left[row][column] + right[row][column]))
 }
 
-pub fn sub_mat(a: &Mat3, b: &Mat3) -> Mat3 {
-    std::array::from_fn(|i| std::array::from_fn(|j| a[i][j] - b[i][j]))
+pub fn sub_mat(left: &Mat3, right: &Mat3) -> Mat3 {
+    std::array::from_fn(|row| std::array::from_fn(|column| left[row][column] - right[row][column]))
 }
 
-pub fn det(m: &Mat3) -> f64 {
-    m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
-        - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
-        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+pub fn det(matrix: &Mat3) -> f64 {
+    matrix[0][0] * (matrix[1][1] * matrix[2][2] - matrix[1][2] * matrix[2][1])
+        - matrix[0][1] * (matrix[1][0] * matrix[2][2] - matrix[1][2] * matrix[2][0])
+        + matrix[0][2] * (matrix[1][0] * matrix[2][1] - matrix[1][1] * matrix[2][0])
 }
 
-/// The inverse of `m` (adjugate over determinant), or None when it is singular.
-pub fn inverse(m: &Mat3) -> Option<Mat3> {
-    let determinant = det(m);
+/// The inverse of `matrix` (adjugate over determinant), or None when it is singular.
+pub fn inverse(matrix: &Mat3) -> Option<Mat3> {
+    let determinant = det(matrix);
     if determinant.abs() < f64::EPSILON {
         return None;
     }
-    let cofactor =
-        |r0: usize, c0: usize, r1: usize, c1: usize| m[r0][c0] * m[r1][c1] - m[r0][c1] * m[r1][c0];
+    let cofactor = |r0: usize, c0: usize, r1: usize, c1: usize| {
+        matrix[r0][c0] * matrix[r1][c1] - matrix[r0][c1] * matrix[r1][c0]
+    };
     Some([
         [
             cofactor(1, 1, 2, 2) / determinant,
@@ -116,8 +121,8 @@ pub fn inverse(m: &Mat3) -> Option<Mat3> {
 }
 /// Rotation about +z by `yaw` radians.
 pub fn rot_z(yaw: f64) -> Mat3 {
-    let (s, c) = yaw.sin_cos();
-    [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]
+    let (sin, cos) = yaw.sin_cos();
+    [[cos, -sin, 0.0], [sin, cos, 0.0], [0.0, 0.0, 1.0]]
 }
 
 /// `rotation` split as rot_z(yaw) * tilt: the turn about z and the roll and pitch left after it.
@@ -128,46 +133,46 @@ pub fn yaw_and_tilt(rotation: &Mat3) -> (Mat3, Mat3) {
 }
 
 /// Rotation matrix -> quaternion `[w, x, y, z]` (Shepperd's method, Eigen's branch structure).
-pub fn quat_from_mat(m: &Mat3) -> [f64; 4] {
-    let trace = m[0][0] + m[1][1] + m[2][2];
+pub fn quat_from_mat(matrix: &Mat3) -> [f64; 4] {
+    let trace = matrix[0][0] + matrix[1][1] + matrix[2][2];
     if trace > 0.0 {
-        let s = (trace + 1.0).sqrt() * 2.0;
+        let scale_factor = (trace + 1.0).sqrt() * 2.0;
         [
-            0.25 * s,
-            (m[2][1] - m[1][2]) / s,
-            (m[0][2] - m[2][0]) / s,
-            (m[1][0] - m[0][1]) / s,
+            0.25 * scale_factor,
+            (matrix[2][1] - matrix[1][2]) / scale_factor,
+            (matrix[0][2] - matrix[2][0]) / scale_factor,
+            (matrix[1][0] - matrix[0][1]) / scale_factor,
         ]
-    } else if m[0][0] > m[1][1] && m[0][0] > m[2][2] {
-        let s = (1.0 + m[0][0] - m[1][1] - m[2][2]).sqrt() * 2.0;
+    } else if matrix[0][0] > matrix[1][1] && matrix[0][0] > matrix[2][2] {
+        let scale_factor = (1.0 + matrix[0][0] - matrix[1][1] - matrix[2][2]).sqrt() * 2.0;
         [
-            (m[2][1] - m[1][2]) / s,
-            0.25 * s,
-            (m[0][1] + m[1][0]) / s,
-            (m[0][2] + m[2][0]) / s,
+            (matrix[2][1] - matrix[1][2]) / scale_factor,
+            0.25 * scale_factor,
+            (matrix[0][1] + matrix[1][0]) / scale_factor,
+            (matrix[0][2] + matrix[2][0]) / scale_factor,
         ]
-    } else if m[1][1] > m[2][2] {
-        let s = (1.0 + m[1][1] - m[0][0] - m[2][2]).sqrt() * 2.0;
+    } else if matrix[1][1] > matrix[2][2] {
+        let scale_factor = (1.0 + matrix[1][1] - matrix[0][0] - matrix[2][2]).sqrt() * 2.0;
         [
-            (m[0][2] - m[2][0]) / s,
-            (m[0][1] + m[1][0]) / s,
-            0.25 * s,
-            (m[1][2] + m[2][1]) / s,
+            (matrix[0][2] - matrix[2][0]) / scale_factor,
+            (matrix[0][1] + matrix[1][0]) / scale_factor,
+            0.25 * scale_factor,
+            (matrix[1][2] + matrix[2][1]) / scale_factor,
         ]
     } else {
-        let s = (1.0 + m[2][2] - m[0][0] - m[1][1]).sqrt() * 2.0;
+        let scale_factor = (1.0 + matrix[2][2] - matrix[0][0] - matrix[1][1]).sqrt() * 2.0;
         [
-            (m[1][0] - m[0][1]) / s,
-            (m[0][2] + m[2][0]) / s,
-            (m[1][2] + m[2][1]) / s,
-            0.25 * s,
+            (matrix[1][0] - matrix[0][1]) / scale_factor,
+            (matrix[0][2] + matrix[2][0]) / scale_factor,
+            (matrix[1][2] + matrix[2][1]) / scale_factor,
+            0.25 * scale_factor,
         ]
     }
 }
 
 /// Quaternion `[w, x, y, z]` -> rotation matrix.
-pub fn mat_from_quat(q: &[f64; 4]) -> Mat3 {
-    let [w, x, y, z] = *q;
+pub fn mat_from_quat(quaternion: &[f64; 4]) -> Mat3 {
+    let [w, x, y, z] = *quaternion;
     [
         [
             1.0 - 2.0 * (y * y + z * z),
@@ -188,18 +193,24 @@ pub fn mat_from_quat(q: &[f64; 4]) -> Mat3 {
 }
 
 /// Quaternion `[w, x, y, z]` of any length -> rotation matrix (normalized first, so the matrix is orthonormal).
-pub fn rotation_from_quat(q: &[f64; 4]) -> Mat3 {
-    let norm = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
-    mat_from_quat(&q.map(|v| v / norm))
+pub fn rotation_from_quat(quaternion: &[f64; 4]) -> Mat3 {
+    let norm = (quaternion[0] * quaternion[0]
+        + quaternion[1] * quaternion[1]
+        + quaternion[2] * quaternion[2]
+        + quaternion[3] * quaternion[3])
+        .sqrt();
+    mat_from_quat(&quaternion.map(|component| component / norm))
 }
 
 /// The rotation `share` of the way from `from` to `to` along the shorter arc (quaternion slerp; nlerp when they nearly coincide).
 pub fn slerp(from: &Mat3, to: &Mat3, share: f64) -> Mat3 {
     let quat_from = quat_from_mat(from);
     let mut quat_to = quat_from_mat(to);
-    let mut dot: f64 = (0..4).map(|i| quat_from[i] * quat_to[i]).sum();
+    let mut dot: f64 = (0..4)
+        .map(|component| quat_from[component] * quat_to[component])
+        .sum();
     if dot < 0.0 {
-        quat_to = quat_to.map(|v| -v);
+        quat_to = quat_to.map(|component| -component);
         dot = -dot;
     }
     let angle = dot.min(1.0).acos();
@@ -211,15 +222,19 @@ pub fn slerp(from: &Mat3, to: &Mat3, share: f64) -> Mat3 {
     } else {
         (1.0 - share, share)
     };
-    rotation_from_quat(&std::array::from_fn(|i| {
-        weight_from * quat_from[i] + weight_to * quat_to[i]
+    rotation_from_quat(&std::array::from_fn(|component| {
+        weight_from * quat_from[component] + weight_to * quat_to[component]
     }))
 }
 
-/// Turn angle of rotation `r` (rad), from both its trace and its skew part, so it reads 0 for R * R^T even when R is slightly non-orthonormal.
-pub fn rotation_angle(r: &Mat3) -> f64 {
-    let skew = [r[2][1] - r[1][2], r[0][2] - r[2][0], r[1][0] - r[0][1]];
-    (norm(&skew) / 2.0).atan2((r[0][0] + r[1][1] + r[2][2] - 1.0) / 2.0)
+/// Turn angle of rotation `rotation` (rad), from both its trace and its skew part, so it reads 0 for R * R^T even when R is slightly non-orthonormal.
+pub fn rotation_angle(rotation: &Mat3) -> f64 {
+    let skew = [
+        rotation[2][1] - rotation[1][2],
+        rotation[0][2] - rotation[2][0],
+        rotation[1][0] - rotation[0][1],
+    ];
+    (norm(&skew) / 2.0).atan2((rotation[0][0] + rotation[1][1] + rotation[2][2] - 1.0) / 2.0)
 }
 
 /// Geodesic rotation angle between two orientations, in radians (Eigen `angularDistance`).
@@ -243,75 +258,76 @@ const JACOBI_ZERO_ENTRY: f64 = 1e-300;
 
 /// Symmetric N x N eigendecomposition: (values ascending, vectors), column `vectors[..][i]` for `values[i]`; index loops read clearer here.
 #[allow(clippy::needless_range_loop)]
-pub fn jacobi_eigen<const N: usize>(mut a: [[f64; N]; N]) -> ([f64; N], [[f64; N]; N]) {
-    let mut v = [[0.0; N]; N];
-    for (i, row) in v.iter_mut().enumerate() {
-        row[i] = 1.0;
+pub fn jacobi_eigen<const N: usize>(mut matrix: [[f64; N]; N]) -> ([f64; N], [[f64; N]; N]) {
+    let mut eigenvectors = [[0.0; N]; N];
+    for (diagonal, row) in eigenvectors.iter_mut().enumerate() {
+        row[diagonal] = 1.0;
     }
     for _sweep in 0..64 {
         let mut off = 0.0;
-        for p in 0..N {
-            for q in (p + 1)..N {
-                off += a[p][q] * a[p][q];
+        for pivot_row in 0..N {
+            for pivot_column in (pivot_row + 1)..N {
+                off += matrix[pivot_row][pivot_column] * matrix[pivot_row][pivot_column];
             }
         }
         if off < JACOBI_CONVERGED_OFF_DIAGONAL {
             break;
         }
-        for p in 0..(N - 1) {
-            for q in (p + 1)..N {
-                if a[p][q].abs() < JACOBI_ZERO_ENTRY {
+        for pivot_row in 0..(N - 1) {
+            for pivot_column in (pivot_row + 1)..N {
+                if matrix[pivot_row][pivot_column].abs() < JACOBI_ZERO_ENTRY {
                     continue;
                 }
-                let theta = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
-                let t = if theta >= 0.0 {
+                let theta = (matrix[pivot_column][pivot_column] - matrix[pivot_row][pivot_row])
+                    / (2.0 * matrix[pivot_row][pivot_column]);
+                let tangent = if theta >= 0.0 {
                     1.0 / (theta + (theta * theta + 1.0).sqrt())
                 } else {
                     -1.0 / (-theta + (theta * theta + 1.0).sqrt())
                 };
-                let c = 1.0 / (t * t + 1.0).sqrt();
-                let s = t * c;
-                let apq = a[p][q];
-                a[p][p] -= t * apq;
-                a[q][q] += t * apq;
-                a[p][q] = 0.0;
-                a[q][p] = 0.0;
-                for i in 0..N {
-                    if i == p || i == q {
+                let cosine = 1.0 / (tangent * tangent + 1.0).sqrt();
+                let sine = tangent * cosine;
+                let apq = matrix[pivot_row][pivot_column];
+                matrix[pivot_row][pivot_row] -= tangent * apq;
+                matrix[pivot_column][pivot_column] += tangent * apq;
+                matrix[pivot_row][pivot_column] = 0.0;
+                matrix[pivot_column][pivot_row] = 0.0;
+                for other_index in 0..N {
+                    if other_index == pivot_row || other_index == pivot_column {
                         continue;
                     }
-                    let aip = a[i][p];
-                    let aiq = a[i][q];
-                    a[i][p] = c * aip - s * aiq;
-                    a[p][i] = a[i][p];
-                    a[i][q] = s * aip + c * aiq;
-                    a[q][i] = a[i][q];
+                    let aip = matrix[other_index][pivot_row];
+                    let aiq = matrix[other_index][pivot_column];
+                    matrix[other_index][pivot_row] = cosine * aip - sine * aiq;
+                    matrix[pivot_row][other_index] = matrix[other_index][pivot_row];
+                    matrix[other_index][pivot_column] = sine * aip + cosine * aiq;
+                    matrix[pivot_column][other_index] = matrix[other_index][pivot_column];
                 }
-                for row in v.iter_mut() {
-                    let vip = row[p];
-                    let viq = row[q];
-                    row[p] = c * vip - s * viq;
-                    row[q] = s * vip + c * viq;
+                for row in eigenvectors.iter_mut() {
+                    let vip = row[pivot_row];
+                    let viq = row[pivot_column];
+                    row[pivot_row] = cosine * vip - sine * viq;
+                    row[pivot_column] = sine * vip + cosine * viq;
                 }
             }
         }
     }
     // Sort ascending by eigenvalue, permuting eigenvector columns to match.
     let mut order: [usize; N] = [0; N];
-    for (i, slot) in order.iter_mut().enumerate() {
-        *slot = i;
+    for (index, slot) in order.iter_mut().enumerate() {
+        *slot = index;
     }
-    order.sort_by(|&i, &j| {
-        a[i][i]
-            .partial_cmp(&a[j][j])
+    order.sort_by(|&first, &second| {
+        matrix[first][first]
+            .partial_cmp(&matrix[second][second])
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     let mut values = [0.0; N];
     let mut vectors = [[0.0; N]; N];
     for (dst, &src) in order.iter().enumerate() {
-        values[dst] = a[src][src];
+        values[dst] = matrix[src][src];
         for row in 0..N {
-            vectors[row][dst] = v[row][src];
+            vectors[row][dst] = eigenvectors[row][src];
         }
     }
     (values, vectors)
@@ -323,20 +339,25 @@ pub(crate) mod tests {
 
     /// A turn quaternion with |q| = 1 - 1.3e-6, as odometry quaternions arrive.
     pub(crate) fn short_quat() -> [f64; 4] {
-        let q = [0.9, 0.3, -0.2, 0.1];
-        let scale = (1.0 - 1.3e-6) / q.iter().map(|v| v * v).sum::<f64>().sqrt();
-        q.map(|v| v * scale)
+        let quaternion = [0.9, 0.3, -0.2, 0.1];
+        let scale = (1.0 - 1.3e-6)
+            / quaternion
+                .iter()
+                .map(|component| component * component)
+                .sum::<f64>()
+                .sqrt();
+        quaternion.map(|component| component * scale)
     }
 
     #[test]
     fn rotation_from_quat_is_orthonormal_for_a_non_unit_quaternion() {
-        let r = rotation_from_quat(&short_quat());
-        let rrt = mat_mul(&r, &transpose(&r));
-        for (i, row) in rrt.iter().enumerate() {
-            for (j, v) in row.iter().enumerate() {
+        let rotation = rotation_from_quat(&short_quat());
+        let rrt = mat_mul(&rotation, &transpose(&rotation));
+        for (row_index, row) in rrt.iter().enumerate() {
+            for (column_index, entry) in row.iter().enumerate() {
                 assert!(
-                    (v - if i == j { 1.0 } else { 0.0 }).abs() < 1e-14,
-                    "R R^T [{i}][{j}] = {v}"
+                    (entry - if row_index == column_index { 1.0 } else { 0.0 }).abs() < 1e-14,
+                    "R R^T [{row_index}][{column_index}] = {entry}"
                 );
             }
         }
@@ -344,8 +365,8 @@ pub(crate) mod tests {
 
     #[test]
     fn rotation_angle_reads_zero_for_a_non_orthonormal_matrix_against_itself() {
-        let r = mat_from_quat(&short_quat());
-        let same = mat_mul(&r, &transpose(&r));
+        let rotation = mat_from_quat(&short_quat());
+        let same = mat_mul(&rotation, &transpose(&rotation));
         // the trace alone reads a phantom turn here
         let cos = ((same[0][0] + same[1][1] + same[2][2] - 1.0) / 2.0).clamp(-1.0, 1.0);
         assert!(cos.acos() > 1e-3);

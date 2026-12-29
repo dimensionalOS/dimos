@@ -145,14 +145,14 @@ impl GscPgo {
             solution
                 .sighting_weights
                 .iter()
-                .filter(|&&w| w > crate::solve::gnc::KEPT_WEIGHT)
+                .filter(|&&weight| weight > crate::solve::gnc::KEPT_WEIGHT)
                 .count(),
         );
         if !landmark_ids.is_empty() {
             self.landmarks = landmark_ids
                 .into_iter()
                 .zip(solution.landmark_rotations.iter().zip(&solution.landmarks))
-                .map(|(id, (&r, &p))| (id, r, p))
+                .map(|(id, (&rotation, &position))| (id, rotation, position))
                 .collect();
         }
         if !solution.world_alignment.is_empty() {
@@ -161,36 +161,43 @@ impl GscPgo {
         if let Some(premap) = solution.premap.take() {
             self.adopt_premap_solution(premap);
         }
-        let n = keyframes;
+        let keyframe_count = keyframes;
         // the largest move any keyframe makes from the previous map to this solve's (only when logging)
         let largest_move = dispatched.as_ref().map(|_| {
-            (0..n)
+            (0..keyframe_count)
                 .zip(&solution.positions)
-                .map(|(k, position)| mat3::norm(&mat3::sub(position, &self.key_poses.position(k))))
+                .map(|(keyframe, position)| {
+                    mat3::norm(&mat3::sub(position, &self.key_poses.position(keyframe)))
+                })
                 .enumerate()
-                .fold(
-                    (0, 0.0),
-                    |best, (k, d)| if d > best.1 { (k, d) } else { best },
-                )
+                .fold((0, 0.0), |best, (keyframe, movement)| {
+                    if movement > best.1 {
+                        (keyframe, movement)
+                    } else {
+                        best
+                    }
+                })
         });
         let previous_kept: Vec<bool> = if dispatched.is_some() {
             self.committed_closures
                 .iter()
-                .map(|c| c.gnc_weight > crate::solve::gnc::KEPT_WEIGHT)
+                .map(|closure| closure.gnc_weight > crate::solve::gnc::KEPT_WEIGHT)
                 .collect()
         } else {
             Vec::new()
         };
         // moved, not copied: the solve's covariances are not read after this
         self.solved_relative_covariance = Some((
-            n - 1,
+            keyframe_count - 1,
             std::sync::Arc::new(std::mem::take(&mut solution.relative_position_covariance)),
         ))
-        .filter(|(_, covariance)| covariance.len() == n);
+        .filter(|(_, covariance)| covariance.len() == keyframe_count);
         // the solve's poses swapped in; newer keyframes ride its newest keyframe's correction (`KeyFrames::global`)
-        let newest = self.key_poses.fixed(n - 1);
-        let (newest_rotation, newest_translation) =
-            (solution.rotations[n - 1], solution.positions[n - 1]);
+        let newest = self.key_poses.fixed(keyframe_count - 1);
+        let (newest_rotation, newest_translation) = (
+            solution.rotations[keyframe_count - 1],
+            solution.positions[keyframe_count - 1],
+        );
         self.rotation_offset =
             mat3::mat_mul(&newest_rotation, &mat3::transpose(&newest.rotation_local));
         self.translation_offset = mat3::sub(
@@ -244,7 +251,7 @@ impl GscPgo {
             (&dispatched, largest_move)
         {
             self.log_solve(
-                n,
+                keyframe_count,
                 dispatched,
                 &schedule,
                 &solution,
@@ -285,8 +292,8 @@ impl GscPgo {
             None => self
                 .committed_closures
                 .iter()
-                .filter(|c| c.gnc_weight > crate::solve::gnc::KEPT_WEIGHT)
-                .map(|c| c.source_id.abs_diff(c.target_id))
+                .filter(|closure| closure.gnc_weight > crate::solve::gnc::KEPT_WEIGHT)
+                .map(|closure| closure.source_id.abs_diff(closure.target_id))
                 .max()
                 .unwrap_or(0),
         };

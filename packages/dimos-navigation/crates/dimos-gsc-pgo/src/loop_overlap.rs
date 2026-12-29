@@ -38,16 +38,24 @@ pub struct LoopOverlap {
 pub(crate) type Sums = [Mat3; 4];
 
 /// `v^T m^-1 v` for a symmetric positive-definite `m` (Cramer's rule).
-fn quadratic_inverse(m: &Mat3, v: &Vec3) -> f64 {
-    let determinant = det(m);
-    let adjugate: Mat3 = std::array::from_fn(|i| {
-        std::array::from_fn(|j| {
-            let (r, c) = ([(j + 1) % 3, (j + 2) % 3], [(i + 1) % 3, (i + 2) % 3]);
-            m[r[0]][c[0]] * m[r[1]][c[1]] - m[r[0]][c[1]] * m[r[1]][c[0]]
+fn quadratic_inverse(matrix: &Mat3, vector: &Vec3) -> f64 {
+    let determinant = det(matrix);
+    let adjugate: Mat3 = std::array::from_fn(|row| {
+        std::array::from_fn(|column| {
+            let (rows, columns) = (
+                [(column + 1) % 3, (column + 2) % 3],
+                [(row + 1) % 3, (row + 2) % 3],
+            );
+            matrix[rows[0]][columns[0]] * matrix[rows[1]][columns[1]]
+                - matrix[rows[0]][columns[1]] * matrix[rows[1]][columns[0]]
         })
     });
     (0..3)
-        .map(|i| (0..3).map(|j| v[i] * adjugate[i][j] * v[j]).sum::<f64>())
+        .map(|row| {
+            (0..3)
+                .map(|column| vector[row] * adjugate[row][column] * vector[column])
+                .sum::<f64>()
+        })
         .sum::<f64>()
         / determinant
 }
@@ -69,8 +77,9 @@ pub(crate) fn odometry_error_estimate_sums(
         }
         let (from, to) = (&key_poses.get(edge.from), &key_poses.get(edge.to));
         let world = |rotation: &Mat3, variances: [f64; 3]| -> Mat3 {
-            let scaled: Mat3 =
-                std::array::from_fn(|i| std::array::from_fn(|j| rotation[i][j] * variances[j]));
+            let scaled: Mat3 = std::array::from_fn(|row| {
+                std::array::from_fn(|column| rotation[row][column] * variances[column])
+            });
             mat3::mat_mul(&scaled, &mat3::transpose(rotation))
         };
         let translation = world(
@@ -95,10 +104,16 @@ pub(crate) fn odometry_error_estimate_sums(
     sums
 }
 
-/// Position covariance of keyframe `to` (at `newest`) as seen from keyframe `j`, along the odometry chain.
-pub(crate) fn odometry_covariance(sums: &[Sums], j: usize, to: usize, newest: &Vec3) -> Mat3 {
+/// Position covariance of keyframe `to` (at `newest`) as seen from keyframe `reference`, along the odometry chain.
+pub(crate) fn odometry_covariance(
+    sums: &[Sums],
+    reference: usize,
+    to: usize,
+    newest: &Vec3,
+) -> Mat3 {
     let last = &sums[to];
-    let between: Sums = std::array::from_fn(|k| sub_mat(&last[k], &sums[j][k]));
+    let between: Sums =
+        std::array::from_fn(|component| sub_mat(&last[component], &sums[reference][component]));
     let lever = skew(newest);
     let cross = mat3::mat_mul(&lever, &between[2]);
     let swing = sub_mat(
@@ -114,15 +129,15 @@ pub(crate) fn odometry_covariance(sums: &[Sums], j: usize, to: usize, newest: &V
     add_mat(&between[0], &swing)
 }
 
-/// The odometry chain's covariance (`Edge` order) of keyframe `to`'s pose relative to `j`, translation taken at point `at`.
+/// The odometry chain's covariance (`Edge` order) of keyframe `to`'s pose relative to `reference`, translation taken at point `at`.
 pub(crate) fn odometry_relative_covariance(
     sums: &[Sums],
-    j: usize,
+    reference: usize,
     to: usize,
     at: &Vec3,
 ) -> crate::solve::Mat6 {
-    let rotation = sub_mat(&sums[to][1], &sums[j][1]);
-    let rotation_lever = sub_mat(&sums[to][2], &sums[j][2]);
+    let rotation = sub_mat(&sums[to][1], &sums[reference][1]);
+    let rotation_lever = sub_mat(&sums[to][2], &sums[reference][2]);
     let cross = sub_mat(
         &mat3::transpose(&rotation_lever),
         &mat3::mat_mul(&skew(at), &rotation),
@@ -131,44 +146,44 @@ pub(crate) fn odometry_relative_covariance(
         &rotation,
         &mat3::transpose(&cross),
         &cross,
-        &odometry_covariance(sums, j, to, at),
+        &odometry_covariance(sums, reference, to, at),
     )
 }
 
-/// Squared Mahalanobis distance a 3-D Gaussian stays under with probability `p` (inverse chi-square, 3 dof).
-pub(crate) fn chi2_inverse_3dof(p: f64) -> f64 {
-    crate::solve::landmarks::chi2_inverse(p, 3)
+/// Squared Mahalanobis distance a 3-D Gaussian stays under with probability `probability` (inverse chi-square, 3 dof).
+pub(crate) fn chi2_inverse_3dof(probability: f64) -> f64 {
+    crate::solve::landmarks::chi2_inverse(probability, 3)
 }
 
-/// The x where the increasing `cdf` reaches `p`: bracketed by doubling, then bisected until no f64 lies between the bounds.
-pub(crate) fn chi2_inverse(p: f64, cdf: impl Fn(f64) -> f64) -> f64 {
+/// The x where the increasing `cdf` reaches `probability`: bracketed by doubling, then bisected until no f64 lies between the bounds.
+pub(crate) fn chi2_inverse(probability: f64, cdf: impl Fn(f64) -> f64) -> f64 {
     let (mut lo, mut hi) = (0.0f64, 1.0f64);
-    while hi.is_finite() && cdf(hi) < p {
+    while hi.is_finite() && cdf(hi) < probability {
         (lo, hi) = (hi, 2.0 * hi);
     }
     loop {
-        let x = 0.5 * (lo + hi);
-        if x <= lo || x >= hi {
-            return x;
+        let midpoint = 0.5 * (lo + hi);
+        if midpoint <= lo || midpoint >= hi {
+            return midpoint;
         }
-        if cdf(x) < p {
-            lo = x;
+        if cdf(midpoint) < probability {
+            lo = midpoint;
         } else {
-            hi = x;
+            hi = midpoint;
         }
     }
 }
 
-/// Whether `a` and `b` could be one place: offset within `cutoff` Mahalanobis of their odometry drift plus `radius`.
+/// Whether `keyframe_a` and `keyframe_b` could be one place: offset within `cutoff` Mahalanobis of their odometry drift plus `radius`.
 pub(crate) fn could_be_same_place(
     key_poses: &KeyFrames,
     sums: &[Sums],
-    a: usize,
-    b: usize,
+    keyframe_a: usize,
+    keyframe_b: usize,
     radius: f64,
     cutoff: f64,
 ) -> bool {
-    let (from, to) = (a.min(b), a.max(b));
+    let (from, to) = (keyframe_a.min(keyframe_b), keyframe_a.max(keyframe_b));
     let (p_from, p_to) = (key_poses.position(from), key_poses.position(to));
     let covariance = add_mat(
         &odometry_covariance(sums, from, to, &p_to),
@@ -272,16 +287,16 @@ impl<'a> OverlapInputs<'a> {
         let mut none_overlap = 1.0;
         let mut last_counted: Option<Vec3> = None;
         let mut ln_hazards = Vec::new();
-        for j in 0..self.newest_closure_target().min(self.key_poses.len()) {
-            let position = self.key_poses.position(j);
+        for keyframe in 0..self.newest_closure_target().min(self.key_poses.len()) {
+            let position = self.key_poses.position(keyframe);
             // keyframes closer than a sensor range along the path see the same place: count one of them
-            if last_counted
-                .is_some_and(|p| mat3::norm(&mat3::sub(&p, &position)) < model.sensor_range)
-            {
+            if last_counted.is_some_and(|last_position| {
+                mat3::norm(&mat3::sub(&last_position, &position)) < model.sensor_range
+            }) {
                 continue;
             }
             last_counted = Some(position);
-            let (probability, unresolved, ln_chance) = model.overlap(j);
+            let (probability, unresolved, ln_chance) = model.overlap(keyframe);
             let chance = (probability * unresolved).clamp(0.0, 1.0);
             // ln hazard as ln(chance) + ln(-ln(1 - chance) / chance), which stays finite where chance underflows
             let ratio = if chance > 0.0 {
@@ -295,13 +310,17 @@ impl<'a> OverlapInputs<'a> {
             none_overlap *= 1.0 - chance;
             if chance > overlap.most_likely_probability {
                 overlap.most_likely_probability = chance;
-                overlap.most_likely_keyframe = j;
+                overlap.most_likely_keyframe = keyframe;
             }
         }
         overlap.unresolved_loop_probability = 1.0 - none_overlap;
         let top = ln_hazards.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         overlap.log10_hazard = if top.is_finite() {
-            (top + ln_hazards.iter().map(|h| (h - top).exp()).sum::<f64>().ln())
+            (top + ln_hazards
+                .iter()
+                .map(|ln_hazard| (ln_hazard - top).exp())
+                .sum::<f64>()
+                .ln())
                 / std::f64::consts::LN_10
         } else {
             f64::NEG_INFINITY
@@ -344,29 +363,29 @@ pub(crate) struct OverlapModel<'a> {
 }
 
 impl OverlapModel<'_> {
-    /// Keyframe `j`'s position covariance as seen from the reference keyframe.
-    pub(crate) fn relative(&self, j: usize) -> Mat3 {
-        match self.solved.get(j) {
-            Some(covariance) if j <= self.solved_tip => {
-                let heading = sub_mat(&self.sums[self.solved_tip][1], &self.sums[j][1]);
+    /// Keyframe `keyframe`'s position covariance as seen from the reference keyframe.
+    pub(crate) fn relative(&self, keyframe: usize) -> Mat3 {
+        match self.solved.get(keyframe) {
+            Some(covariance) if keyframe <= self.solved_tip => {
+                let heading = sub_mat(&self.sums[self.solved_tip][1], &self.sums[keyframe][1]);
                 let swing = mat3::mat_mul(
                     &mat3::mat_mul(&self.tip_lever, &heading),
                     &mat3::transpose(&self.tip_lever),
                 );
                 add_mat(&add_mat(covariance, &self.since_solve), &swing)
             }
-            _ => odometry_covariance(&self.sums, j, self.reference, &self.newest),
+            _ => odometry_covariance(&self.sums, keyframe, self.reference, &self.newest),
         }
     }
-    /// (P(overlap j) by PPK with a sensor-range Gaussian, P(j off by > search radius), finite ln of their product).
-    pub(crate) fn overlap(&self, j: usize) -> (f64, f64, f64) {
-        let covariance = self.relative(j);
+    /// (P(overlap keyframe) by PPK with a sensor-range Gaussian, P(keyframe off by > search radius), finite ln of their product).
+    pub(crate) fn overlap(&self, keyframe: usize) -> (f64, f64, f64) {
+        let covariance = self.relative(keyframe);
         let sensor = self.sensor_range * self.sensor_range;
         let blurred = add_mat(
             &covariance,
             &[[sensor, 0.0, 0.0], [0.0, sensor, 0.0], [0.0, 0.0, sensor]],
         );
-        let offset = mat3::sub(&self.key_poses.position(j), &self.newest);
+        let offset = mat3::sub(&self.key_poses.position(keyframe), &self.newest);
         let ln_probability = 0.5 * (sensor.powi(3) / det(&blurred)).ln()
             - 0.5 * quadratic_inverse(&blurred, &offset);
         let probability = ((sensor.powi(3) / det(&blurred)).sqrt()
@@ -377,8 +396,12 @@ impl OverlapModel<'_> {
             .sqrt();
         let (unresolved, ln_unresolved) = if spread > 0.0 {
             // P(a 3-D Gaussian of this spread lands past the search radius) = Q(3/2, x² / 2), in logs so its far tail stays finite
-            let x = self.search_radius / spread;
-            let ln_tail = crate::solve::landmarks::ln_regularized_gamma(1.5, 0.5 * x * x).1;
+            let scaled_radius = self.search_radius / spread;
+            let ln_tail = crate::solve::landmarks::ln_regularized_gamma(
+                1.5,
+                0.5 * scaled_radius * scaled_radius,
+            )
+            .1;
             let tail = ln_tail.exp();
             (tail, ln_tail)
         } else {
@@ -404,27 +427,35 @@ mod odometry_relative_covariance_tests {
             ([2.0, 1.0, 0.5], [2e-4, 1e-4, 5e-4], [3e-3, 1e-3, 2e-3]),
             ([4.0, 3.0, 0.0], [3e-4, 3e-4, 1e-4], [2e-3, 2e-3, 4e-3]),
         ];
-        let diagonal = |v: [f64; 3]| -> Mat3 {
-            std::array::from_fn(|i| std::array::from_fn(|j| if i == j { v[i] } else { 0.0 }))
+        let diagonal = |diagonal_values: [f64; 3]| -> Mat3 {
+            std::array::from_fn(|row| {
+                std::array::from_fn(|column| {
+                    if row == column {
+                        diagonal_values[row]
+                    } else {
+                        0.0
+                    }
+                })
+            })
         };
         let mut sums = vec![[[[0.0; 3]; 3]; 4]];
-        for (q, turn, shift) in steps {
-            let (a, s) = (diagonal(turn), skew(&q));
+        for (lever_point, turn, shift) in steps {
+            let (rotation_diagonal, lever_skew) = (diagonal(turn), skew(&lever_point));
             let last = *sums.last().unwrap();
-            let a_st = mat3::mat_mul(&a, &mat3::transpose(&s));
+            let a_st = mat3::mat_mul(&rotation_diagonal, &mat3::transpose(&lever_skew));
             sums.push([
                 add_mat(&last[0], &diagonal(shift)),
-                add_mat(&last[1], &a),
+                add_mat(&last[1], &rotation_diagonal),
                 add_mat(&last[2], &a_st),
-                add_mat(&last[3], &mat3::mat_mul(&s, &a_st)),
+                add_mat(&last[3], &mat3::mat_mul(&lever_skew, &a_st)),
             ]);
         }
         let at = [6.0, -2.0, 1.0];
         let got = odometry_relative_covariance(&sums, 0, 3, &at);
         let mut want = [[0.0; 6]; 6];
-        for (q, turn, shift) in steps {
+        for (lever_point, turn, shift) in steps {
             // (θ, τ_at) = J (δθ, t), J = [[I, 0], [S_k - [at]x, I]]
-            let lever = sub_mat(&skew(&q), &skew(&at));
+            let lever = sub_mat(&skew(&lever_point), &skew(&at));
             let jacobian =
                 crate::solve::blocks6(&mat3::identity(), &[[0.0; 3]; 3], &lever, &mat3::identity());
             let step = crate::solve::blocks6(
@@ -437,19 +468,19 @@ mod odometry_relative_covariance_tests {
                 &crate::solve::mat6_mul(&jacobian, &step),
                 &crate::solve::transpose6(&jacobian),
             );
-            for i in 0..6 {
-                for k in 0..6 {
-                    want[i][k] += moved[i][k];
+            for row in 0..6 {
+                for column in 0..6 {
+                    want[row][column] += moved[row][column];
                 }
             }
         }
-        for i in 0..6 {
-            for k in 0..6 {
+        for row in 0..6 {
+            for column in 0..6 {
                 assert!(
-                    (got[i][k] - want[i][k]).abs() < 1e-12,
-                    "({i}, {k}): {} vs {}",
-                    got[i][k],
-                    want[i][k]
+                    (got[row][column] - want[row][column]).abs() < 1e-12,
+                    "({row}, {column}): {} vs {}",
+                    got[row][column],
+                    want[row][column]
                 );
             }
         }

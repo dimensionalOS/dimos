@@ -102,7 +102,7 @@ def test_payload_without_inlier_probability_decodes_it_as_unset() -> None:
 
 
 def test_full_6x6_covariance_roundtrips_offdiagonals() -> None:
-    cov = [float(i) for i in range(36)]  # all entries distinct, incl. off-diagonal
+    cov = [float(entry) for entry in range(36)]  # all entries distinct, incl. off-diagonal
     constraint = LocationConstraint(to_id="x", frame_id="base_link", covariance=cov)
     decoded = LocationConstraint.lcm_decode(constraint.lcm_encode())
     assert decoded.covariance == cov

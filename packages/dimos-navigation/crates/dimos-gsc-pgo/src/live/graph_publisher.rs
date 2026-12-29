@@ -54,8 +54,8 @@ impl GraphPublisher {
             .spawn(move || {
                 let mut outputs = GraphOutputs::new(&event_config);
                 let publish = |out: &dyn Fn() -> Result<(), String>, what: &str| {
-                    if let Err(e) = out() {
-                        error!(error = %e, "{what} failed to publish");
+                    if let Err(error) = out() {
+                        error!(error = %error, "{what} failed to publish");
                     }
                 };
                 loop {
@@ -82,7 +82,7 @@ impl GraphPublisher {
                         publish(
                             &|| {
                                 rt.block_on(new_keyframe.publish(records))
-                                    .map_err(|e| e.to_string())
+                                    .map_err(|error| error.to_string())
                             },
                             "new_keyframe",
                         );
@@ -91,7 +91,7 @@ impl GraphPublisher {
                         publish(
                             &|| {
                                 rt.block_on(loop_closure_event.publish(records))
-                                    .map_err(|e| e.to_string())
+                                    .map_err(|error| error.to_string())
                             },
                             "loop_closure_event",
                         );
@@ -100,7 +100,7 @@ impl GraphPublisher {
                         publish(
                             &|| {
                                 rt.block_on(pose_graph.publish(records))
-                                    .map_err(|e| e.to_string())
+                                    .map_err(|error| error.to_string())
                             },
                             "pose_graph",
                         );
@@ -117,8 +117,11 @@ impl GraphPublisher {
     pub(crate) fn send(&self, pgo: &GscPgo, pose_graph_requested: bool, ts: f64) {
         let (lock, ready) = &*self.pending;
         let mut state = lock.lock().expect("publisher");
-        let requested =
-            pose_graph_requested || state.0.as_ref().is_some_and(|p| p.pose_graph_requested);
+        let requested = pose_graph_requested
+            || state
+                .0
+                .as_ref()
+                .is_some_and(|pending| pending.pose_graph_requested);
         state.0 = Some(Publish {
             keys: pgo.key_poses().clone(),
             closures: pgo.committed_closures().clone(),

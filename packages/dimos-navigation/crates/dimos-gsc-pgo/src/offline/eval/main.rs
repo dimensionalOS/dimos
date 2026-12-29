@@ -67,7 +67,7 @@ fn run() -> Result<(), String> {
     let args = parse_args()?;
     let connection =
         Connection::open_with_flags(&args.db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(|e| format!("open {:?}: {e}", args.db))?;
+            .map_err(|error| format!("open {:?}: {error}", args.db))?;
 
     let mut odoms = read_odometry(&connection, &args.odom_stream)?;
     let odom_frame = unique_frame(odoms.iter().map(|row| row.frame_id.clone()), "odom stream")?;
@@ -90,9 +90,9 @@ fn run() -> Result<(), String> {
         } else {
             &config.odom_pose_frame
         };
-        tf_tree
-            .lookup(pose_frame, BODY_FRAME)
-            .map_err(|e| format!("odometry pose frame {pose_frame:?} -> {BODY_FRAME}: {e}"))?
+        tf_tree.lookup(pose_frame, BODY_FRAME).map_err(|error| {
+            format!("odometry pose frame {pose_frame:?} -> {BODY_FRAME}: {error}")
+        })?
     };
     for row in &mut odoms {
         if !child_to_body.is_identity() {
@@ -139,18 +139,18 @@ fn run() -> Result<(), String> {
         // solve lines are appended, so a previous run's file must go; a missing one is the normal case
         match std::fs::remove_file(&path) {
             Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("remove {path:?}: {e}")),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("remove {path:?}: {error}")),
         }
         pgo_config.solve_log_path = path.to_string_lossy().into_owned();
     }
     // the rayon pool ICP and the solver's factorization run on, as the module builds it (`worker_threads`)
-    if let Err(e) = rayon::ThreadPoolBuilder::new()
+    if let Err(error) = rayon::ThreadPoolBuilder::new()
         .num_threads(config.worker_threads)
-        .thread_name(|i| format!("gsc-worker-{i}"))
+        .thread_name(|worker_index| format!("gsc-worker-{worker_index}"))
         .build_global()
     {
-        eprintln!("pgo-eval: could not cap the worker threads: {e}");
+        eprintln!("pgo-eval: could not cap the worker threads: {error}");
     }
     if args.closure_candidates.is_none()
         && args.scan_context.is_none()
@@ -219,9 +219,10 @@ fn run() -> Result<(), String> {
         Some((mode, path)) => {
             let entries: std::collections::HashMap<String, Vec<f64>> =
                 if *mode == dimos_gsc_pgo::offline::icp_cache::Mode::Replay {
-                    let bytes = std::fs::read(path).map_err(|e| format!("read {path:?}: {e}"))?;
+                    let bytes =
+                        std::fs::read(path).map_err(|error| format!("read {path:?}: {error}"))?;
                     dimos_gsc_pgo::offline::icp_cache::from_bytes(&bytes)
-                        .map_err(|e| format!("parse {path:?}: {e}"))?
+                        .map_err(|error| format!("parse {path:?}: {error}"))?
                 } else {
                     Default::default()
                 };
@@ -246,7 +247,7 @@ fn run() -> Result<(), String> {
     if let Some(binary) = &args.scan_context {
         let config_path = args.output.with_file_name("scan_context.json");
         std::fs::write(&config_path, scan_context.to_string())
-            .map_err(|e| format!("write {config_path:?}: {e}"))?;
+            .map_err(|error| format!("write {config_path:?}: {error}"))?;
         recorder.start_scan_context(binary, &config_path, premap_keyframes.last())?;
     }
     let mut last_scan: Option<(CloudWithPose, f64)> = None;
@@ -277,7 +278,7 @@ fn run() -> Result<(), String> {
                 } else {
                     tf_tree
                         .lookup(BODY_FRAME, &scan.frame_id)
-                        .map_err(|e| format!("lidar frame -> {BODY_FRAME}: {e}"))?
+                        .map_err(|error| format!("lidar frame -> {BODY_FRAME}: {error}"))?
                 };
                 let [qw, qx, qy, qz] = mat3::quat_from_mat(&to_body.rotation);
                 eprintln!(
@@ -348,8 +349,8 @@ fn run() -> Result<(), String> {
                     rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
                 ) {
                     Ok(connection) => connection,
-                    Err(e) => {
-                        feed_error = Err(format!("open {:?}: {e}", args.db));
+                    Err(error) => {
+                        feed_error = Err(format!("open {:?}: {error}", args.db));
                         queue.lock().expect("queue").1 = true;
                         arrived.notify_all();
                         return;
@@ -560,8 +561,8 @@ fn run() -> Result<(), String> {
         ) {
             let tail_scans = (args.stationary_tail_s / period).ceil() as usize;
             let mut keyframes = 0usize;
-            for i in 1..=tail_scans {
-                let ts = last_scan_ts + i as f64 * period;
+            for repeat in 1..=tail_scans {
+                let ts = last_scan_ts + repeat as f64 * period;
                 let mut scan = last.clone();
                 let seconds = ts.floor() as i32;
                 scan.pose
@@ -601,7 +602,7 @@ fn run() -> Result<(), String> {
             *outcomes.entry(event.outcome).or_insert(0) += 1;
         }
         let (anchors, closures) = pgo.premap_closure_report();
-        let kept = closures.iter().filter(|&&w| w > 0.5).count();
+        let kept = closures.iter().filter(|&&weight| weight > 0.5).count();
         match pgo.premap_placement() {
             Some(placement) => eprintln!(
                 "pgo-eval: premap placed at data time {:.2} (x {:.3} y {:.3} z {:.3} yaw {:.2} deg now); {anchors} anchors, \
@@ -617,10 +618,11 @@ fn run() -> Result<(), String> {
         }
     }
     let overshoots = pgo.overshoot_report();
-    let ts = pgo.key_poses().last().map_or(0.0, |kp| kp.time);
+    let ts = pgo.key_poses().last().map_or(0.0, |key_pose| key_pose.time);
     recorder.dump(&pgo, ts)?;
     if let Some(path) = &args.event_dump {
-        write_keyframes(path, pgo.key_poses()).map_err(|e| format!("write keyframes: {e}"))?;
+        write_keyframes(path, pgo.key_poses())
+            .map_err(|error| format!("write keyframes: {error}"))?;
     }
     let runtime_s = started.elapsed().as_secs_f64();
 
@@ -675,7 +677,7 @@ fn run() -> Result<(), String> {
                     path,
                     dimos_gsc_pgo::offline::icp_cache::to_bytes(&cache.entries()),
                 )
-                .map_err(|e| format!("write {path:?}: {e}"))?;
+                .map_err(|error| format!("write {path:?}: {error}"))?;
             }
             (
                 cache.hits.load(std::sync::atomic::Ordering::Relaxed),
@@ -741,7 +743,11 @@ fn run() -> Result<(), String> {
             .iter()
             .map(|&(kind, ratio)| (kind.to_string(), ratio))
             .collect(),
-        timing_records: pgo.timing_records().iter().map(|r| r.to_json()).collect(),
+        timing_records: pgo
+            .timing_records()
+            .iter()
+            .map(|record| record.to_json())
+            .collect(),
         runtime_profile: pgo
             .runtime_profile()
             .into_iter()
@@ -752,7 +758,7 @@ fn run() -> Result<(), String> {
                     jobs,
                     coefficients
                         .into_iter()
-                        .map(|(f, v)| (f.to_string(), v))
+                        .map(|(coefficient_name, value)| (coefficient_name.to_string(), value))
                         .collect(),
                 )
             })
@@ -760,19 +766,19 @@ fn run() -> Result<(), String> {
         stage_seconds: pgo
             .stage_seconds()
             .iter()
-            .map(|(k, v)| (k.to_string(), *v))
+            .map(|(stage, seconds)| (stage.to_string(), *seconds))
             .collect(),
         speed,
         loop_overlap: recorder.loop_overlap,
         gate_counts,
         zip: {
-            let z = pgo.zip_stats();
+            let zip_stats = pgo.zip_stats();
             [
-                z.dispatched as f64,
-                z.adopted as f64,
-                z.superseded as f64,
-                z.seconds,
-                z.slowest_seconds,
+                zip_stats.dispatched as f64,
+                zip_stats.adopted as f64,
+                zip_stats.superseded as f64,
+                zip_stats.seconds,
+                zip_stats.slowest_seconds,
             ]
         },
         commonality: {
@@ -789,13 +795,13 @@ fn run() -> Result<(), String> {
         graph_error,
         committed_closure_edges,
         keyframe_odometry: (0..pgo.key_poses().len())
-            .map(|k| {
-                let fixed = pgo.key_poses().fixed(k);
-                std::array::from_fn(|i| {
-                    if i < 9 {
-                        fixed.rotation_local[i / 3][i % 3]
+            .map(|keyframe| {
+                let fixed = pgo.key_poses().fixed(keyframe);
+                std::array::from_fn(|component| {
+                    if component < 9 {
+                        fixed.rotation_local[component / 3][component % 3]
                     } else {
-                        fixed.translation_local[i - 9]
+                        fixed.translation_local[component - 9]
                     }
                 })
             })
@@ -804,14 +810,15 @@ fn run() -> Result<(), String> {
         closure_latency: pgo.closure_latency().to_vec(),
     };
 
-    let json = serde_json::to_string_pretty(&output).map_err(|e| e.to_string())?;
-    std::fs::write(&args.output, json).map_err(|e| format!("write {:?}: {e}", args.output))?;
+    let json = serde_json::to_string_pretty(&output).map_err(|error| error.to_string())?;
+    std::fs::write(&args.output, json)
+        .map_err(|error| format!("write {:?}: {error}", args.output))?;
     // diagnostics: every keyframe fit onto the one before it, after the run (no decision reads it)
     if args.neighbour_fits {
         let path = args.output.with_file_name("neighbour_fits.jsonl");
         let mut lines = String::new();
-        for k in 1..pgo.key_poses().len() {
-            if let Some(fit) = pgo.neighbour_fit(k) {
+        for keyframe in 1..pgo.key_poses().len() {
+            if let Some(fit) = pgo.neighbour_fit(keyframe) {
                 lines.push_str(
                     &serde_json::json!({
                         "source": fit.source, "rotation": fit.rotation, "translation": fit.translation,
@@ -824,29 +831,32 @@ fn run() -> Result<(), String> {
                 lines.push('\n');
             }
         }
-        std::fs::write(&path, lines).map_err(|e| format!("write {path:?}: {e}"))?;
+        std::fs::write(&path, lines).map_err(|error| format!("write {path:?}: {error}"))?;
     }
     // every overshoot with where it happened (deterministic mode; empty file when none)
     let overshoots_path = args.output.with_file_name("overshoots.jsonl");
     let lines: Vec<String> = pgo
         .overshoot_records()
         .iter()
-        .map(|r| {
+        .map(|record| {
             let inputs: serde_json::Map<String, serde_json::Value> =
-                r.inputs.iter().map(|(k, v)| (k.to_string(), serde_json::json!(v))).collect();
+                record.inputs.iter().map(|(input_name, input_value)| (input_name.to_string(), serde_json::json!(input_value))).collect();
             serde_json::json!({
-                "stage": r.stage, "keyframe": r.keyframe, "data_time": r.data_time, "inputs": inputs,
-                "estimate_raw_scans": r.estimate_raw_scans, "hold_scans": r.hold_scans, "measured_s": r.measured_s,
-                "spanned_s": r.spanned_s, "wait_s": r.wait_s,
+                "stage": record.stage, "keyframe": record.keyframe, "data_time": record.data_time, "inputs": inputs,
+                "estimate_raw_scans": record.estimate_raw_scans, "hold_scans": record.hold_scans, "measured_s": record.measured_s,
+                "spanned_s": record.spanned_s, "wait_s": record.wait_s,
             })
             .to_string()
         })
         .collect();
     std::fs::write(
         &overshoots_path,
-        lines.iter().map(|l| format!("{l}\n")).collect::<String>(),
+        lines
+            .iter()
+            .map(|line| format!("{line}\n"))
+            .collect::<String>(),
     )
-    .map_err(|e| format!("write {overshoots_path:?}: {e}"))?;
+    .map_err(|error| format!("write {overshoots_path:?}: {error}"))?;
 
     let speed = &output.speed;
     let parts: Vec<String> = speed
@@ -891,8 +901,8 @@ fn run() -> Result<(), String> {
     {
         let mut ms: Vec<f32> = output.scan_thread_ms.clone();
         ms.sort_by(f32::total_cmp);
-        let at = |q: f64| {
-            ms.get(((ms.len() as f64 - 1.0) * q).round() as usize)
+        let at = |quantile: f64| {
+            ms.get(((ms.len() as f64 - 1.0) * quantile).round() as usize)
                 .copied()
                 .unwrap_or(f32::NAN)
         };
@@ -929,8 +939,8 @@ fn run() -> Result<(), String> {
         pgo.closure_search_wait_s(),
     );
     if config.pgo.solve_zip {
-        let z = &output.zip;
-        eprintln!("pgo-eval: zipping: {} zip solves, {} adopted, {} superseded by a full solve ({:.1} ms, slowest {:.1} ms)", z[0], z[1], z[2], 1000.0 * z[3], 1000.0 * z[4]);
+        let zip_stats = &output.zip;
+        eprintln!("pgo-eval: zipping: {} zip solves, {} adopted, {} superseded by a full solve ({:.1} ms, slowest {:.1} ms)", zip_stats[0], zip_stats[1], zip_stats[2], 1000.0 * zip_stats[3], 1000.0 * zip_stats[4]);
     }
     if config.pgo.closure_commonality {
         let stats = &output.commonality;
@@ -973,7 +983,7 @@ fn run() -> Result<(), String> {
     let icps = output
         .closure_diagnostics
         .iter()
-        .filter(|d| !d.icp_fitness.is_nan())
+        .filter(|diagnostic| !diagnostic.icp_fitness.is_nan())
         .count();
     let icp_seconds = output.stage_seconds.get("icp").copied().unwrap_or(0.0);
     eprintln!(
@@ -1003,11 +1013,16 @@ fn write_premap_keyframes(
     path: &std::path::Path,
 ) -> Result<(), String> {
     let mut out = std::io::BufWriter::new(
-        std::fs::File::create(path).map_err(|e| format!("create {path:?}: {e}"))?,
+        std::fs::File::create(path).map_err(|error| format!("create {path:?}: {error}"))?,
     );
     for (time, cloud) in clouds {
-        recorder::write_keyframe(&mut out, *time, 0.0, cloud.as_deref().map(|c| &c[..]))
-            .map_err(|e| format!("write {path:?}: {e}"))?;
+        recorder::write_keyframe(
+            &mut out,
+            *time,
+            0.0,
+            cloud.as_deref().map(|cloud| &cloud[..]),
+        )
+        .map_err(|error| format!("write {path:?}: {error}"))?;
     }
     Ok(())
 }

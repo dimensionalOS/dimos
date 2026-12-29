@@ -26,18 +26,26 @@ const TAG: Vec3 = [-3.0, -4.5, 0.5];
 fn room() -> Vec<Vec3> {
     let mut points = Vec::new();
     let steps = |from: f64, to: f64| {
-        let n = ((to - from) / 0.1).round() as usize;
-        (0..=n).map(move |i| from + i as f64 * 0.1)
+        let step_count = ((to - from) / 0.1).round() as usize;
+        (0..=step_count).map(move |step_index| from + step_index as f64 * 0.1)
     };
     // the floor and ceiling pin height and tilt, which walls alone leave free
-    for x in steps(-6.0, 6.0) {
-        for y in steps(-6.0, 6.0) {
-            points.extend([[x, y, 0.0], [x, y, 2.0]]);
+    for x_coordinate in steps(-6.0, 6.0) {
+        for y_coordinate in steps(-6.0, 6.0) {
+            points.extend([
+                [x_coordinate, y_coordinate, 0.0],
+                [x_coordinate, y_coordinate, 2.0],
+            ]);
         }
     }
-    for z in steps(0.0, 2.0) {
-        for s in steps(-6.0, 6.0) {
-            points.extend([[s, -6.0, z], [s, 6.0, z], [-6.0, s, z], [6.0, s, z]]);
+    for z_coordinate in steps(0.0, 2.0) {
+        for wall_position in steps(-6.0, 6.0) {
+            points.extend([
+                [wall_position, -6.0, z_coordinate],
+                [wall_position, 6.0, z_coordinate],
+                [-6.0, wall_position, z_coordinate],
+                [6.0, wall_position, z_coordinate],
+            ]);
         }
         for (cx, cy, half) in [
             (0.0, 0.0, 0.8),
@@ -45,12 +53,12 @@ fn room() -> Vec<Vec3> {
             (4.0, -1.0, 0.5),
             (1.5, 4.5, 0.3),
         ] {
-            for s in steps(-half, half) {
+            for pillar_edge_offset in steps(-half, half) {
                 points.extend([
-                    [cx + s, cy - half, z],
-                    [cx + s, cy + half, z],
-                    [cx - half, cy + s, z],
-                    [cx + half, cy + s, z],
+                    [cx + pillar_edge_offset, cy - half, z_coordinate],
+                    [cx + pillar_edge_offset, cy + half, z_coordinate],
+                    [cx - half, cy + pillar_edge_offset, z_coordinate],
+                    [cx + half, cy + pillar_edge_offset, z_coordinate],
                 ]);
             }
         }
@@ -69,13 +77,17 @@ fn square() -> Vec<(f64, Vec3)> {
     ];
     let mut path = Vec::new();
     for leg in corners.windows(2) {
-        let (a, b) = (leg[0], leg[1]);
-        let yaw = (b[1] - a[1]).atan2(b[0] - a[0]);
-        for i in 0..60 {
-            let f = i as f64 / 60.0;
+        let (corner_start, corner_end) = (leg[0], leg[1]);
+        let yaw = (corner_end[1] - corner_start[1]).atan2(corner_end[0] - corner_start[0]);
+        for sample_index in 0..60 {
+            let fraction = sample_index as f64 / 60.0;
             path.push((
                 yaw,
-                [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]), 0.5],
+                [
+                    corner_start[0] + fraction * (corner_end[0] - corner_start[0]),
+                    corner_start[1] + fraction * (corner_end[1] - corner_start[1]),
+                    0.5,
+                ],
             ));
         }
     }
@@ -105,11 +117,11 @@ fn replay(config: Config) -> (GscPgo, Vec<Vec3>) {
         }
         odometry.push(odometry_at);
         let to_body = mat3::transpose(&mat3::rot_z(yaw));
-        let body = |p: &Vec3| mat3::mat_vec(&to_body, &mat3::sub(p, &at));
+        let body = |point: &Vec3| mat3::mat_vec(&to_body, &mat3::sub(point, &at));
         let cloud: Vec<[f32; 3]> = world
             .iter()
-            .filter(|p| mat3::norm(&mat3::sub(p, &at)) < 8.0)
-            .map(|p| body(p).map(|v| v as f32))
+            .filter(|point| mat3::norm(&mat3::sub(point, &at)) < 8.0)
+            .map(|point| body(point).map(|component| component as f32))
             .collect();
         let time = scan as f64 * 0.1;
         if mat3::norm(&mat3::sub(&TAG, &at)) < 2.0 {
@@ -165,7 +177,9 @@ fn a_tag_seen_again_seeds_an_icp_closure_onto_its_first_visit() {
         "the tag's second visit proposes a closure"
     );
     assert!(
-        diagnostics.iter().all(|d| !d.from_scan_context),
+        diagnostics
+            .iter()
+            .all(|diagnostic| !diagnostic.from_scan_context),
         "no place recognition runs"
     );
     let keyframes = pgo.key_poses().len();
@@ -173,10 +187,13 @@ fn a_tag_seen_again_seeds_an_icp_closure_onto_its_first_visit() {
     assert!(
         !closures.is_empty(),
         "outcomes: {:?}",
-        diagnostics.iter().map(|d| d.outcome).collect::<Vec<_>>()
+        diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.outcome)
+            .collect::<Vec<_>>()
     );
-    for i in 0..closures.len() {
-        let closure = closures.fixed(i);
+    for closure_index in 0..closures.len() {
+        let closure = closures.fixed(closure_index);
         assert!(
             closure.target_id < 6 && closure.source_id + 6 > keyframes,
             "start to end: {} -> {}",

@@ -35,10 +35,13 @@ fn main() {
     // cloud-less: a keyframe is made as soon as it is due, and the stated drift stays as the run ended with it
     config_json["auto_aggregate_cloud_size"] = 0.into();
     config_json["odometry_error_estimate_from_lidar_range"] = false.into();
-    if let Some(overlay) = args.get(OVERLAY_ARG).filter(|a| a.starts_with('{')) {
+    if let Some(overlay) = args
+        .get(OVERLAY_ARG)
+        .filter(|candidate| candidate.starts_with('{'))
+    {
         let overlay: serde_json::Value = serde_json::from_str(overlay).unwrap();
-        for (k, v) in overlay.as_object().unwrap() {
-            config_json[k] = v.clone();
+        for (key, value) in overlay.as_object().unwrap() {
+            config_json[key] = value.clone();
         }
     }
     let config: Config = serde_json::from_value(config_json).unwrap();
@@ -47,7 +50,7 @@ fn main() {
         .as_chunks::<8>()
         .0
         .iter()
-        .map(|c| f64::from_le_bytes(*c))
+        .map(|chunk| f64::from_le_bytes(*chunk))
         .collect();
     let rows: Vec<[f64; 15]> = values.as_chunks::<15>().0.to_vec();
     // the accepted searches in landing order, paired with the committed closures (same order)
@@ -55,7 +58,7 @@ fn main() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|d| d["outcome"] == "accepted")
+        .filter(|diagnostic| diagnostic["outcome"] == "accepted")
         .collect();
     let committed = json["committed_closure_edges"].as_array().unwrap();
     assert_eq!(
@@ -69,18 +72,18 @@ fn main() {
     let mut pgo = GscPgo::new(config);
     pgo.set_wait_for_due_jobs(true);
     let (mut next_closure, mut scan) = (0usize, 0usize);
-    for (k, row) in rows.iter().enumerate() {
+    for (keyframe, row) in rows.iter().enumerate() {
         let rotation = mat3::mat_from_quat(&[row[7], row[4], row[5], row[6]]);
         let mut pose = PoseWithTime::new(rotation, [row[1], row[2], row[3]]);
         pose.set_time(row[0] as i32, (row[0].fract() * 1e9) as u32);
-        let until = ((((k + 1) as f64) * per_keyframe).round() as usize).max(scan + 1);
+        let until = ((((keyframe + 1) as f64) * per_keyframe).round() as usize).max(scan + 1);
         let mut first = true;
         while scan < until {
             let made = pgo.add_key_pose(&CloudWithPose {
                 cloud: None,
                 pose: pose.clone(),
             });
-            assert!(!first || made, "keyframe {k} was not due");
+            assert!(!first || made, "keyframe {keyframe} was not due");
             first = false;
             scan += 1;
             while next_closure < accepted.len()
@@ -88,7 +91,7 @@ fn main() {
                     .as_u64()
                     .unwrap() as usize
                     <= scan
-                && committed[next_closure]["source_id"].as_u64().unwrap() as usize <= k
+                && committed[next_closure]["source_id"].as_u64().unwrap() as usize <= keyframe
             {
                 let closure = &committed[next_closure];
                 pgo.commit_closure(
@@ -107,14 +110,14 @@ fn main() {
     pgo.finish();
     std::fs::create_dir_all(out).unwrap();
     let mut kf = Vec::new();
-    for (k, row) in rows.iter().enumerate() {
-        let (rotation, position) = pgo.key_poses().global(k);
+    for (keyframe, row) in rows.iter().enumerate() {
+        let (rotation, position) = pgo.key_poses().global(keyframe);
         let [qw, qx, qy, qz] = mat3::quat_from_mat(&rotation);
-        for v in row[..8]
+        for value in row[..8]
             .iter()
             .chain(&[position[0], position[1], position[2], qx, qy, qz, qw])
         {
-            kf.extend_from_slice(&v.to_le_bytes());
+            kf.extend_from_slice(&value.to_le_bytes());
         }
     }
     std::fs::write(out.join("a.kf"), kf).unwrap();
@@ -126,9 +129,9 @@ fn main() {
             "keyframes": rows.len(),
             "simplify": stats,
             "closures": committed.len(),
-            "kept_closures": pgo.committed_closures().iter().filter(|c| c.gnc_weight > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT).count(),
+            "kept_closures": pgo.committed_closures().iter().filter(|closure| closure.gnc_weight > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT).count(),
             "solves": pgo.solve_records().len(),
-            "solve_s": pgo.solve_records().iter().map(|r| r.2).sum::<f64>(),
+            "solve_s": pgo.solve_records().iter().map(|record| record.2).sum::<f64>(),
             "wall_s": started.elapsed().as_secs_f64(),
         })
     );

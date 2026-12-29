@@ -34,9 +34,9 @@ impl LandmarkSighting {
     /// A sighting of a point: `position` with its 3x3 `covariance` (m²), the rotation unknown.
     pub fn point(keyframe: usize, landmark: usize, position: Vec3, covariance: Mat3) -> Self {
         let mut full = [[0.0; 6]; 6];
-        for i in 0..3 {
-            for j in 0..3 {
-                full[3 + i][3 + j] = covariance[i][j];
+        for row in 0..3 {
+            for col in 0..3 {
+                full[3 + row][3 + col] = covariance[row][col];
             }
         }
         LandmarkSighting {
@@ -62,34 +62,39 @@ pub(crate) struct Sighting {
 }
 
 impl Sighting {
-    pub(crate) fn new(s: &LandmarkSighting) -> Self {
+    pub(crate) fn new(sighting: &LandmarkSighting) -> Self {
         Sighting {
-            keyframe: s.keyframe,
-            landmark: s.landmark,
+            keyframe: sighting.keyframe,
+            landmark: sighting.landmark,
             measured: Edge {
-                from: s.keyframe,
-                to: s.keyframe,
-                rotation: s.rotation,
-                translation: s.position,
+                from: sighting.keyframe,
+                to: sighting.keyframe,
+                rotation: sighting.rotation,
+                translation: sighting.position,
                 variances: [1.0; 6],
                 noise: None,
             },
-            information: s.information,
-            known: (0..6).filter(|&i| s.information[i][i] > 0.0).count(),
-            inlier_probability: s.inlier_probability,
+            information: sighting.information,
+            known: (0..6)
+                .filter(|&dim| sighting.information[dim][dim] > 0.0)
+                .count(),
+            inlier_probability: sighting.inlier_probability,
         }
     }
 
     /// Whether it says anything about the landmark's rotation.
     pub(crate) fn knows_rotation(&self) -> bool {
-        self.information[..3].iter().flatten().any(|&v| v != 0.0)
+        self.information[..3]
+            .iter()
+            .flatten()
+            .any(|&value| value != 0.0)
     }
 
     fn residual(&self, state: &State) -> [f64; 6] {
-        let k = self.keyframe;
+        let keyframe = self.keyframe;
         edge_residual(
             &self.measured,
-            (&state.rotation[k], &state.position[k]),
+            (&state.rotation[keyframe], &state.position[keyframe]),
             (
                 &state.landmark_rotation[self.landmark],
                 &state.landmark[self.landmark],
@@ -99,17 +104,17 @@ impl Sighting {
 
     /// r^T I r.
     pub(crate) fn whitened(&self, state: &State) -> f64 {
-        let r = self.residual(state);
-        let ir = mat_vec6(&self.information, &r);
-        (0..6).map(|i| r[i] * ir[i]).sum()
+        let residual = self.residual(state);
+        let ir = mat_vec6(&self.information, &residual);
+        (0..6).map(|dim| residual[dim] * ir[dim]).sum()
     }
 
     /// The residual and its 6 x (6 + dims) Jacobian over [keyframe rotation, position, the landmark's last `dims` entries].
     pub(crate) fn linearize(&self, state: &State, dims: usize) -> ([f64; 6], Vec<[f64; 12]>) {
-        let k = self.keyframe;
+        let keyframe = self.keyframe;
         let (residual, jf, jt) = linearize_between(
             &self.measured,
-            (&state.rotation[k], &state.position[k]),
+            (&state.rotation[keyframe], &state.position[keyframe]),
             (
                 &state.landmark_rotation[self.landmark],
                 &state.landmark[self.landmark],
@@ -119,8 +124,8 @@ impl Sighting {
             .map(|row| {
                 let mut out = [0.0; 12];
                 out[..6].copy_from_slice(&jf[row]);
-                for c in 0..dims {
-                    out[6 + c] = jt[row][c + 6 - dims];
+                for column in 0..dims {
+                    out[6 + column] = jt[row][column + 6 - dims];
                 }
                 out
             })
@@ -136,13 +141,17 @@ impl Sighting {
         dims: usize,
     ) -> impl Iterator<Item = (usize, usize, usize, usize)> {
         let pose = slot[self.keyframe];
-        let own = pose.into_iter().flat_map(|a| {
-            (0..6).flat_map(move |i| (0..=i).map(move |j| (i, j, 6 * a + i, 6 * a + j)))
+        let own = pose.into_iter().flat_map(|pose_slot| {
+            (0..6).flat_map(move |row| {
+                (0..=row).map(move |col| (row, col, 6 * pose_slot + row, 6 * pose_slot + col))
+            })
         });
-        let landmark =
-            (0..dims).flat_map(move |i| (0..=i).map(move |j| (6 + i, 6 + j, at + i, at + j)));
-        let cross = pose.into_iter().flat_map(move |a| {
-            (0..dims).flat_map(move |i| (0..6).map(move |j| (6 + i, j, at + i, 6 * a + j)))
+        let landmark = (0..dims)
+            .flat_map(move |row| (0..=row).map(move |col| (6 + row, 6 + col, at + row, at + col)));
+        let cross = pose.into_iter().flat_map(move |pose_slot| {
+            (0..dims).flat_map(move |row| {
+                (0..6).map(move |col| (6 + row, col, at + row, 6 * pose_slot + col))
+            })
         });
         own.chain(landmark).chain(cross)
     }
@@ -156,16 +165,20 @@ pub fn leveled(
     information: &[[f64; 6]; 6],
 ) -> (Mat3, Vec3, [[f64; 6]; 6]) {
     // information' = B information B^T, B = diag(I, tilt)
-    let leveling_entry = |i: usize, k: usize| match (i < 3, k < 3) {
-        (true, true) => (i == k) as u8 as f64,
-        (false, false) => tilt[i - 3][k - 3],
+    let leveling_entry = |row: usize, col: usize| match (row < 3, col < 3) {
+        (true, true) => (row == col) as u8 as f64,
+        (false, false) => tilt[row - 3][col - 3],
         _ => 0.0,
     };
-    let turned = std::array::from_fn(|i| {
-        std::array::from_fn(|j| {
+    let turned = std::array::from_fn(|row| {
+        std::array::from_fn(|col| {
             (0..6)
-                .flat_map(|k| (0..6).map(move |l| (k, l)))
-                .map(|(k, l)| leveling_entry(i, k) * information[k][l] * leveling_entry(j, l))
+                .flat_map(|orig_row| (0..6).map(move |orig_col| (orig_row, orig_col)))
+                .map(|(orig_row, orig_col)| {
+                    leveling_entry(row, orig_row)
+                        * information[orig_row][orig_col]
+                        * leveling_entry(col, orig_col)
+                })
                 .sum()
         })
     });
@@ -185,65 +198,71 @@ pub fn inlier_probability_or(probability: f64, default: f64) -> f64 {
     }
 }
 
-/// The TLS cutoff for a `dof`-DoF residual of a measurement real with probability `p`: infinite (a known inlier) at 1.
-pub(crate) fn inlier_cutoff(p: f64, dof: usize) -> f64 {
-    if p >= 1.0 {
+/// The TLS cutoff for a `dof`-DoF residual of a measurement real with probability `probability`: infinite (a known inlier) at 1.
+pub(crate) fn inlier_cutoff(probability: f64, dof: usize) -> f64 {
+    if probability >= 1.0 {
         f64::INFINITY
     } else {
-        chi2_inverse(p, dof)
+        chi2_inverse(probability, dof)
     }
 }
 
-/// Inverse of `m` over its positive finite diagonal dims, zero elsewhere (ROS -1, inf, 0 = unknown); all zero if singular.
-pub fn known_inverse(m: &[[f64; 6]; 6]) -> [[f64; 6]; 6] {
+/// Inverse of `matrix` over its positive finite diagonal dims, zero elsewhere (ROS -1, inf, 0 = unknown); all zero if singular.
+pub fn known_inverse(matrix: &[[f64; 6]; 6]) -> [[f64; 6]; 6] {
     let known: Vec<usize> = (0..6)
-        .filter(|&i| m[i][i].is_finite() && m[i][i] > 0.0)
+        .filter(|&dim| matrix[dim][dim].is_finite() && matrix[dim][dim] > 0.0)
         .collect();
     let block: Vec<Vec<f64>> = known
         .iter()
-        .map(|&i| known.iter().map(|&j| m[i][j]).collect())
+        .map(|&row| known.iter().map(|&col| matrix[row][col]).collect())
         .collect();
     let mut out = [[0.0; 6]; 6];
     if let Some(inverse) = invert(block) {
-        for (a, &i) in known.iter().enumerate() {
-            for (b, &j) in known.iter().enumerate() {
-                out[i][j] = inverse[a][b];
+        for (block_row, &row) in known.iter().enumerate() {
+            for (block_col, &col) in known.iter().enumerate() {
+                out[row][col] = inverse[block_row][block_col];
             }
         }
     }
     out
 }
 
-pub(crate) fn mat_vec6(m: &[[f64; 6]; 6], v: &[f64; 6]) -> [f64; 6] {
-    std::array::from_fn(|i| (0..6).map(|j| m[i][j] * v[j]).sum())
+pub(crate) fn mat_vec6(matrix: &[[f64; 6]; 6], vector: &[f64; 6]) -> [f64; 6] {
+    std::array::from_fn(|row| (0..6).map(|col| matrix[row][col] * vector[col]).sum())
 }
 
 /// The inverse of a small symmetric positive definite matrix (Gauss-Jordan with partial pivoting); None if singular.
-fn invert(mut a: Vec<Vec<f64>>) -> Option<Vec<Vec<f64>>> {
-    let n = a.len();
-    let scale = (0..n).map(|i| a[i][i].abs()).fold(0.0, f64::max);
-    let mut inverse: Vec<Vec<f64>> = (0..n)
-        .map(|i| (0..n).map(|j| (i == j) as u8 as f64).collect())
+fn invert(mut matrix: Vec<Vec<f64>>) -> Option<Vec<Vec<f64>>> {
+    let size = matrix.len();
+    let scale = (0..size)
+        .map(|index| matrix[index][index].abs())
+        .fold(0.0, f64::max);
+    let mut inverse: Vec<Vec<f64>> = (0..size)
+        .map(|row| (0..size).map(|col| (row == col) as u8 as f64).collect())
         .collect();
-    for col in 0..n {
-        let pivot = (col..n).max_by(|&x, &y| a[x][col].abs().total_cmp(&a[y][col].abs()))?;
+    for col in 0..size {
+        let pivot = (col..size).max_by(|&row_a, &row_b| {
+            matrix[row_a][col]
+                .abs()
+                .total_cmp(&matrix[row_b][col].abs())
+        })?;
         // singular: the pivot is within the round-off of an n x n elimination (n ε of the largest diagonal)
-        if a[pivot][col].abs() <= n as f64 * f64::EPSILON * scale {
+        if matrix[pivot][col].abs() <= size as f64 * f64::EPSILON * scale {
             return None;
         }
-        a.swap(col, pivot);
+        matrix.swap(col, pivot);
         inverse.swap(col, pivot);
-        let pivot_value = a[col][col];
-        for j in 0..n {
-            a[col][j] /= pivot_value;
-            inverse[col][j] /= pivot_value;
+        let pivot_value = matrix[col][col];
+        for column in 0..size {
+            matrix[col][column] /= pivot_value;
+            inverse[col][column] /= pivot_value;
         }
-        for row in 0..n {
+        for row in 0..size {
             if row != col {
-                let elimination_factor = a[row][col];
-                for j in 0..n {
-                    a[row][j] -= elimination_factor * a[col][j];
-                    inverse[row][j] -= elimination_factor * inverse[col][j];
+                let elimination_factor = matrix[row][col];
+                for column in 0..size {
+                    matrix[row][column] -= elimination_factor * matrix[col][column];
+                    inverse[row][column] -= elimination_factor * inverse[col][column];
                 }
             }
         }
@@ -251,94 +270,94 @@ fn invert(mut a: Vec<Vec<f64>>) -> Option<Vec<Vec<f64>>> {
     Some(inverse)
 }
 
-/// The chi-square value a `dof`-DoF residual stays under with probability `p`.
-pub(crate) fn chi2_inverse(p: f64, dof: usize) -> f64 {
+/// The chi-square value a `dof`-DoF residual stays under with probability `probability`.
+pub(crate) fn chi2_inverse(probability: f64, dof: usize) -> f64 {
     // the CDF, the regularized lower incomplete gamma P(dof / 2, x / 2), with ln Γ(dof / 2) found once for the search
     let gamma_shape = dof as f64 / 2.0;
     let ln_gamma = ln_gamma_half_integer(gamma_shape);
-    crate::loop_overlap::chi2_inverse(p, |x| {
-        ln_regularized_gamma_with(gamma_shape, x / 2.0, ln_gamma)
+    crate::loop_overlap::chi2_inverse(probability, |chi_square| {
+        ln_regularized_gamma_with(gamma_shape, chi_square / 2.0, ln_gamma)
             .0
             .exp()
     })
 }
 
 /// ln Γ(a) for a positive multiple of ½, exactly by Γ(g + 1) = g Γ(g) from Γ(1) or Γ(½).
-fn ln_gamma_half_integer(a: f64) -> f64 {
-    let (mut g, mut ln) = if a.fract() == 0.0 {
+fn ln_gamma_half_integer(shape: f64) -> f64 {
+    let (mut factor, mut ln) = if shape.fract() == 0.0 {
         (1.0, 0.0)
     } else {
         (0.5, 0.5 * std::f64::consts::PI.ln())
     };
-    while g < a {
-        ln += g.ln();
-        g += 1.0;
+    while factor < shape {
+        ln += factor.ln();
+        factor += 1.0;
     }
     ln
 }
 
 /// (ln P, ln Q) regularized incomplete gamma for half-integer a (Numerical Recipes 6.2), in logs so far tails stay finite.
-pub(crate) fn ln_regularized_gamma(a: f64, x: f64) -> (f64, f64) {
-    if a.is_nan() {
+pub(crate) fn ln_regularized_gamma(shape: f64, chi_square: f64) -> (f64, f64) {
+    if shape.is_nan() {
         return (f64::NAN, f64::NAN);
     }
-    ln_regularized_gamma_with(a, x, ln_gamma_half_integer(a))
+    ln_regularized_gamma_with(shape, chi_square, ln_gamma_half_integer(shape))
 }
 
 /// `ln_regularized_gamma` given `ln_gamma` = ln Γ(a).
-fn ln_regularized_gamma_with(a: f64, x: f64, ln_gamma: f64) -> (f64, f64) {
-    if x.is_nan() || a.is_nan() {
+fn ln_regularized_gamma_with(shape: f64, chi_square: f64, ln_gamma: f64) -> (f64, f64) {
+    if chi_square.is_nan() || shape.is_nan() {
         return (f64::NAN, f64::NAN);
     }
-    if x <= 0.0 {
+    if chi_square <= 0.0 {
         return (f64::NEG_INFINITY, 0.0);
     }
-    if x == f64::INFINITY {
+    if chi_square == f64::INFINITY {
         return (0.0, f64::NEG_INFINITY);
     }
     let complement = |ln: f64| (-ln.exp_m1()).ln();
-    if x < a + 1.0 {
+    if chi_square < shape + 1.0 {
         // P = x^a e^-x / Γ(a + 1) · Σ x^n / ((a + 1) ... (a + n))
-        let (mut term, mut sum, mut n) = (1.0f64, 1.0f64, 0.0);
+        let (mut term, mut sum, mut term_index) = (1.0f64, 1.0f64, 0.0);
         loop {
-            n += 1.0;
-            term *= x / (a + n);
+            term_index += 1.0;
+            term *= chi_square / (shape + term_index);
             if sum + term == sum {
                 break;
             }
             sum += term;
         }
-        let ln_p = a * x.ln() - x - (ln_gamma + a.ln()) + sum.ln();
+        let ln_p = shape * chi_square.ln() - chi_square - (ln_gamma + shape.ln()) + sum.ln();
         let ln_p = ln_p.min(0.0);
         return (ln_p, complement(ln_p));
     }
     // Q by modified Lentz continued fraction; a zero denominator is replaced by the least positive normal f64 (Lentz's tiny)
     let tiny = f64::MIN_POSITIVE;
-    let mut b = x + 1.0 - a;
-    let mut c = 1.0 / tiny;
-    let mut d = 1.0 / b;
-    let mut h = d;
-    let mut i = 0.0;
+    let mut coefficient = chi_square + 1.0 - shape;
+    let mut numerator_term = 1.0 / tiny;
+    let mut denominator_term = 1.0 / coefficient;
+    let mut continued_fraction = denominator_term;
+    let mut iteration = 0.0;
     loop {
-        i += 1.0;
-        let an = -i * (i - a);
-        b += 2.0;
-        d = an * d + b;
-        if d.abs() < tiny {
-            d = tiny;
+        iteration += 1.0;
+        let an = -iteration * (iteration - shape);
+        coefficient += 2.0;
+        denominator_term = an * denominator_term + coefficient;
+        if denominator_term.abs() < tiny {
+            denominator_term = tiny;
         }
-        c = b + an / c;
-        if c.abs() < tiny {
-            c = tiny;
+        numerator_term = coefficient + an / numerator_term;
+        if numerator_term.abs() < tiny {
+            numerator_term = tiny;
         }
-        d = 1.0 / d;
-        let factor = d * c;
-        h *= factor;
+        denominator_term = 1.0 / denominator_term;
+        let factor = denominator_term * numerator_term;
+        continued_fraction *= factor;
         if (factor - 1.0).abs() <= f64::EPSILON {
             break;
         }
     }
-    let ln_q = (a * x.ln() - x - ln_gamma + h.ln()).min(0.0);
+    let ln_q = (shape * chi_square.ln() - chi_square - ln_gamma + continued_fraction.ln()).min(0.0);
     (complement(ln_q), ln_q)
 }
 
@@ -356,13 +375,13 @@ mod incomplete_gamma_tests {
             (3, 7.814727903251178),
             (6, 12.591587243743977),
         ] {
-            let x = chi2_inverse(0.95, dof);
+            let computed = chi2_inverse(0.95, dof);
             assert!(
-                (x - quantile).abs() < 1e-9 * quantile,
-                "{dof}: {x} vs {quantile}"
+                (computed - quantile).abs() < 1e-9 * quantile,
+                "{dof}: {computed} vs {quantile}"
             );
         }
-        for (a, x) in [
+        for (shape, chi_square) in [
             (0.5, 0.1),
             (1.5, 0.3),
             (1.5, 2.4),
@@ -370,8 +389,11 @@ mod incomplete_gamma_tests {
             (3.0, 10.0),
             (1.5, 40.0),
         ] {
-            let (ln_p, ln_q) = ln_regularized_gamma(a, x);
-            assert!((ln_p.exp() + ln_q.exp() - 1.0).abs() < 1e-14, "{a} {x}");
+            let (ln_p, ln_q) = ln_regularized_gamma(shape, chi_square);
+            assert!(
+                (ln_p.exp() + ln_q.exp() - 1.0).abs() < 1e-14,
+                "{shape} {chi_square}"
+            );
         }
         // Q(1, x) = e^-x exactly: ln Q = -x, far past where e^-x underflows
         assert!((ln_regularized_gamma(1.0, 1000.0).1 + 1000.0).abs() < 1e-9);

@@ -50,29 +50,30 @@ impl PremapFile {
                     &mut header,
                 )
             })
-            .map_err(|e| format!("open {path:?}: {e}"))?;
+            .map_err(|error| format!("open {path:?}: {error}"))?;
         if header == SQLITE_MAGIC {
             let connection =
                 Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-                    .map_err(|e| format!("open {path:?}: {e}"))?;
+                    .map_err(|error| format!("open {path:?}: {error}"))?;
             return Ok(PremapFile::Db(connection));
         }
         if !header.starts_with(b"\x89MCAP") {
             return Err(format!("{path:?} is neither a memory2 .db nor an .mcap"));
         }
-        let file = std::fs::File::open(path).map_err(|e| format!("open {path:?}: {e}"))?;
+        let file = std::fs::File::open(path).map_err(|error| format!("open {path:?}: {error}"))?;
         // SAFETY: read-only map of a recording nothing writes while GSC starts
-        let file =
-            unsafe { memmap2::Mmap::map(&file) }.map_err(|e| format!("map {path:?}: {e}"))?;
+        let file = unsafe { memmap2::Mmap::map(&file) }
+            .map_err(|error| format!("map {path:?}: {error}"))?;
         let summary = Summary::read(&file)
-            .map_err(|e| format!("{path:?}: {e}"))?
+            .map_err(|error| format!("{path:?}: {error}"))?
             .ok_or_else(|| format!("{path:?} has no summary (an unfinished .mcap)"))?;
         let mut channels: HashMap<String, Arc<Channel<'static>>> = HashMap::new();
         for channel in summary.channels.values() {
-            let generation = |c: &Channel| {
-                c.metadata
+            let generation = |channel: &Channel| {
+                channel
+                    .metadata
                     .get(GENERATION_KEY)
-                    .and_then(|g| g.parse::<f64>().ok())
+                    .and_then(|text| text.parse::<f64>().ok())
             };
             let newer = match channels.get(&channel.topic) {
                 Some(kept) => {
@@ -109,7 +110,7 @@ impl PremapFile {
                     [stream],
                     |row| row.get::<_, i64>(0),
                 )
-                .is_ok_and(|n| n > 0),
+                .is_ok_and(|count| count > 0),
             PremapFile::Mcap {
                 summary, channels, ..
             } => channels.get(stream).is_some_and(|channel| {
@@ -156,7 +157,7 @@ impl PremapFile {
                 connection
                     .query_row(&sql, [], |row| row.get::<_, Option<String>>(0))
                     .map(|frame| frame.unwrap_or_default())
-                    .map_err(|e| format!("{keyframes}: {e}"))
+                    .map_err(|error| format!("{keyframes}: {error}"))
             }
             PremapFile::Mcap { channels, .. } => Ok(channels
                 .get(keyframes)
@@ -172,9 +173,9 @@ impl PremapFile {
             PremapFile::Mcap { channels, .. } => {
                 let ids: Vec<u16> = channels
                     .values()
-                    .filter(|c| c.message_encoding == "lcm")
-                    .filter(|c| matches!(stream_name(&c.topic), "tf" | "tf_static"))
-                    .map(|c| c.id)
+                    .filter(|channel| channel.message_encoding == "lcm")
+                    .filter(|channel| matches!(stream_name(&channel.topic), "tf" | "tf_static"))
+                    .map(|channel| channel.id)
                     .collect();
                 let mut tree = TfTree::empty();
                 if !ids.is_empty() {
@@ -236,13 +237,18 @@ impl PremapFile {
         };
         let topics: Vec<String> = ids
             .iter()
-            .filter_map(|id| summary.channels.get(id).map(|c| c.topic.clone()))
+            .filter_map(|id| {
+                summary
+                    .channels
+                    .get(id)
+                    .map(|channel| channel.topic.clone())
+            })
             .collect();
         let options = IndexedReaderOptions::new().include_topics(topics);
         let mut reader =
-            IndexedReader::new_with_options(summary, options).map_err(|e| e.to_string())?;
+            IndexedReader::new_with_options(summary, options).map_err(|error| error.to_string())?;
         while let Some(event) = reader.next_event() {
-            match event.map_err(|e| e.to_string())? {
+            match event.map_err(|error| error.to_string())? {
                 IndexedReadEvent::ReadChunkRequest { offset, length } => {
                     let start = offset as usize;
                     let chunk = file
@@ -250,7 +256,7 @@ impl PremapFile {
                         .ok_or_else(|| "chunk past the end of the .mcap".to_string())?;
                     reader
                         .insert_chunk_record_data(offset, chunk)
-                        .map_err(|e| e.to_string())?;
+                        .map_err(|error| error.to_string())?;
                 }
                 IndexedReadEvent::Message { header, data } => {
                     // a topic's older generations share its name: only the channel asked for counts

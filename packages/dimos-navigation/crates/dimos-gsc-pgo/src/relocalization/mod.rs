@@ -140,13 +140,16 @@ impl Relocalization {
             version: 0,
         }
     }
-    /// Premap keyframe `k`'s pose in the map frame now: the newest solve's, else the placement's; None while unplaced.
-    pub fn map_pose(&self, k: usize) -> Option<(Mat3, Vec3)> {
+    /// Premap keyframe `keyframe_index`'s pose in the map frame now: the newest solve's, else the placement's; None while unplaced.
+    pub fn map_pose(&self, keyframe_index: usize) -> Option<(Mat3, Vec3)> {
         if let Some(solved) = &self.solved {
-            return Some((solved.rotations[k], solved.positions[k]));
+            return Some((
+                solved.rotations[keyframe_index],
+                solved.positions[keyframe_index],
+            ));
         }
         let placement = self.placement?;
-        let keyframe = &self.premap.keyframes[k];
+        let keyframe = &self.premap.keyframes[keyframe_index];
         Some(compose(
             (&placement.rotation, &placement.translation),
             (&keyframe.rotation, &keyframe.position),
@@ -154,11 +157,11 @@ impl Relocalization {
     }
 }
 
-/// a * b for poses (rotation, translation).
-pub(crate) fn compose(a: (&Mat3, &Vec3), b: (&Mat3, &Vec3)) -> (Mat3, Vec3) {
+/// pose_a * pose_b for poses (rotation, translation).
+pub(crate) fn compose(pose_a: (&Mat3, &Vec3), pose_b: (&Mat3, &Vec3)) -> (Mat3, Vec3) {
     (
-        mat3::mat_mul(a.0, b.0),
-        mat3::add(&mat3::mat_vec(a.0, b.1), a.1),
+        mat3::mat_mul(pose_a.0, pose_b.0),
+        mat3::add(&mat3::mat_vec(pose_a.0, pose_b.1), pose_a.1),
     )
 }
 
@@ -195,13 +198,15 @@ impl GscPgo {
         premap
             .keyframes
             .iter()
-            .map(|k| k.time)
+            .map(|keyframe| keyframe.time)
             .zip(clouds)
             .collect()
     }
     /// The premap, if one is loaded.
     pub fn premap(&self) -> Option<&Premap> {
-        self.relocalization.as_ref().map(|r| &*r.premap)
+        self.relocalization
+            .as_ref()
+            .map(|relocalization| &*relocalization.premap)
     }
     /// The premap's placement (map <- premap), once accepted.
     pub fn premap_placement(&self) -> Option<Placement> {
@@ -213,7 +218,7 @@ impl GscPgo {
         relocalization.placement?;
         Some(
             (0..relocalization.premap.keyframes.len())
-                .filter_map(|k| relocalization.map_pose(k))
+                .filter_map(|keyframe| relocalization.map_pose(keyframe))
                 .collect(),
         )
     }
@@ -221,17 +226,24 @@ impl GscPgo {
     pub fn relocalization_events(&self) -> &[RelocalizationEvent] {
         self.relocalization
             .as_ref()
-            .map_or(&[], |r| r.events.as_slice())
+            .map_or(&[], |relocalization| relocalization.events.as_slice())
     }
     /// Bumped whenever the premap's map poses change.
     pub fn premap_version(&self) -> u64 {
-        self.relocalization.as_ref().map_or(0, |r| r.version)
+        self.relocalization
+            .as_ref()
+            .map_or(0, |relocalization| relocalization.version)
     }
     /// The cross-map closures committed after placement and GNC's verdict on each (NaN unjudged), and the anchor count.
     pub fn premap_closure_report(&self) -> (usize, Vec<f64>) {
-        self.relocalization.as_ref().map_or((0, Vec::new()), |r| {
-            (r.anchors.len(), r.closure_weights.clone())
-        })
+        self.relocalization
+            .as_ref()
+            .map_or((0, Vec::new()), |relocalization| {
+                (
+                    relocalization.anchors.len(),
+                    relocalization.closure_weights.clone(),
+                )
+            })
     }
 
     /// The premap's tf edges (parent, child, rotation, translation) per `premap_tf_mode`; unplaced: none, or identity world -> map.
@@ -323,7 +335,7 @@ impl GscPgo {
         let Some(inbox) = self
             .relocalization
             .as_mut()
-            .map(|r| std::mem::take(&mut r.inbox))
+            .map(|relocalization| std::mem::take(&mut relocalization.inbox))
         else {
             return;
         };
@@ -404,8 +416,9 @@ impl GscPgo {
                     let (sum, covariance_sum, count) = by_id.get(&id)?;
                     let (keyframe, _, body, information) =
                         self.sighting_from_keyframe(time, &rotation, &position, &information)?;
-                    let position_information: Mat3 =
-                        std::array::from_fn(|i| std::array::from_fn(|j| information[3 + i][3 + j]));
+                    let position_information: Mat3 = std::array::from_fn(|row| {
+                        std::array::from_fn(|column| information[3 + row][3 + column])
+                    });
                     let body_covariance = mat3::inverse(&position_information)?;
                     let (rotation, translation) = self.key_poses.global(keyframe);
                     let live = mat3::add(&mat3::mat_vec(&rotation, &body), &translation);
@@ -413,19 +426,21 @@ impl GscPgo {
                         &mat3::mat_mul(&rotation, &body_covariance),
                         &mat3::transpose(&rotation),
                     );
-                    let n = *count as f64;
+                    let sighting_count = *count as f64;
                     // the premap's sightings of it averaged; each keeps its own spread (no averaging down)
-                    let premap_covariance = covariance_sum.map(|row| row.map(|v| v / n));
-                    let p =
+                    let premap_covariance = covariance_sum.map(|row| {
+                        row.map(|covariance_component| covariance_component / sighting_count)
+                    });
+                    let resolved_inlier_probability =
                         crate::solve::landmarks::inlier_probability_or(inlier_probability, default);
                     Some(TagMatch {
                         source: keyframe,
                         id,
                         live,
                         live_covariance: xy_block(&live_covariance),
-                        premap: sum.map(|v| v / n),
+                        premap: sum.map(|position_component| position_component / sighting_count),
                         premap_covariance: xy_block(&premap_covariance),
-                        wrong: 1.0 - p,
+                        wrong: 1.0 - resolved_inlier_probability,
                     })
                 },
             )
@@ -507,8 +522,8 @@ impl GscPgo {
             accepted_time: time,
         });
         relocalization.version += 1;
-        for &a in &found.anchors {
-            let fit = &relocalization.fits[a];
+        for &anchor_index in &found.anchors {
+            let fit = &relocalization.fits[anchor_index];
             relocalization.events.push(RelocalizationEvent {
                 time,
                 source: fit.source,
@@ -529,18 +544,22 @@ impl GscPgo {
             yaw_of(&rotation).to_degrees(),
             found.anchors.len(),
             found.tags.len(),
-            found.tags.iter().map(|t| t.id).collect::<std::collections::BTreeSet<_>>().len(),
+            found.tags.iter().map(|tag| tag.id).collect::<std::collections::BTreeSet<_>>().len(),
         );
         relocalization.anchors = found.anchors;
         relocalization.tag_anchors = found
             .tags
             .iter()
             .map(|tag| {
-                let [[a, b], [c, d]] = tag.live_covariance;
-                let [[e, f], [g, h]] = tag.premap_covariance;
+                let [[live_xx, live_xy], [live_yx, live_yy]] = tag.live_covariance;
+                let [[premap_xx, premap_xy], [premap_yx, premap_yy]] = tag.premap_covariance;
                 (
                     tag.source,
-                    [[a + e, b + f, 0.0], [c + g, d + h, 0.0], [0.0, 0.0, 0.0]],
+                    [
+                        [live_xx + premap_xx, live_xy + premap_xy, 0.0],
+                        [live_yx + premap_yx, live_yy + premap_yy, 0.0],
+                        [0.0, 0.0, 0.0],
+                    ],
                 )
             })
             .collect();
@@ -568,18 +587,21 @@ impl GscPgo {
         let tags = self.tag_matches();
         // items: the fits, then the tag sightings
         let (count_fits, count) = (fits.len(), fits.len() + tags.len());
-        let source = |i: usize| {
-            if i < count_fits {
-                fits[i].source
+        let source = |item_index: usize| {
+            if item_index < count_fits {
+                fits[item_index].source
             } else {
-                tags[i - count_fits].source
+                tags[item_index - count_fits].source
             }
         };
-        let xy = |i: usize| -> [f64; 2] {
-            if i < count_fits {
-                fits[i].source_xy
+        let xy = |item_index: usize| -> [f64; 2] {
+            if item_index < count_fits {
+                fits[item_index].source_xy
             } else {
-                [tags[i - count_fits].live[0], tags[i - count_fits].live[1]]
+                [
+                    tags[item_index - count_fits].live[0],
+                    tags[item_index - count_fits].live[1],
+                ]
             }
         };
         let separation = if self.config.relocalization_separation_m > 0.0 {
@@ -587,8 +609,8 @@ impl GscPgo {
         } else {
             self.mean_reach()
         };
-        let separated = |a: usize, b: usize| {
-            let (sa, sb) = (xy(a), xy(b));
+        let separated = |item_a: usize, item_b: usize| {
+            let (sa, sb) = (xy(item_a), xy(item_b));
             ((sa[0] - sb[0]).powi(2) + (sa[1] - sb[1]).powi(2)).sqrt() > separation
         };
         // each pair judged once, every live source's drift model built once (both cost a pass over the keyframes)
@@ -600,8 +622,8 @@ impl GscPgo {
         let inputs = snapshot.inputs();
         let step = crate::solve::edges::mean_step_variances(&self.key_poses, &self.config);
         let models = std::cell::RefCell::new(std::collections::HashMap::new());
-        let drift = |a: usize, b: usize| -> (f64, Mat3) {
-            let (newer, older) = (a.max(b), a.min(b));
+        let drift = |keyframe_a: usize, keyframe_b: usize| -> (f64, Mat3) {
+            let (newer, older) = (keyframe_a.max(keyframe_b), keyframe_a.min(keyframe_b));
             let position = models
                 .borrow_mut()
                 .entry(newer)
@@ -611,51 +633,55 @@ impl GscPgo {
             live_drift_of(newer - older, &step, position)
         };
         let judged = std::cell::RefCell::new(std::collections::HashMap::new());
-        let consistent = |a: usize, b: usize| -> bool {
-            // `f`'s placement judged at `g`'s point: not symmetric
-            let key = (a, b);
+        let consistent = |fit_a: usize, fit_b: usize| -> bool {
+            // the first's placement judged at the second's point: not symmetric
+            let key = (fit_a, fit_b);
             if let Some(&verdict) = judged.borrow().get(&key) {
                 return verdict;
             }
-            let verdict =
-                mahalanobis_squared(&fits[a], &fits[b], &drift(fits[a].source, fits[b].source))
-                    <= cutoff;
+            let verdict = mahalanobis_squared(
+                &fits[fit_a],
+                &fits[fit_b],
+                &drift(fits[fit_a].source, fits[fit_b].source),
+            ) <= cutoff;
             judged.borrow_mut().insert(key, verdict);
             verdict
         };
         // fits by confidence, then tag sightings by their chance of being right
         let mut order: Vec<usize> = (0..count_fits).collect();
-        order.sort_by(|&a, &b| {
-            relocalization.fits[b]
+        order.sort_by(|&fit_a, &fit_b| {
+            relocalization.fits[fit_b]
                 .confidence
-                .total_cmp(&relocalization.fits[a].confidence)
+                .total_cmp(&relocalization.fits[fit_a].confidence)
         });
         let mut tag_order: Vec<usize> = (count_fits..count).collect();
-        tag_order.sort_by(|&a, &b| {
-            tags[a - count_fits]
+        tag_order.sort_by(|&tag_index_a, &tag_index_b| {
+            tags[tag_index_a - count_fits]
                 .wrong
-                .total_cmp(&tags[b - count_fits].wrong)
+                .total_cmp(&tags[tag_index_b - count_fits].wrong)
         });
         order.extend(tag_order);
         // seeds: each fit's placement, and each pair of separated sightings of different tags
         let mut seeds: Vec<(Vec<usize>, Hypothesis)> = (0..count_fits)
-            .map(|f| (vec![f], Hypothesis::of_fit(&fits[f])))
+            .map(|fit_index| (vec![fit_index], Hypothesis::of_fit(&fits[fit_index])))
             .collect();
-        seeds.sort_by(|a, b| {
-            relocalization.fits[b.0[0]]
+        seeds.sort_by(|seed_a, seed_b| {
+            relocalization.fits[seed_b.0[0]]
                 .confidence
-                .total_cmp(&relocalization.fits[a.0[0]].confidence)
+                .total_cmp(&relocalization.fits[seed_a.0[0]].confidence)
         });
-        for a in 0..tags.len() {
-            for b in a + 1..tags.len() {
-                let (i, j) = (count_fits + a, count_fits + b);
-                if tags[a].id == tags[b].id || !separated(i, j) {
+        for tag_a in 0..tags.len() {
+            for tag_b in tag_a + 1..tags.len() {
+                let (item_a, item_b) = (count_fits + tag_a, count_fits + tag_b);
+                if tags[tag_a].id == tags[tag_b].id || !separated(item_a, item_b) {
                     continue;
                 }
-                if let Some(h) =
-                    Hypothesis::of_tags(&tags[a], &tags[b], &drift(tags[a].source, tags[b].source))
-                {
-                    seeds.push((vec![i, j], h));
+                if let Some(hypothesis) = Hypothesis::of_tags(
+                    &tags[tag_a],
+                    &tags[tag_b],
+                    &drift(tags[tag_a].source, tags[tag_b].source),
+                ) {
+                    seeds.push((vec![item_a, item_b], hypothesis));
                 }
             }
         }
@@ -663,11 +689,11 @@ impl GscPgo {
             // a tag counts once however often it was seen: all its sightings are wrong together if it is the wrong tag
             let mut tag_wrong: std::collections::BTreeMap<u64, f64> = Default::default();
             let mut product = 1.0;
-            for &c in chosen {
-                if c < count_fits {
-                    product *= 1.0 - relocalization.fits[c].confidence;
+            for &chosen_item in chosen {
+                if chosen_item < count_fits {
+                    product *= 1.0 - relocalization.fits[chosen_item].confidence;
                 } else {
-                    let tag = &tags[c - count_fits];
+                    let tag = &tags[chosen_item - count_fits];
                     let entry = tag_wrong.entry(tag.id).or_insert(0.0);
                     *entry = entry.max(tag.wrong);
                 }
@@ -679,13 +705,13 @@ impl GscPgo {
             let from_fit = seed.len() == 1;
             let mut chosen = seed.clone();
             let mut agreeing = seed.clone();
-            for &other in order.iter().filter(|o| !seed.contains(o)) {
+            for &other in order.iter().filter(|item| !seed.contains(item)) {
                 let agrees = if other < count_fits {
                     // a fit agrees with every chosen fit (and with a tag seed's placement)
                     chosen
                         .iter()
-                        .filter(|&&c| c < count_fits)
-                        .all(|&c| consistent(c, other))
+                        .filter(|&&chosen_fit| chosen_fit < count_fits)
+                        .all(|&chosen_fit| consistent(chosen_fit, other))
                         && (from_fit
                             || hypothesis.fit_squared(
                                 &fits[other],
@@ -701,25 +727,28 @@ impl GscPgo {
                     continue;
                 }
                 agreeing.push(other);
-                if chosen.iter().all(|&c| separated(c, other)) {
+                if chosen
+                    .iter()
+                    .all(|&chosen_item| separated(chosen_item, other))
+                {
                     chosen.push(other);
                 }
             }
             // every chosen fit or tag wrong at once is the only way an agreeing set of separated ones places it wrongly
             let wrong = wrong_of(&chosen);
             // the placement must be sure enough to close loops with: every chosen item's sd within the search radius
-            let premap_point = |i: usize| -> [f64; 2] {
-                if i < count_fits {
-                    fits[i].premap_xy
+            let premap_point = |item_index: usize| -> [f64; 2] {
+                if item_index < count_fits {
+                    fits[item_index].premap_xy
                 } else {
-                    let tag = &tags[i - count_fits];
+                    let tag = &tags[item_index - count_fits];
                     [tag.premap[0], tag.premap[1]]
                 }
             };
             let sure = || {
-                chosen.iter().all(|&c| {
-                    let covariance = hypothesis.position_covariance_at(premap_point(c));
-                    let drift = xy_block(&drift(hypothesis.source, source(c)).1);
+                chosen.iter().all(|&chosen_item| {
+                    let covariance = hypothesis.position_covariance_at(premap_point(chosen_item));
+                    let drift = xy_block(&drift(hypothesis.source, source(chosen_item)).1);
                     placement::weakest_sd(&[
                         [
                             covariance[0][0] + drift[0][0],
@@ -735,7 +764,9 @@ impl GscPgo {
             if chosen.len() >= 2
                 && wrong <= 1.0 - probability
                 && sure()
-                && best.as_ref().is_none_or(|(w, ..)| wrong < *w)
+                && best
+                    .as_ref()
+                    .is_none_or(|(best_wrong, ..)| wrong < *best_wrong)
             {
                 best = Some((wrong, chosen, agreeing, *hypothesis));
             }
@@ -744,18 +775,21 @@ impl GscPgo {
         // least-squares yaw + xy of every agreeing fit and tag; height = the z offsets weighed by their variance
         let agreeing_fits: Vec<PlanarFit> = agreeing
             .iter()
-            .filter(|&&i| i < count_fits)
-            .map(|&i| fits[i])
+            .filter(|&&item_index| item_index < count_fits)
+            .map(|&item_index| fits[item_index])
             .collect();
         let agreeing_tags: Vec<TagMatch> = agreeing
             .iter()
-            .filter(|&&i| i >= count_fits)
-            .map(|&i| tags[i - count_fits])
+            .filter(|&&item_index| item_index >= count_fits)
+            .map(|&item_index| tags[item_index - count_fits])
             .collect();
         let (yaw, xy) = placement::joint_placement(&seed, &agreeing_fits, &agreeing_tags);
         let (mut weighted, mut total) = (0.0, 0.0);
-        for &i in agreeing.iter().filter(|&&i| i < count_fits) {
-            let (_, offset, variance) = self.fit_record(&relocalization.fits[i]);
+        for &fit_index in agreeing
+            .iter()
+            .filter(|&&item_index| item_index < count_fits)
+        {
+            let (_, offset, variance) = self.fit_record(&relocalization.fits[fit_index]);
             if variance > 0.0 {
                 weighted += offset / variance;
                 total += 1.0 / variance;
@@ -766,7 +800,7 @@ impl GscPgo {
         } else {
             agreeing_tags
                 .iter()
-                .map(|t| t.live[2] - t.premap[2])
+                .map(|tag| tag.live[2] - tag.premap[2])
                 .sum::<f64>()
                 / agreeing_tags.len().max(1) as f64
         };
@@ -775,12 +809,12 @@ impl GscPgo {
             anchors: agreeing
                 .iter()
                 .copied()
-                .filter(|&i| i < count_fits)
+                .filter(|&item_index| item_index < count_fits)
                 .collect(),
             tags: agreeing
                 .iter()
-                .filter(|&&i| i >= count_fits)
-                .map(|&i| tags[i - count_fits])
+                .filter(|&&item_index| item_index >= count_fits)
+                .map(|&item_index| tags[item_index - count_fits])
                 .collect(),
             placement,
         })
@@ -812,20 +846,23 @@ impl GscPgo {
                     .closures
                     .iter()
                     .zip(&relocalization.closure_weights)
-                    .filter(|(_, &w)| w.is_nan() || w > crate::solve::gnc::KEPT_WEIGHT)
-                    .map(|(&c, _)| c),
+                    .filter(|(_, &weight)| {
+                        weight.is_nan() || weight > crate::solve::gnc::KEPT_WEIGHT
+                    })
+                    .map(|(&closure_index, _)| closure_index),
             )
             .collect();
         let in_map = |noise: &Noise, rotation: &Mat3| -> Mat3 {
-            let block: Mat3 =
-                std::array::from_fn(|i| std::array::from_fn(|j| noise.covariance[3 + i][3 + j]));
+            let block: Mat3 = std::array::from_fn(|row| {
+                std::array::from_fn(|column| noise.covariance[3 + row][3 + column])
+            });
             mat3::mat_mul(&mat3::mat_mul(rotation, &block), &mat3::transpose(rotation))
         };
         // what placed it nearest along the live run: a kept cross-map fit, else a tag sighting that helped place it
         let anchors: Vec<(usize, Mat3)> = kept
             .iter()
-            .map(|&k| {
-                let anchor = &relocalization.fits[k];
+            .map(|&fit_index| {
+                let anchor = &relocalization.fits[fit_index];
                 let rotation = relocalization.map_pose(anchor.target).expect("placed").0;
                 (anchor.source, in_map(&anchor.noise, &rotation))
             })
@@ -882,14 +919,19 @@ impl GscPgo {
         let relocalization = self.relocalization.as_ref().expect("premap");
         let premap = &relocalization.premap;
         let radius = self.config.closure_search_radius;
-        let same_place = |a: usize, b: usize| {
-            let (pa, pb) = (premap.keyframes[a].position, premap.keyframes[b].position);
+        let same_place = |keyframe_a: usize, keyframe_b: usize| {
+            let (pa, pb) = (
+                premap.keyframes[keyframe_a].position,
+                premap.keyframes[keyframe_b].position,
+            );
             mat3::norm(&mat3::sub(&pa, &pb)) <= radius
         };
         let mut places: Vec<(usize, f64)> = Vec::new();
         for &(keyframe, yaw) in &candidate.look_alikes {
             if same_place(keyframe, candidate.target)
-                || places.iter().any(|&(p, _)| same_place(p, keyframe))
+                || places
+                    .iter()
+                    .any(|&(recorded_keyframe, _)| same_place(recorded_keyframe, keyframe))
             {
                 continue;
             }
@@ -920,15 +962,15 @@ impl GscPgo {
         let judged: Vec<bool> = relocalization
             .closure_weights
             .iter()
-            .filter(|w| !w.is_nan())
-            .map(|&w| w > crate::solve::gnc::KEPT_WEIGHT)
+            .filter(|weight| !weight.is_nan())
+            .map(|&weight| weight > crate::solve::gnc::KEPT_WEIGHT)
             .collect();
-        (judged.iter().filter(|&&k| k).count() as f64 + 1.0) / (judged.len() as f64 + 2.0)
+        (judged.iter().filter(|&&kept| kept).count() as f64 + 1.0) / (judged.len() as f64 + 2.0)
     }
 
-    /// The live odometry's uncertainty between keyframes `a` and `b`: (yaw variance, position covariance m²).
-    pub(crate) fn live_drift(&self, a: usize, b: usize) -> (f64, Mat3) {
-        let (newer, older) = (a.max(b), a.min(b));
+    /// The live odometry's uncertainty between keyframes `keyframe_a` and `keyframe_b`: (yaw variance, position covariance m²).
+    pub(crate) fn live_drift(&self, keyframe_a: usize, keyframe_b: usize) -> (f64, Mat3) {
+        let (newer, older) = (keyframe_a.max(keyframe_b), keyframe_a.min(keyframe_b));
         let step = crate::solve::edges::mean_step_variances(&self.key_poses, &self.config);
         let snapshot = self.overlap_snapshot();
         let position = snapshot
@@ -977,10 +1019,10 @@ impl GscPgo {
         let target_pose = &premap.keyframes[candidate.target];
         let to_target = invert((&target_pose.rotation, &target_pose.position));
         let mut target_cloud = PointCloud::new();
-        for k in candidate.target.saturating_sub(half_range)
+        for keyframe_index in candidate.target.saturating_sub(half_range)
             ..=(candidate.target + half_range).min(premap.keyframes.len() - 1)
         {
-            let keyframe = &premap.keyframes[k];
+            let keyframe = &premap.keyframes[keyframe_index];
             let Some(cloud) = &keyframe.cloud else {
                 continue;
             };
@@ -989,7 +1031,10 @@ impl GscPgo {
                 (&keyframe.rotation, &keyframe.position),
             );
             target_cloud.extend(transform_cloud(
-                relocalization.clouds.get(k, cloud).voxelized(resolution),
+                relocalization
+                    .clouds
+                    .get(keyframe_index, cloud)
+                    .voxelized(resolution),
                 &rotation,
                 &translation,
             ));
@@ -1086,28 +1131,32 @@ impl GscPgo {
 
     /// What a placed premap adds to a solve, as its cost estimate counts it (`solve_estimate_scans`); zero while unplaced.
     pub(crate) fn premap_solve_size(&self) -> PremapSolveSize {
-        let Some(r) = self
+        let Some(relocalization) = self
             .relocalization
             .as_ref()
-            .filter(|r| r.placement.is_some())
+            .filter(|relocalization| relocalization.placement.is_some())
         else {
             return PremapSolveSize::default();
         };
         PremapSolveSize {
-            nodes: r.premap.keyframes.len(),
+            nodes: relocalization.premap.keyframes.len(),
             // saved loops, anchors and later cross-map closures are loops; saved odometry edges count with the nodes
-            closures: r.premap.loop_edges.len() + r.anchors.len() + r.closures.len(),
-            rejected: r
+            closures: relocalization.premap.loop_edges.len()
+                + relocalization.anchors.len()
+                + relocalization.closures.len(),
+            rejected: relocalization
                 .closure_weights
                 .iter()
-                .filter(|&&w| w <= crate::solve::gnc::KEPT_WEIGHT)
+                .filter(|&&weight| weight <= crate::solve::gnc::KEPT_WEIGHT)
                 .count(),
         }
     }
     /// Whether an anchor or cross-map closure arrived after the newest solve started.
     pub(crate) fn relocalization_unsolved(&self) -> bool {
-        self.relocalization.as_ref().is_some_and(|r| {
-            r.placement.is_some() && (r.anchors.len(), r.closures.len()) != r.dispatched
+        self.relocalization.as_ref().is_some_and(|relocalization| {
+            relocalization.placement.is_some()
+                && (relocalization.anchors.len(), relocalization.closures.len())
+                    != relocalization.dispatched
         })
     }
 
@@ -1132,11 +1181,15 @@ impl GscPgo {
             Edge::correlated(base + fit.target, to, rotation, translation, fit.noise)
         };
         // the premap starts where the most confident anchor puts it from its live node's start pose (tags alone: the placement)
-        let reference = relocalization.anchors.iter().copied().max_by(|&a, &b| {
-            relocalization.fits[a]
-                .confidence
-                .total_cmp(&relocalization.fits[b].confidence)
-        });
+        let reference = relocalization
+            .anchors
+            .iter()
+            .copied()
+            .max_by(|&fit_a, &fit_b| {
+                relocalization.fits[fit_a]
+                    .confidence
+                    .total_cmp(&relocalization.fits[fit_b].confidence)
+            });
         let (placement_rotation, placement_translation) = match reference {
             Some(reference) => {
                 let fit = &relocalization.fits[reference];
@@ -1157,20 +1210,20 @@ impl GscPgo {
         let starts: Vec<(Mat3, Vec3)> = premap
             .keyframes
             .iter()
-            .map(|k| {
+            .map(|keyframe| {
                 compose(
                     (&placement_rotation, &placement_translation),
-                    (&k.rotation, &k.position),
+                    (&keyframe.rotation, &keyframe.position),
                 )
             })
             .collect();
         let seeds: Vec<(Mat3, Vec3)> = (0..premap.keyframes.len())
-            .map(|k| relocalization.map_pose(k).expect("placed"))
+            .map(|keyframe| relocalization.map_pose(keyframe).expect("placed"))
             .collect();
-        let shift = |e: &Edge| Edge {
-            from: base + e.from,
-            to: base + e.to,
-            ..*e
+        let shift = |premap_edge: &Edge| Edge {
+            from: base + premap_edge.from,
+            to: base + premap_edge.to,
+            ..*premap_edge
         };
         let odometry: Vec<Edge> = premap
             .odometry_edges
@@ -1181,13 +1234,13 @@ impl GscPgo {
                 relocalization
                     .anchors
                     .iter()
-                    .map(|&a| edge(&relocalization.fits[a])),
+                    .map(|&anchor_index| edge(&relocalization.fits[anchor_index])),
             )
             .collect();
         let closures: Vec<Edge> = relocalization
             .closures
             .iter()
-            .map(|&c| edge(&relocalization.fits[c]))
+            .map(|&closure_index| edge(&relocalization.fits[closure_index]))
             .collect();
         // a premap landmark a live sighting shares bridges the maps; one no live sighting has would only add a free point
         let sightings = premap
@@ -1195,9 +1248,9 @@ impl GscPgo {
             .iter()
             .filter_map(|landmark| {
                 let index = landmark_ids.iter().position(|&id| id == landmark.id)?;
-                let (k, position, covariance) = premap.landmark_in_keyframe(landmark)?;
+                let (keyframe, position, covariance) = premap.landmark_in_keyframe(landmark)?;
                 Some(crate::solve::LandmarkSighting::point(
-                    base + k,
+                    base + keyframe,
                     index,
                     position,
                     covariance,

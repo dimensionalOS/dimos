@@ -20,20 +20,21 @@ use crate::store::KeyFixed;
 
 fn chain(poses: &[(f64, f64, f64)]) -> KeyFrames {
     let mut key_poses = KeyFrames::default();
-    for (i, &(x, y, yaw)) in poses.iter().enumerate() {
+    for (index, &(x_position, y_position, yaw)) in poses.iter().enumerate() {
         key_poses.push(KeyFixed::new(
             mat3::rot_z(yaw),
-            [x, y, 0.1 * i as f64],
-            i as f64,
+            [x_position, y_position, 0.1 * index as f64],
+            index as f64,
             None,
         ));
     }
     key_poses
 }
 
-fn close(a: &Pose, b: &Pose) -> bool {
-    (0..3).all(|i| {
-        (a.1[i] - b.1[i]).abs() < 1e-9 && (0..3).all(|j| (a.0[i][j] - b.0[i][j]).abs() < 1e-9)
+fn close(pose_a: &Pose, pose_b: &Pose) -> bool {
+    (0..3).all(|axis| {
+        (pose_a.1[axis] - pose_b.1[axis]).abs() < 1e-9
+            && (0..3).all(|col| (pose_a.0[axis][col] - pose_b.0[axis][col]).abs() < 1e-9)
     })
 }
 
@@ -48,9 +49,9 @@ fn a_folded_closure_carries_its_covariance_through_the_offset() {
         ),
         [2.3, -1.2, 0.4],
     );
-    for k in 0..2 {
-        simplify.kept.push(k);
-        simplify.placements.push(Placement::Node(k));
+    for keyframe in 0..2 {
+        simplify.kept.push(keyframe);
+        simplify.placements.push(Placement::Node(keyframe));
     }
     simplify.placements.push(Placement::Anchored {
         node: 0,
@@ -66,8 +67,9 @@ fn a_folded_closure_carries_its_covariance_through_the_offset() {
         [4.0, 1.0, 0.2],
     );
     let sd = [1e-3, 2e-3, 3e-3, 0.01, 0.02, 0.03];
-    let covariance =
-        std::array::from_fn(|i| std::array::from_fn(|j| if i == j { sd[i] * sd[i] } else { 0.0 }));
+    let covariance = std::array::from_fn(|row| {
+        std::array::from_fn(|col| if row == col { sd[row] * sd[row] } else { 0.0 })
+    });
     let mut closures = Closures::default();
     closures.push(crate::store::ClosureFixed {
         source_id: 2,
@@ -86,10 +88,10 @@ fn a_folded_closure_carries_its_covariance_through_the_offset() {
     let (_, edge) = simplify.closures(&closures, 1, &config)[0];
     // each closure component nudged by its sd: the node edge's residual at the poses that nudged closure implies
     let mut want = [[0.0; 6]; 6];
-    for k in 0..6 {
-        let h = 1e-4;
+    for component in 0..6 {
+        let step = 1e-4;
         let mut delta = [0.0; 6];
-        delta[k] = h;
+        delta[component] = step;
         let nudge = crate::solve::residuals::exp([delta[0], delta[1], delta[2]]);
         let nudged: Pose = (
             mat3::mat_mul(&measured.0, &nudge),
@@ -97,24 +99,25 @@ fn a_folded_closure_carries_its_covariance_through_the_offset() {
         );
         // node 1 at identity, keyframe 2 where the nudged closure puts it, node 0 = keyframe 2 without its offset
         let node0 = compose(&nudged, &invert(&offset));
-        let r = crate::solve::residuals::edge_residual(
+        let residual = crate::solve::residuals::edge_residual(
             &edge,
             (&mat3::identity(), &[0.0; 3]),
             (&node0.0, &node0.1),
         );
-        for i in 0..6 {
-            for j in 0..6 {
-                want[i][j] += sd[k] * sd[k] * r[i] * r[j] / (h * h);
+        for row in 0..6 {
+            for col in 0..6 {
+                want[row][col] +=
+                    sd[component] * sd[component] * residual[row] * residual[col] / (step * step);
             }
         }
     }
-    for i in 0..6 {
-        for j in 0..6 {
-            let got = edge.noise.unwrap().covariance[i][j];
+    for row in 0..6 {
+        for col in 0..6 {
+            let got = edge.noise.unwrap().covariance[row][col];
             assert!(
-                (got - want[i][j]).abs() < 1e-3 * (want[i][i] * want[j][j]).sqrt(),
-                "{i} {j}: {got:e} vs {:e}",
-                want[i][j]
+                (got - want[row][col]).abs() < 1e-3 * (want[row][row] * want[col][col]).sqrt(),
+                "{row} {col}: {got:e} vs {:e}",
+                want[row][col]
             );
         }
     }
@@ -140,15 +143,18 @@ fn folded_edge_equals_the_chained_steps(chain_odometry: Option<f64>) {
     let mut simplify = GraphSimplify::default();
     // 0 kept; 1 and 2 removed, riding node 0 at their odometry offsets; 3 kept
     let mut offset = identity();
-    for k in 0..4 {
-        let (kept, place) = if k == 0 || k == 3 {
-            simplify.kept.push(k);
+    for keyframe in 0..4 {
+        let (kept, place) = if keyframe == 0 || keyframe == 3 {
+            simplify.kept.push(keyframe);
             (Some(simplify.kept.len() - 1), None)
         } else {
-            offset = compose(&offset, &odometry_step(&key_poses, k - 1, k).0);
+            offset = compose(
+                &offset,
+                &odometry_step(&key_poses, keyframe - 1, keyframe).0,
+            );
             (None, Some((0, offset)))
         };
-        let placement = simplify.place_next(&key_poses, k, kept, place, chain_odometry);
+        let placement = simplify.place_next(&key_poses, keyframe, kept, place, chain_odometry);
         simplify.placements.push(placement);
         if let (
             Placement::Anchored {
@@ -168,14 +174,14 @@ fn folded_edge_equals_the_chained_steps(chain_odometry: Option<f64>) {
     }
     assert_eq!(simplify.edges.len(), 1);
     let steps = odometry_edges(&key_poses, &config);
-    let chained = steps[..3].iter().fold(identity(), |pose, e| {
-        compose(&pose, &(e.rotation, e.translation))
+    let chained = steps[..3].iter().fold(identity(), |pose, edge| {
+        compose(&pose, &(edge.rotation, edge.translation))
     });
     let folded = simplify.edges[0].edge(&config);
     assert_eq!((folded.from, folded.to), (0, 1));
     assert!(close(&(folded.rotation, folded.translation), &chained));
     for axis in 0..6 {
-        let summed: f64 = steps[..3].iter().map(|e| e.variances[axis]).sum();
+        let summed: f64 = steps[..3].iter().map(|edge| edge.variances[axis]).sum();
         assert!(
             (folded.variances[axis] - summed).abs() < 1e-15 * summed.max(1.0),
             "axis {axis}"
@@ -248,9 +254,9 @@ fn a_closure_on_a_removed_keyframe_rides_its_node() {
 #[test]
 fn closures_past_the_per_pair_cap_keep_their_verdict() {
     let mut simplify = GraphSimplify::default();
-    for k in 0..2 {
-        simplify.kept.push(k);
-        simplify.placements.push(Placement::Node(k));
+    for keyframe in 0..2 {
+        simplify.kept.push(keyframe);
+        simplify.placements.push(Placement::Node(keyframe));
     }
     // keyframe 2 rides node 1
     simplify.placements.push(Placement::Anchored {
@@ -263,9 +269,9 @@ fn closures_past_the_per_pair_cap_keep_their_verdict() {
         place: 1,
     });
     let mut closures = Closures::default();
-    for i in 0..4 {
+    for index in 0..4 {
         closures.push(crate::store::ClosureFixed {
-            source_id: if i == 0 { 1 } else { 2 },
+            source_id: if index == 0 { 1 } else { 2 },
             target_id: 0,
             rotation_offset: mat3::identity(),
             translation_offset: [1.0, 0.0, 0.0],
@@ -281,7 +287,10 @@ fn closures_past_the_per_pair_cap_keep_their_verdict() {
         ..Config::default()
     };
     let edges = simplify.closures(&closures, 4, &config);
-    assert_eq!(edges.iter().map(|e| e.0).collect::<Vec<_>>(), vec![0, 1]);
+    assert_eq!(
+        edges.iter().map(|entry| entry.0).collect::<Vec<_>>(),
+        vec![0, 1]
+    );
     let mut unfolded = Closures::default();
     for _ in 0..4 {
         unfolded.push(crate::store::ClosureFixed {

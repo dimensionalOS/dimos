@@ -121,10 +121,10 @@ impl GscPgo {
             return;
         };
         let (mut low, mut high) = (*first, *first);
-        for p in cloud {
+        for point in cloud {
             for axis in 0..3 {
-                low[axis] = low[axis].min(p[axis]);
-                high[axis] = high[axis].max(p[axis]);
+                low[axis] = low[axis].min(point[axis]);
+                high[axis] = high[axis].max(point[axis]);
             }
         }
         for corner in 0..8 {
@@ -188,7 +188,7 @@ impl GscPgo {
         }
         // odometry frame -> body: p_body = R^T (p - t)
         let to_body = mat3::transpose(&pose.rotation);
-        let offset = mat3::mat_vec(&to_body, &pose.translation).map(|v| -v);
+        let offset = mat3::mat_vec(&to_body, &pose.translation).map(|component| -component);
         let body = transform_cloud(&std::mem::take(&mut self.gathered), &to_body, &offset);
         (true, Some(Arc::new(body)))
     }
@@ -207,7 +207,7 @@ impl GscPgo {
             .iter()
             .zip(&seen)
             .filter(|(_, &seen)| !seen)
-            .map(|(p, _)| *p)
+            .map(|(point, _)| *point)
             .collect();
         self.reseen_previous = placed;
         Some(Arc::new(fresh))
@@ -218,8 +218,10 @@ impl GscPgo {
             .recent_motion
             .iter()
             .zip(self.recent_motion.iter().skip(1))
-            .filter(|(a, b)| b.0 > a.0)
-            .map(|(a, b)| mat3::norm(&mat3::sub(&b.1, &a.1)) / (b.0 - a.0))
+            .filter(|(earlier, later)| later.0 > earlier.0)
+            .map(|(earlier, later)| {
+                mat3::norm(&mat3::sub(&later.1, &earlier.1)) / (later.0 - earlier.0)
+            })
             .collect();
         if speeds.is_empty() {
             return f64::NAN;
@@ -260,12 +262,12 @@ impl GscPgo {
         let cloud = if self.relocalization.is_some() {
             let half_range = self.config.target_half_range(1);
             let first = self.key_poses.len().saturating_sub(half_range);
-            let before = (first..self.key_poses.len()).map(|k| {
-                let fixed = self.key_poses.fixed(k);
+            let before = (first..self.key_poses.len()).map(|keyframe_id| {
+                let fixed = self.key_poses.fixed(keyframe_id);
                 (
                     fixed.rotation_local,
                     fixed.translation_local,
-                    self.key_poses.body_cloud(k),
+                    self.key_poses.body_cloud(keyframe_id),
                 )
             });
             let own = std::iter::once((pose.rotation, pose.translation, cloud.clone()));
@@ -299,8 +301,18 @@ pub(crate) struct ReseenPoint {
 impl ReseenPoint {
     /// Rounding bound: half an f32 ulp (EPSILON / 2) of the odometry frame's largest coordinate plus the body point's length.
     fn new(odom: [f32; 3], body: &[f32; 3]) -> ReseenPoint {
-        let largest = |p: &[f32; 3]| p.iter().fold(0.0f64, |m, v| m.max((*v as f64).abs()));
-        let length = |p: &[f32; 3]| p.iter().map(|v| (*v as f64).powi(2)).sum::<f64>().sqrt();
+        let largest = |point: &[f32; 3]| {
+            point.iter().fold(0.0f64, |max_abs, component| {
+                max_abs.max((*component as f64).abs())
+            })
+        };
+        let length = |point: &[f32; 3]| {
+            point
+                .iter()
+                .map(|component| (*component as f64).powi(2))
+                .sum::<f64>()
+                .sqrt()
+        };
         ReseenPoint {
             odom,
             rounding: f32::EPSILON as f64 / 2.0 * (largest(&odom) + length(body)),
@@ -310,25 +322,35 @@ impl ReseenPoint {
 
 /// Which `scan` points re-send a `previous` point (within both roundings per axis); cell = 2x max tolerance, so 2x2x2 cells suffice.
 pub(crate) fn reseen(previous: &[ReseenPoint], scan: &[ReseenPoint]) -> Vec<bool> {
-    let largest = |points: &[ReseenPoint]| points.iter().fold(0.0f64, |m, p| m.max(p.rounding));
+    let largest = |points: &[ReseenPoint]| {
+        points.iter().fold(0.0f64, |max_rounding, point| {
+            max_rounding.max(point.rounding)
+        })
+    };
     let cell = 2.0 * (largest(previous) + largest(scan));
     if previous.is_empty() || cell == 0.0 {
         return scan
             .iter()
-            .map(|p| previous.iter().any(|q| q.odom == p.odom))
+            .map(|point| {
+                previous
+                    .iter()
+                    .any(|candidate| candidate.odom == point.odom)
+            })
             .collect();
     }
-    let index = |v: f32| (v as f64 / cell).floor() as i64;
+    let index = |coordinate: f32| (coordinate as f64 / cell).floor() as i64;
     let mut grid: std::collections::HashMap<[i64; 3], Vec<usize>> =
         std::collections::HashMap::new();
-    for (i, q) in previous.iter().enumerate() {
-        grid.entry(q.odom.map(index)).or_default().push(i);
+    for (point_index, point) in previous.iter().enumerate() {
+        grid.entry(point.odom.map(index))
+            .or_default()
+            .push(point_index);
     }
     scan.iter()
-        .map(|p| {
-            let home = p.odom.map(index);
+        .map(|point| {
+            let home = point.odom.map(index);
             let side = |axis: usize| {
-                let within = p.odom[axis] as f64 / cell - home[axis] as f64;
+                let within = point.odom[axis] as f64 / cell - home[axis] as f64;
                 if within < 0.5 {
                     -1
                 } else {
@@ -341,11 +363,11 @@ pub(crate) fn reseen(previous: &[ReseenPoint], scan: &[ReseenPoint]) -> Vec<bool
                     home[axis] + ((corner >> axis) & 1) as i64 * sides[axis]
                 });
                 grid.get(&key).is_some_and(|near| {
-                    near.iter().any(|&i| {
-                        let earlier = &previous[i];
-                        let tolerance = p.rounding + earlier.rounding;
+                    near.iter().any(|&candidate_index| {
+                        let earlier = &previous[candidate_index];
+                        let tolerance = point.rounding + earlier.rounding;
                         (0..3).all(|axis| {
-                            ((p.odom[axis] - earlier.odom[axis]) as f64).abs() <= tolerance
+                            ((point.odom[axis] - earlier.odom[axis]) as f64).abs() <= tolerance
                         })
                     })
                 })
@@ -361,7 +383,7 @@ mod reseen_tests {
     /// A scan's body-frame cloud of odometry-frame `points` seen from (rotation, translation), stored as f32.
     fn seen_from(points: &[[f32; 3]], rotation: &Mat3, translation: &Vec3) -> PointCloud {
         let to_body = mat3::transpose(rotation);
-        let offset = mat3::mat_vec(&to_body, translation).map(|v| -v);
+        let offset = mat3::mat_vec(&to_body, translation).map(|component| -component);
         transform_cloud(points, &to_body, &offset)
     }
 
@@ -385,7 +407,9 @@ mod reseen_tests {
                 (state >> 11) as f64 / (1u64 << 53) as f64
             };
             let points: Vec<[f32; 3]> = (0..4000)
-                .map(|_| std::array::from_fn(|k| (origin[k] + 30.0 * (uniform() - 0.5)) as f32))
+                .map(|_| {
+                    std::array::from_fn(|axis| (origin[axis] + 30.0 * (uniform() - 0.5)) as f32)
+                })
                 .collect();
             let (first, second) = (
                 (
@@ -402,11 +426,11 @@ mod reseen_tests {
             let next: Vec<[f32; 3]> = points
                 .iter()
                 .enumerate()
-                .map(|(i, p)| {
-                    if i % 2 == 0 {
-                        *p
+                .map(|(index, point)| {
+                    if index % 2 == 0 {
+                        *point
                     } else {
-                        [p[0] + 1e-3, p[1], p[2]]
+                        [point[0] + 1e-3, point[1], point[2]]
                     }
                 })
                 .collect();
@@ -416,12 +440,16 @@ mod reseen_tests {
                 &second.1,
             );
             let seen = reseen(&previous, &scan);
-            let missed = (0..next.len()).filter(|i| i % 2 == 0 && !seen[*i]).count();
-            let false_copies = (0..next.len()).filter(|i| i % 2 == 1 && seen[*i]).count();
+            let missed = (0..next.len())
+                .filter(|index| index % 2 == 0 && !seen[*index])
+                .count();
+            let false_copies = (0..next.len())
+                .filter(|index| index % 2 == 1 && seen[*index])
+                .count();
             assert_eq!((missed, false_copies), (0, 0), "origin {origin:?}");
             // the copies are not bit-identical, so the tolerance is doing the work
             let differ = (0..next.len())
-                .filter(|i| i % 2 == 0 && scan[*i].odom != previous[*i].odom)
+                .filter(|index| index % 2 == 0 && scan[*index].odom != previous[*index].odom)
                 .count();
             assert!(
                 differ > next.len() / 10,

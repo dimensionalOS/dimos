@@ -137,7 +137,7 @@ def cluster_inliers(
         if np.array_equal(inliers, members):
             break
         members = inliers
-    return cluster[medoid], [cluster[i] for i in members]
+    return cluster[medoid], [cluster[member] for member in members]
 
 
 @dataclass

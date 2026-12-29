@@ -76,8 +76,8 @@ pub fn to_bytes(entries: &HashMap<String, Vec<f64>>) -> Vec<u8> {
         out.extend(key.as_bytes());
         let value = &entries[key];
         out.extend((value.len() as u32).to_le_bytes());
-        for v in value {
-            out.extend(v.to_le_bytes());
+        for number in value {
+            out.extend(number.to_le_bytes());
         }
     }
     out
@@ -86,11 +86,11 @@ pub fn to_bytes(entries: &HashMap<String, Vec<f64>>) -> Vec<u8> {
 pub fn from_bytes(bytes: &[u8]) -> Result<HashMap<String, Vec<f64>>, String> {
     let mut entries = HashMap::new();
     let mut at = 0;
-    let take = |at: &mut usize, n: usize| -> Result<&[u8], String> {
+    let take = |at: &mut usize, length: usize| -> Result<&[u8], String> {
         let slice = bytes
-            .get(*at..*at + n)
+            .get(*at..*at + length)
             .ok_or_else(|| format!("icp cache truncated at byte {at}"))?;
-        *at += n;
+        *at += length;
         Ok(slice)
     };
     const U32_BYTES: usize = std::mem::size_of::<u32>();
@@ -98,13 +98,14 @@ pub fn from_bytes(bytes: &[u8]) -> Result<HashMap<String, Vec<f64>>, String> {
     let u32_at = |slice: &[u8]| u32::from_le_bytes(slice.try_into().unwrap()) as usize;
     while at < bytes.len() {
         let key_len = u32_at(take(&mut at, U32_BYTES)?);
-        let key = String::from_utf8(take(&mut at, key_len)?.to_vec()).map_err(|e| e.to_string())?;
+        let key = String::from_utf8(take(&mut at, key_len)?.to_vec())
+            .map_err(|error| error.to_string())?;
         let count = u32_at(take(&mut at, U32_BYTES)?);
         let value = take(&mut at, F64_BYTES * count)?
             .as_chunks::<F64_BYTES>()
             .0
             .iter()
-            .map(|c| f64::from_le_bytes(*c))
+            .map(|chunk| f64::from_le_bytes(*chunk))
             .collect();
         entries.insert(key, value);
     }

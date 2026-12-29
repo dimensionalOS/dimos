@@ -129,17 +129,17 @@ class LocationConstraint(Timestamped):
             encoded = text.encode("utf-8")
             parts.append(struct.pack(">I", len(encoded)))
             parts.append(encoded)
-        p = self.pose
+        pose = self.pose
         parts.append(
             struct.pack(
                 ">7d",
-                p.position.x,
-                p.position.y,
-                p.position.z,
-                p.orientation.x,
-                p.orientation.y,
-                p.orientation.z,
-                p.orientation.w,
+                pose.position.x,
+                pose.position.y,
+                pose.position.z,
+                pose.orientation.x,
+                pose.orientation.y,
+                pose.orientation.z,
+                pose.orientation.w,
             )
         )
         parts.append(struct.pack(">36d", *self.covariance))

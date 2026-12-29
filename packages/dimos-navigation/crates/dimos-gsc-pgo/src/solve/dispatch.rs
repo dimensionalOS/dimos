@@ -135,7 +135,9 @@ impl GscPgo {
         // a closure no solve has judged yet has a NaN weight, so it is not counted
         let rejected = (closure_index
             .iter()
-            .filter(|&&i| self.committed_closures.weight(i) <= crate::solve::gnc::KEPT_WEIGHT)
+            .filter(|&&closure_id| {
+                self.committed_closures.weight(closure_id) <= crate::solve::gnc::KEPT_WEIGHT
+            })
             .count()
             + premap.rejected) as f64;
         let deterministic_estimates = &config.deterministic_config;
@@ -156,7 +158,7 @@ impl GscPgo {
     pub fn solve_started(&self) -> Option<(usize, usize)> {
         self.solving
             .as_ref()
-            .map(|s| (s.keyframes, s.keyframes - 1))
+            .map(|solving| (solving.keyframes, solving.keyframes - 1))
     }
     /// Call `solved` (from a worker thread) whenever a solve finishes, and in fast mode a fast match, verification or zip, so a caller can sleep until then.
     pub fn notify_when_solved(&mut self, solved: impl Fn() + Send + Sync + 'static) {
@@ -216,7 +218,7 @@ impl GscPgo {
         let node_keyframes: Vec<usize> = if simplified {
             let simplify = &self.simplify;
             (0..simplify.kept.len())
-                .map(|i| simplify.kept[i])
+                .map(|node_index| simplify.kept[node_index])
                 .chain(simplify.decided()..keyframe_count)
                 .collect()
         } else {
@@ -237,10 +239,10 @@ impl GscPgo {
         // pass groups by keyframe (a simplified solve's node ids are not keyframes)
         let ends: Vec<(usize, usize)> = closure_index
             .iter()
-            .map(|&i| {
+            .map(|&closure_id| {
                 (
-                    self.committed_closures.fixed(i).target_id,
-                    self.committed_closures.fixed(i).source_id,
+                    self.committed_closures.fixed(closure_id).target_id,
+                    self.committed_closures.fixed(closure_id).source_id,
                 )
             })
             .collect();
@@ -261,8 +263,8 @@ impl GscPgo {
         );
         rotations.push(pinned.rotation_global);
         positions.push(pinned.translation_global);
-        for &k in &node_keyframes[1..] {
-            let key_pose = self.key_poses.fixed(k);
+        for &keyframe in &node_keyframes[1..] {
+            let key_pose = self.key_poses.fixed(keyframe);
             rotations.push(mat3::mat_mul(&offset_rotation, &key_pose.rotation_local));
             positions.push(mat3::add(
                 &mat3::mat_vec(&offset_rotation, &key_pose.translation_local),
@@ -275,7 +277,7 @@ impl GscPgo {
                 .simplify
                 .odometry(&self.key_poses, keyframe_count)
                 .iter()
-                .map(|e| e.edge(config))
+                .map(|folded_edge| folded_edge.edge(config))
                 .collect();
             // a prior on a removed keyframe moves to its node, its lever carried through the offset
             let priors = self
@@ -318,14 +320,14 @@ impl GscPgo {
         let live_closures = closures.len();
         let (mut odometry, mut closures, mut sightings, landmark_ids) =
             (odometry, closures, sightings, landmark_ids);
-        let node = |k: usize| -> (usize, crate::solve::graph_simplify::Pose) {
+        let node = |keyframe: usize| -> (usize, crate::solve::graph_simplify::Pose) {
             if simplified {
-                self.simplify.place(k)
+                self.simplify.place(keyframe)
             } else {
-                (k, (mat3::identity(), [0.0; 3]))
+                (keyframe, (mat3::identity(), [0.0; 3]))
             }
         };
-        let start = |k: usize| (rotations[k], positions[k]);
+        let start = |node_index: usize| (rotations[node_index], positions[node_index]);
         let premap = self.premap_solve_inputs(node_count, &node, &start, &landmark_ids);
         let mut premap_seeds = Vec::new();
         if let Some(premap) = premap {
@@ -342,7 +344,9 @@ impl GscPgo {
             }
         }
         let premap_nodes = premap_seeds.len();
-        let free: Vec<bool> = (0..node_count + premap_nodes).map(|k| k > 0).collect();
+        let free: Vec<bool> = (0..node_count + premap_nodes)
+            .map(|node_index| node_index > 0)
+            .collect();
         let config = &self.config;
         let solve_config = SolveConfig {
             covariance_tip: (premap_nodes > 0).then_some(node_count - 1),
@@ -357,7 +361,7 @@ impl GscPgo {
             seed_start: if config.solve_seed_from_accepted {
                 node_keyframes
                     .iter()
-                    .map(|&k| self.key_poses.global(k))
+                    .map(|&keyframe| self.key_poses.global(keyframe))
                     .chain(premap_seeds.iter().copied())
                     .collect()
             } else {
@@ -379,7 +383,9 @@ impl GscPgo {
             closure_index.len(),
             closure_index
                 .iter()
-                .filter(|&&i| self.committed_closures.weight(i) <= crate::solve::gnc::KEPT_WEIGHT)
+                .filter(|&&closure_id| {
+                    self.committed_closures.weight(closure_id) <= crate::solve::gnc::KEPT_WEIGHT
+                })
                 .count(),
         );
         // a simplified solve's nodes expand back to every keyframe (and its closures to every committed one) on its thread

@@ -28,8 +28,8 @@ fn main() {
     );
     let option = |name: &str| {
         args.iter()
-            .position(|a| a == name)
-            .map(|i| args[i + 1].clone())
+            .position(|arg| arg == name)
+            .map(|index| args[index + 1].clone())
     };
     let json: serde_json::Value =
         serde_json::from_slice(&std::fs::read(run.join("a.json")).unwrap()).unwrap();
@@ -50,8 +50,8 @@ fn main() {
             serde_json::from_value(serde_json::Value::String(value)).unwrap();
     }
     let (first, last): (usize, usize) = (
-        option("--first").map_or(0, |s| s.parse().unwrap()),
-        option("--last").map_or(usize::MAX, |s| s.parse().unwrap()),
+        option("--first").map_or(0, |text| text.parse().unwrap()),
+        option("--last").map_or(usize::MAX, |text| text.parse().unwrap()),
     );
     assert!(
         !config.graph_simplify,
@@ -62,10 +62,12 @@ fn main() {
         .expect("a.json has no keyframe_odometry (a run from before final_cost_check)")
         .iter()
         .map(|row| {
-            let v: [f64; 12] = serde_json::from_value(row.clone()).unwrap();
+            let values: [f64; 12] = serde_json::from_value(row.clone()).unwrap();
             (
-                std::array::from_fn(|i| std::array::from_fn(|j| v[3 * i + j])),
-                [v[9], v[10], v[11]],
+                std::array::from_fn(|matrix_row| {
+                    std::array::from_fn(|matrix_col| values[3 * matrix_row + matrix_col])
+                }),
+                [values[9], values[10], values[11]],
             )
         })
         .collect();
@@ -74,45 +76,45 @@ fn main() {
         local
             .windows(2)
             .enumerate()
-            .map(|(i, pair)| {
+            .map(|(keyframe_index, pair)| {
                 let back = mat3::transpose(&pair[0].0);
                 let distance = mat3::norm(&mat3::sub(&pair[1].1, &pair[0].1));
                 let turn = mat3::angular_distance(&pair[0].0, &pair[1].0);
-                let [xy, z, yaw, tilt]: [f64; 4] = motion_variances(config, distance, turn);
+                let [xy, vertical, yaw, tilt]: [f64; 4] = motion_variances(config, distance, turn);
                 Edge {
-                    from: i,
-                    to: i + 1,
+                    from: keyframe_index,
+                    to: keyframe_index + 1,
                     rotation: mat3::mat_mul(&back, &pair[1].0),
                     translation: mat3::mat_vec(&back, &mat3::sub(&pair[1].1, &pair[0].1)),
-                    variances: [tilt, tilt, yaw, xy, xy, z],
+                    variances: [tilt, tilt, yaw, xy, xy, vertical],
                     noise: None,
                 }
             })
             .collect()
     };
     // `--closure-scale F`: every closure's covariance x F (its whitening / sqrt F), to test a closure-noise size
-    let closure_scale: f64 = option("--closure-scale").map_or(1.0, |v| v.parse().unwrap());
+    let closure_scale: f64 = option("--closure-scale").map_or(1.0, |text| text.parse().unwrap());
     // `--odometry-variance-scale F`: every stated odometry error term's variance times F (to test an odometry estimate offline)
     let odometry_sd_scale: f64 =
-        option("--odometry-variance-scale").map_or(1.0, |v| v.parse::<f64>().unwrap().sqrt());
+        option("--odometry-variance-scale").map_or(1.0, |text| text.parse::<f64>().unwrap().sqrt());
     let closures: Vec<Edge> = json["committed_closure_edges"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|e| {
+        .map(|edge| {
             let covariance: [[f64; 6]; 6] =
-                serde_json::from_value(e["covariance"].clone()).unwrap();
-            let whitening: [[f64; 6]; 6] = serde_json::from_value(e["whitening"].clone())
+                serde_json::from_value(edge["covariance"].clone()).unwrap();
+            let whitening: [[f64; 6]; 6] = serde_json::from_value(edge["whitening"].clone())
                 .expect("closures logged without whitening");
             let noise = Noise {
-                covariance: covariance.map(|row| row.map(|v| v * closure_scale)),
-                whitening: whitening.map(|row| row.map(|v| v / closure_scale.sqrt())),
+                covariance: covariance.map(|row| row.map(|value| value * closure_scale)),
+                whitening: whitening.map(|row| row.map(|value| value / closure_scale.sqrt())),
             };
             Edge::correlated(
-                e["target_id"].as_u64().unwrap() as usize,
-                e["source_id"].as_u64().unwrap() as usize,
-                serde_json::from_value(e["rotation"].clone()).unwrap(),
-                serde_json::from_value(e["translation"].clone()).unwrap(),
+                edge["target_id"].as_u64().unwrap() as usize,
+                edge["source_id"].as_u64().unwrap() as usize,
+                serde_json::from_value(edge["rotation"].clone()).unwrap(),
+                serde_json::from_value(edge["translation"].clone()).unwrap(),
                 noise,
             )
         })
@@ -120,34 +122,35 @@ fn main() {
     // `--drop s:t,...`: those closures (source:target) left out, to price a verdict set GNC did not pick
     let dropped: Vec<(usize, usize)> = option("--drop").map_or(Vec::new(), |list| {
         list.split(',')
-            .map(|p| {
-                p.split_once(':')
-                    .map(|(s, t)| (s.parse().unwrap(), t.parse().unwrap()))
+            .map(|pair_text| {
+                pair_text
+                    .split_once(':')
+                    .map(|(source, target)| (source.parse().unwrap(), target.parse().unwrap()))
                     .unwrap()
             })
             .collect()
     });
     let kept_index: Vec<bool> = closures
         .iter()
-        .map(|e| !dropped.contains(&(e.to, e.from)))
+        .map(|edge| !dropped.contains(&(edge.to, edge.from)))
         .collect();
     let closures: Vec<Edge> = closures
         .into_iter()
         .zip(&kept_index)
-        .filter(|(_, &k)| k)
-        .map(|(e, _)| e)
+        .filter(|(_, &kept)| kept)
+        .map(|(edge, _)| edge)
         .collect();
     let half = config.target_half_range(1);
-    let rho = |a: &Edge, b: &Edge| {
-        dimos_gsc_pgo::solve::shared_scans((a.from, a.to), (b.from, b.to), half)
+    let rho = |edge_a: &Edge, edge_b: &Edge| {
+        dimos_gsc_pgo::solve::shared_scans((edge_a.from, edge_a.to), (edge_b.from, edge_b.to), half)
     };
     // `--pair-estimate`: per directly overlapping closure pair, j's residual predicted from i plus their summed variances
-    if args.iter().any(|a| a == "--pair-estimate") {
+    if args.iter().any(|arg| arg == "--pair-estimate") {
         let last: serde_json::Value = std::fs::read_to_string(run.join("solve.jsonl"))
             .unwrap()
             .lines()
             .last()
-            .map(|l| serde_json::from_str(l).unwrap())
+            .map(|line| serde_json::from_str(line).unwrap())
             .unwrap();
         let stated: [[f64; 2]; 4] =
             serde_json::from_value(last["odometry_error_estimate"].clone()).unwrap();
@@ -194,27 +197,38 @@ fn main() {
         ] = stated[3];
         let odometry = odometry_edges(&stated_config);
         let span = 2 * half;
-        let between = |a: usize, b: usize| -> [f64; 6] {
+        let between = |keyframe_a: usize, keyframe_b: usize| -> [f64; 6] {
             let mut variance_sum = [0.0; 6];
-            for edge in &odometry[a.min(b)..a.max(b)] {
+            for edge in &odometry[keyframe_a.min(keyframe_b)..keyframe_a.max(keyframe_b)] {
                 for (sum, variance) in variance_sum.iter_mut().zip(edge.variances) {
                     *sum += variance;
                 }
             }
             variance_sum
         };
-        for i in 0..closures.len() {
-            for j in i + 1..closures.len() {
-                let (a, b) = (&closures[i], &closures[j]);
-                if a.from.abs_diff(b.from) > span || a.to.abs_diff(b.to) > span || a.to == b.to {
+        for first_closure_index in 0..closures.len() {
+            for second_closure_index in first_closure_index + 1..closures.len() {
+                let (first_closure, second_closure) = (
+                    &closures[first_closure_index],
+                    &closures[second_closure_index],
+                );
+                if first_closure.from.abs_diff(second_closure.from) > span
+                    || first_closure.to.abs_diff(second_closure.to) > span
+                    || first_closure.to == second_closure.to
+                {
                     continue;
                 }
                 // closure i places its source at P(t_i) T_i; the odometry carries that to s_j; predict closure j there
-                let pose = |k: usize| local[k];
-                let (ti, si, tj, sj) = (pose(a.from), pose(a.to), pose(b.from), pose(b.to));
+                let pose = |keyframe_index: usize| local[keyframe_index];
+                let (ti, si, tj, sj) = (
+                    pose(first_closure.from),
+                    pose(first_closure.to),
+                    pose(second_closure.from),
+                    pose(second_closure.to),
+                );
                 let source_i = (
-                    mat3::mat_mul(&ti.0, &a.rotation),
-                    mat3::add(&ti.1, &mat3::mat_vec(&ti.0, &a.translation)),
+                    mat3::mat_mul(&ti.0, &first_closure.rotation),
+                    mat3::add(&ti.1, &mat3::mat_vec(&ti.0, &first_closure.translation)),
                 );
                 let step_r = mat3::mat_mul(&mat3::transpose(&si.0), &sj.0);
                 let step_t = mat3::mat_vec(&mat3::transpose(&si.0), &mat3::sub(&sj.1, &si.1));
@@ -223,29 +237,32 @@ fn main() {
                     mat3::add(&source_i.1, &mat3::mat_vec(&source_i.0, &step_t)),
                 );
                 let residual = dimos_gsc_pgo::solve::residuals::edge_residual(
-                    b,
+                    second_closure,
                     (&tj.0, &tj.1),
                     (&source_j.0, &source_j.1),
                 );
-                let (covariance_a, covariance_b) = (a.covariance(), b.covariance());
+                let (covariance_a, covariance_b) =
+                    (first_closure.covariance(), second_closure.covariance());
                 let fit: Vec<Vec<f64>> = (0..6)
-                    .map(|r| {
+                    .map(|row| {
                         (0..6)
-                            .map(|q| covariance_a[r][q] + covariance_b[r][q])
+                            .map(|col| covariance_a[row][col] + covariance_b[row][col])
                             .collect()
                     })
                     .collect();
-                let (source_variance, target_variance) =
-                    (between(a.to, b.to), between(a.from, b.from));
+                let (source_variance, target_variance) = (
+                    between(first_closure.to, second_closure.to),
+                    between(first_closure.from, second_closure.from),
+                );
                 let odo: Vec<f64> = (0..6)
-                    .map(|k| source_variance[k] + target_variance[k])
+                    .map(|component| source_variance[component] + target_variance[component])
                     .collect();
                 println!(
-                    "{{\"i\":{i},\"j\":{j},\"d\":{:?},\"fit\":{:?},\"odo\":{:?},\"rho\":{}}}",
+                    "{{\"i\":{first_closure_index},\"j\":{second_closure_index},\"d\":{:?},\"fit\":{:?},\"odo\":{:?},\"rho\":{}}}",
                     residual,
                     fit,
                     odo,
-                    rho(a, b)
+                    rho(first_closure, second_closure)
                 );
             }
         }
@@ -257,9 +274,9 @@ fn main() {
     // the run's own verdicts as its adopted solves left them (each line lists the closures it changed)
     let mut run_kept: Vec<bool> = Vec::new();
     // `--heat DECAY`: adopt a solve only if jump / heat < 0.5 or > 2 (heat += jump, *= DECAY per scan), seeding from it
-    let heat_decay: Option<f64> = option("--heat").map(|v| v.parse().unwrap());
+    let heat_decay: Option<f64> = option("--heat").map(|text| text.parse().unwrap());
     // `--heat-inverse C`: instead let a jump through only if jump x heat < C (m^2): hot takes only small jumps
-    let heat_inverse: Option<f64> = option("--heat-inverse").map(|v| v.parse().unwrap());
+    let heat_inverse: Option<f64> = option("--heat-inverse").map(|text| text.parse().unwrap());
     let (mut heat, mut heat_scan) = (0.0f64, None::<u64>);
     let (mut solves, mut reproduced, mut mismatches) = (0usize, 0usize, Vec::new());
     for (line_index, line) in std::fs::read_to_string(run.join("solve.jsonl"))
@@ -275,10 +292,10 @@ fn main() {
         } else {
             "adopted"
         };
-        let n = row["dispatch_keyframes"].as_u64().unwrap() as usize;
+        let keyframe_count = row["dispatch_keyframes"].as_u64().unwrap() as usize;
         let count = kept_index[..row["closures"].as_u64().unwrap() as usize]
             .iter()
-            .filter(|&&k| k)
+            .filter(|&&kept| kept)
             .count();
         let seed = if heat_decay.is_some() {
             adopted.len()
@@ -291,18 +308,21 @@ fn main() {
             row["priors"].as_u64() == Some(0) && row["sightings"].as_u64() == Some(0),
             "solve {line_index} has position priors or landmark sightings, which are not logged"
         );
-        let in_range = (first..=last).contains(&n);
+        let in_range = (first..=last).contains(&keyframe_count);
         // the accepted map at dispatch (`KeyFrames::global`): the seed solve's poses, newer keyframes riding its newest
-        let global = |k: usize| -> (Mat3, Vec3) {
-            match seed.checked_sub(1).map(|s| &adopted[s]) {
-                Some((rotations, positions, _, _, _)) if k < rotations.len() => {
-                    (rotations[k], positions[k])
+        let global = |keyframe_index: usize| -> (Mat3, Vec3) {
+            match seed.checked_sub(1).map(|seed_index| &adopted[seed_index]) {
+                Some((rotations, positions, _, _, _)) if keyframe_index < rotations.len() => {
+                    (rotations[keyframe_index], positions[keyframe_index])
                 }
                 Some((_, _, ride_rotation, ride_translation, _)) => (
-                    mat3::mat_mul(ride_rotation, &local[k].0),
-                    mat3::add(&mat3::mat_vec(ride_rotation, &local[k].1), ride_translation),
+                    mat3::mat_mul(ride_rotation, &local[keyframe_index].0),
+                    mat3::add(
+                        &mat3::mat_vec(ride_rotation, &local[keyframe_index].1),
+                        ride_translation,
+                    ),
                 ),
-                None => local[k],
+                None => local[keyframe_index],
             }
         };
         // `dispatch_solve`: keyframe 0 pins the map, the rest start from the odometry riding its correction
@@ -312,18 +332,20 @@ fn main() {
             mat3::sub(&pinned.1, &mat3::mat_vec(&offset_rotation, &local[0].1));
         let mut rotations = vec![pinned.0];
         let mut positions = vec![pinned.1];
-        for (rotation, translation) in &local[1..n] {
+        for (rotation, translation) in &local[1..keyframe_count] {
             rotations.push(mat3::mat_mul(&offset_rotation, rotation));
             positions.push(mat3::add(
                 &mat3::mat_vec(&offset_rotation, translation),
                 &offset_translation,
             ));
         }
-        let free: Vec<bool> = (0..n).map(|k| k > 0).collect();
+        let free: Vec<bool> = (0..keyframe_count)
+            .map(|keyframe_index| keyframe_index > 0)
+            .collect();
         // the stated odometry error estimate at dispatch (it follows the lidar range)
         let stated: [[f64; 2]; 4] =
             serde_json::from_value(row["odometry_error_estimate"].clone()).unwrap();
-        let stated = stated.map(|terms| terms.map(|v| v * odometry_sd_scale));
+        let stated = stated.map(|terms| terms.map(|term| term * odometry_sd_scale));
         [
             config
                 .robot_calibration
@@ -373,7 +395,7 @@ fn main() {
             evidence_core: config.odometry_error_estimate_evidence_core,
             learned_evidence: row["learned_evidence"].as_bool().unwrap(),
             seed_start: if config.solve_seed_from_accepted {
-                (0..n).map(global).collect()
+                (0..keyframe_count).map(global).collect()
             } else {
                 Vec::new()
             },
@@ -388,8 +410,11 @@ fn main() {
         };
         let started = std::time::Instant::now();
         // `dispatch_solve`'s pass groups over the closures committed by then
-        let ends: Vec<(usize, usize)> = closures[..count].iter().map(|e| (e.from, e.to)).collect();
-        let grouped = if args.iter().any(|a| a == "--no-pass-groups") {
+        let ends: Vec<(usize, usize)> = closures[..count]
+            .iter()
+            .map(|edge| (edge.from, edge.to))
+            .collect();
+        let grouped = if args.iter().any(|arg| arg == "--no-pass-groups") {
             closures[..count].to_vec()
         } else {
             pass_grouped(&closures[..count], &ends, &config)
@@ -398,7 +423,7 @@ fn main() {
             &rotations,
             &positions,
             &free,
-            &odometry[..n - 1],
+            &odometry[..keyframe_count - 1],
             &grouped,
             &solve_config,
         );
@@ -409,10 +434,11 @@ fn main() {
                 .positions
                 .iter()
                 .zip(&solution.rotations)
-                .flat_map(|(p, r)| {
-                    p.iter()
-                        .chain(r.iter().flatten())
-                        .flat_map(|v| v.to_le_bytes())
+                .flat_map(|(position, rotation)| {
+                    position
+                        .iter()
+                        .chain(rotation.iter().flatten())
+                        .flat_map(|value| value.to_le_bytes())
                         .collect::<Vec<u8>>()
                 })
                 .collect();
@@ -422,8 +448,8 @@ fn main() {
         let verdicts: String = solution
             .closure_weights
             .iter()
-            .map(|&w| {
-                if w > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT {
+            .map(|&weight| {
+                if weight > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT {
                     '1'
                 } else {
                     '0'
@@ -437,7 +463,7 @@ fn main() {
                 // a run index past `--drop` shifts down by the dropped closures before it
                 let index = change["index"].as_u64().unwrap() as usize;
                 if kept_index[index] {
-                    run_kept[kept_index[..index].iter().filter(|&&k| k).count()] =
+                    run_kept[kept_index[..index].iter().filter(|&&kept| kept).count()] =
                         change["kept"].as_bool().unwrap();
                 }
             }
@@ -447,37 +473,47 @@ fn main() {
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|v| v.as_f64())
+                .map(|value| value.as_f64())
                 .collect()
         };
         let same = |logged: Vec<Option<f64>>, ours: [f64; 3]| {
-            logged.iter().zip(ours).all(|(l, o)| match l {
-                Some(l) => l.to_bits() == o.to_bits() || (*l == 0.0 && o == 0.0),
-                None => !o.is_finite(),
-            })
+            logged
+                .iter()
+                .zip(ours)
+                .all(|(logged_value, our_value)| match logged_value {
+                    Some(logged_value) => {
+                        logged_value.to_bits() == our_value.to_bits()
+                            || (*logged_value == 0.0 && our_value == 0.0)
+                    }
+                    None => !our_value.is_finite(),
+                })
         };
         let kept = solution
             .closure_weights
             .iter()
-            .filter(|&&w| w > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT)
+            .filter(|&&weight| weight > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT)
             .count();
         let logged_mu = row["gnc_mu"].as_f64();
         let matches = row["kept"].as_u64() == Some(kept as u64)
             && row["converged"].as_bool() == Some(solution.converged)
             && row["gnc_iterations"].as_u64() == Some(trace.gnc_iterations as u64)
             && row["gnc_stop"].as_str() == Some(trace.gnc_stop)
-            && logged_mu.map_or(!trace.gnc_mu.is_finite(), |m| {
-                m.to_bits() == trace.gnc_mu.to_bits()
+            && logged_mu.map_or(!trace.gnc_mu.is_finite(), |mu_value| {
+                mu_value.to_bits() == trace.gnc_mu.to_bits()
             })
             && same(costs("initial_cost"), trace.initial_cost)
             && same(costs("final_cost"), trace.final_cost)
             && (kind != "adopted"
-                || run_kept
-                    .iter()
-                    .zip(&solution.closure_weights)
-                    .all(|(&r, &w)| r == (w > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT)));
+                || run_kept.iter().zip(&solution.closure_weights).all(
+                    |(&logged_kept, &weight)| {
+                        logged_kept == (weight > dimos_gsc_pgo::solve::gnc::KEPT_WEIGHT)
+                    },
+                ));
         // how far this solve moves the published pose: the newest keyframe's accepted pose at dispatch vs solved
-        let tip_jump_m = mat3::norm(&mat3::sub(&solution.positions[n - 1], &global(n - 1).1));
+        let tip_jump_m = mat3::norm(&mat3::sub(
+            &solution.positions[keyframe_count - 1],
+            &global(keyframe_count - 1).1,
+        ));
         let mut heat_verdict = "";
         let let_through = match heat_decay {
             Some(decay) if kind == "adopted" => {
@@ -486,7 +522,7 @@ fn main() {
                 heat_scan = Some(scan);
                 let ratio = tip_jump_m / heat;
                 let through = match heat_inverse {
-                    Some(c) => tip_jump_m * heat < c,
+                    Some(limit) => tip_jump_m * heat < limit,
                     None => heat == 0.0 || !(0.5..=2.0).contains(&ratio),
                 };
                 heat_verdict = if through { "through" } else { "held" };
@@ -499,11 +535,13 @@ fn main() {
         };
         if let_through {
             // `adopt_solution`: newer keyframes ride the newest solved keyframe's correction
-            let newest = &local[n - 1];
-            let ride_rotation =
-                mat3::mat_mul(&solution.rotations[n - 1], &mat3::transpose(&newest.0));
+            let newest = &local[keyframe_count - 1];
+            let ride_rotation = mat3::mat_mul(
+                &solution.rotations[keyframe_count - 1],
+                &mat3::transpose(&newest.0),
+            );
             let ride_translation = mat3::sub(
-                &solution.positions[n - 1],
+                &solution.positions[keyframe_count - 1],
                 &mat3::mat_vec(&ride_rotation, &newest.1),
             );
             adopted.push((
@@ -528,8 +566,13 @@ fn main() {
             mismatches.push(line_index);
         }
         // the raw chain re-anchored at keyframe 0 (pinned), against which an all-rejected solve should land
-        let from_raw = (0..n)
-            .map(|k| mat3::norm(&mat3::sub(&solution.positions[k], &positions[k])))
+        let from_raw = (0..keyframe_count)
+            .map(|keyframe_index| {
+                mat3::norm(&mat3::sub(
+                    &solution.positions[keyframe_index],
+                    &positions[keyframe_index],
+                ))
+            })
             .fold(0.0, f64::max);
         // TLS objective at the solution: odometry + priors/sightings cost + Σ min(closure residual², c̄²) (whitened squared)
         let tls = trace.final_cost[0]
@@ -537,10 +580,10 @@ fn main() {
             + trace
                 .closure_residuals
                 .iter()
-                .map(|r| r.min(trace.cutoff))
+                .map(|residual| residual.min(trace.cutoff))
                 .sum::<f64>();
         println!(
-            "{{\"line\":{line_index},\"solve\":\"{kind}\",\"keyframes\":{n},\"closures\":{count},\"kept\":{kept},\"gnc_iterations\":{},\"gnc_stop\":\"{}\",\"converged\":{},\"initial_cost\":{:?},\"final_cost\":{:?},\"from_raw_m\":{from_raw:.3},\"s\":{seconds:.3},\"logged_s\":{},\"matches_run\":{matches},\"verdicts\":\"{verdicts}\",\"tls_objective\":{tls:?},\"cutoff\":{:?},\"tip_jump_m\":{tip_jump_m:.3},\"dispatch_scan\":{},\"adopted_scan\":{},\"heat\":{heat:.3},\"heat_verdict\":\"{heat_verdict}\",\"residuals\":{:?}}}",
+            "{{\"line\":{line_index},\"solve\":\"{kind}\",\"keyframes\":{keyframe_count},\"closures\":{count},\"kept\":{kept},\"gnc_iterations\":{},\"gnc_stop\":\"{}\",\"converged\":{},\"initial_cost\":{:?},\"final_cost\":{:?},\"from_raw_m\":{from_raw:.3},\"s\":{seconds:.3},\"logged_s\":{},\"matches_run\":{matches},\"verdicts\":\"{verdicts}\",\"tls_objective\":{tls:?},\"cutoff\":{:?},\"tip_jump_m\":{tip_jump_m:.3},\"dispatch_scan\":{},\"adopted_scan\":{},\"heat\":{heat:.3},\"heat_verdict\":\"{heat_verdict}\",\"residuals\":{:?}}}",
             trace.gnc_iterations,
             trace.gnc_stop,
             solution.converged,
