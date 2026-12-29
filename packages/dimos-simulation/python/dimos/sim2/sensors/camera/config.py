@@ -25,7 +25,7 @@ from scipy.spatial.transform import Rotation
 from dimos.hardware.sensors.camera.spec import OPTICAL_ROTATION
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.description import sensor_model
+from dimos.sim2.sensors.model import sensor_model
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 # The ROS optical axes (+Z forward, +Y down) as columns in the USD camera's (looks down -Z, +Y up).
