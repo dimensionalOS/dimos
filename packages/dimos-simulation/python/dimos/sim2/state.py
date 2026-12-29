@@ -24,7 +24,6 @@ each one with a "path" CborObservation, which a mirror keeps across change packe
 from collections.abc import Callable, Iterable, Sequence
 from functools import lru_cache
 from hashlib import sha256
-import secrets
 from typing import TypeAlias
 
 import cbor2
@@ -65,11 +64,6 @@ WORLD_PATH = "world"
 def hashed_id(text: str) -> int:
     """A name as a header id: the first 8 bytes of its UTF-8 sha256, as a big-endian signed int64."""
     return int.from_bytes(sha256(text.encode()).digest()[:ID_BYTES], "big", signed=True)
-
-
-def random_clock_id() -> int:
-    """A new clock's SampleHeader.clock_id: a random int64."""
-    return int.from_bytes(secrets.token_bytes(ID_BYTES), "big", signed=True)
 
 
 def body_rows(state: WorldState) -> Rows:
@@ -139,27 +133,6 @@ def naming(paths: tuple[str, ...]) -> tuple[dict[str, int], tuple[CborObservatio
 def _path_row(entity: int, path: str) -> CborObservation:
     raw = cbor2.dumps(path)
     return CborObservation(entity_id=entity, key=PATH, value=raw, value_length=len(raw))
-
-
-class EntityIds:
-    """A command producer's path -> id map, learned from the complete packets of the world it commands."""
-
-    def __init__(self) -> None:
-        self.ids: dict[str, int] = {}
-        self._identity: tuple[int, int, int, int] | None = None
-
-    def learn(self, state: WorldState) -> None:
-        """Take the ids of ``state``'s producer, once per (clock, epoch, source, model revision)."""
-        if not state.incremental and _identity(state) != self._identity:
-            self.ids = entity_ids(state)
-            self._identity = _identity(state)
-
-    def resolve(self, paths: Iterable[str]) -> list[int] | None:
-        """The ids of ``paths``, or None before a packet naming all of them."""
-        try:
-            return [self.ids[path] for path in paths]
-        except KeyError:
-            return None
 
 
 def _identity(state: WorldState) -> tuple[int, int, int, int]:
