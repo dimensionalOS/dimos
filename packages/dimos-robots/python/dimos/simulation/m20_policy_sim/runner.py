@@ -256,8 +256,8 @@ class Runner:
         if "wz_clamp" in self.spec and target[0] > self.spec["wz_clamp_above_vx"]:
             target[2] = np.clip(target[2], -self.spec["wz_clamp"], self.spec["wz_clamp"])
         if "command_limit" in self.spec:
-            limit = np.array(self.spec["command_limit"], np.float64)
-            target = np.clip(target, -limit, limit)
+            command_limit = np.array(self.spec["command_limit"], np.float64)
+            target = np.clip(target, -command_limit, command_limit)
         self.command = target
         return self.command
 
