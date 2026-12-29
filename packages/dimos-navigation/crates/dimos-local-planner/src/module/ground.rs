@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The floor under the robot, read off the local map as a plane, raised where the map's floor climbs over it.
+//! The floor under the robot, read off the local map as a plane.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::module::obstacles::{voxel_key, VOXEL};
 use crate::planner::Emb;
@@ -69,156 +69,24 @@ impl Plane {
     }
 }
 
-/// The floor heights are read off: the plane, raised per voxel column where the map's floor climbs past it (a ramp).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Floor {
-    pub plane: Plane,
-    /// How far the floor stands over the plane per voxel column (m). Unlisted columns sit on the plane.
-    rise: HashMap<(i64, i64), f64>,
-}
-
-impl From<Plane> for Floor {
-    fn from(plane: Plane) -> Self {
-        Floor {
-            plane,
-            rise: HashMap::new(),
-        }
-    }
-}
-
-impl Floor {
-    /// A level floor at `z`.
-    pub fn flat(z: f64) -> Self {
-        Plane::flat(z).into()
-    }
-
-    /// Floor height under `(x, y)`.
-    pub fn at(&self, x: f64, y: f64) -> f64 {
-        let k = voxel_key(&[x as f32, y as f32, 0.0]);
-        self.plane.at(x, y) + self.rise.get(&(k[0], k[1])).copied().unwrap_or(0.0)
-    }
-
-    /// The plane raised, `TRIM` under the highest surface no steeper than `max_grade` that stays under every column's floor; never under the plane.
-    pub fn raised(plane: Plane, points: &[[f32; 3]], max_grade: f64, steppable: f64) -> Self {
-        let mut columns: HashMap<(i64, i64), Vec<(i64, f64)>> = HashMap::new();
-        // A return a step under the plane is a lower floor past a drop and pins its column to the plane; one less far under is a smeared copy, skipped.
-        let mut dropped: HashSet<(i64, i64)> = HashSet::new();
-        for p in points {
-            let k = voxel_key(p);
-            let under = plane.at(p[0] as f64, p[1] as f64) - p[2] as f64;
-            if under > steppable {
-                dropped.insert((k[0], k[1]));
-            } else if under <= TRIM {
-                columns
-                    .entry((k[0], k[1]))
-                    .or_default()
-                    .push((k[2], p[2] as f64));
-            }
-        }
-        let v = VOXEL;
-        for &(i, j) in &dropped {
-            let on = plane.at((i as f64 + 0.5) * v, (j as f64 + 0.5) * v);
-            columns.insert((i, j), vec![(voxel_key(&[0.0, 0.0, on as f32])[2], on)]);
-        }
-        let lows: HashMap<(i64, i64), f64> = columns
-            .into_iter()
-            .map(|(key, mut column)| {
-                // A floor smeared over several layers lies somewhere in the unbroken run its lowest voxel starts, so its top bounds the floor.
-                column.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-                let mut top = column[0];
-                for &voxel in &column[1..] {
-                    if voxel.0 > top.0 + 1 {
-                        break;
-                    }
-                    top = voxel;
-                }
-                (key, top.1)
-            })
-            .collect();
-        let floor = Self::from(plane);
-        let (Some(i0), Some(i1), Some(j0), Some(j1)) = (
-            lows.keys().map(|k| k.0).min(),
-            lows.keys().map(|k| k.0).max(),
-            lows.keys().map(|k| k.1).min(),
-            lows.keys().map(|k| k.1).max(),
-        ) else {
-            return floor;
-        };
-        let (w, h) = ((i1 - i0 + 1) as usize, (j1 - j0 + 1) as usize);
-        let mut grid = vec![f64::INFINITY; w * h];
-        for (&(i, j), &low) in &lows {
-            grid[(j - j0) as usize * w + (i - i0) as usize] = low;
-        }
-        // Two chamfer passes: each cell drops to its neighbor's height plus the climb to it.
-        let (side, diagonal) = (
-            max_grade * VOXEL,
-            max_grade * VOXEL * std::f64::consts::SQRT_2,
-        );
-        let back = [
-            (-1, 0, side),
-            (-1, -1, diagonal),
-            (0, -1, side),
-            (1, -1, diagonal),
-        ];
-        let ahead = back.map(|(di, dj, c)| (-di, -dj, c));
-        let mut pass = |order: &mut dyn Iterator<Item = (usize, usize)>,
-                        steps: &[(i64, i64, f64)]| {
-            for (i, j) in order {
-                let mut v = grid[j * w + i];
-                for &(di, dj, climb) in steps {
-                    let (ni, nj) = (i as i64 + di, j as i64 + dj);
-                    if ni >= 0 && nj >= 0 && (ni as usize) < w && (nj as usize) < h {
-                        v = v.min(grid[nj as usize * w + ni as usize] + climb);
-                    }
-                }
-                grid[j * w + i] = v;
-            }
-        };
-        pass(&mut (0..h).flat_map(|j| (0..w).map(move |i| (i, j))), &back);
-        pass(
-            &mut (0..h).rev().flat_map(|j| (0..w).rev().map(move |i| (i, j))),
-            &ahead,
-        );
-        let rise = lows
-            .keys()
-            .filter_map(|&(i, j)| {
-                let top = grid[(j - j0) as usize * w + (i - i0) as usize];
-                let r = top - plane.at((i as f64 + 0.5) * v, (j as f64 + 0.5) * v);
-                (r > TRIM).then_some(((i, j), r - TRIM))
-            })
-            .collect();
-        Floor { plane, rise }
-    }
-}
-
-/// The floor the planner reads heights off, and the map voxels its plane was fit to, moved onto the plane.
+/// The floor the planner reads heights off, and the map voxels it was fit to, moved onto it.
 pub struct Ground {
     pub plane: Plane,
-    pub floor: Floor,
     pub support: Vec<[f32; 3]>,
 }
 
-/// The map's floor around `(x, y)` (a level floor at `body_z` until the map shows one), raised up ramps to `max_grade`.
-pub fn read(points: &[[f32; 3]], x: f64, y: f64, body_z: f64, emb: &Emb, max_grade: f64) -> Ground {
-    let (plane, support) =
-        fit(points, x, y, body_z, emb).unwrap_or((Plane::flat(body_z), Vec::new()));
-    Ground {
-        plane,
-        floor: Floor::raised(plane, points, max_grade, emb.steppable),
-        support,
-    }
+/// The map's floor around `(x, y)`, or a level floor at `body_z` with no support until the map shows one.
+pub fn read(points: &[[f32; 3]], x: f64, y: f64, body_z: f64, emb: &Emb) -> Ground {
+    fit(points, x, y, body_z, emb).unwrap_or(Ground {
+        plane: Plane::flat(body_z),
+        support: Vec::new(),
+    })
 }
 
 /// The plane through the short columns around `(x, y)`, seeded at the robot's own floor and
 /// trimmed of what stands on the floor. Near the robot a floor runs from a step under the body
 /// to half the base height over it, and that band widens by `MAX_GRADE` with distance.
-fn fit(
-    points: &[[f32; 3]],
-    x: f64,
-    y: f64,
-    body_z: f64,
-    emb: &Emb,
-) -> Option<(Plane, Vec<[f32; 3]>)> {
+fn fit(points: &[[f32; 3]], x: f64, y: f64, body_z: f64, emb: &Emb) -> Option<Ground> {
     let r2 = PLANE_RADIUS * PLANE_RADIUS;
     let under = body_z + 0.5 * emb.base_height;
     let (low, high) = (body_z - emb.steppable, under + 2.0 * VOXEL);
@@ -293,7 +161,7 @@ fn fit(
             [p[0], p[1], on]
         })
         .collect();
-    Some((plane, support))
+    Some(Ground { plane, support })
 }
 
 /// `[z, gx, gy]` of the least-squares plane through `(dx, dy, h)`, its grade capped at `MAX_GRADE`.
@@ -373,16 +241,8 @@ mod tests {
         })
     }
 
-    /// A floor climb past the plane's cap, so ramps steeper than the plane reads are floor.
-    const GRADE: f64 = 4.0 * MAX_GRADE;
-
     fn fit_at_origin(cloud: &[[f32; 3]], body_z: f64) -> Ground {
-        let (plane, support) = fit(cloud, 0.0, 0.0, body_z, &fixture()).expect("a floor");
-        Ground {
-            plane,
-            floor: Floor::raised(plane, cloud, GRADE, fixture().steppable),
-            support,
-        }
+        fit(cloud, 0.0, 0.0, body_z, &fixture()).expect("a floor")
     }
 
     #[test]
@@ -415,7 +275,7 @@ mod tests {
         for cloud in [both, split(3), split(5)] {
             let g = fit_at_origin(&cloud, 0.0);
             assert!(grade(&g.plane) < 0.005, "{:?}", g.plane);
-            let FieldPoints { hard, soft } = field_points(model.as_ref(), &cloud, &g.floor);
+            let FieldPoints { hard, soft } = field_points(model.as_ref(), &cloud, &g.plane);
             assert!(hard.is_empty(), "{} hard", hard.len());
             assert!(soft.is_empty(), "{} soft", soft.len());
         }
@@ -443,7 +303,7 @@ mod tests {
         let g = fit_at_origin(&cloud, 0.0);
         assert!((g.plane.z - VOXEL).abs() < 1e-4, "{:?}", g.plane);
         assert!(grade(&g.plane) < 1e-6, "{:?}", g.plane);
-        let FieldPoints { hard, soft } = field_points(model.as_ref(), &cloud, &g.floor);
+        let FieldPoints { hard, soft } = field_points(model.as_ref(), &cloud, &g.plane);
         assert!(hard.is_empty(), "{} hard", hard.len());
         assert!(soft.is_empty(), "{} soft", soft.len());
     }
@@ -462,7 +322,7 @@ mod tests {
                 g.plane
             );
             assert!((g.plane.z - 0.37).abs() < VOXEL / 4.0, "{:?}", g.plane);
-            let FieldPoints { hard, soft } = field_points(model.as_ref(), &cloud, &g.floor);
+            let FieldPoints { hard, soft } = field_points(model.as_ref(), &cloud, &g.plane);
             assert!(hard.is_empty(), "grade {g_in}: {} hard", hard.len());
             assert!(soft.is_empty(), "grade {g_in}: {} soft", soft.len());
         }
@@ -492,7 +352,7 @@ mod tests {
                 vec![0]
             }
         });
-        let g = read(&cloud, 0.0, 0.0, 0.0, &fixture(), GRADE);
+        let g = read(&cloud, 0.0, 0.0, 0.0, &fixture());
         assert!((g.plane.z - center(0) as f64).abs() < 1e-6, "{:?}", g.plane);
         assert!(grade(&g.plane) < 1e-9, "{:?}", g.plane);
         for p in &g.support {
@@ -536,7 +396,7 @@ mod tests {
             .map(|i| [1.2, -1.2 + 0.04 * i as f32, center(0)])
             .collect();
         for cloud in [sparse, far] {
-            let g = read(&cloud, 0.0, 0.0, 0.11, &fixture(), GRADE);
+            let g = read(&cloud, 0.0, 0.0, 0.11, &fixture());
             assert_eq!(g.plane, Plane::flat(0.11));
             assert!(g.support.is_empty());
         }
@@ -546,134 +406,12 @@ mod tests {
     fn the_map_floor_wins_over_the_body_height() {
         // the body estimate sits 8 cm over the floor the map shows
         let cloud = patch(1.2, |_, _| vec![-1]);
-        let g = read(&cloud, 0.0, 0.0, 0.08, &fixture(), GRADE);
+        let g = read(&cloud, 0.0, 0.0, 0.08, &fixture());
         assert!(
             (g.plane.z - center(-1) as f64).abs() < 1e-6,
             "{:?}",
             g.plane
         );
         assert!(g.support.iter().all(|p| (p[2] - center(-1)).abs() < 1e-6));
-    }
-
-    /// Returns on a surface of height `z(x)` over `x0..x1` by `-1..1` m, one voxel centroid per column.
-    fn surface(x0: f64, x1: f64, z: impl Fn(f64) -> f64) -> Vec<[f32; 3]> {
-        let v = VOXEL;
-        let mut pts = Vec::new();
-        for i in (x0 / v).round() as i64..(x1 / v).round() as i64 {
-            for j in -12..12 {
-                let (x, y) = ((i as f64 + 0.5) * v, (j as f64 + 0.5) * v);
-                pts.push([x as f32, y as f32, z(x) as f32]);
-            }
-        }
-        pts
-    }
-
-    /// Flat to 1 m, then this grade to `top` m up, then flat.
-    fn ramp(grade: f64, top: f64) -> impl Fn(f64) -> f64 {
-        move |x| (grade * (x - 1.0)).clamp(0.0, top)
-    }
-
-    /// Returns on the faces of a box of this footprint and height standing on a floor at `floor_z`.
-    fn box_on(x0: f64, x1: f64, y0: f64, y1: f64, floor_z: f64, height: f64) -> Vec<[f32; 3]> {
-        let v = VOXEL;
-        let mut pts = Vec::new();
-        for i in (x0 / v).round() as i64..(x1 / v).round() as i64 {
-            for j in (y0 / v).round() as i64..(y1 / v).round() as i64 {
-                let (x, y) = ((i as f64 + 0.5) * v, (j as f64 + 0.5) * v);
-                for k in 0..(height / v).round() as i64 {
-                    pts.push([x as f32, y as f32, (floor_z + (k as f64 + 0.5) * v) as f32]);
-                }
-            }
-        }
-        pts
-    }
-
-    #[test]
-    fn a_ramp_ahead_is_floor_where_the_plane_reads_it_as_a_wall() {
-        let model = load("body_band", &fixture(), 5.0).expect("known model");
-        // a 15 percent ramp outclimbs the plane's capped grade within a carrot's reach
-        let cloud = surface(-2.0, 7.0, ramp(0.15, 0.8));
-        let g = read(&cloud, 0.0, 0.0, 0.0, &fixture(), GRADE);
-        let plane_only = field_points(model.as_ref(), &cloud, &g.plane.into());
-        assert!(
-            !plane_only.hard.is_empty(),
-            "the plane alone saw no wall up the ramp"
-        );
-        let FieldPoints { hard, .. } = field_points(model.as_ref(), &cloud, &g.floor);
-        assert!(hard.is_empty(), "{} hard on the ramp", hard.len());
-        // the floor stands at most the plane's own trim band under the ramp
-        for p in &cloud {
-            let off = p[2] as f64 - g.floor.at(p[0] as f64, p[1] as f64);
-            assert!(
-                off.abs() <= TRIM + VOXEL / 4.0,
-                "{p:?} reads {off:.3} off the floor"
-            );
-        }
-    }
-
-    #[test]
-    fn a_box_is_an_obstacle_on_a_raised_floor_as_on_the_plane() {
-        let model = load("body_band", &fixture(), 5.0).expect("known model");
-        // a 0.4 m box on flat ground, and one on the ramp's upper landing
-        for (x0, floor_z) in [(-1.6, 0.0), (6.0, 0.5)] {
-            let mut cloud = surface(-2.0, 7.0, ramp(0.1, 0.5));
-            let on_box =
-                |p: &[f32; 3]| (p[0] as f64) > x0 && (p[0] as f64) < x0 + 0.4 && p[1].abs() < 0.25;
-            cloud.retain(|p| !on_box(p));
-            let start = cloud.len();
-            cloud.extend(box_on(x0, x0 + 0.4, -0.2, 0.2, floor_z, 0.4));
-            let g = read(&cloud, 0.0, 0.0, 0.0, &fixture(), GRADE);
-            let FieldPoints { hard, .. } = field_points(model.as_ref(), &cloud, &g.floor);
-            // the top layer stands a voxel and a half over steppable: hard on any floor estimate
-            let top = cloud[start..]
-                .iter()
-                .filter(|p| p[2] as f64 - floor_z > 0.3)
-                .collect::<Vec<_>>();
-            assert!(!top.is_empty());
-            // hard points carry their height off the floor, so a column is matched by xy
-            for p in top {
-                assert!(
-                    hard.iter().any(|h| h[0] == p[0] && h[1] == p[1]),
-                    "box at {x0}: the column at {p:?} is not hard"
-                );
-            }
-            let off: Vec<_> = hard.iter().filter(|p| !on_box(p)).collect();
-            assert!(off.is_empty(), "box at {x0}: hard off the box {off:?}");
-        }
-    }
-
-    #[test]
-    fn on_flat_ground_the_floor_is_the_plane() {
-        // the floor, a wall and a block of the plane tests, plus a box and a lower floor past a drop
-        let mut cloud = patch(2.4, |i, j| {
-            if j == 9 {
-                vec![0, 1, 2, 3, 4]
-            } else if (4..6).contains(&i) && (-2..0).contains(&j) {
-                vec![1, 2]
-            } else if i > 20 {
-                vec![-10]
-            } else {
-                vec![((i * 7 + j * 3).rem_euclid(10) < 3) as i64]
-            }
-        });
-        cloud.extend(box_on(-1.6, -1.2, -0.2, 0.2, 0.0, 0.4));
-        let g = read(&cloud, 0.0, 0.0, 0.0, &fixture(), GRADE);
-        assert_eq!(g.floor, Floor::from(g.plane));
-    }
-
-    #[test]
-    fn the_floor_climbs_no_steeper_than_the_grade() {
-        // a 0.5 m platform: its edge stays a wall, and only its middle, far from the floor, is raised
-        let cloud = surface(-2.0, 5.0, |x| if x > 1.0 { 0.5 } else { 0.0 });
-        let g = read(&cloud, 0.0, 0.0, 0.0, &fixture(), GRADE);
-        for p in &cloud {
-            let (x, y) = (p[0] as f64, p[1] as f64);
-            let rise = g.floor.at(x, y) - g.plane.at(x, y);
-            let run = (x - 1.0).max(0.0);
-            assert!(
-                rise <= GRADE * run + 1e-9,
-                "{p:?} rises {rise:.3} over {run:.2} m"
-            );
-        }
     }
 }

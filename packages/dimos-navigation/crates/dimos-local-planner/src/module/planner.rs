@@ -29,7 +29,7 @@ use tracing::{debug, info, warn};
 use validator::ValidationError;
 
 use crate::module::emb;
-use crate::module::ground::{self, Floor};
+use crate::module::ground::{self, Plane};
 use crate::module::msg;
 use crate::module::obstacles::{self, FieldPoints, ObstacleModel};
 use crate::module::tf_pose::PoseWatch;
@@ -74,9 +74,6 @@ pub struct Config {
     pub reset_carrot_m: f64,
     /// What counts as an obstacle (`obstacles.rs`).
     pub obstacle_model: String,
-    /// Steepest climb (rise over run) the floor may make off the robot's ground plane: a ramp up to it is floor, not an obstacle.
-    #[validate(range(min = 0.0))]
-    pub max_floor_grade: f64,
     /// Hold once the local map is this old, measured from arrival.
     #[validate(range(exclusive_min = 0.0))]
     pub max_map_age_s: f64,
@@ -305,7 +302,7 @@ pub fn plan_once(
     pose: (f64, f64, f64),
     approach: &[[f64; 2]],
     heading: Option<f64>,
-    ground: &Floor,
+    ground: &Plane,
     incumbent: Option<&[[f64; 3]]>,
 ) -> Path {
     let started = Instant::now();
@@ -337,7 +334,7 @@ pub fn plan_once(
                 plan_ms = ms_since(started),
                 "planner refused; publishing a hold stub"
             );
-            return hold_stub(pose, &config.world_frame, t0, ground.plane.z);
+            return hold_stub(pose, &config.world_frame, t0, ground.z);
         }
     };
     // Room is measured off the same points the search saw, or the stamps price a different world.
@@ -364,7 +361,7 @@ pub fn plan_once(
         plan_ms = ms_since(started),
         "path planned"
     );
-    let mut path = msg::build_path(&states, &ts, t0, &config.world_frame, ground.plane.z);
+    let mut path = msg::build_path(&states, &ts, t0, &config.world_frame, ground.z);
     // The plan's end heading is only the way it arrives, not one the goal asked for. A
     // one-pose plan is a hold and keeps the body's heading.
     if heading.is_none() && path.poses.len() > 1 {
@@ -498,14 +495,7 @@ impl Worker {
                     let produced = tokio::task::block_in_place(|| {
                         let pts = self.points(&cloud, snap.cloud_seq, &mut points)?;
                         let body = body_z.unwrap_or(0.0);
-                        let ground = ground::read(
-                            &pts,
-                            pose.0,
-                            pose.1,
-                            body,
-                            &self.emb,
-                            self.config.max_floor_grade,
-                        );
+                        let ground = ground::read(&pts, pose.0, pose.1, body, &self.emb);
                         let path = plan_once(
                             &self.config,
                             &self.emb,
@@ -514,7 +504,7 @@ impl Worker {
                             pose,
                             &approach,
                             heading,
-                            &ground.floor,
+                            &ground.plane,
                             incumbent.as_deref(),
                         );
                         Some((path, ground.support))
@@ -744,7 +734,6 @@ mod tests {
             replan_carrot_m: 0.2,
             reset_carrot_m: 1.0,
             obstacle_model: "body_band".into(),
-            max_floor_grade: 0.2,
             max_map_age_s: 5.0,
         }
     }
@@ -768,7 +757,7 @@ mod tests {
             (0.0, 0.0, 0.0),
             &[[3.0, 0.0]],
             None,
-            &Floor::flat(0.0),
+            &Plane::flat(0.0),
             None,
         );
         assert!(produced.poses.len() > 1, "expected a real plan, got a stub");
@@ -799,7 +788,7 @@ mod tests {
             (0.0, 0.0, 0.0),
             &[[3.0, 0.0]],
             Some(FRAC_PI_2),
-            &Floor::flat(0.0),
+            &Plane::flat(0.0),
             None,
         );
         assert!(produced.poses.len() > 1);
@@ -818,7 +807,7 @@ mod tests {
             (0.0, 0.0, 0.0),
             &[[3.0, 0.0]],
             None,
-            &Floor::flat(0.0),
+            &Plane::flat(0.0),
             None,
         );
         assert!(produced.poses.len() > 1);
@@ -837,7 +826,7 @@ mod tests {
             (2.97, 0.02, 1.0),
             &[[3.0, 0.0]],
             None,
-            &Floor::flat(0.0),
+            &Plane::flat(0.0),
             None,
         );
         assert_eq!(produced.poses.len(), 1);
@@ -862,7 +851,7 @@ mod tests {
             (0.0, 0.0, 0.0),
             &[[3.0, 0.0]],
             Some(0.0),
-            &Floor::flat(0.0),
+            &Plane::flat(0.0),
             None,
         );
         assert!(produced.poses.len() > 1, "a plan, not a stub");
@@ -897,7 +886,7 @@ mod tests {
             (0.0, 0.0, 0.0),
             &[[3.0, 0.0]],
             None,
-            &Floor::flat(0.0),
+            &Plane::flat(0.0),
             None,
         );
         let tight = plan_once(
@@ -908,7 +897,7 @@ mod tests {
             (0.0, 0.0, 0.0),
             &[[3.0, 0.0]],
             None,
-            &Floor::flat(0.0),
+            &Plane::flat(0.0),
             None,
         );
         assert!(roomy.poses.len() > 1 && tight.poses.len() > 1);
@@ -942,7 +931,7 @@ mod tests {
             (0.0, 0.0, 0.0),
             &[[4.0, 0.0]],
             None,
-            &Floor::flat(0.0),
+            &Plane::flat(0.0),
             None,
         );
         assert_eq!(produced.poses.len(), 1, "a refusal is a one-pose stub");
@@ -971,7 +960,7 @@ mod tests {
             (0.0, 0.0, 0.0),
             &[[4.0, 0.0]],
             None,
-            &Floor::flat(0.0),
+            &Plane::flat(0.0),
             None,
         );
         assert!(produced.poses.len() > 1, "an overhead wall is not a wall");
@@ -1016,7 +1005,7 @@ mod tests {
             (0.0, 0.0, 0.0),
             &[[4.0, 0.0]],
             None,
-            &Floor::flat(-0.28),
+            &Plane::flat(-0.28),
             None,
         );
         assert_eq!(seen.poses.len(), 1, "the walls are still invisible");
@@ -1040,7 +1029,7 @@ mod tests {
                 (0.0, 0.0, 0.0),
                 &[[3.0, 0.0]],
                 None,
-                &Floor::flat(0.0),
+                &Plane::flat(0.0),
                 None,
             );
             if out.poses.len() < 2 {
@@ -1063,7 +1052,7 @@ mod tests {
         };
         let trunk_model = obstacles::load("body_band", &trunk, cfg.step_cost).expect("known model");
         assert!(
-            obstacles::field_points(trunk_model.as_ref(), &wall, &Floor::flat(0.0))
+            obstacles::field_points(trunk_model.as_ref(), &wall, &Plane::flat(0.0))
                 .hard
                 .is_empty()
         );
@@ -1097,7 +1086,7 @@ mod tests {
             (0.0, 0.0, 0.0),
             &[[4.0, 0.0]],
             None,
-            &Floor::flat(-0.28),
+            &Plane::flat(-0.28),
             None,
         );
         assert!(produced.poses.len() > 1, "the ground read as a wall");
@@ -1129,7 +1118,7 @@ mod tests {
             (0.0, 0.0, 0.0),
             &[[3.0, 0.0]],
             None,
-            &Floor::flat(0.0),
+            &Plane::flat(0.0),
             None,
         );
         assert!(produced.poses.len() > 1, "refused");
@@ -1163,7 +1152,7 @@ mod tests {
             (0.0, 0.0, 0.0),
             &[[3.0, 0.0]],
             None,
-            &Floor::flat(0.0),
+            &Plane::flat(0.0),
             None,
         );
         assert!(produced.poses.len() > 1, "refused to step on it");
@@ -1205,7 +1194,7 @@ mod tests {
                 cloud.push([x as f32, y as f32, (k * v + v * 0.5) as f32]);
             }
         }
-        let ground = ground::read(&cloud, 0.0, 0.0, -0.25, &fixture(), cfg.max_floor_grade);
+        let ground = ground::read(&cloud, 0.0, 0.0, -0.25, &fixture());
         assert!(!ground.support.is_empty(), "the floor was not read");
         let produced = plan_once(
             &cfg,
@@ -1215,7 +1204,7 @@ mod tests {
             (0.0, 0.0, 0.0),
             &[[3.0, 0.0]],
             None,
-            &ground.floor,
+            &ground.plane,
             None,
         );
         assert!(produced.poses.len() > 1, "refused");
@@ -1323,101 +1312,5 @@ mod tests {
             None,
             CARROT_M
         ));
-    }
-
-    /// One return per voxel column on a floor of height `z(x)`, over `x0..x1` by +-1.5 m.
-    fn floor_cloud(x0: f64, x1: f64, z: impl Fn(f64) -> f64) -> Vec<[f32; 3]> {
-        let v = obstacles::VOXEL;
-        let mut cloud = Vec::new();
-        for i in (x0 / v).round() as i64..(x1 / v).round() as i64 {
-            for j in -19..19 {
-                let (x, y) = ((i as f64 + 0.5) * v, (j as f64 + 0.5) * v);
-                cloud.push([x as f32, y as f32, z(x) as f32]);
-            }
-        }
-        cloud
-    }
-
-    /// Flat to 1 m, then this grade up to `top` m, then flat.
-    fn ramp(grade: f64, top: f64) -> impl Fn(f64) -> f64 {
-        move |x| (grade * (x - 1.0)).clamp(0.0, top)
-    }
-
-    fn plan_on(cfg: &Config, cloud: &[[f32; 3]], floor: &Floor) -> Path {
-        plan_once(
-            cfg,
-            &fixture(),
-            model(cfg).as_ref(),
-            cloud,
-            (0.0, 0.0, 0.0),
-            &[[4.6, 0.0]],
-            None,
-            floor,
-            None,
-        )
-    }
-
-    fn walks_up(plan: &Path) -> bool {
-        let end = msg::path_states(plan).last().copied().expect("a pose");
-        plan.poses.len() > 1 && (end[0] - 4.6).abs() < 0.2 && end[1].abs() < 0.2
-    }
-
-    #[test]
-    fn a_ten_percent_ramp_is_walked_up() {
-        let cfg = config();
-        let cloud = floor_cloud(-1.0, 7.0, ramp(0.1, 0.5));
-        let ground = ground::read(&cloud, 0.0, 0.0, 0.0, &fixture(), cfg.max_floor_grade);
-        assert!(
-            walks_up(&plan_on(&cfg, &cloud, &ground.floor)),
-            "refused the ramp"
-        );
-    }
-
-    #[test]
-    fn a_ramp_steeper_than_the_plane_is_walked_up() {
-        let cfg = config();
-        let cloud = floor_cloud(-1.0, 7.0, ramp(0.15, 0.8));
-        let ground = ground::read(&cloud, 0.0, 0.0, 0.0, &fixture(), cfg.max_floor_grade);
-        // the plane fit around the robot alone reads the ramp's upper part as a wall
-        assert_eq!(
-            plan_on(&cfg, &cloud, &ground.plane.into()).poses.len(),
-            1,
-            "the plane alone climbed it"
-        );
-        assert!(
-            walks_up(&plan_on(&cfg, &cloud, &ground.floor)),
-            "refused the ramp"
-        );
-    }
-
-    #[test]
-    fn a_box_on_flat_ground_before_the_ramp_is_walked_around() {
-        let cfg = config();
-        let v = obstacles::VOXEL;
-        let on_box = |p: &[f32; 3]| (p[0] - 0.6).abs() < 0.2 && p[1].abs() < 0.2;
-        let mut cloud = floor_cloud(-1.0, 7.0, ramp(0.1, 0.5));
-        cloud.retain(|p| !on_box(p));
-        let footprint: Vec<[f32; 3]> = floor_cloud(0.4, 0.8, |_| 0.0)
-            .into_iter()
-            .filter(on_box)
-            .collect();
-        for k in 0..5 {
-            cloud.extend(
-                footprint
-                    .iter()
-                    .map(|p| [p[0], p[1], ((k as f64 + 0.5) * v) as f32]),
-            );
-        }
-        let ground = ground::read(&cloud, 0.0, 0.0, 0.0, &fixture(), cfg.max_floor_grade);
-        let produced = plan_on(&cfg, &cloud, &ground.floor);
-        assert!(produced.poses.len() > 1, "refused");
-        let states = msg::path_states(&produced);
-        let half = emb::half_width(&fixture());
-        for s in states.iter().filter(|s| (s[0] - 0.6).abs() < 0.2) {
-            assert!(
-                s[1].abs() > 0.2 + half - 1e-6,
-                "drove through the box at {s:?}"
-            );
-        }
     }
 }

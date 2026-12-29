@@ -34,7 +34,3 @@ test-bodies = []
 [[test]]
 name = "invariants"
 required-features = ["test-bodies"]
-
-[[test]]
-name = "m20_sim_ramp"
-required-features = ["module"]
