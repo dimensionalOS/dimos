@@ -24,8 +24,9 @@ from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
 from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
 from dimos.sim2.sensors.lidar.modules.render_module import LidarRenderModule
-from dimos.sim2.sensors.lidar.raycasters import lidar_render
+from dimos.sim2.sensors.lidar.raycasters import lidar_render, native
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import (
+    GpuLidarSweep,
     GpuRaySceneRaycaster,
     PackedPointCloud2,
     _returns,
@@ -209,6 +210,9 @@ def test_the_gpu_renderer_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves
         for module in modules:
             module.close_sensor()
             module.dispose()
+    assert gpu._sweeps[LIDAR_FRAME].gpu is None
+    assert not gpu._raycasters
+    assert not hasattr(cpu.raycaster, "_scene")
     (gpu_scan,) = sent.messages
     assert cpu_scan is not None
     assert isinstance(gpu_scan, PackedPointCloud2)
@@ -230,3 +234,70 @@ def test_the_gpu_returns_reach_as_far_as_the_cpu_returns_do():
     for reflectivity in (0.1, 0.2, 0.9):
         model = replace(AiryReturns().model, default_reflectivity=reflectivity)
         assert _returns(model)["max_range"] == pytest.approx(model.detection_range(reflectivity))
+
+
+def test_airy_keeps_every_firing_at_fractional_boundaries():
+    scan = AiryScan(1)
+    duration = round(1e9 / 30)
+    for start in (0, 10_000_000_000_000_000):
+        batches = [scan.steps(start + tick * duration, duration) for tick in range(3)]
+        steps = np.concatenate([batch[0] for batch in batches])
+        assert len(steps) == 900
+        np.testing.assert_array_equal(np.diff(steps), 1)
+        for _, offsets in batches:
+            assert offsets.min() >= 0 and offsets.max() < duration
+
+
+def test_no_firings_skip_both_sweep_paths(mocker):
+    sensor = LidarConfig("mount", pattern=partial(AiryScan, 100), scan_hz=100, publish_truth=False)
+    sweep = GpuLidarSweep(sensor, lambda _: None)
+    sweep.open(mocker.Mock())
+    assert sweep.cast(900_000_000) is None
+    sweep.open(mocker.Mock(spec=GpuRaySceneRaycaster))
+    assert sweep.cast(900_000_000) is None
+    sweep.gpu.sweep.assert_not_called()
+
+
+def test_slow_scan_keeps_int64_until_acquisition_mapping(mocker):
+    sensor = LidarConfig("mount", pattern=partial(AiryScan, 5), scan_hz=0.2, publish_truth=False)
+    sweep = GpuLidarSweep(sensor, lambda _: None)
+    sweep.open(mocker.Mock(spec=GpuRaySceneRaycaster))
+    general = mocker.patch("dimos.sim2.sensors.lidar.sweep.LidarSweep.cast", return_value=None)
+    assert sweep.cast(0) is None
+    general.assert_called_once_with(0)
+    sweep.gpu.sweep.assert_not_called()
+
+
+def test_packed_sweep_rejects_a_visible_mount():
+    raycaster = GpuRaySceneRaycaster.__new__(GpuRaySceneRaycaster)
+    raycaster._seen_bodies = {"mount"}
+    sensor = LidarConfig("mount", pattern=partial(AiryScan, 1), publish_truth=False)
+    with pytest.raises(ValueError, match="leave it out"):
+        GpuLidarSweep(sensor, lambda _: None).open(raycaster)
+
+
+def test_first_embree_download_has_a_writable_parent(tmp_path, mocker):
+    mocker.patch.object(native, "get_generated_data_dir", side_effect=lambda path: tmp_path / path)
+
+    def download(url, archive):
+        archive.write_bytes(b"invalid")
+
+    mocker.patch.object(native.urllib.request, "urlretrieve", side_effect=download)
+    with pytest.raises(RuntimeError, match="sha256"):
+        native._embree_linux()
+
+
+def test_auto_probes_once_in_module_build(mocker):
+    renderer = LidarRenderModule(lidars=("lidar",), lidar_backend="auto")
+    try:
+        probe = mocker.patch.object(
+            lidar_render, "gpu_ray_scene_native", side_effect=RuntimeError("workgroup too large")
+        )
+        load = mocker.patch.object(lidar_render, "ray_scene_native")
+        renderer.build()
+        assert isinstance(renderer._factory(), RaySceneRaycaster)
+        assert isinstance(renderer._factory(), RaySceneRaycaster)
+        probe.assert_called_once()
+        load.assert_called_once()
+    finally:
+        renderer.dispose()

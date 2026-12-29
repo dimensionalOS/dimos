@@ -375,6 +375,20 @@ fn open(options: &Options) -> Result<(wgpu::Device, wgpu::Queue), Error> {
         )));
     }
     let limits = adapter.limits();
+    if !options.workgroup_size.is_power_of_two() {
+        return Err(error("the workgroup size must be a power of two"));
+    }
+    // A workgroup smaller than one subgroup leaves lanes idle; larger than the device allows does not compile.
+    let fewest = adapter.get_info().subgroup_min_size;
+    let most = limits
+        .max_compute_invocations_per_workgroup
+        .min(limits.max_compute_workgroup_size_x);
+    if !(fewest..=most).contains(&options.workgroup_size) {
+        return Err(error(format!(
+                "the workgroup size must be from this GPU's subgroup size {fewest} to its workgroup limit {most}, not {}",
+                options.workgroup_size
+            )));
+    }
     pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("sim2 gpu ray scene"),
         required_features: features,
@@ -401,22 +415,8 @@ pub fn adapter_info(options: &Options) -> Result<String, Error> {
 
 impl Scene {
     pub fn new(description: &SceneDescription, options: &Options) -> Result<Scene, Error> {
-        if !options.workgroup_size.is_power_of_two() {
-            return Err(error("the workgroup size must be a power of two"));
-        }
         let (device, queue) = open(options)?;
         let limits = device.limits();
-        // A workgroup smaller than one subgroup leaves lanes idle; larger than the device allows does not compile.
-        let fewest = device.adapter_info().subgroup_min_size;
-        let most = limits
-            .max_compute_invocations_per_workgroup
-            .min(limits.max_compute_workgroup_size_x);
-        if !(fewest..=most).contains(&options.workgroup_size) {
-            return Err(error(format!(
-                "the workgroup size must be from this GPU's subgroup size {fewest} to its workgroup limit {most}, not {}",
-                options.workgroup_size
-            )));
-        }
         // Every mesh's vertices and indices in one buffer each, the static mesh first.
         let all: Vec<&Triangles> = description
             .fixed
@@ -1044,7 +1044,13 @@ impl Lidar {
             seed_c: seed(sweep.seed[2]),
             has_returns: returns.is_some() as u32,
             knot_count: returns.map_or(0, |r| r.incidence_deg.len() as u32),
-            reach: sweep.max_range.max(returns.map_or(0.0, |r| r.max_range)) as f32,
+            // The response model gates raw hits. Without it, only the noisy
+            // measurement is range-limited, as on the CPU.
+            reach: match returns {
+                Some(model) => model.max_range as f32,
+                None if sweep.range_std > 0.0 => f32::MAX,
+                None => sweep.max_range as f32,
+            },
             blind_range: returns.map_or(0.0, |r| r.blind_range) as f32,
             model_max_range: returns.map_or(0.0, |r| r.max_range) as f32,
             noise_floor_m: returns.map_or(0.0, |r| r.noise_floor_m) as f32,

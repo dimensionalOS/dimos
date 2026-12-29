@@ -15,6 +15,7 @@
 """Backend selection shared by standalone and multi-device LiDAR modules."""
 
 from collections.abc import Callable
+from functools import partial
 import subprocess
 from typing import Literal
 
@@ -38,12 +39,16 @@ logger = setup_logger()
 _UNAVAILABLE = (ImportError, OSError, RuntimeError, subprocess.CalledProcessError)
 
 
-def lidar_raycaster(backend: Literal["auto", "embree", "gpu"], gpu: GpuLidarConfig) -> Raycaster:
+def _native_factory(
+    backend: Literal["auto", "embree", "gpu"], gpu: GpuLidarConfig
+) -> Callable[[], Raycaster]:
     """Prefer a hardware ray-query adapter, then Embree, then the built-in MuJoCo caster."""
     if backend == "embree":
-        return RaySceneRaycaster()
+        ray_scene_native()
+        return RaySceneRaycaster
     if backend == "gpu":
-        return GpuRaySceneRaycaster(gpu)
+        gpu_ray_scene_native()
+        return partial(GpuRaySceneRaycaster, gpu)
     try:
         adapter = gpu_ray_scene_native().adapter(
             workgroup_size=gpu.workgroup_size, high_performance=gpu.high_performance
@@ -55,11 +60,15 @@ def lidar_raycaster(backend: Literal["auto", "embree", "gpu"], gpu: GpuLidarConf
             logger.warning(
                 f"Using MuJoCo for lidar. GPU unavailable ({gpu_error}). Embree unavailable ({cpu_error})."
             )
-            return MujocoRaycaster()
+            return MujocoRaycaster
         logger.info(f"Using Embree for lidar. GPU unavailable ({gpu_error}).")
-        return RaySceneRaycaster()
+        return RaySceneRaycaster
     logger.info(f"Using GPU lidar on {adapter}")
-    return GpuRaySceneRaycaster(gpu)
+    return partial(GpuRaySceneRaycaster, gpu)
+
+
+def lidar_raycaster(backend: Literal["auto", "embree", "gpu"], gpu: GpuLidarConfig) -> Raycaster:
+    return _native_factory(backend, gpu)()
 
 
 class RaycastConfig(PoseSensorConfig):
@@ -69,9 +78,13 @@ class RaycastConfig(PoseSensorConfig):
     lidar_backend: Literal["auto", "mujoco", "embree", "gpu"] = "mujoco"
     gpu: GpuLidarConfig = Field(default_factory=GpuLidarConfig)
 
-    def make_raycaster(self) -> Raycaster:
+    def prepare_raycaster(self) -> Callable[[], Raycaster]:
+        """Complete native builds during module build, before acquisition starts."""
         if self.raycaster is not None:
-            return self.raycaster()
+            return self.raycaster
         if self.lidar_backend == "mujoco":
-            return MujocoRaycaster()
-        return lidar_raycaster(self.lidar_backend, self.gpu)
+            return MujocoRaycaster
+        return _native_factory(self.lidar_backend, self.gpu)
+
+    def make_raycaster(self) -> Raycaster:
+        return self.prepare_raycaster()()
