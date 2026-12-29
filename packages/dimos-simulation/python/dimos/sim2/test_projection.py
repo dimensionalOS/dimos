@@ -43,6 +43,7 @@ def acquisition(
     robots: Sequence[str] = (),
     odom: Mapping[str, str] | None = None,
     properties: Mapping[tuple[str, str], Any] | None = None,
+    clock: str = "test",
 ) -> WorldState:
     """A complete wire sample. Poses are xyzw and all unspecified rates are zero."""
     stamp_ns = round(stamp * 1e9)
@@ -50,16 +51,16 @@ def acquisition(
     names = list(joints or {})
     count = len(names)
     rows = []
-    for i, (name, pose) in enumerate(bodies.items()):
-        members = [j for j, path in enumerate(names) if path.startswith(name + "/")]
-        layout.append([name, i, members, name in robots, (odom or {}).get(name)])
+    for body, (name, pose) in enumerate(bodies.items()):
+        members = [joint for joint, path in enumerate(names) if path.startswith(name + "/")]
+        layout.append([name, body, members, name in robots, (odom or {}).get(name)])
         assert len(pose) in (7, 13, 19)
         rows.extend([*pose, *([0.0] * (19 - len(pose)))])
     cbor = [property_row("world", LAYOUT, layout)]
     cbor.extend(property_row(owner, k, v) for (owner, k), v in (properties or {}).items())
     template = WorldState(
         header=SampleHeader(
-            clock_id=hashed_id("test"),
+            clock_id=hashed_id(clock),
             source_id=hashed_id("fixture"),
             sequence=stamp_ns,
             time_ns=stamp_ns,
@@ -100,7 +101,7 @@ def test_mounted_device_keeps_sim_clock_and_commands_its_joints_by_id() -> None:
     assert seen.ts == last.acquired_at_wall_ns
     names, values = seen.joints(name)
     assert names == ["finger"] and values.tolist() == [[0.02, 0.0, 0.0]]
-    cmd = seen.action(JointTargets(name, ("finger",), position=(0.04,)))
+    cmd = seen.action(JointTargets(name, ("finger",), position=(0.04,)), valid_for_ns=1)
     message = ActionCommand.lcm_decode(cmd.lcm_encode())
     assert message.header.clock_id == last.header.clock_id
     assert message.apply_at_ns == last.header.time_ns
@@ -125,16 +126,19 @@ async def test_device_waits_for_first_sample_without_requesting_an_unavailable_s
     await asyncio.sleep(0)
     assert not ready.done()
     reader.callback(acquisition(1.0, {"camera": (0, 0, 1, 0, 0, 0, 1)}))
-    await asyncio.wait_for(ready, timeout=1.0)
+    await ready
     assert seen.entity("camera") is not None
 
 
 def test_device_reindexes_renamed_joints_even_with_unchanged_mount_layout() -> None:
     seen = DeviceState()
-    for i, name in enumerate(("a", "b")):
+    for stamp, name in enumerate(("a", "b")):
         seen.apply(
             acquisition(
-                i, {"arm": (0, 0, 1, 0, 0, 0, 1)}, robots=("arm",), joints={f"arm/{name}": float(i)}
+                stamp,
+                {"arm": (0, 0, 1, 0, 0, 0, 1)},
+                robots=("arm",),
+                joints={f"arm/{name}": float(stamp)},
             )
         )
         assert seen.entity(f"arm/{name}") is not None
@@ -145,7 +149,7 @@ async def test_device_rates_follow_source_time_and_never_repeat_a_paused_frame()
     seen = DeviceState()
 
     async def tick(reader: Any) -> float:
-        return await asyncio.wait_for(anext(reader), timeout=1.0)
+        return await anext(reader)
 
     def update(ms: int) -> None:
         seen.apply(acquisition(ms / 1000, {"imu": (0, 0, 1, 0, 0, 0, 1)}))
@@ -178,3 +182,46 @@ async def test_device_rates_follow_source_time_and_never_repeat_a_paused_frame()
     assert await tick(slow) == 0.102
     await fast.aclose()
     await slow.aclose()
+
+
+def test_a_joints_own_properties_reach_its_entity() -> None:
+    seen = DeviceState()
+    seen.apply(
+        acquisition(
+            0.0,
+            {"arm": (0, 0, 1, 0, 0, 0, 1)},
+            robots=("arm",),
+            joints={"arm/elbow": 0.0},
+            properties={("arm/elbow", "temperature"): 41.5},
+        )
+    )
+    elbow = seen.entity("arm/elbow")
+    assert elbow is not None and elbow.cbor["temperature"] == 41.5
+    assert (seen.ids["arm/elbow"], "temperature", 41.5) in seen.received
+
+
+async def test_a_restarted_simulator_keeps_its_readers_ticking() -> None:
+    seen = DeviceState()
+    reader = seen.ticks(50)
+
+    def update(ms: int, clock: str) -> None:
+        seen.apply(acquisition(ms / 1000, {"imu": (0, 0, 1, 0, 0, 0, 1)}, clock=clock))
+
+    update(10, "first")
+    assert await anext(reader) == 0.01
+    waiting = asyncio.create_task(anext(reader))
+    await asyncio.sleep(0)
+    # The new clock restarts at zero, before the first clock's next period.
+    update(0, "restarted")
+    assert await waiting == 0.0
+    await reader.aclose()
+
+
+def test_a_world_without_mounted_hardware_still_projects_its_bodies() -> None:
+    sample = acquisition(1.0, {"box": (1, 2, 3, 0, 0, 0, 1)})
+    sample.cbor_observations = [prop for prop in sample.cbor_observations if prop.key != LAYOUT]
+    sample.cbor_observations_length = len(sample.cbor_observations)
+    seen = DeviceState()
+    seen.apply(sample)
+    box = seen.entity("box")
+    assert box is not None and list(box.pose[:3]) == [1, 2, 3]

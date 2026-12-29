@@ -19,15 +19,17 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
-from dimos.constants import CACHE_DIR
+from pydantic import Field
+
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.module_events import ModuleEvent
 from dimos.core.rpc_client import RPCClient
 from dimos.hardware.hardware_file_client import fetch_hardware_files
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.constants import ID_BYTES
 from dimos.sim2.devices import meeting
 from dimos.sim2.protocols.devices import HardwareSpec
-from dimos.sim2.scene import check_spawn_fits, overlay_usds
+from dimos.sim2.scene import check_same_units, check_spawn_fits, layer_file, overlay_usds
 from dimos.utils.safe_thread_map import safe_thread_map
 from dimos.utils.usd_utils.assets import publish_usd_assets, resolve_usd_assets
 from dimos.utils.usd_utils.frames import world_frame_prims
@@ -37,9 +39,12 @@ from dimos.utils.usd_utils.pxr import frame_path, layer_from, load_pxr, open_sta
 
 
 class SceneConfig(ModuleConfig):
-    # A supplied complete USD is useful for a physics test. Blueprints normally
-    # leave this empty and contribute HardwareModules instead.
+    # A whole world USD (for a physics test); blueprints leave it empty and compose their HardwareModules.
     scene: UsdModel | Path | None = None
+    # Seconds composing may wait on the hardware files: raise it for a scene of many large meshes on a slow link.
+    hardware_fetch_timeout: float = Field(default=30.0, gt=0)
+    # Seconds between asking again for files still owed, as a request or reply can be lost on the bus.
+    hardware_reask_interval: float = Field(default=1.0, gt=0)
 
 
 def when_scene_modules_started(module: Module, compose: Callable[[list[Any]], None]) -> None:
@@ -69,18 +74,23 @@ def when_scene_modules_started(module: Module, compose: Callable[[list[Any]], No
     module.watch_modules(receive)
 
 
-def fetched_usd(namespace: str) -> str:
+def fetched_usd(namespace: str, config: SceneConfig) -> str:
     """Resolve the hardware file service's verified assets on this host."""
-    local = fetch_hardware_files(namespace)
+    local = fetch_hardware_files(
+        namespace,
+        timeout=config.hardware_fetch_timeout,
+        reask_interval=config.hardware_reask_interval,
+    )
     return resolve_usd_assets(local.read_text(), str(local.parent))
 
 
-def compose_scene(modules: Sequence[Any]) -> UsdModel:
+def compose_scene(modules: Sequence[Any], config: SceneConfig | None = None) -> UsdModel:
+    fetching = config or SceneConfig()
     hardware = meeting(HardwareSpec, modules)
 
     def fetch(module: Any) -> tuple[str, str | None]:
         namespace = module.instance_name.rpartition("/")[0]
-        return fetched_usd(namespace), module.attached_to()
+        return fetched_usd(namespace, fetching), module.attached_to()
 
     return compose_usds(safe_thread_map(hardware, fetch))
 
@@ -95,6 +105,7 @@ def compose_usds(described: Sequence[tuple[str, str | None]]) -> UsdModel:
         )
     # Before any stage is opened on them: a stage opens every layer they reference, such as a scene's hulls.
     pull_usd_assets(usd for usd, _ in described)
+    check_same_units(roots[0], [usd for usd, frame in described if frame is not None])
     # A part's namespace is its mount's tf frame, which some part already placed has, so parents go first.
     prims = world_frame_prims(open_stage(roots[0]))
     waiting = [(usd, frame) for usd, frame in described if frame is not None]
@@ -118,21 +129,28 @@ def compose_usds(described: Sequence[tuple[str, str | None]]) -> UsdModel:
 
 def scene_revision(scene: UsdModel) -> int:
     """The scene's WorldState.model_revision: the first 8 bytes of its canonical USD's sha256, as a big-endian signed int64."""
-    # Physics and a renderer may fetch the same files into different host caches.
-    # Reuse the file server's public asset names so cache paths are not identity.
+    # Public asset names, not paths, since physics and a renderer may fetch the same files into different host caches.
     root = scene.source_path.parent if scene.source_path else None
     canonical, _ = publish_usd_assets(scene.usd, root)
-    return int.from_bytes(sha256(canonical.encode()).digest()[:8], "big", signed=True)
+    revision = sha256(canonical.encode())
+    # And every file it reaches by content, as a dependency can change under the same name.
+    for digest in sorted(_dependency_digests(materialize_scene(scene))):
+        revision.update(digest)
+    return int.from_bytes(revision.digest()[:ID_BYTES], "big", signed=True)
+
+
+def _dependency_digests(scene: UsdModel) -> list[bytes]:
+    pxr = load_pxr()
+    root = str(scene.source_path)
+    layers, assets, _ = pxr.UsdUtils.ComputeAllDependencies(root)
+    paths = [layer.realPath for layer in layers if layer.realPath != root] + list(assets)
+    return [sha256(Path(path).read_bytes()).digest() for path in paths if Path(path).is_file()]
 
 
 def materialize_scene(scene: UsdModel) -> UsdModel:
-    root = str(scene.source_path.parent) if scene.source_path else ""
-    usd = resolve_usd_assets(scene.usd, root)
-    path = CACHE_DIR / "sim2" / "scenes" / (sha256(usd.encode()).hexdigest() + ".usda")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.exists():
-        path.write_text(usd)
-    return UsdModel.from_file(path)
+    """The scene as a file in the cache, its relative files resolved from where the scene came from."""
+    root = str(scene.source_path.resolve().parent) if scene.source_path else ""
+    return UsdModel.from_file(layer_file(resolve_usd_assets(scene.usd, root), "scene"))
 
 
 def joint_paths(scene: UsdModel) -> dict[str, str]:
