@@ -72,6 +72,8 @@ class Simplification:
     merge_cell_m: float = 0.0
     # The colliders' simple shapes (see colliders.py); None keeps the scene's colliders as they are.
     colliders: ColliderPolicy | None = None
+    # How deep a scene's objects are (path elements: /scene/group/object is 3). A guide "collider" (an editor's proxy) collides only when its object has no collider of its own; set it to a scene's object level, or 0 to always collide guides.
+    object_depth: int = 3
 
 
 def _srgb_to_linear(c: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -294,11 +296,35 @@ def _merge_visuals(stage: Usd.Stage, root: Sdf.Path, cell_m: float) -> int:
     return len(groups)
 
 
-def _sort_geometry(prim: Any) -> bool:
-    """Colliders (PhysicsCollisionAPI, or a guide-purpose collider the scene's own loader collided with) collide and are hidden (MuJoCo group 3); every other surface only shows (group 0, which lidars see too). False for any other guide, to drop."""
+def _objects_with_colliders(stage: Any, depth: int) -> set[str]:
+    """The paths of the objects (each prim's ancestor ``depth`` path elements deep) that hold an authored collider."""
+    objects = set()
+    if depth <= 0:
+        return objects
+    for prim in stage.Traverse():
+        if prim.HasAPI(UsdPhysics.CollisionAPI) and prim.GetPath().pathElementCount > depth:
+            path = prim.GetPath()
+            while path.pathElementCount > depth:
+                path = path.GetParentPath()
+            objects.add(str(path))
+    return objects
+
+
+def _object_of(prim: Any, depth: int) -> str:
+    path = prim.GetPath()
+    while path.pathElementCount > depth:
+        path = path.GetParentPath()
+    return str(path)
+
+
+def _sort_geometry(prim: Any, collided: set[str] | None = None, depth: int = 0) -> bool:
+    """Colliders (PhysicsCollisionAPI, or a guide-purpose collider the scene's own loader collided with, when its object has no collider of its own: ``collided`` holds those that do, objects ``depth`` deep) collide and are hidden (MuJoCo group 3); every other surface only shows (group 0, which lidars see too). False for any other guide, to drop."""
     purpose = UsdGeom.Imageable(prim).ComputePurpose()
     if purpose == UsdGeom.Tokens.guide:
         if not prim.GetName().startswith("collider"):
+            return False
+        # an editor's rough proxy (a tree's crown envelope to the ground) beside an object's own collider would block what the object leaves open
+        if collided and _object_of(prim, depth) in collided:
             return False
         UsdPhysics.CollisionAPI.Apply(prim)
         UsdGeom.Imageable(prim).CreatePurposeAttr(UsdGeom.Tokens.default_)
@@ -434,6 +460,7 @@ def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, in
         UsdShade.MaterialBindingAPI.Apply(prim).Bind(materials[key])
     counts["materials"] = len(materials)
     guides = []
+    collided = _objects_with_colliders(flat, how.object_depth)
     for prim in list(flat.Traverse()):
         if prim.IsA(UsdGeom.Gprim):
             binding = prim.GetRelationship("material:binding")
@@ -442,7 +469,7 @@ def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, in
             ):
                 binding.ClearTargets(True)
             _drop_primvars(prim)
-            if not _sort_geometry(prim) or _too_few_points(prim):
+            if not _sort_geometry(prim, collided, how.object_depth) or _too_few_points(prim):
                 guides.append(prim.GetPath())
     # Guides (helpers a scene editor draws) would be imported as surfaces (the spawn points' volumes are added back), and MuJoCo refuses a mesh of under 4 points.
     for path in guides:
