@@ -303,6 +303,9 @@ _NativeConfig = TypeVar("_NativeConfig", bound=NativeModuleConfig, default=Nativ
 
 # The forwarding stubs @native_rpc made, so a module can tell which of its rpcs its process serves.
 _native_rpc_stubs: set[Callable[..., Any]] = set()
+# Where a process that serves rpcs serves its start. Python serves the module's own start
+# rpc and calls this one from it, so that the module's events say how its start went.
+_PROCESS_START = "start_process"
 
 
 def native_rpc(fn: Callable[P, R]) -> Callable[P, R]:
@@ -335,11 +338,11 @@ class NativeModule(Module):
     The native process should parse whichever it uses and pub/sub on the given
     topics directly. On ``stop()``, the process receives SIGTERM.
 
-    A process that gets the stdin launch line (the Rust SDK, or a Python
-    :class:`NativeProcess`) serves this module's ``start`` and ``stop`` rpcs itself,
-    which run its start and stop hooks, and its ``@native_rpc`` methods. A Python
-    process's ``@rpc`` methods become those when ``process_class`` names its class.
-    ``build()`` launches it and waits until it registers on ``REGISTER_CHANNEL``,
+    A process that gets the stdin launch line (the Rust or C++ SDK, or a Python
+    :class:`NativeProcess`) serves a start rpc, which ``start()`` calls, this module's
+    ``stop`` rpc and its ``@native_rpc`` methods. Its start and stop hooks run on those.
+    A Python process's ``@rpc`` methods become those when ``process_class`` names its
+    class. ``build()`` launches it and waits until it registers on ``REGISTER_CHANNEL``,
     saying which rpcs it serves.
     """
 
@@ -384,10 +387,6 @@ class NativeModule(Module):
             self._cwd, self._executable = self.config.resolve_paths()
             self.config.executable = self._executable
 
-    @property
-    def _rpc_address(self) -> str:
-        return self.config.rpc_name or self.config.instance_name or type(self).__name__
-
     @classmethod
     def native_rpc_names(cls) -> list[str]:
         """The ``@native_rpc`` methods, which the native process serves."""
@@ -396,7 +395,7 @@ class NativeModule(Module):
     @property
     def rpcs_served_by_process(self) -> frozenset[str]:
         """The rpcs the process serves at this module's address, so Python must not."""
-        lifecycle = ["start", "stop"] if self._sends_the_launch_line else []
+        lifecycle = ["stop"] if self._sends_the_launch_line else []
         return frozenset([*self.native_rpc_names(), *lifecycle])
 
     @rpc
@@ -517,7 +516,7 @@ class NativeModule(Module):
 
         section: dict[str, Any] = {"calls": {m: address(m) for m in self.native_rpc_names()}}
         if self._sends_the_launch_line:
-            section["start"] = address("start")
+            section["start"] = address(_PROCESS_START)
             section["stop"] = address("stop")
             # How dimos tags a tuple in a call's arguments, for a process that can't import dimos.
             section["tuple_tag"] = TAG_TUPLE
@@ -532,11 +531,12 @@ class NativeModule(Module):
 
     @rpc
     def start(self) -> None:
-        # Served only when the process serves no rpcs; otherwise the process answers start.
         if self._sends_the_launch_line:
             self._launch_serving_process()
             timeout = self.config.rpc_timeouts.get("start", self.config.default_rpc_timeout)
-            self.rpc.call_sync(f"{self._rpc_address}/start", ((), {}), rpc_timeout=timeout)
+            self.rpc.call_sync(
+                f"{self._rpc_address}/{_PROCESS_START}", ((), {}), rpc_timeout=timeout
+            )
             return
         self._prepare_native()
         super().start()
@@ -767,6 +767,9 @@ class NativeModule(Module):
             module=self._module_label,
             pid=pid,
             returncode=rc,
+        )
+        self._events.publish(
+            "module_crashed", error=RuntimeError(f"The native process exited with code {rc}")
         )
         self.stop()
 

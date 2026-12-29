@@ -92,7 +92,7 @@ impl RegionSweep {
     }
 }
 
-fn nearest_first(cells: impl IntoIterator<Item = Cell>, near: Cell) -> Vec<Cell> {
+pub(crate) fn nearest_first(cells: impl IntoIterator<Item = Cell>, near: Cell) -> Vec<Cell> {
     let mut cells: Vec<Cell> = cells.into_iter().collect();
     cells.sort_unstable_by_key(|&(i, j)| {
         let (di, dj) = (i64::from(i - near.0), i64::from(j - near.1));
