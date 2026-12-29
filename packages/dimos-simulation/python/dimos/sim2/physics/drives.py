@@ -20,6 +20,8 @@ import math
 from pathlib import Path
 from typing import NamedTuple
 
+import mujoco
+
 from dimos.utils.usd_utils.pxr import (
     Prim,
     Pxr,
@@ -51,8 +53,12 @@ def _write_mjc_servo(pxr: Pxr, actuator: Prim, kp: float, kd: float) -> None:
     doubles = pxr.Sdf.ValueTypeNames.DoubleArray
     # A velocity drive's control is its target velocity (scaled by kd); a position drive's is its target position.
     gain = kp if kp != 0 else kd
-    actuator.CreateAttribute("mjc:gainPrm", doubles).Set([float(gain), *[0.0] * 9])
-    actuator.CreateAttribute("mjc:biasPrm", doubles).Set([0.0, -float(kp), -float(kd), *[0.0] * 7])
+    actuator.CreateAttribute("mjc:gainPrm", doubles).Set(
+        [float(gain), *[0.0] * (mujoco.mjNGAIN - 1)]
+    )
+    actuator.CreateAttribute("mjc:biasPrm", doubles).Set(
+        [0.0, -float(kp), -float(kd), *[0.0] * (mujoco.mjNBIAS - 3)]
+    )
     actuator.CreateAttribute("mjc:biasType", pxr.Sdf.ValueTypeNames.Token).Set("affine")
     limits = actuator.GetAttribute("mjc:ctrlRange:min"), actuator.GetAttribute("mjc:ctrlRange:max")
     if was_a_motor and all(limit and limit.HasAuthoredValue() for limit in limits):

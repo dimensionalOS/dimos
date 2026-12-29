@@ -334,12 +334,10 @@ function handle(request: any): unknown {
             return {}
         }
         case "step": {
-            for (let step = 0; step < (request.steps ?? 1); step++) {
-                moveRobots(world.timestep)
-                world.step()
-                measureMotions(world.timestep)
-                time += world.timestep
-            }
+            moveRobots(world.timestep)
+            world.step()
+            measureMotions(world.timestep)
+            time += world.timestep
             return state(true)
         }
         default:

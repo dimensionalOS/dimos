@@ -60,6 +60,7 @@ logger = setup_logger()
 class SimConfig(SceneConfig):
     # Change it for another planet, or to zero for a test free of gravity.
     gravity_world: tuple[float, float, float] = STANDARD_GRAVITY
+    # The physics engine: MujocoBackend for articulated robots and contacts, DimSimBackend for fast planar bases.
     backend: Callable[[], PhysicsBackend]
     # The physics step; smaller is more accurate and stable but costs more per simulated second.
     dt_ns: PositiveInt = 2_000_000
@@ -88,7 +89,9 @@ class SimConfig(SceneConfig):
     min_real_time_factor: PositiveFloat = 0.9
     # When the observations output counts as too slow.
     publication: PublicationRateConfig = PublicationRateConfig()
+    # Publish only these joints (by path) instead of all; for a scene without mounted robots.
     joint_ids: tuple[str, ...] = ()
+    # Contact samples per second for scene objects, by name pattern; set it to measure what touches a prop.
     object_contact_rates: dict[str, float] = {}
 
 

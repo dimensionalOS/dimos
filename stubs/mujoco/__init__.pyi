@@ -201,3 +201,6 @@ class mjtIntegrator:
 class mjtBias:
     mjBIAS_NONE: int
     mjBIAS_AFFINE: int
+
+mjNGAIN: int
+mjNBIAS: int

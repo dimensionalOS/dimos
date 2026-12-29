@@ -218,13 +218,13 @@ class DimSimBackend:
                 continue
             # Flatten a chain of fixed mounts into a single link-to-frame offset.
             base, tip = self._initial[link], self._initial[frame]
-            inverse = Rotation.from_quat(base[3:]).inv()
+            inverse = Rotation.from_quat(base[ORIENTATION]).inv()
             mounts.append(
                 (
                     link,
                     frame,
-                    inverse.apply(np.subtract(tip[:3], base[:3])),
-                    inverse * Rotation.from_quat(tip[3:]),
+                    inverse.apply(np.subtract(tip[POSITION], base[POSITION])),
+                    inverse * Rotation.from_quat(tip[ORIENTATION]),
                 )
             )
         return mounts
@@ -270,7 +270,8 @@ class DimSimBackend:
     def reset(self) -> None:
         self._commands = dict.fromkeys(self.joint_ids, 0.0)
         self._bodies = {
-            name: np.array((*pose, *([0.0] * 12))) for name, pose in self._initial.items()
+            name: np.array((*pose, *([0.0] * (BODY_WIDTH - ORIENTATION.stop))))
+            for name, pose in self._initial.items()
         }
         self._joints: dict[str, tuple[float, float]] = {}
         self._update(self._call(self._init))
@@ -282,8 +283,10 @@ class DimSimBackend:
             or not np.isfinite(pose).all()
         ):
             raise ValueError("place requires a free root and finite xyz/xyzw pose")
-        quaternion = Rotation.from_quat(pose[3:]).as_quat()
-        self._update(self._call(dict(op="place", name=body_id, pose=[*pose[:3], *quaternion])))
+        quaternion = Rotation.from_quat(pose[ORIENTATION]).as_quat()
+        self._update(
+            self._call(dict(op="place", name=body_id, pose=[*pose[POSITION], *quaternion]))
+        )
 
     def step(self) -> None:
         self._update(self._call({"op": "step"}))
@@ -315,7 +318,7 @@ class DimSimBackend:
     def _observe_base(self, servo: PlanarServos, values: Rows, yaw: float) -> None:
         cosine, sine = math.cos(servo.mount_yaw), math.sin(servo.mount_yaw)
         axes = np.asarray([[cosine, sine], [-sine, cosine]])
-        xy = axes @ (values[:2] - servo.start[:2])
+        xy = axes @ (values[POSITION][:2] - servo.start[:2])
         velocity = axes @ values[LINEAR_VELOCITY][:2]
         acceleration = axes @ values[LINEAR_ACCELERATION][:2]
         self._joints[servo.names[0]] = (float(xy[0]), float(velocity[0]))
@@ -323,7 +326,7 @@ class DimSimBackend:
         self._joints[servo.names[2]] = (yaw - servo.start_yaw, float(values[ANGULAR_VELOCITY][2]))
         for moved_axes, link in enumerate((servo.x_link, servo.y_link), 1):
             row = self._bodies[link]
-            row[:2] = self._initial[link][:2] + xy[:moved_axes] @ axes[:moved_axes]
+            row[POSITION][:2] = self._initial[link][:2] + xy[:moved_axes] @ axes[:moved_axes]
             row[LINEAR_VELOCITY][:2] = velocity[:moved_axes] @ axes[:moved_axes]
             row[LINEAR_ACCELERATION][:2] = acceleration[:moved_axes] @ axes[:moved_axes]
         self._bodies[servo.tip] = values
