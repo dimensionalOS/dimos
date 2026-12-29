@@ -17,7 +17,7 @@
 from pathlib import Path
 import sys
 
-from dimos.m20_sim2.scenes.aic_premap import AIC_LOCATIONS
+from dimos.m20_sim2.scenes.aic_locations import AIC_LOCATIONS
 from dimos.robot.deeprobotics.m20.blueprints import m20 as real
 
 if sys.version_info >= (3, 11):
@@ -44,7 +44,7 @@ def test_every_location_it_goes_to_is_in_the_premap():
         constants["approach_location"],
         constants["predock_location"],
     ):
-        assert name in AIC_LOCATIONS
+        assert name in AIC_LOCATIONS.locations
 
 
 def test_the_battery_reaches_the_low_mark_after_one_lap_of_the_stops():
@@ -61,7 +61,7 @@ def test_the_battery_reaches_the_low_mark_after_one_lap_of_the_stops():
 
 def test_the_stops_go_around_the_whole_block():
     constants = tomllib.loads(SIM.read_text())["constants"]
-    stops = [AIC_LOCATIONS[name] for name in constants["goals"]]
+    stops = [AIC_LOCATIONS.locations[name] for name in constants["goals"]]
     xs, ys = [s.x for s in stops], [s.y for s in stops]
     # the block is about 190 x 250 m: the stops span most of it, not one corner
     assert max(xs) - min(xs) > 100 and max(ys) - min(ys) > 150

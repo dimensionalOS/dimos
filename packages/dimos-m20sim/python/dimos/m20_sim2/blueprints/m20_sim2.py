@@ -45,7 +45,8 @@ from dimos.m20_sim2.modules.controller import (
 )
 from dimos.m20_sim2.modules.robot import CAMERA_OPTICAL, M20_MOUNTS, M20_TOP, M20Body, M20BodyConfig
 from dimos.m20_sim2.modules.slam import SimSlam
-from dimos.m20_sim2.scenes.aic_premap import AIC_LOCATIONS, AIC_PREMAP
+from dimos.m20_sim2.scenes.aic_locations import AIC_LOCATIONS
+from dimos.m20_sim2.scenes.aic_premap import AIC_PREMAP
 from dimos.m20_sim2.scenes.modules.aic_loop import AIC_LOOP_LOOKS, AicLoop
 from dimos.m20_sim2.sensors.modules.airy import M20AirySim, M20AirySimConfig
 from dimos.m20_sim2.sensors.modules.cameras import M20CameraSim, M20H264EncoderSim, m20_camera
@@ -369,7 +370,7 @@ def patrol_constants() -> dict[str, Any]:
 
 def patrol_loop_m() -> float:
     """The straight length of one lap of the patrol's stops, back to the first."""
-    stops = [AIC_LOCATIONS[name] for name in patrol_constants()["goals"]]
+    stops = [AIC_LOCATIONS.locations[name] for name in patrol_constants()["goals"]]
     return sum(
         math.dist((a.x, a.y), (b.x, b.y))
         for a, b in zip(stops, stops[1:] + stops[:1], strict=False)
@@ -384,8 +385,8 @@ class AicBatteryConfig(SimBatteryConfig):
     # Charged on the charger in about 20 s, so a run sees a whole dock, charge and undock.
     charge_per_s: float = Field(default=0.02, ge=0.0)
     charger_xy: tuple[float, float] | None = (
-        AIC_LOCATIONS["charger"].x,
-        AIC_LOCATIONS["charger"].y,
+        AIC_LOCATIONS.locations["charger"].x,
+        AIC_LOCATIONS.locations["charger"].y,
     )
 
     @model_validator(mode="before")

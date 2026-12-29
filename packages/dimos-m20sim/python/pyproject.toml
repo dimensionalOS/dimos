@@ -36,7 +36,7 @@ dependencies = [
     "pydantic",
     "reactivex",
     "scipy",
-    "tomli; python_version < '3.11'", # the patrol TOML read on Python 3.10, which has no tomllib (m20_sim2/blueprints/m20_sim2.py, m20_sim2/video/record.py)
+    "tomli; python_version < '3.11'", # the patrol and scene-location TOML files read on Python 3.10, which has no tomllib (m20_sim2/blueprints/m20_sim2.py, m20_sim2/video/record.py, m20_sim2/scenes/aic_locations.py)
     # A scene is simplified with pxr (m20_sim2/scenes/simplify.py); dimos-core[usd] sets the range.
     "usd-core; sys_platform != 'linux' or platform_machine != 'aarch64' or python_version >= '3.11'",
 ]

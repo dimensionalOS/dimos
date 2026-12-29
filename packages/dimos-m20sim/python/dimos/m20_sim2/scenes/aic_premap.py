@@ -18,18 +18,17 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
-import math
 from pathlib import Path
 
 import numpy as np
 from numpy.typing import NDArray
 
+from dimos.m20_sim2.scenes.aic_locations import AIC_LOCATIONS_FILE, Location, load_aic_locations
 from dimos.m20_sim2.scenes.modules.aic_loop import AIC_LOOP_DIR, AIC_WALK
 from dimos.m20_sim2.scenes.simplify import SCENE
 from dimos.m20_sim2.sensors.ray_scene import RaySceneRaycaster
 from dimos.mapping.relocalization.utils import map_cloud_stream, named_map_frame, stream_key
 from dimos.memory.store.sqlite import SqliteStore
-from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.visualization_msgs.InteractiveMarkerUpdate import (
     InteractiveMarkerUpdate,
@@ -46,39 +45,6 @@ logger = setup_logger()
 
 AIC_MAP_NAME = "aic_loop1"
 AIC_PREMAP = "m20_sim2/aic_loop1_premap.db"
-
-
-@dataclass(frozen=True)
-class Location:
-    """A named location in the premap's (the scene's) frame: on the ground, facing ``yaw_deg``."""
-
-    x: float
-    y: float
-    z: float
-    yaw_deg: float
-
-    def pose(self, frame_id: str) -> PoseStamped:
-        half = math.radians(self.yaw_deg) / 2
-        return PoseStamped(
-            ts=0.0,
-            frame_id=frame_id,
-            position=[self.x, self.y, self.z],
-            orientation=[0.0, 0.0, math.sin(half), math.cos(half)],
-        )
-
-
-# The patrol's stops around the whole block loop, the charger, and its approach and predock spots, on the walk's sidewalk (x, y, z m in the scene's frame, yaw deg).
-AIC_LOCATIONS = {
-    # Around the block a sixth of the 714 m lap apart, facing along the walk, z the floor there; loop_1 sits short of its sixth, at the ramp's foot, where patrols found no path to the sixth itself.
-    "loop_1": Location(52.3, 9.7, -3.264, 149.9),
-    "loop_2": Location(-54.08, -84.58, -0.818, -120.8),
-    "loop_3": Location(-117.62, -184.72, 4.153, -124.7),
-    "loop_4": Location(-46.63, -194.10, 1.540, 54.7),
-    "loop_5": Location(-14.78, -119.76, -2.270, -17.1),
-    "dock_approach": Location(50.8, -31.6, -4.012, -103.0),
-    "predock": Location(50.13, -34.51, -3.968, -103.0),
-    "charger": Location(50.13, -34.51, -3.968, -103.0),
-}
 
 
 @dataclass(frozen=True)
@@ -135,9 +101,13 @@ def map_scene(
 
 
 def build_aic_premap(
-    scene: Path, trajectory: Path, out: Path, mapping: MappingConfig | None = None
+    scene: Path,
+    trajectory: Path,
+    out: Path,
+    locations: dict[str, Location],
+    mapping: MappingConfig | None = None,
 ) -> dict[str, int]:
-    """Map ``scene`` from the walk in ``trajectory`` into a new premap at ``out``, with AIC_LOCATIONS as its named locations."""
+    """Map ``scene`` from the walk in ``trajectory`` into a new premap at ``out``, with ``locations`` as its named locations."""
     mapping = mapping or MappingConfig()
     caster = RaySceneRaycaster()
     caster.load(UsdModel.from_file(scene))
@@ -151,27 +121,35 @@ def build_aic_premap(
         cloud = PointCloud2.from_numpy(points, frame_id=frame, timestamp=0.0)
         store.stream(stream_key(map_cloud_stream(AIC_MAP_NAME)), PointCloud2).append(cloud, ts=0.0)
         locations = InteractiveMarkerUpdate(
-            [named_pose(name, where.pose(frame)) for name, where in AIC_LOCATIONS.items()],
+            [named_pose(name, where.pose(frame)) for name, where in locations.items()],
             server_id="aic_premap",
             seq_num=1,
         )
         store.stream(stream_key(f"{frame}/named_locations"), InteractiveMarkerUpdate).append(
             locations, ts=0.0
         )
-    return {"viewpoints": len(viewpoints), "points": len(points), "locations": len(AIC_LOCATIONS)}
+    return {"viewpoints": len(viewpoints), "points": len(points), "locations": len(locations)}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--trajectory", type=Path, default=AIC_WALK)
     parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument(
+        "--locations",
+        type=Path,
+        default=AIC_LOCATIONS_FILE,
+        help="the named locations (patrol stops, charger) the premap carries, as a TOML file",
+    )
     args = parser.parse_args()
     out = args.out or get_generated_data_dir(AIC_PREMAP)
     scene = get_generated_data_dir(AIC_LOOP_DIR) / SCENE
     logger.info(
         "AIC premap built",
         out=str(out),
-        **build_aic_premap(scene, args.trajectory.expanduser(), out),
+        **build_aic_premap(
+            scene, args.trajectory.expanduser(), out, load_aic_locations(args.locations).locations
+        ),
     )
 
 

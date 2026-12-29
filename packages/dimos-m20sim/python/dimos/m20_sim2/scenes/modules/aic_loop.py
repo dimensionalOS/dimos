@@ -26,8 +26,13 @@ from numpy.typing import NDArray
 from pydantic import Field
 
 from dimos.hardware.hardware_module import Mounts
+from dimos.m20_sim2.scenes.aic_locations import (
+    AIC_LOCATIONS,
+    AIC_LOCATIONS_FILE,
+    load_aic_locations,
+)
 from dimos.m20_sim2.scenes.colliders import ColliderPolicy
-from dimos.m20_sim2.scenes.simplify import SCENE, Simplification, Spawn, simplify_scene
+from dimos.m20_sim2.scenes.simplify import SCENE, Simplification, simplify_scene
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.modules.scene import SimScene, SimSceneConfig
 from dimos.sim2.scene import scene_usd
@@ -49,12 +54,8 @@ AIC_LOOP_DIR = "m20_sim2/aic_loop1_v3831"
 # The recording's walk around the block (its camera's poses, in the scene's frame): the scene is kept along it, and mapped from it.
 AIC_WALK = AIC_LOOP_DATASET / "sim_live" / "traj.npz"
 
-# Jeff's sim test spawn, robot_open (spawns.v3241): on the sidewalk at (51.4, -29.7), its floor at z -4.014, facing -115 deg; its volume (the space the M20 takes above it) is measured from the M20's body when the scene is built.
-ROBOT_OPEN = Spawn(
-    path="/dimpi5_loop/spawns/robot_open",
-    translate=(51.4, -29.7, -4.014),
-    yaw_deg=-115.0,
-)
+# The spawn, from the scene's locations file (aic_loop_locations.toml); main() takes another with --locations.
+ROBOT_OPEN = AIC_LOCATIONS.spawn
 
 
 def m20_spawn_volume(
@@ -154,6 +155,12 @@ def main() -> None:
         "--walk", type=Path, default=AIC_WALK, help="keep the scene along this walk"
     )
     parser.add_argument(
+        "--locations",
+        type=Path,
+        default=AIC_LOCATIONS_FILE,
+        help="the scene's spawn (and named locations), as a TOML file",
+    )
+    parser.add_argument(
         "--spawn-margin",
         type=float,
         default=0.1,
@@ -164,7 +171,7 @@ def main() -> None:
     low, high = m20_spawn_volume(args.spawn_margin)
     how = replace(
         along_walk(AIC_LOOP, args.walk.expanduser()),
-        spawns=(replace(ROBOT_OPEN, low=low, high=high),),
+        spawns=(replace(load_aic_locations(args.locations).spawn, low=low, high=high),),
     )
     source = args.source.expanduser()
     # a pinned checkpoint names its version and content hash beside its root layer
