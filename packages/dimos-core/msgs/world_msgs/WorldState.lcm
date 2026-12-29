@@ -11,7 +11,7 @@ struct WorldState {
     // Unix nanoseconds at acquisition, including on incremental packets.
     // Use header.time_ns for ordering and scheduling on the source clock.
     int64_t acquired_at_wall_ns;
-    // The first 8 bytes of the sha256 of the scene file's bytes, as a big-endian signed int64
+    // The first 8 bytes of the scene's sha256 (over whatever scene text the producer hashes), as a big-endian signed int64
     int64_t model_revision;
     boolean incremental;
     int64_t base_sequence;
