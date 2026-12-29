@@ -249,6 +249,7 @@ async fn provide_files(
         })
     };
     let announce = {
+        let clock = clock.clone();
         let response = response.clone();
         async move {
             match build.await {

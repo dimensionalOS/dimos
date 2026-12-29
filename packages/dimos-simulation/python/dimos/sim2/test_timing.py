@@ -141,6 +141,7 @@ async def test_host_pause_does_not_consume_a_scan_or_expire_a_target(
         assert [r.position for r in joints] == [r.position for r in control_joints]
         assert len(scans) == 1
         assert scans[0].ts == imus[0].ts
+        assert type(scans[0]).lcm_decode(scans[0].lcm_encode()).ts == scans[0].ts
         sweep = np.ptp(scans[0].offset_times_u32())
         if use_sim_time:
             assert 90 * MS < sweep <= 100 * MS

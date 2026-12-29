@@ -28,6 +28,7 @@ from pytest_mock import MockerFixture
 # Its hardware is described in USD, built as the module is imported.
 pytest.importorskip("pxr")
 
+from dimos.core.clock import Clock
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import (
     MetaBlueprint,
@@ -340,10 +341,10 @@ class _Clock:
 
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
-    """HardwareModule's time.time and asyncio.sleep, on a clock the test moves."""
+    """Advance the clock explicitly as the hardware republishes TF."""
     fake = _Clock()
-    monkeypatch.setattr(hardware_module, "time", fake)
-    monkeypatch.setattr(hardware_module, "asyncio", fake)
+    monkeypatch.setattr(Clock, "time", fake.time)
+    monkeypatch.setattr(Clock, "sleep_async", fake.sleep)
     return fake
 
 

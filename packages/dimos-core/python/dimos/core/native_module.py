@@ -32,9 +32,7 @@ Example usage::
         cmd_vel: In[Twist]
 
     # Works with autoconnect, remappings, etc.
-    from dimos.core.transport_factory import make_transport
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.core.coordination.module_coordinator import ModuleCoordinator
+    from dimos.core.coordination.module_coordinator import ModuleCoordinator
     ModuleCoordinator.build(autoconnect(
         MyCppModule.blueprint(),
         SomeConsumer.blueprint(),
@@ -66,6 +64,7 @@ from dimos.core.core import rpc
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.transport_factory import make_transport, session_config
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.protocol.service.lcmservice import LCMConfig, default_lcm_url
 from dimos.protocol.service.spec import SessionConfig
 from dimos.protocol.service.zenohservice import ZENOH_LOG_DIRECTIVES, ZenohConfig

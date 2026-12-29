@@ -395,7 +395,7 @@ def test_a_premap_mcap_decodes_its_cloud_past_unrelated_name_clashes(tmp_path):
 def test_sparse_clouds_are_logged_once_per_change_and_warn_once_past_the_grace(module, mocker):
     m = module(live_cloud="local_map", min_local_points=3, sparse_cloud_grace_s=10.0)
     logger = mocker.patch.object(relocalization, "logger")
-    clock = mocker.patch.object(relocalization, "time").monotonic
+    clock = mocker.patch.object(m.clock, "now")
     sparse = PointCloud2.from_numpy(np.zeros((2, 3), dtype=np.float32))
     ready = PointCloud2.from_numpy(np.zeros((3, 3), dtype=np.float32))
 

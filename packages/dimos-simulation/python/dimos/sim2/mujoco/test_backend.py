@@ -421,7 +421,10 @@ def test_a_motor_command_drives_a_servo_with_its_own_gains(robot_model: UsdModel
     assert published.joints("dog")[1][0, 0] == pytest.approx(0.5, abs=0.02)
 
 
-def test_contact_sampling_preserves_trajectory_and_measures_current_capture(world, robot_model):
+@pytest.mark.parametrize("use_sim_time", [False, True])
+def test_contact_sampling_preserves_trajectory_and_measures_current_capture(
+    world, robot_model, use_sim_time
+):
     with (
         contextlib.closing(MujocoBackend(world, [SimulatedRobot("dog", robot_model)])) as baseline,
         contextlib.closing(
@@ -429,7 +432,7 @@ def test_contact_sampling_preserves_trajectory_and_measures_current_capture(worl
         ) as observed,
     ):
         baseline.wall_origin_ns = observed.wall_origin_ns = 1_000_000_000
-        mirror = DeviceState()
+        mirror = DeviceState(use_sim_time=use_sim_time)
         stamps = set()
         contact_samples = []
         for _ in range(500):
@@ -438,7 +441,7 @@ def test_contact_sampling_preserves_trajectory_and_measures_current_capture(worl
             mujoco.mj_step(baseline.model, baseline.data)
             mujoco.mj_step(observed.model, observed.data)
             baseline.frame()
-            state = observed.frame()
+            state = observed.frame(use_sim_time=use_sim_time)
             assert state.acquired_at_wall_ns == 1_000_000_000 + state.header.time_ns
             mirror.apply(state)
             np.testing.assert_array_equal(observed.data.qpos, baseline.data.qpos)

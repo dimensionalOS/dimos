@@ -584,7 +584,7 @@ class PointCloud2(Timestamped):
 
         # A fresh stamp: the generated Header shares one default Time across every
         # message, so writing into it leaks into other encodes. An unstamped cloud
-        # encodes as zero, which lcm_decode maps back to None.
+        # encodes as zero. A timed lidar sweep can also start at simulation zero.
         ts = self.ts or 0.0
         msg.header.stamp = Time(sec=int(ts), nsec=int((ts - int(ts)) * 1e9))
 
@@ -718,7 +718,7 @@ class PointCloud2(Timestamped):
                 pointcloud=pc,
                 frame_id=msg.header.frame_id if hasattr(msg, "header") else "",
                 ts=msg.header.stamp.sec + msg.header.stamp.nsec / 1e9
-                if hasattr(msg, "header")
+                if hasattr(msg, "header") and (msg.header.stamp.sec or msg.header.stamp.nsec)
                 else None,
                 seq=msg.header.seq if hasattr(msg, "header") else 0,
             )
@@ -894,7 +894,15 @@ class PointCloud2(Timestamped):
             pointcloud=pcd_t,
             frame_id=msg.header.frame_id if hasattr(msg, "header") else "",
             ts=msg.header.stamp.sec + msg.header.stamp.nsec / 1e9
+            # For a timed sweep zero is the origin of the firing offsets.
+            # Plain clouds keep the existing zero-means-unstamped convention.
             if hasattr(msg, "header")
+            and (
+                msg.header.stamp.sec
+                or msg.header.stamp.nsec
+                or offset_time_offset is not None
+                or time_offset is not None
+            )
             else None,
             seq=msg.header.seq if hasattr(msg, "header") else 0,
         )

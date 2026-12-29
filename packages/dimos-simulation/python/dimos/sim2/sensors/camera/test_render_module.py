@@ -318,15 +318,19 @@ def test_renderer_cannot_take_a_camera_assigned_to_another_owner(world, tmp_path
 
 
 @pytest.mark.parametrize(("times", "renders"), [([100.2], 0), ([100.0, 100.2], 1)])
-def test_age_limit_applies_before_and_after_a_render(mocker, request, times, renders):
-    camera = CameraRenderModule(renderer=MujocoRenderer, cameras=("a",))
+@pytest.mark.parametrize("use_sim_time", [False, True])
+def test_age_limit_applies_before_and_after_a_render(mocker, request, times, renders, use_sim_time):
+    camera = CameraRenderModule(renderer=MujocoRenderer, cameras=("a",), use_sim_time=use_sim_time)
     request.addfinalizer(camera.stop)
     camera._cameras["a"] = CameraConfig("a", hz=10)
     camera._sampling["a"] = Acquisition(10)
     camera.renderer = mocker.Mock()
     camera.renderer.render.return_value = {"a": (None, None)}
     clock = mocker.patch("dimos.sim2.sensors.camera.modules.render_module.time")
-    clock.time.side_effect = times
+    if use_sim_time:
+        mocker.patch.object(camera.clock, "time", side_effect=[t - 100 for t in times])
+    else:
+        clock.time.side_effect = times
     clock.monotonic.return_value = 10.0
     sample = WorldState(
         header=SampleHeader(clock_id="test", time_ns=0),
