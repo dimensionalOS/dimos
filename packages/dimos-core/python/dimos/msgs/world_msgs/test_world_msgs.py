@@ -45,7 +45,7 @@ def observation(entity_id: int, key: str, value: object) -> CborObservation:
 
 def complete_world_state() -> WorldState:
     body_values = [1.0, 2.0, 0.3, 0.0, 0.0, 0.7071067811865476, 0.7071067811865476]
-    body_values += [0.5, 0.0, 0.0, 0.0, 0.0, 0.25, 0.1, 0.0, -9.81, 0.0, 0.0, -0.5]
+    body_values += [0.5, 0.0, 0.0, 0.0, 0.0, 0.25, 0.1, 0.0, 0.0, 0.0, 0.0, -0.5]
     joint_values = [0.1, 0.0, 3.0, -0.7, 1.5, -12.0]
     names = [observation(BASE, "path", "go2/base_link"), observation(HIP, "path", "go2/FL_hip")]
     names += [

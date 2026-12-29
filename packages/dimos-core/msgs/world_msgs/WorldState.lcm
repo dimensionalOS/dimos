@@ -17,7 +17,7 @@ struct WorldState {
 
     // One row of 19 doubles per body, measured at the body origin in world axes.
     // xyz (m), quaternion xyzw, linear and angular velocity, linear and angular
-    // acceleration (SI). Linear acceleration includes gravity in free fall.
+    // acceleration (SI). Linear acceleration is without gravity: a body at rest reads 0.
     int32_t body_ids_length;
     int64_t body_ids[body_ids_length];
     int32_t body_values_length;
