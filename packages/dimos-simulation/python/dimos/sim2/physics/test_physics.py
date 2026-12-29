@@ -15,8 +15,8 @@
 import numpy as np
 import pytest
 
-from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.physics.drives import usd_with_drives
 from dimos.utils.usd_utils.pxr import frame_path, layer_from, load_pxr
@@ -41,14 +41,7 @@ def test_unsupported_cbor_rejects_whole_action_before_joint_mutation(backend, mo
     with pytest.raises(ValueError, match="unsupported CBOR command"):
         backend.apply_action(
             motor_commands(positions=(0.5,)),
-            [
-                CborCommand(
-                    entity_id="world",
-                    key="unknown",
-                    value_length=1,
-                    value=b"\x01",
-                )
-            ],
+            [NamedCbor("world", "unknown", b"\x01")],
         )
     np.testing.assert_array_equal(backend.data.ctrl, before)
     for _ in range(100):

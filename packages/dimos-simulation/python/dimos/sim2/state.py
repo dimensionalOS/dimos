@@ -17,18 +17,23 @@
 Sensors subscribe to the complete observations stream. A reader of the optional
 changes stream keeps a WorldMirror and supplies SimModule.snapshot for recovery.
 The base is the *published* sequence, independent of the physics/acquisition rates.
+Entities are int64 ids the producer assigns (0 is the world); every complete packet names
+each one with a "path" CborObservation, which a mirror keeps across change packets.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
+from functools import lru_cache
+from hashlib import sha256
+import secrets
 from typing import TypeAlias
 
+import cbor2
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.msgs.raw.sensor_msgs.JointState import JointState
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
-from dimos.sim2.cbor import validate_cbor_entries
+from dimos.sim2.cbor import NamedCbor, validate_cbor_entries
 
 Rows: TypeAlias = NDArray[np.float64]
 BODY_WIDTH = 19
@@ -38,43 +43,125 @@ LINEAR_VELOCITY = slice(7, 10)
 ANGULAR_VELOCITY = slice(10, 13)
 LINEAR_ACCELERATION = slice(13, 16)
 ANGULAR_ACCELERATION = slice(16, 19)
+# A joint row's values, in order.
+JOINT_FIELDS = ("position", "velocity", "effort")
+JOINT_WIDTH = len(JOINT_FIELDS)
+# The entity id of the world itself.
+WORLD_ID = 0
+# The CborObservation key that names an entity (a CBOR text string), in every complete packet.
+PATH = "path"
+# The path a producer gives the world itself (its id is WORLD_ID).
+WORLD_PATH = "world"
+
+
+def hashed_id(text: str) -> int:
+    """A name as a header id: the first 8 bytes of its UTF-8 sha256, as a big-endian signed int64."""
+    return int.from_bytes(sha256(text.encode()).digest()[:8], "big", signed=True)
+
+
+def random_clock_id() -> int:
+    """A new clock's SampleHeader.clock_id: a random int64."""
+    return int.from_bytes(secrets.token_bytes(8), "big", signed=True)
 
 
 def body_rows(state: WorldState) -> Rows:
-    """Pose, twist and physical acceleration in body_ids order, in world axes."""
+    """Pose, twist and acceleration without gravity in body_ids order, in world axes."""
     count = len(state.body_ids)
     if state.body_ids_length != count or state.body_values_length != count * BODY_WIDTH:
         raise ValueError("invalid body row count")
     return np.asarray(state.body_values, dtype=np.float64).reshape(count, BODY_WIDTH)
 
 
-def _joint_rows(joints: JointState) -> Rows:
-    return np.column_stack((joints.position, joints.velocity, joints.effort))
+def joint_rows(state: WorldState) -> Rows:
+    """Position, velocity and effort in joint_ids order."""
+    count = len(state.joint_ids)
+    if state.joint_ids_length != count or state.joint_values_length != count * JOINT_WIDTH:
+        raise ValueError("invalid joint row count")
+    return np.asarray(state.joint_values, dtype=np.float64).reshape(count, JOINT_WIDTH)
 
 
-def _joints(template: JointState, names: list[str], rows: Rows) -> JointState:
-    count = len(names)
-    return JointState(
-        header=template.header,
-        name_length=count,
-        position_length=count,
-        velocity_length=count,
-        effort_length=count,
-        name=names,
-        position=rows[:, 0].tolist(),
-        velocity=rows[:, 1].tolist(),
-        effort=rows[:, 2].tolist(),
-    )
+@lru_cache(maxsize=65536)
+def _path(raw: bytes) -> str:
+    path = cbor2.loads(raw)
+    if not isinstance(path, str) or not path:
+        raise ValueError("an entity path is a nonempty CBOR text string")
+    return path
 
 
-def _identity(state: WorldState) -> tuple[str, int, str, str]:
+def entity_paths(state: WorldState) -> dict[int, str]:
+    """Each named entity's id -> its path, from the packet's "path" observations."""
+    return {
+        prop.entity_id: _path(bytes(prop.value))
+        for prop in state.cbor_observations
+        if prop.key == PATH
+    }
+
+
+def entity_ids(state: WorldState) -> dict[str, int]:
+    """Each named entity's path -> its id."""
+    return {path: entity for entity, path in entity_paths(state).items()}
+
+
+def _named(ids: Iterable[int], paths: dict[int, str]) -> list[str]:
+    try:
+        return [paths[entity] for entity in ids]
+    except KeyError as exc:
+        raise ValueError(f"entity {exc.args[0]} has no path") from exc
+
+
+def body_names(state: WorldState) -> list[str]:
+    """The path of each body row, in body_ids order."""
+    return _named(state.body_ids, entity_paths(state))
+
+
+def joint_names(state: WorldState) -> list[str]:
+    """The path of each joint row, in joint_ids order."""
+    return _named(state.joint_ids, entity_paths(state))
+
+
+@lru_cache(maxsize=8)
+def naming(paths: tuple[str, ...]) -> tuple[dict[str, int], tuple[CborObservation, ...]]:
+    """A producer's ids for ``paths`` (1, 2, ... in order) and the "path" observations naming them."""
+    ids = {path: entity for entity, path in enumerate(paths, start=WORLD_ID + 1)}
+    if len(ids) != len(paths):
+        raise ValueError("duplicate entity path")
+    return ids, tuple(_path_row(entity, path) for path, entity in ids.items())
+
+
+def _path_row(entity: int, path: str) -> CborObservation:
+    raw = cbor2.dumps(path)
+    return CborObservation(entity_id=entity, key=PATH, value=raw, value_length=len(raw))
+
+
+class EntityIds:
+    """A command producer's path -> id map, learned from the complete packets of the world it commands."""
+
+    def __init__(self) -> None:
+        self.ids: dict[str, int] = {}
+        self._identity: tuple[int, int, int, int] | None = None
+
+    def learn(self, state: WorldState) -> None:
+        """Take the ids of ``state``'s producer, once per (clock, epoch, source, model revision)."""
+        if not state.incremental and _identity(state) != self._identity:
+            self.ids = entity_ids(state)
+            self._identity = _identity(state)
+
+    def resolve(self, paths: Iterable[str]) -> list[int] | None:
+        """The ids of ``paths``, or None before a packet naming all of them."""
+        try:
+            return [self.ids[path] for path in paths]
+        except KeyError:
+            return None
+
+
+def _identity(state: WorldState) -> tuple[int, int, int, int]:
     h = state.header
     return h.clock_id, h.epoch, h.source_id, state.model_revision
 
 
 def validate_state(state: WorldState) -> None:
     """Validate detached numeric data before it can become a reader's baseline."""
-    h, j = state.header, state.joint_truth
+    h = state.header
     if (
         not h.clock_id
         or not h.source_id
@@ -84,62 +171,91 @@ def validate_state(state: WorldState) -> None:
         raise ValueError("invalid acquisition identity")
     if state.incremental and not 0 <= state.base_sequence < h.sequence:
         raise ValueError("invalid base sequence")
-    for names in (state.body_ids, j.name):
-        if not all(names) or len(set(names)) != len(names):
-            raise ValueError("empty or duplicate row name")
-    if (
-        len(
-            {
-                len(j.name),
-                j.name_length,
-                j.position_length,
-                j.velocity_length,
-                j.effort_length,
-                len(j.position),
-                len(j.velocity),
-                len(j.effort),
-            }
-        )
-        != 1
-    ):
-        raise ValueError("invalid joint row count")
+    rows = (*state.body_ids, *state.joint_ids)
+    if WORLD_ID in rows or len(set(rows)) != len(rows):
+        raise ValueError("world, duplicate or shared row id")
     if state.cbor_observations_length != len(state.cbor_observations):
         raise ValueError("invalid property count")
-    if not state.incremental and state.cbor_observations:
-        validate_cbor_entries(state.cbor_observations, {"world", *state.body_ids, *j.name})
-    bodies = body_rows(state)
-    if not np.isfinite(bodies).all() or not np.isfinite(_joint_rows(j)).all():
+    if not state.incremental:
+        paths = entity_paths(state)
+        if len(set(paths.values())) != len(paths):
+            raise ValueError("duplicate entity path")
+        if not set(rows) <= paths.keys():
+            raise ValueError("every body and joint of a complete packet needs its path")
+        validate_cbor_entries(state.cbor_observations, {WORLD_ID, *rows, *paths})
+    bodies, joints = body_rows(state), joint_rows(state)
+    if not np.isfinite(bodies).all() or not np.isfinite(joints).all():
         raise ValueError("nonfinite world state")
     if not np.allclose(np.linalg.norm(bodies[:, ORIENTATION], axis=1), 1, atol=1e-6, rtol=0):
         raise ValueError("invalid body quaternion")
 
 
-def _packet(
+def world_state(
     latest: WorldState,
-    ids: list[str],
-    rows: Rows,
-    joints: JointState,
+    body_ids: Sequence[int],
+    bodies: Rows,
+    joint_ids: Sequence[int],
+    joints: Rows,
     properties: list[CborObservation],
     *,
     base: int | None = None,
 ) -> WorldState:
+    """A packet stamped as ``latest`` holding these rows; a change packet when ``base`` is given."""
     return WorldState(
         header=latest.header,
         acquired_at_wall_ns=latest.acquired_at_wall_ns,
         model_revision=latest.model_revision,
         incremental=base is not None,
         base_sequence=base if base is not None else 0,
-        body_ids_length=len(ids),
-        body_ids=ids,
-        body_values_length=rows.size,
-        body_values=rows.ravel().tolist(),
-        joint_truth=joints,
+        body_ids_length=len(body_ids),
+        body_ids=list(body_ids),
+        body_values_length=bodies.size,
+        body_values=bodies.ravel().tolist(),
+        joint_ids_length=len(joint_ids),
+        joint_ids=list(joint_ids),
+        joint_values_length=joints.size,
+        joint_values=joints.ravel().tolist(),
         cbor_observations_length=len(properties),
         cbor_observations=properties,
     )
 
 
-def _property_id(prop: CborObservation) -> tuple[str, str]:
+def named_world_state(
+    latest: WorldState,
+    bodies: Sequence[str],
+    body_values: Rows,
+    joints: Sequence[str] = (),
+    joint_values: Rows | None = None,
+    properties: Iterable[NamedCbor] = (),
+    *,
+    entities: Sequence[str] | None = None,
+) -> WorldState:
+    """A complete packet stamped as ``latest``, its rows and properties given by path ("world" for the world); the ids are a producer's for ``entities`` (default: the bodies, then the joints)."""
+    ids, paths = naming(tuple((*bodies, *joints) if entities is None else entities))
+    ids = {WORLD_PATH: WORLD_ID, **ids}
+    try:
+        rows = [
+            CborObservation(
+                entity_id=ids[prop.entity_id],
+                key=prop.key,
+                value_length=prop.value_length,
+                value=prop.value,
+            )
+            for prop in properties
+        ]
+        return world_state(
+            latest,
+            [ids[body] for body in bodies],
+            body_values,
+            [ids[joint] for joint in joints],
+            np.zeros((0, JOINT_WIDTH)) if joint_values is None else joint_values,
+            [*paths, *rows],
+        )
+    except KeyError as exc:
+        raise ValueError(f"not one of the producer's entities: {exc.args[0]}") from exc
+
+
+def _property_id(prop: CborObservation) -> tuple[int, str]:
     return prop.entity_id, prop.key
 
 
@@ -150,17 +266,18 @@ def changes_from(previous: WorldState | None, current: WorldState) -> WorldState
     if (
         previous is None
         or _identity(previous) != _identity(current)
-        or previous.body_ids != current.body_ids
-        or previous.joint_truth.name != current.joint_truth.name
+        # Decoded id arrays are tuples, constructed ones lists: compare the ids, not the containers.
+        or list(previous.body_ids) != list(current.body_ids)
+        or list(previous.joint_ids) != list(current.joint_ids)
         or list(map(_property_id, previous.cbor_observations))
         != list(map(_property_id, current.cbor_observations))
         or previous.header.sequence >= current.header.sequence
     ):
         return current
     bodies = body_rows(current)
-    joints = _joint_rows(current.joint_truth)
+    joints = joint_rows(current)
     bi = np.flatnonzero(np.any(body_rows(previous) != bodies, axis=1))
-    ji = np.flatnonzero(np.any(_joint_rows(previous.joint_truth) != joints, axis=1))
+    ji = np.flatnonzero(np.any(joint_rows(previous) != joints, axis=1))
     # Sensors often repeat one contact acquisition for several physics
     # steps. Compare the encoded bytes without decoding or losing precision.
     properties = [
@@ -174,22 +291,22 @@ def changes_from(previous: WorldState | None, current: WorldState) -> WorldState
         and len(properties) == len(current.cbor_observations)
     ):
         return current
-    names = [current.joint_truth.name[i] for i in ji]
-    return _packet(
+    return world_state(
         current,
         [current.body_ids[i] for i in bi],
         bodies[bi],
-        _joints(current.joint_truth, names, joints[ji]),
+        [current.joint_ids[i] for i in ji],
+        joints[ji],
         properties,
         base=previous.header.sequence,
     )
 
 
-def _replace(rows: Rows, ids: list[str], updates: Rows, names: list[str]) -> Rows:
+def _replace(rows: Rows, ids: list[int], updates: Rows, changed: list[int]) -> Rows:
     result = rows.copy()
-    indices = {name: index for index, name in enumerate(ids)}
+    indices = {entity: index for index, entity in enumerate(ids)}
     try:
-        result[[indices[name] for name in names]] = updates
+        result[[indices[entity] for entity in changed]] = updates
     except KeyError as exc:
         raise ValueError(f"unknown row: {exc.args[0]}") from exc
     return result
@@ -198,7 +315,7 @@ def _replace(rows: Rows, ids: list[str], updates: Rows, names: list[str]) -> Row
 class WorldMirror:
     """Fold one ordered changes subscription. Only complete current state is exposed.
 
-    A gap invalidates the baseline even when all row names are known. With no
+    A gap invalidates the baseline even when all row ids are known. With no
     snapshot RPC, or on a failed recovery, wait for a compatible full packet.
     Duplicates and messages overtaken by a snapshot produce no acquisition.
     """
@@ -207,7 +324,7 @@ class WorldMirror:
         self._snapshot = snapshot
         self.current: WorldState | None = None
         self.recoveries = 0
-        self._latest: tuple[str, int, str, int] | None = None
+        self._latest: tuple[int, int, int, int] | None = None
         self._latest_time_ns = -1
 
     def apply(self, packet: WorldState) -> WorldState | None:
@@ -261,16 +378,17 @@ class WorldMirror:
             self.recoveries += 1
         self.current = None
         bodies = _replace(body_rows(current), current.body_ids, body_rows(packet), packet.body_ids)
-        before, after = current.joint_truth, packet.joint_truth
-        joints = _replace(_joint_rows(before), before.name, _joint_rows(after), after.name)
+        joints = _replace(
+            joint_rows(current), current.joint_ids, joint_rows(packet), packet.joint_ids
+        )
         updates = {_property_id(prop): prop for prop in packet.cbor_observations}
         if len(updates) != len(packet.cbor_observations):
             raise ValueError("duplicate property update")
         properties = [updates.pop(_property_id(old), old) for old in current.cbor_observations]
         if updates:
             raise ValueError("unknown property update")
-        result = _packet(
-            packet, current.body_ids, bodies, _joints(after, before.name, joints), properties
+        result = world_state(
+            packet, current.body_ids, bodies, current.joint_ids, joints, properties
         )
         validate_state(result)
         self.current = result

@@ -15,23 +15,24 @@
 """Engine-independent dynamics. Reads return detached records for one acquisition.
 
 SimModule calls every operation on its physics thread, between native steps.
+A backend names bodies and joints by path; capture gives them the ids a WorldState carries.
 """
 
 from collections.abc import Mapping
 import time
 from typing import Protocol, runtime_checkable
 
+import numpy as np
+
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.sensor_msgs.JointState import JointState
-from dimos.msgs.raw.std_msgs.Header import Header
-from dimos.msgs.raw.std_msgs.Time import Time
-from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
-from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
+from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.devices import SimulatedRobot
-from dimos.sim2.state import Rows, validate_state
+from dimos.sim2.state import JOINT_WIDTH, Rows, named_world_state, validate_state
 
 
 class PhysicsBackend(Protocol):
@@ -48,11 +49,11 @@ class PhysicsBackend(Protocol):
         ...
 
     def read_joints(self, joint_ids: tuple[str, ...]) -> JointState: ...
-    def read_cbor_observations(self, acquired_at_wall_ns: int) -> list[CborObservation]: ...
+    def read_cbor_observations(self, acquired_at_wall_ns: int) -> list[NamedCbor]: ...
     def apply_action(
-        self, joint_commands: list[JointCommand], cbor_commands: list[CborCommand]
+        self, joint_commands: list[JointCommand], cbor_commands: list[NamedCbor]
     ) -> None:
-        """Validate the whole action, then apply it; raise ValueError without mutation on rejection."""
+        """Validate the whole action (joints and entities by path), then apply it; raise ValueError without mutation on rejection."""
         ...
 
     def hold(self, joint_ids: tuple[str, ...]) -> None: ...
@@ -71,10 +72,15 @@ class MountedBackend(Protocol):
     ) -> None: ...
 
 
+def entity_paths_of(backend: PhysicsBackend) -> tuple[str, ...]:
+    """Every entity ``backend`` names, in the order their ids are given: its bodies, then its joints."""
+    return (*backend.body_ids, *backend.joint_ids)
+
+
 def capture(
     backend: PhysicsBackend,
     header: SampleHeader,
-    revision: str,
+    revision: int,
     joint_ids: tuple[str, ...] = (),
     *,
     acquired_at_wall_ns: int | None = None,
@@ -83,23 +89,49 @@ def capture(
     # Take one stamp for the state and any contacts measured on this step.
     if acquired_at_wall_ns is None:
         acquired_at_wall_ns = time.time_ns()
+    joint_names = joint_ids or backend.joint_ids
     bodies = backend.read_bodies()
-    joints = backend.read_joints(joint_ids or backend.joint_ids)
-    cbor_observations = backend.read_cbor_observations(acquired_at_wall_ns)
-    sec, nsec = divmod(header.time_ns, 1_000_000_000)
-    joints.header = Header(stamp=Time(sec=sec, nsec=nsec))
-    sample = WorldState(
-        header=header,
-        acquired_at_wall_ns=acquired_at_wall_ns,
-        model_revision=revision,
-        body_ids_length=len(bodies),
-        body_ids=list(backend.body_ids),
-        body_values_length=bodies.size,
-        body_values=bodies.ravel().tolist(),
-        joint_truth=joints,
-        cbor_observations_length=len(cbor_observations),
-        cbor_observations=cbor_observations,
+    joints = backend.read_joints(joint_names)
+    sample = named_world_state(
+        WorldState(header=header, acquired_at_wall_ns=acquired_at_wall_ns, model_revision=revision),
+        backend.body_ids,
+        bodies,
+        joint_names,
+        np.column_stack((joints.position, joints.velocity, joints.effort)).reshape(-1, JOINT_WIDTH),
+        backend.read_cbor_observations(acquired_at_wall_ns),
+        entities=entity_paths_of(backend),
     )
-
     validate_state(sample)
     return sample
+
+
+def named_action(
+    command: ActionCommand, paths: Mapping[int, str], joint_paths: Mapping[int, str] | None = None
+) -> tuple[list[JointCommand], list[NamedCbor]]:
+    """``command``'s joint targets and CBOR operations with their ids resolved to the paths a backend takes; ``joint_paths`` (default ``paths``) are the ids a joint target may address."""
+    joints = paths if joint_paths is None else joint_paths
+    joint_commands = []
+    for row in command.joint_commands:
+        if row.joint_ids_length != len(row.joint_ids) or row.values_length != len(row.values):
+            raise ValueError("invalid joint target count")
+        try:
+            names = [joints[joint] for joint in row.joint_ids]
+        except KeyError as exc:
+            raise ValueError(f"not a joint id: {exc.args[0]}") from exc
+        joint_commands.append(
+            JointCommand(
+                interface_name=row.interface_name,
+                joint_names_length=len(names),
+                joint_names=names,
+                values_length=len(row.values),
+                values=list(row.values),
+            )
+        )
+    try:
+        cbor_commands = [
+            NamedCbor(paths[row.entity_id], row.key, bytes(row.value))
+            for row in command.cbor_commands
+        ]
+    except KeyError as exc:
+        raise ValueError(f"not an entity id: {exc.args[0]}") from exc
+    return joint_commands, cbor_commands

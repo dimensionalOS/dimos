@@ -24,7 +24,7 @@ class Acquisition:
         if not math.isfinite(hz) or hz <= 0:
             raise ValueError("sensor rate must be finite and positive")
         self.period_ns = round(1e9 / hz)
-        self.clock_id: str | None = None
+        self.clock_id: int | None = None
         self.epoch = -1
         self.last_ns = -1
         self.next_ns = 0
