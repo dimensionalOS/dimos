@@ -48,7 +48,7 @@ class PhysicsBackend(Protocol):
         ...
 
     def read_joints(self, joint_ids: tuple[str, ...]) -> JointState: ...
-    def read_cbor_observations(self, acquired_at_wall_ns: int) -> list[CborObservation]: ...
+    def read_cbor_observations(self, stamp_ns: int) -> list[CborObservation]: ...
     def apply_action(
         self, joint_commands: list[JointCommand], cbor_commands: list[CborCommand]
     ) -> None:
@@ -78,6 +78,7 @@ def capture(
     joint_ids: tuple[str, ...] = (),
     *,
     acquired_at_wall_ns: int | None = None,
+    use_sim_time: bool = False,
 ) -> WorldState:
     """Live and stepped evaluators sample the same detached full state."""
     # Take one stamp for the state and any contacts measured on this step.
@@ -85,7 +86,9 @@ def capture(
         acquired_at_wall_ns = time.time_ns()
     bodies = backend.read_bodies()
     joints = backend.read_joints(joint_ids or backend.joint_ids)
-    cbor_observations = backend.read_cbor_observations(acquired_at_wall_ns)
+    cbor_observations = backend.read_cbor_observations(
+        header.time_ns if use_sim_time else acquired_at_wall_ns
+    )
     sec, nsec = divmod(header.time_ns, 1_000_000_000)
     joints.header = Header(stamp=Time(sec=sec, nsec=nsec))
     sample = WorldState(

@@ -51,4 +51,4 @@ sim2_basic = autoconnect(
     ),
     SimModule.blueprint(backend=MujocoBackend, joint_ids=("world/joints/tool_joint",)),
     SimJointEncoderModule.blueprint(sensor=EncoderConfig(("world/joints/tool_joint",))),
-).global_config(viewer="none", transport="zenoh", n_workers=5)
+).global_config(use_sim_time=True, viewer="none", transport="zenoh", n_workers=5)

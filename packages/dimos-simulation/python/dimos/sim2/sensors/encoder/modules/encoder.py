@@ -99,5 +99,7 @@ class SimJointEncoderModule(Module):
         if sample is not None:
             if self.config.publish_sim_time:
                 self.sim_joint_state.publish(sample)
-            self.joint_state.publish(public_measurement(truth, sample))
+            self.joint_state.publish(
+                public_measurement(truth, sample, use_sim_time=self.clock.simulated)
+            )
             self._publication_rate.published()

@@ -135,5 +135,5 @@ class SimImuModule(SimHardwareModule):
         if sample is not None:
             if self.config.publish_sim_time:
                 self.sim_imu.publish(sample)
-            self.imu.publish(public_measurement(truth, sample))
+            self.imu.publish(public_measurement(truth, sample, use_sim_time=self.clock.simulated))
             self._publication_rate.published()

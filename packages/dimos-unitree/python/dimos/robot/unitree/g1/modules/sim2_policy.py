@@ -85,6 +85,7 @@ class G1PolicyModule(Module):
         self._lock = threading.RLock()
         self._velocity = np.zeros(3)
         self._until = 0.0
+        self._live = False
         self._identity = -1
         self._last_action: ActionCommand | None = None
         self._joints: dict[int, JointState] = {}
@@ -113,18 +114,35 @@ class G1PolicyModule(Module):
 
         self._task.start()
         self._task.reset_runtime_state(reactivate=True)
+        self.clock.on_reset(self._reset_policy)
+
+    def _reset_policy(self) -> None:
+        with self._lock:
+            self._identity = -1
+            self._last_action = None
+            self._imus.clear()
+            self._joints.clear()
+            self._until = 0.0
+            self._velocity.fill(0)
+            self._arm_targets[:] = POLICY.default_positions_29[15:]
+            self._task.reset_runtime_state(reactivate=True)
 
     async def handle_cmd_vel(self, twist: Twist) -> None:
-        self.move(twist)
+        # A dropped live input must stop commanding motion even across a pause.
+        self._set_velocity(twist, 0.3, live=True)
 
     @rpc
     def move(self, twist: Twist, duration: float = 0.3) -> None:
+        self._set_velocity(twist, duration, live=False)
+
+    def _set_velocity(self, twist: Twist, duration: float, *, live: bool) -> None:
         values = (twist.linear.x, twist.linear.y, twist.angular.z)
         if not np.isfinite((*values, duration)).all() or duration <= 0:
             raise ValueError("finite velocity and positive duration required")
         with self._lock:
             self._velocity = np.clip(values, [-0.5, -0.3, -0.6], [0.5, 0.3, 0.6])
-            self._until = time.monotonic() + duration
+            self._live = live
+            self._until = (time.monotonic() if live else self.clock.now()) + duration
 
     @rpc
     def arm_joint(self, name: str, position: float) -> None:
@@ -191,7 +209,8 @@ class G1PolicyModule(Module):
             if identity == self._identity:
                 return self._last_action
             now = identity / 1e9
-            velocity = self._velocity if time.monotonic() < self._until else np.zeros(3)
+            lease_time = now if self.clock.simulated and not self._live else time.monotonic()
+            velocity = self._velocity if lease_time < self._until else np.zeros(3)
             self._task.set_velocity_command(
                 float(velocity[0]), float(velocity[1]), float(velocity[2]), t_now=now
             )
@@ -240,7 +259,7 @@ class G1PolicyModule(Module):
             self._last_action = ActionCommand(
                 header=SampleHeader(
                     clock_id=self._clock_id,
-                    epoch=0,
+                    epoch=self.clock.epoch,
                     time_ns=identity,
                     source_id=self.config.instance_name or "g1/groot",
                     sequence=identity // self.config.period_ns,

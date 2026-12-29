@@ -36,6 +36,21 @@ def test_physics_advances_without_any_controller(make_sim):
     assert sim.status()["epoch"] == 0
 
 
+def test_pause_holds_physics_until_resume(make_sim, command):
+    sim = make_sim(use_sim_time=True)
+    sim.set_paused(True)
+    frozen = sim.inspect().header
+    assert sim.status()["paused"]
+    sim.submit(command(frozen, ttl=0.1))
+    # Each inspect is a round trip through the owner thread, including while paused.
+    assert sim.inspect().header.time_ns == frozen.time_ns
+    assert sim.status()["accepted_commands"] == 0
+    sim.set_paused(False)
+    wait_until(lambda: sim.status()["expired_targets"] > 0, timeout=3)
+    assert sim.status()["accepted_commands"] == 1
+    assert sim.inspect().header.time_ns >= frozen.time_ns + 100_000_000
+
+
 def test_delayed_valid_action_applies_without_rewinding_or_waiting(make_sim, command):
     sim = make_sim(joint_ids=("world/world/left_mount/cartesian_pusher/joints/slide_x",))
     sample = sim.inspect()

@@ -67,28 +67,45 @@ def run_with_pause(sim, command, mocker):
     assert expirations == [100 * MS]
     assert [s.header.time_ns for s in frames] == list(range(0, 101 * MS, 2 * MS))
     assert frames[0].acquired_at_wall_ns == ORIGIN
-    assert frames[21].acquired_at_wall_ns - frames[20].acquired_at_wall_ns == 162 * MS
+    assert frames[21].acquired_at_wall_ns - frames[20].acquired_at_wall_ns == pytest.approx(
+        (160 + 2 / sim.config.playback_rate) * MS, abs=1
+    )
     return frames
 
 
+@pytest.mark.parametrize(
+    ("use_sim_time", "rate"), [(False, 1.0), (True, 1.0), (True, 0.5), (True, 0.35)]
+)
 async def test_host_pause_does_not_consume_a_scan_or_expire_a_target(
-    mujoco_usd, world, command, mocker
+    mujoco_usd, world, command, mocker, use_sim_time, rate
 ):
     with ExitStack() as cleanup:
-        sim = SimModule(scene=world, backend=MujocoBackend)
+        sim = SimModule(
+            playback_rate=rate, use_sim_time=use_sim_time, scene=world, backend=MujocoBackend
+        )
         cleanup.callback(sim.stop)
         sim._scene = world
         frames = run_with_pause(sim, command, mocker)
-        imu = SimImuModule(usd=world, sensor=ImuConfig(f"{TOOL}/imu", hz=50), publish_sim_time=True)
+        imu = SimImuModule(
+            usd=world,
+            sensor=ImuConfig(f"{TOOL}/imu", hz=50),
+            publish_sim_time=True,
+            use_sim_time=use_sim_time,
+        )
         cleanup.callback(imu.dispose)
         imu._simulation = sim
         imu.build()
         transforms = TF()
         mocker.patch.object(imu, "_tf", transforms)
-        encoder = SimJointEncoderModule(sensor=EncoderConfig(None, hz=50), publish_sim_time=True)
+        encoder = SimJointEncoderModule(
+            sensor=EncoderConfig(None, hz=50), publish_sim_time=True, use_sim_time=use_sim_time
+        )
         cleanup.callback(encoder.dispose)
         lidar = SimLidarModule(
-            usd=world, sensor=LidarConfig(f"{TOOL}/lidar"), raycaster=MujocoRaycaster
+            usd=world,
+            sensor=LidarConfig(f"{TOOL}/lidar"),
+            raycaster=MujocoRaycaster,
+            use_sim_time=use_sim_time,
         )
         cleanup.callback(lidar.dispose)
         lidar.open_sensor(world)
@@ -111,17 +128,24 @@ async def test_host_pause_does_not_consume_a_scan_or_expire_a_target(
             await encoder.handle_observations(state)
             lidar.acquire(state)
             if state.header.time_ns % (20 * MS) == 0:
-                stamp = state.acquired_at_wall_ns / 1e9
+                stamp = (state.header.time_ns if use_sim_time else state.acquired_at_wall_ns) / 1e9
                 assert transforms.get("world", f"{TOOL}/imu", stamp, 0.000001) is not None
 
         for readings in (control_imus, control_joints):
             assert [r.ts for r in readings] == [0, 0.02, 0.04, 0.06, 0.08, 0.1]
         for readings in (imus, joints):
-            assert [r.ts for r in readings] == [s.acquired_at_wall_ns / 1e9 for s in frames[::10]]
+            assert [r.ts for r in readings] == [
+                (s.header.time_ns if use_sim_time else s.acquired_at_wall_ns) / 1e9
+                for s in frames[::10]
+            ]
         assert [r.position for r in joints] == [r.position for r in control_joints]
         assert len(scans) == 1
         assert scans[0].ts == imus[0].ts
-        assert np.ptp(scans[0].offset_times_u32()) > 240 * MS
+        sweep = np.ptp(scans[0].offset_times_u32())
+        if use_sim_time:
+            assert 90 * MS < sweep <= 100 * MS
+        else:
+            assert sweep > 240 * MS
 
 
 def scan_window(*wall_ms):

@@ -27,6 +27,8 @@ import uuid
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
+from dimos.core.transport import PubSubTransport
+from dimos.core.transport_factory import make_transport
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
@@ -49,6 +51,8 @@ class SimConfig(SceneConfig):
     backend: Callable[[], PhysicsBackend]
     dt_ns: int = 2_000_000
     pace_to_wall_time: bool = True
+    # Host pacing only. Physics dt, sample times and command leases are unchanged.
+    playback_rate: float = 1.0
     observation_hz: float = 500
     # The local observations stream stays complete, even for LATEST mailboxes.
     # This additional stream is opt-in for remote subscribers with WorldMirror.
@@ -76,6 +80,8 @@ class SimModule(Module):
         self._backend = self.config.backend()
         self._composed = threading.Event()
         self._threads: list[threading.Thread] = []
+        self._ticks: PubSubTransport[SampleHeader] | None = None
+        self._paused = False
         self._clock_id = uuid.uuid4().hex
         self._epoch = self._time_ns = 0
         self._observations: Queue[WorldState] = Queue(4)
@@ -88,6 +94,7 @@ class SimModule(Module):
         self._status_lock = threading.Lock()
         self._status: dict[str, Any] = {
             "status": "starting",
+            "paused": False,
             "error": "",
             "publication_error": "",
             "rejected_commands": 0,
@@ -113,6 +120,17 @@ class SimModule(Module):
             "sim_clock_id": self._clock_id,
             "sim_gravity_world": self.config.gravity_world,
         }
+
+    def _start_clock(self) -> None:
+        # The physics owner publishes the clock. It must never wait for itself.
+        if self.clock.simulated:
+            g = self.config.g
+            self._ticks = self.register_disposable(make_transport(g.clock_topic, SampleHeader, g=g))
+
+    @rpc
+    def set_paused(self, paused: bool) -> None:
+        """Acknowledge on the physics thread, between steps."""
+        self._request("pause", paused)
 
     @rpc
     def start(self) -> None:
@@ -201,6 +219,8 @@ class SimModule(Module):
 
     def _load(self) -> None:
         c = self.config
+        if not math.isfinite(c.playback_rate) or c.playback_rate <= 0:
+            raise ValueError("playback_rate must be finite and positive")
         if c.keyframe_interval < 1:
             raise ValueError("keyframe interval must be positive")
         if not 0 < c.dt_ns <= 20_000_000:
@@ -232,6 +252,7 @@ class SimModule(Module):
             self._header("sim/observations", "world"),
             self._model_revision,
             self.config.joint_ids,
+            use_sim_time=self.clock.simulated,
         )
 
     def _apply_commands(self) -> None:
@@ -337,9 +358,13 @@ class SimModule(Module):
             self._load()
             deadline = time.monotonic()
             report_at, report_time_ns = deadline, self._time_ns
-            step_s = self.config.dt_ns / 1e9
+            step_s = self.config.dt_ns / 1e9 / self.config.playback_rate
             while not self._done.is_set():
                 self._process_operations()
+                if self._paused:
+                    self._done.wait(0.01)
+                    deadline = time.monotonic()
+                    continue
                 if self.status()["status"] == "fault":
                     self._done.wait(0.01)
                     continue
@@ -350,7 +375,7 @@ class SimModule(Module):
                 if now - report_at >= 1.0:
                     factor = (self._time_ns - report_time_ns) / 1e9 / (now - report_at)
                     self._set_status(real_time_factor=factor)
-                    if factor < 0.9:
+                    if factor < 0.9 * self.config.playback_rate:
                         self._warn("Simulation is running below real time", real_time_factor=factor)
                     report_at, report_time_ns = now, self._time_ns
                 if self.config.pace_to_wall_time:
@@ -383,6 +408,11 @@ class SimModule(Module):
         except Empty:
             return
         try:
+            if operation == "pause":
+                self._paused = args[0]
+                self._set_status(paused=self._paused)
+                future.set_result(None)
+                return
             if operation == "place":
                 self._backend.place(*args)
             elif operation != "inspect":
@@ -401,6 +431,9 @@ class SimModule(Module):
                     continue
                 previous = self._published
                 self._published = sample
+                if self._ticks is not None:
+                    self.clock.advance(sample.header)
+                    self._ticks.broadcast(None, sample.header)
                 self.observations.publish(sample)
                 if self.config.publish_changes:
                     # Only diff after dequeue. A dropped acquisition must never be the base.

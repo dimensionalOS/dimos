@@ -89,4 +89,4 @@ unitree_g1_sim2 = autoconnect(
         device="CPU:0", carve_columns=False, block_count=100_000, emit_every=5
     ).remappings([(VoxelGridMapper, "lidar", "pointcloud")]),
     G1PolicyModule.blueprint(),
-).global_config(viewer="none", transport="zenoh", n_workers=8)
+).global_config(use_sim_time=True, viewer="none", transport="zenoh", n_workers=8)

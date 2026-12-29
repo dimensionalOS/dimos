@@ -40,9 +40,17 @@ from dimos.sim2.sensors.sampling import Acquisition
 
 
 def _scan_timing(
-    history: deque[WorldState], start_ns: int, offsets: NDArray[np.int64]
+    history: deque[WorldState],
+    start_ns: int,
+    offsets: NDArray[np.int64],
+    *,
+    use_sim_time: bool = False,
 ) -> tuple[float, NDArray[np.uint32]] | None:
     """Map firing times through the recorded acquisitions bracketing this sweep."""
+    if use_sim_time:
+        if offsets.size and (offsets.min() < 0 or offsets.max() > np.iinfo(np.uint32).max):
+            return None
+        return start_ns / 1e9, offsets.astype(np.uint32)
     window = []
     for state in reversed(history):
         window.append(state)
@@ -168,7 +176,9 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
             channels.append(lines[indices[keep]])
         # Each raw point is in the sensor axes at its own firing time. No
         # simulator pose is used to deskew these estimator inputs.
-        timing = _scan_timing(self._history, start, np.concatenate(times))
+        timing = _scan_timing(
+            self._history, start, np.concatenate(times), use_sim_time=self.clock.simulated
+        )
         if timing is None:
             self.count("gaps")
             return None

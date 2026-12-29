@@ -147,10 +147,10 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
     actions = list(g1_measurements["actions"])
     latest = sim.inspect()
     acquired = latest.acquired_at_wall_ns / 1e9
-    # Public streams share the physics owner's acquisition clock. The controller
-    # sends commands in the elapsed time domain of the WorldState header.
-    assert all(deployed_g1_start <= sample.ts <= acquired for sample in samples)
-    assert all(deployed_g1_start <= transform.ts <= acquired for transform in transforms)
+    assert deployed_g1_start <= acquired <= time.time()
+    sim_time = latest.header.time_ns / 1e9
+    assert all(0 <= sample.ts <= sim_time for sample in samples)
+    assert all(0 <= transform.ts <= sim_time for transform in transforms)
     config = G1PolicyConfig()
     for action in actions:
         assert action.header.clock_id == latest.header.clock_id
@@ -204,6 +204,7 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
         backend.load(scene, 2_000_000)
         lidar = SimLidarModule(
             scene=scene,
+            use_sim_time=True,
             usd=LIDAR_MODEL,
             instance_name="lidar_mount/lidar",
             sensor=LIDAR,
@@ -227,7 +228,7 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
             scan = lidar.measure(state)
         assert scan is not None
         raw, world = scan
-        assert raw.ts == world.ts == 1.0
+        assert raw.ts == world.ts == 0.0
         floor = world.points_f32()[np.abs(world.points_f32()[:, 2]) < 0.05]
         assert len(floor) > 700
         assert np.ptp(floor[:, 0]) > 4
