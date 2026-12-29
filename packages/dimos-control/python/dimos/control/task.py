@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, NamedTuple, Protocol, runtime_checkable
 
 from dimos.control.components import JointName
 from dimos.control.contract.keys import Interface
+from dimos.core.clock import Clock
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -443,6 +444,20 @@ class BaseControlTask(ControlTask):
     Inherit from this to avoid implementing empty methods
     in tasks that don't need them. Only override what your task uses.
     """
+
+    _task_clock: Clock | None = None
+
+    def bind_clock(self, clock: Clock) -> None:
+        """Share the coordinator's publication clock with a registered task."""
+        self._task_clock = clock
+
+    def timestamp(self, t_now: float | None = None) -> float | None:
+        """Use message defaults for standalone tasks and wall stamps for hardware."""
+        if self._task_clock is None:
+            return None
+        if self._task_clock.simulated and t_now is not None:
+            return t_now
+        return self._task_clock.time()
 
     _name: str
 

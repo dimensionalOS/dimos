@@ -22,7 +22,6 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 import math
 import threading
-import time
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal
 
@@ -774,7 +773,7 @@ class PoseTargetIKTask(BaseControlTask):
                 def publish_target() -> None:
                     publish(
                         PoseStamped(
-                            ts=time.time(),
+                            ts=self.timestamp(state.t_now),
                             frame_id=target.frame_id,
                             position=target.position,
                             orientation=target.orientation,

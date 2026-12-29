@@ -190,6 +190,7 @@ class PlanarBaseTrajectoryTask(BaseControlTask):
                 elapsed = t_now - self._start_t
             progress = 1.0 if duration <= 0.0 else min(1.0, elapsed / duration)
             return TrajectoryStatus(
+                timestamp=self.timestamp(t_now),
                 state=self._state,
                 progress=progress,
                 time_elapsed=elapsed,

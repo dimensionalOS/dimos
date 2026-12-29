@@ -23,7 +23,6 @@ from dataclasses import replace
 from importlib import import_module
 import math
 import threading
-import time
 import traceback
 from typing import Any, Literal, TypeAlias, get_type_hints
 
@@ -280,7 +279,7 @@ class ManipulationModule(Module):
         self._state_epoch = 0
         self._started = False
         # The planar base's [x, y, yaw, x rate, y rate, yaw rate] from odometry,
-        # and the time.monotonic() it arrived at.
+        # and the self.clock.now() it arrived at.
         self._base_state: tuple[list[float], float] | None = None
 
         # Planning components (initialized in start())
@@ -344,7 +343,7 @@ class ManipulationModule(Module):
             trajectory_parametrization=self.config.trajectory_parametrization,
             planning_timeout=self.config.planning_timeout,
         )
-        self._world_monitor = WorldMonitor(self._backend)
+        self._world_monitor = WorldMonitor(self._backend, clock=self.clock)
         visualization = create_manipulation_visualization(self.config.visualization)
 
         self._world_monitor.load_model(self.config.model)
@@ -403,7 +402,7 @@ class ManipulationModule(Module):
             if (
                 planar_base is not None
                 and base is not None
-                and time.monotonic() - base[1] <= BASE_POSE_MAX_AGE
+                and self.clock.now() - base[1] <= BASE_POSE_MAX_AGE
             ):
                 base_state = base[0]
                 received += planar_base.joint_names
@@ -451,7 +450,7 @@ class ManipulationModule(Module):
                 sin_yaw * vx + cos_yaw * vy,
                 msg.twist.angular.z,
             ],
-            time.monotonic(),
+            self.clock.now(),
         )
 
     def _tf_publish_loop(self) -> None:
@@ -483,7 +482,7 @@ class ManipulationModule(Module):
                         transforms.append(link_tf)
 
                 # Fixed mounts are valid at the same measurement time as their parent.
-                stamp = state.ts if state.name else time.time()
+                stamp = state.ts if state.name else self.time()
                 for static in self.config.static_transforms:
                     static.ts = stamp
                     transforms.append(static)
@@ -493,7 +492,8 @@ class ManipulationModule(Module):
             except Exception as e:
                 logger.warning("TF publish failed", error=str(e))
 
-            self._tf_stop_event.wait(period)
+            if self.clock.sleep(period, self._tf_stop_event):
+                break
 
     @rpc
     def get_state(self) -> ManipulationSnapshot:
@@ -529,7 +529,7 @@ class ManipulationModule(Module):
             else ExecutionStatus.IDLE
         )
         return ManipulationSnapshot(
-            timestamp=time.time(),
+            timestamp=self.time(),
             operation_status=operation_status,
             error=error,
             has_pending_plan=has_pending_plan,
@@ -1679,6 +1679,7 @@ class ManipulationModule(Module):
         # Stop TF thread
         if self._tf_thread is not None:
             self._tf_stop_event.set()
+            self.clock.wake()
             self._tf_thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
             self._tf_thread = None
 

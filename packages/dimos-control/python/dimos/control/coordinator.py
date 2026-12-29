@@ -39,7 +39,7 @@ from dimos.control.components import HardwareId, JointName, TaskName
 from dimos.control.connection.connection_module import ConnectionConfig
 from dimos.control.connection_source import COMMAND_PORTS, READING_PORTS, ConnectionSource
 from dimos.control.routing import Routing
-from dimos.control.task import ControlTask
+from dimos.control.task import BaseControlTask, ControlTask
 from dimos.control.tasks.trajectory_task.trajectory_task import (
     JointTrajectoryTask,
     TrajectoryCancellationResult,
@@ -271,6 +271,7 @@ class ControlCoordinator(Module):
                     commands.get(robot, []),
                     readings.get(robot, []),
                     self.config.reading_timeout_s,
+                    clock=self.clock,
                     zero_stiffness_joints=[
                         joint
                         for joint in self.config.zero_stiffness_joints
@@ -304,7 +305,7 @@ class ControlCoordinator(Module):
             return
         source = self._connections[robot]
         ports = self._command_ports[robot]
-        for out in source.command_messages(values, time.time()):
+        for out in source.command_messages(values, self.time()):
             ports[out.port].publish(out.message)
 
     @rpc
@@ -385,6 +386,8 @@ class ControlCoordinator(Module):
                     raise
             else:
                 self._task_commands[task.name] = frozenset()
+            if isinstance(task, BaseControlTask):
+                task.bind_clock(self.clock)
             self._tasks[task.name] = task
             logger.info(f"Added task {task.name}")
         self._sync_stream_subscriptions()
@@ -530,7 +533,7 @@ class ControlCoordinator(Module):
 
         BROADCAST and DIRECT are ungated, so only CLAIM_OVERLAP appears below.
         """
-        t_now = time.perf_counter()
+        t_now = self.clock.now() if self.clock.simulated else time.perf_counter()
         with self._task_lock:
             entries = self._routes.get(stream)
             if not entries:
@@ -664,7 +667,7 @@ class ControlCoordinator(Module):
 
             # Auto-inject t_now if requested (None means "use current time")
             if "t_now" in kwargs and kwargs["t_now"] is None:
-                kwargs["t_now"] = time.perf_counter()
+                kwargs["t_now"] = self.clock.now() if self.clock.simulated else time.perf_counter()
 
             if method in self._task_commands.get(task_name, frozenset()):
                 return self._invoke_declared(task, task_name, method, kwargs)
@@ -767,6 +770,7 @@ class ControlCoordinator(Module):
             self.coordinator_joint_state.publish if self.config.publish_joint_state else None
         )
         self._tick_loop = TickLoop(
+            clock=self.clock,
             tick_rate=self.config.tick_rate,
             hardware_lock=self._hardware_lock,
             tasks=self._tasks,
