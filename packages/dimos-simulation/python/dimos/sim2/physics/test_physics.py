@@ -18,9 +18,27 @@ import pytest
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.geometry.poses import poses_by_id
-from dimos.sim2.physics.drives import usd_with_drives
-from dimos.sim2.physics.mujoco import usd_without_static_looks
+from dimos.sim2.physics.mujoco import MujocoBackend, usd_without_static_looks
+from dimos.sim2.projection import DeviceState
+from dimos.utils.usd_utils.frames import usd_with_frame_names
 from dimos.utils.usd_utils.pxr import frame_path, layer_from, load_pxr
+
+
+def usd_with_drive(
+    usd: str, joint_id: str, kp: float, kd: float, target: float, target_velocity: float = 0.0
+) -> str:
+    """``usd`` with a UsdPhysics drive on ``joint_id`` (target in meters or radians), as an asset author writes it."""
+    pxr = load_pxr()
+    layer = layer_from(pxr, usd, "drive test", None)
+    stage = pxr.Usd.Stage.Open(layer)
+    joint = next(p for p in stage.Traverse() if frame_path(p) == joint_id)
+    linear = joint.IsA(pxr.UsdPhysics.PrismaticJoint)
+    drive = pxr.UsdPhysics.DriveAPI.Apply(joint, "linear" if linear else "angular")
+    drive.CreateStiffnessAttr(kp)
+    drive.CreateDampingAttr(kd)
+    drive.CreateTargetPositionAttr(target if linear else float(np.degrees(target)))
+    drive.CreateTargetVelocityAttr(target_velocity)
+    return str(layer.ExportToString())
 
 
 def test_targets_push_box_and_do_not_move_other_robot(backend, poses, motor_commands):
@@ -183,9 +201,9 @@ def test_interfaces_resolve_names_even_when_rows_are_reordered(backend, motor_co
     ],
 )
 def test_authored_drive_target_reaches_native_joint_in_si_units(
-    backend, world, joint_id, kind, usd_target
+    backend, world, motor_commands, joint_id, kind, usd_target
 ):
-    usd = usd_with_drives(world.usd, {joint_id: (40, 2, 0.25)})
+    usd = usd_with_drive(world.usd, joint_id, 40, 2, 0.25)
     pxr = load_pxr()
     stage = pxr.Usd.Stage.Open(layer_from(pxr, usd, "drive test", None))
     joint = next(p for p in stage.Traverse() if frame_path(p) == joint_id)
@@ -196,6 +214,57 @@ def test_authored_drive_target_reaches_native_joint_in_si_units(
     backend.close()
     backend.load(UsdModel.from_layer(usd), 2_000_000)
     assert backend.read_joints((joint_id,)).position == pytest.approx([0.25])
+    # The authored drive is a servo that takes targets, even on a joint with no MuJoCo actuator.
+    backend.apply_action(motor_commands(names=(joint_id,), positions=(0.1,)), [])
+    for _ in range(2000):
+        backend.step()
+    assert backend.read_joints((joint_id,)).position == pytest.approx([0.1], abs=0.005)
+
+
+def test_a_velocity_drive_starts_at_its_authored_velocity(backend, world):
+    slide = "world/world/left_mount/cartesian_pusher/joints/slide_x"
+    backend.close()
+    backend.load(UsdModel.from_layer(usd_with_drive(world.usd, slide, 0, 5, 0, 0.1)), 2_000_000)
+    assert backend.data.ctrl[backend.model.actuator(slide).id] == pytest.approx(0.1)
+
+
+def test_a_ball_joint_is_a_body_pose_not_a_scalar_joint(mujoco_usd, world):
+    usd = world.usd.replace('def PhysicsRevoluteJoint "hinge"', 'def PhysicsSphericalJoint "hinge"')
+    backend = MujocoBackend()
+    backend.load(UsdModel.from_layer(usd, world.source_path), 2_000_000)
+    try:
+        assert "world/world/door_mount/door/joints/hinge" not in backend.joint_ids
+        assert backend.read_joints(backend.joint_ids).name == list(backend.joint_ids)
+    finally:
+        backend.close()
+
+
+def test_a_geared_drive_still_rests_at_its_joint_target(backend, motor_commands):
+    slide = "world/world/left_mount/cartesian_pusher/joints/slide_x"
+    aid = backend.model.actuator(slide).id
+    backend.model.actuator_gear[aid, 0] = 2.0
+    backend.apply_action(motor_commands(positions=(0.2,)), [])
+    for _ in range(1000):
+        backend.step()
+    assert backend.read_joints((slide,)).position == pytest.approx([0.2], abs=0.001)
+
+
+def test_a_drive_on_a_joint_with_a_frame_name_starts_at_its_target(mujoco_usd, world):
+    joint = "world/world/door_mount/door/joints/hinge"
+    usd = usd_with_drive(world.usd, joint, 40, 2, 0.25)
+    usd = usd_with_frame_names(usd, "", {joint: "door_hinge"})
+    backend = MujocoBackend()
+    backend.load(UsdModel.from_layer(usd, world.source_path), 2_000_000)
+    try:
+        assert backend.read_joints(("door_hinge",)).position == pytest.approx([0.25])
+    finally:
+        backend.close()
+
+
+def test_a_world_without_robots_still_lists_its_free_objects(poses):
+    world = DeviceState()
+    world.apply(poses())
+    assert world.entity("box") is not None
 
 
 def test_physics_leaves_out_only_the_looks_of_what_never_moves():

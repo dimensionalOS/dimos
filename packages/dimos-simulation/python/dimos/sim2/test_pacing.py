@@ -47,20 +47,21 @@ def test_stamps_start_at_wall_time_and_steps_catch_up_to_it():
     assert wall.wait_s(0) == pytest.approx(0.002)
     fake.elapsed_ns = 7_000_000
     assert wall.steps_due(0) == 3
-    assert not wall.stepped()
+    assert not wall.rebased()
     assert wall.start_ns + 3 * DT <= fake.time_ns()
     assert wall.wait_s(3 * DT) == pytest.approx(0.001)
 
 
-def test_a_world_far_behind_drops_the_excess_and_is_rebased_onto_wall_time():
+def test_a_world_far_behind_drops_the_excess_and_is_rebased_onto_wall_time_before_its_burst():
     fake, wall = clock(max_burst_ns=10_000_000)
     wall.rebase(0)
     fake.elapsed_ns = 1_000_000_000
     assert wall.steps_due(0) == 5
     assert wall.dropped_ns == 1_000_000_000 - 5 * DT
-    assert wall.stepped()
-    # The world's last step reads as now again.
-    assert wall.start_ns + 5 * DT == fake.time_ns()
+    # Already rebased as the burst starts: it covers only the last 10 ms, so its first stamp is 10 ms ago.
+    assert wall.rebased()
+    assert wall.start_ns == fake.time_ns() - 5 * DT
+    assert not wall.rebased()
     assert wall.steps_due(5 * DT) == 0
 
 
@@ -90,7 +91,7 @@ def test_slower_speed_runs_the_world_slower_so_its_stamps_fall_behind_wall_time(
     fake.elapsed_ns = 40_000_000
     steps = wall.steps_due(0)
     assert steps == 10
-    assert not wall.stepped()
+    assert not wall.rebased()
     assert fake.time_ns() - (wall.start_ns + steps * DT) == 20_000_000
 
 
@@ -103,15 +104,31 @@ def test_invalid_settings_are_refused():
         WallClock(DT, max_burst_ns=-1)
 
 
-def test_waker_reports_stop_and_wakes_without_it():
-    stop = threading.Event()
-    waker = Waker(stop)
+def test_waker_returns_at_once_when_nothing_is_due():
+    waker = Waker()
     try:
-        # Nothing due and no stop: it returns at once, reporting no stop.
-        assert waker.wait(0) is False
-        assert waker.wait(-1.0) is False
-        # A stop set before the wait ends it at once, however long the wait asks for.
-        stop.set()
-        assert waker.wait(math.inf) is True
+        waker.wait(0)
+        waker.wait(-1.0)
     finally:
         waker.close()
+
+
+def test_a_wake_ends_a_wait_however_long_it_asks_for():
+    waker = Waker()
+    try:
+        # A wake before the wait ends it at once, and is used up by it.
+        waker.wake()
+        waker.wait(math.inf)
+        # A wake from another thread ends a wait already sleeping.
+        sleeping = threading.Thread(target=waker.wait, args=(math.inf,))
+        sleeping.start()
+        waker.wake()
+        sleeping.join()
+    finally:
+        waker.close()
+
+
+def test_a_wake_after_close_is_harmless():
+    waker = Waker()
+    waker.close()
+    waker.wake()
