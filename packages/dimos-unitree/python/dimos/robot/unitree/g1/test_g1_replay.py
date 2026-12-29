@@ -28,6 +28,7 @@ from dimos.constants import DIMOS_PROJECT_ROOT, HUNG_TEST_TIMEOUT
 from dimos.core.global_config import global_config
 from dimos.core.transport import LCMTransport, PubSubTransport, ZenohTransport
 from dimos.core.transport_factory import make_transport
+from dimos.memory.store import mcap
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.raw.nav_msgs.Odometry import Odometry as LCMOdometry
@@ -45,7 +46,7 @@ from dimos.robot.unitree.g1.g1_replay import G1Replay
     ],
 )
 def test_replays_odometry_from_sqlite_and_mcap(
-    tmp_path: Path, suffix: str, payload_type: type, seek: float, frames: int
+    tmp_path: Path, mocker, suffix: str, payload_type: type, seek: float, frames: int
 ) -> None:
     recorded = Odometry(ts=12.5, frame_id="odom")
     path = tmp_path / f"recording{suffix}"
@@ -69,6 +70,11 @@ def test_replays_odometry_from_sqlite_and_mcap(
                 data=recorded.lcm_encode(),
             )
             writer.finish()
+        if payload_type is LCMOdometry:
+            # Per-channel counts are optional in MCAP statistics.
+            summary, stats = mcap.read_summary(str(path))
+            stats.channel_message_counts.clear()
+            mocker.patch.object(mcap, "read_summary", return_value=(summary, stats))
     else:
         with SqliteStore(path=str(path)) as store:
             store.stream("pointlio_odometry", payload_type).append(recorded, ts=recorded.ts)

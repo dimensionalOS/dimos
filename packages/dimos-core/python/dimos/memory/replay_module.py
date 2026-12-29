@@ -232,7 +232,7 @@ class ReplayModule(Module):
             if source not in available:
                 continue
             stream: Stream[Any] = store.stream(source)
-            if not stream.count():
+            if not stream.exists():
                 continue
             has_frames = True
             recorded = stream.data_type
