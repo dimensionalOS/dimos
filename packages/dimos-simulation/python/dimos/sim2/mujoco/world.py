@@ -21,6 +21,7 @@ import mujoco
 
 from dimos.sim2.devices import SimulatedRobot, validate
 from dimos.sim2.geometry.mujoco import add_named_sites, register_usd_reader
+from dimos.sim2.heightfield import add_heightfields
 from dimos.sim2.mujoco.names import resolved, shorten
 from dimos.sim2.scene import spawn_volume_paths
 from dimos.utils.usd_utils.frames import world_frame_prims
@@ -95,13 +96,17 @@ def compile_world(
     owners = [robot.robot_id for robot in robots] if ids is None else list(ids)
 
     world = mujoco.MjSpec.from_file(str(scene))
+    stage = load_pxr().Usd.Stage.Open(str(scene)) if scene.suffix.lower() in USD_SUFFIXES else None
+    if stage is not None:
+        # heightfield ground, which MuJoCo's USD reader leaves out (named by prim path, so its friction applies below)
+        add_heightfields(world, stage)
     _apply_sliding_friction(world, Path(scene))
     _drop_spawn_volumes(world, Path(scene))
     placements: dict[str, str] = {}
     frames: dict[str, str] = {}
-    if scene.suffix.lower() in USD_SUFFIXES:
+    if stage is not None:
         add_named_sites(world, Path(scene))
-        frames = world_frame_prims(load_pxr().Usd.Stage.Open(str(scene)))
+        frames = world_frame_prims(stage)
         placements = {owner: frames[owner] for owner in owners if owner in frames}
     renames = shorten(world, ids=owners, placements=placements)
     if body_frames is not None and frames:

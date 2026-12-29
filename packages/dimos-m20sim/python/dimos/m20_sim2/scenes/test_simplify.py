@@ -35,7 +35,7 @@ PNG = bytes.fromhex(
 
 
 def _source(folder: Path) -> Path:
-    """A street: a textured near wall, a flat facade crossing the square's edge, a far box, a guide collider."""
+    """A street: a textured near wall, a flat facade crossing the square's edge, a far box, a guide collider, and a tree with its own collider (its trunk) beside a guide one (its crown's envelope)."""
     (folder / "red.png").write_bytes(PNG)
     stage = Usd.Stage.CreateNew(str(folder / "src.usda"))
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
@@ -65,6 +65,14 @@ def _source(folder: Path) -> Path:
     collider = UsdGeom.Cube.Define(stage, "/town/wall_box/collider")
     collider.CreatePurposeAttr(UsdGeom.Tokens.guide)
     collider.AddTranslateOp().Set(Gf.Vec3d(2, 0, 1))
+    trunk = UsdGeom.Cube.Define(stage, "/town/tree/collision/trunk")
+    trunk.AddTranslateOp().Set(Gf.Vec3d(-3, 0, 1))
+    trunk.AddScaleOp().Set(Gf.Vec3f(0.2, 0.2, 1))
+    UsdPhysics.CollisionAPI.Apply(trunk.GetPrim())
+    crown = UsdGeom.Cube.Define(stage, "/town/tree/visuals/collider")
+    crown.CreatePurposeAttr(UsdGeom.Tokens.guide)
+    crown.AddTranslateOp().Set(Gf.Vec3d(-3, 0, 2))
+    crown.AddScaleOp().Set(Gf.Vec3f(2, 2, 2))
     ground = UsdGeom.Cube.Define(stage, "/town/ground")
     ground.AddScaleOp().Set(Gf.Vec3f(10, 10, 0.1))
     UsdPhysics.CollisionAPI.Apply(ground.GetPrim())
@@ -85,6 +93,8 @@ def test_a_scene_is_cut_flattened_and_loads(tmp_path):
         spawns_root="/town/spawns",
         # the facade is small: clip it anyway
         clip_min_points=1,
+        # the town's objects are its children
+        object_depth=2,
     )
     merged = Simplification(**{**vars(how), "merge_cell_m": 100.0})
     simplify_scene(_source(tmp_path), tmp_path / "merged", merged)
@@ -106,8 +116,10 @@ def test_a_scene_is_cut_flattened_and_loads(tmp_path):
     ).ComputeBoundMaterial()
     color = material.ComputeSurfaceSource()[0].GetInput("diffuseColor").Get()
     assert color[0] > 0.9 and color[1] < 0.1
-    # the guide collider collides, hidden
+    # the guide collider of an object with no collider of its own collides, hidden; the tree keeps its own (the trunk), not its crown's guide envelope
     assert stage.GetPrimAtPath("/town/wall_box/collider").HasAPI(UsdPhysics.CollisionAPI)
+    assert stage.GetPrimAtPath("/town/tree/collision/trunk").HasAPI(UsdPhysics.CollisionAPI)
+    assert not stage.GetPrimAtPath("/town/tree/visuals/collider")
 
     from importlib import import_module
 
