@@ -32,6 +32,7 @@ from dimos.memory.codecs.base import (
 from dimos.memory.observationstore.sqlite import SqliteObservationStore
 from dimos.memory.registry import RegistryStore, deserialize_component, qual
 from dimos.memory.store.base import Store, StoreConfig
+from dimos.memory.type.timing import RecordingTiming, StreamTiming, largest_gap
 from dimos.memory.utils.sqlite import (
     close_sqlite_connection,
     conn_lock,
@@ -244,6 +245,20 @@ class SqliteStore(Store):
 
     def raw_schemas(self) -> dict[str, str | None]:
         return {}
+
+    def timing(self) -> RecordingTiming:
+        streams = {}
+        with self._registry_lock:
+            for name in self._registry.list_streams():
+                rows = self._registry_conn.execute(f'SELECT ts FROM "{name}" ORDER BY ts')
+                gap = largest_gap(ts for (ts,) in rows)
+                first, last = self._registry_conn.execute(
+                    f'SELECT min(ts), max(ts) FROM "{name}"'
+                ).fetchone()
+                streams[name] = StreamTiming(
+                    largest_gap=gap, span=None if first is None else (first, last)
+                )
+        return RecordingTiming(streams=streams, recorder_drops=None)
 
     def delete_stream(self, name: str) -> None:
         super().delete_stream(name)

@@ -57,6 +57,7 @@ from dimos.memory.observationstore.base import ObservationStore, ObservationStor
 from dimos.memory.store.base import Store, StoreConfig
 from dimos.memory.type.filter import BeforeFilter, NearFilter, StreamQuery, TimeRangeFilter
 from dimos.memory.type.observation import Observation
+from dimos.memory.type.timing import RecordingTiming, StreamTiming, largest_gap
 from dimos.msgs.helpers import lcm_msg_type, resolve_msg_type
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image
@@ -659,6 +660,53 @@ class McapStore(Store):
 
     def raw_schemas(self) -> dict[str, str | None]:
         return dict(self._raw)
+
+    def timing(self) -> RecordingTiming:
+        try:
+            return self._scan_timing()
+        # Damaged records fail as mcap errors, bad strings, bad lengths and unknown channels
+        except Exception as exc:
+            raise InvalidMcapError(f"Cannot read timing from {self.config.path}: {exc}") from exc
+
+    def _scan_timing(self) -> RecordingTiming:
+        from mcap.records import Channel, Message, Metadata  # optional mcap dependency
+        from mcap.stream_reader import StreamReader
+
+        names = {self._stream_topic[name]: name for name in self.list_streams()}
+        stream_of: dict[int, str | None] = {}  # channel id -> stream name
+        times: dict[str, list[int]] = {name: [] for name in names.values()}
+        # Log times share one clock across streams, which publish times may not.
+        logged: dict[str, tuple[int, int]] = {}
+        drops = None
+        with open(self.config.path, "rb") as f:
+            for record in StreamReader(f).records:
+                if isinstance(record, Channel):
+                    stream_of[record.id] = names.get(record.topic)
+                elif isinstance(record, Message):
+                    name = stream_of[record.channel_id]
+                    if name is None:
+                        continue
+                    log_time = record.log_time
+                    published = self._observation_uses_publish_time[name]
+                    times[name].append(record.publish_time if published else log_time)
+                    first, last = logged.get(name, (log_time, log_time))
+                    logged[name] = (min(first, log_time), max(last, log_time))
+                elif isinstance(record, Metadata) and record.name == "dimos.recorder":
+                    value = record.metadata.get("dropped", "")
+                    if value.isascii() and value.isdecimal():
+                        drops = int(value)
+
+        streams = {}
+        for name, stamps in times.items():
+            # Late arrivals can split a gap. Subtract integer nanoseconds before converting.
+            stamps.sort()
+            gap = largest_gap(stamps)
+            span = logged.get(name)
+            streams[name] = StreamTiming(
+                largest_gap=None if gap is None else gap / 1e9,
+                span=None if span is None else (span[0] / 1e9, span[1] / 1e9),
+            )
+        return RecordingTiming(streams=streams, recorder_drops=drops)
 
     @cached_property
     def _topic_bytes(self) -> dict[str, int]:

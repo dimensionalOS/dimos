@@ -16,9 +16,9 @@
 
 One entry point for every CLI that opens a recording. :func:`open_dataset`
 resolves a dataset name/path (including local recordings and cloud downloads)
-and picks the store by file extension: ``.db`` -> SqliteStore, ``.mcap`` ->
-McapStore (with a legacy Go2 codec preset when needed). Use :func:`open_store`
-when the path is already resolved.
+and picks the format by file extension from ``RECORDING_FORMATS``. Use
+:func:`open_store` when the path is already resolved. To support another file
+format, subclass ``Store`` and add its opener there.
 """
 
 from __future__ import annotations
@@ -29,14 +29,66 @@ from typing import TYPE_CHECKING
 
 from dimos import constants
 from dimos.core.packages import name_missing_package
+from dimos.memory.errors import InvalidDatasetError
 from dimos.utils import data
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from dimos.memory.store.base import Store
 
 
 class AmbiguousDatasetError(RuntimeError):
     """More than one local recording matches a dataset name."""
+
+
+def _open_mcap(path: Path, decode_metadata: bool, read_only: bool) -> Store:
+    from dimos.memory.store.mcap import McapStore, read_summary
+
+    summary, _ = read_summary(str(path))
+    legacy_topics = {
+        channel.topic
+        for channel in summary.channels.values()
+        if (
+            channel.message_encoding == "cdr"
+            and (
+                channel.topic.startswith(("rt/utlidar/", "rt/frontvideo"))
+                or channel.topic in {"rt/lowstate", "rt/lowcmd", "rt/sportmodestate"}
+            )
+        )
+        or (
+            channel.message_encoding == "json"
+            and channel.topic in {"telemetry", "control_log"}
+            and "dimos.payload_type" not in channel.metadata
+        )
+    }
+    if legacy_topics:
+        # Core runs without dimos-unitree. Only such a recording needs its codecs.
+        with name_missing_package("a legacy Go2 DDS recording"):
+            from dimos.robot.unitree.go2.dds.codec import GO2_CODECS
+            from dimos.robot.unitree.go2.dds.store import STREAMS
+
+        # Inject only legacy channels: a mixed file's native channels must
+        # still select their own codec from encoding/type metadata.
+        return McapStore(
+            path=str(path),
+            codecs={topic: codec for topic, codec in GO2_CODECS.items() if topic in legacy_topics},
+            streams={name: topic for name, topic in STREAMS.items() if topic in legacy_topics},
+        )
+    return McapStore(path=str(path), decode_metadata=decode_metadata)
+
+
+def _open_sqlite(path: Path, decode_metadata: bool, read_only: bool) -> Store:
+    from dimos.memory.store.sqlite import SqliteStore
+
+    return SqliteStore(path=str(path), must_exist=True, read_only=read_only)
+
+
+# File extension -> opener, called with (path, decode_metadata, read_only).
+RECORDING_FORMATS: dict[str, Callable[[Path, bool, bool], Store]] = {
+    ".db": _open_sqlite,
+    ".mcap": _open_mcap,
+}
 
 
 def open_store(path: str | Path, *, decode_metadata: bool = False, read_only: bool = True) -> Store:
@@ -45,48 +97,12 @@ def open_store(path: str | Path, *, decode_metadata: bool = False, read_only: bo
     ``decode_metadata`` trusts an .mcap channel's ``dimos.payload_type`` (see ``McapStore``).
     ``read_only`` opens SQLite without creating or changing tables.
     """
-    s = str(path)
-    if s.endswith(".mcap"):
-        from dimos.memory.store.mcap import McapStore, read_summary
-
-        summary, _ = read_summary(s)
-        legacy_topics = {
-            channel.topic
-            for channel in summary.channels.values()
-            if (
-                channel.message_encoding == "cdr"
-                and (
-                    channel.topic.startswith(("rt/utlidar/", "rt/frontvideo"))
-                    or channel.topic in {"rt/lowstate", "rt/lowcmd", "rt/sportmodestate"}
-                )
-            )
-            or (
-                channel.message_encoding == "json"
-                and channel.topic in {"telemetry", "control_log"}
-                and "dimos.payload_type" not in channel.metadata
-            )
-        }
-        if legacy_topics:
-            # Core runs without dimos-unitree. Only such a recording needs its codecs.
-            with name_missing_package("a legacy Go2 DDS recording"):
-                from dimos.robot.unitree.go2.dds.codec import GO2_CODECS
-                from dimos.robot.unitree.go2.dds.store import STREAMS
-
-            # Inject only legacy channels: a mixed file's native channels must
-            # still select their own codec from encoding/type metadata.
-            return McapStore(
-                path=s,
-                codecs={
-                    topic: codec for topic, codec in GO2_CODECS.items() if topic in legacy_topics
-                },
-                streams={name: topic for name, topic in STREAMS.items() if topic in legacy_topics},
-            )
-        return McapStore(path=s, decode_metadata=decode_metadata)
-    if s.endswith(".db"):
-        from dimos.memory.store.sqlite import SqliteStore
-
-        return SqliteStore(path=s, must_exist=True, read_only=read_only)
-    raise ValueError(f"unsupported dataset {s!r}: expected a .db or .mcap path")
+    path = Path(path)
+    if path.suffix not in RECORDING_FORMATS:
+        raise InvalidDatasetError(
+            f"unsupported dataset {str(path)!r}: expected one of {', '.join(RECORDING_FORMATS)}"
+        )
+    return RECORDING_FORMATS[path.suffix](path, decode_metadata, read_only)
 
 
 def resolve_dataset(dataset: str | Path, *, suffix: str | None = None) -> Path:
@@ -112,10 +128,10 @@ def resolve_dataset(dataset: str | Path, *, suffix: str | None = None) -> Path:
     matches = [
         p
         for p in (constants.RECORDINGS_DIR / name).glob("*")
-        if p.is_file() and p.suffix in (".db", ".mcap")
+        if p.is_file() and p.suffix in RECORDING_FORMATS
     ]
     for p in constants.DOWNLOADS_DIR.glob("*"):
-        if not p.is_file() or p.suffix not in (".db", ".mcap"):
+        if not p.is_file() or p.suffix not in RECORDING_FORMATS:
             continue
         aliases = {p.name, p.stem}
         # cloud.data._tag prefixes the filename with an optional timestamp and an ID.

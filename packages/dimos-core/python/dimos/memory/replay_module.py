@@ -40,7 +40,13 @@ from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import Out
-from dimos.memory.cli.dataset import open_dataset, open_store, resolve_dataset, stream_payload_types
+from dimos.memory.cli.dataset import (
+    RECORDING_FORMATS,
+    open_dataset,
+    open_store,
+    resolve_dataset,
+    stream_payload_types,
+)
 from dimos.memory.store.base import Store
 from dimos.memory.tap import check_topics, matching
 from dimos.memory.utils.time_window import RecordingWindow
@@ -393,9 +399,9 @@ def recording_path(dataset: str) -> Path:
     path = resolve_dataset(Path(dataset).expanduser())
     if not path.is_dir():
         return path
-    recordings = [p for p in path.iterdir() if p.suffix in (".db", ".mcap")]
+    recordings = [p for p in path.iterdir() if p.suffix in RECORDING_FORMATS]
     if not recordings:
-        raise FileNotFoundError(f"No .db or .mcap recordings in {path}")
+        raise FileNotFoundError(f"No {' or '.join(RECORDING_FORMATS)} recordings in {path}")
     return max(recordings, key=lambda p: p.stat().st_mtime)
 
 

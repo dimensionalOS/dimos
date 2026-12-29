@@ -26,6 +26,7 @@ from dimos.memory.notifier.subject import SubjectNotifier
 from dimos.memory.observationstore.base import ObservationStore
 from dimos.memory.observationstore.memory import ListObservationStore
 from dimos.memory.stream import Stream
+from dimos.memory.type.timing import RecordingTiming
 from dimos.memory.vectorstore.base import VectorStore
 from dimos.protocol.service.spec import BaseConfig, Configurable
 
@@ -181,6 +182,11 @@ class Store(Configurable, CompositeResource):
     @abstractmethod
     def raw_schemas(self) -> dict[str, str | None]:
         """Source schema name of each stream left as undecoded bytes."""
+        ...
+
+    @abstractmethod
+    def timing(self) -> RecordingTiming:
+        """When each stream was silent. Reads every timestamp and decodes no payloads."""
         ...
 
     def summary(self) -> str:

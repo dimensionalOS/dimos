@@ -12,19 +12,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from contextlib import closing
 from pathlib import Path
 import re
-import sqlite3
 import sys
 from types import ModuleType
 
-from mcap.writer import IndexType, Writer
+from mcap.writer import Writer
 import pytest
 from typer.testing import CliRunner
 
 from dimos.memory.cli.app import mem_app
+from dimos.memory.cli.dataset import RECORDING_FORMATS, open_store
 from dimos.memory.store.sqlite import SqliteStore
+from dimos.memory.type.timing import RecordingTiming, StreamTiming
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.utils.human import human_bytes
 
@@ -33,8 +33,12 @@ def _summary_rows(path: str) -> dict[str, dict[str, str]]:
     """Run ``mem summary`` and return each table row as column name -> cell."""
     result = CliRunner().invoke(mem_app, ["summary", path])
     assert result.exit_code == 0, result.output
+    return _table_rows(result.output)
+
+
+def _table_rows(output: str) -> dict[str, dict[str, str]]:
     # Rich colours the output when CI forces a terminal.
-    lines = re.sub(r"\x1b\[[0-9;]*m", "", result.output).splitlines()
+    lines = re.sub(r"\x1b\[[0-9;]*m", "", output).splitlines()
     header, *rows = (
         [cell.strip() for cell in re.split("[┃│]", line)[1:-1]]
         for line in lines
@@ -88,71 +92,52 @@ def test_summary_table(tmp_path, name, write, poses):
     assert row["Size"] == human_bytes(2 * len(Imu(ts=1.0).lcm_encode()))
 
 
+@pytest.mark.parametrize("suffix", RECORDING_FORMATS)
+def test_every_format_reports_the_same_timing(tmp_path: Path, suffix: str) -> None:
+    path = tmp_path / f"recording{suffix}"
+    {".db": _write_db, ".mcap": _write_mcap}[suffix](path)
+
+    with open_store(path) as store:
+        timing = store.timing()
+
+    assert timing == RecordingTiming(
+        streams={"imu": StreamTiming(largest_gap=1.0, span=(1.0, 2.0))}, recorder_drops=None
+    )
+
+
 @pytest.mark.parametrize("drops", ["0", "4", None])
-def test_timing_without_store_or_index(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drops: str | None
-) -> None:
-    monkeypatch.delattr("dimos.memory.cli.dataset.open_store")
+def test_timing_adds_columns_to_the_summary(tmp_path: Path, drops: str | None) -> None:
     path = tmp_path / "timing.mcap"
-    with path.open("wb") as output:
-        writer = Writer(
-            output, index_types=IndexType.NONE, use_statistics=False, repeat_channels=False
-        )
-        writer.start()
-        imu = writer.register_channel(
-            "imu", "lcm", 0, metadata={"dimos.observation_time": "publish_time"}
-        )
-        legacy = writer.register_channel("rt/lowstate", "cdr", 0)
-        single = writer.register_channel("single", "raw", 0)
-        epoch = 1_800_000_000_000_000_000
-        for arrival, stamp in enumerate((0, 8, 5), start=1):
-            for channel in (imu, legacy):
-                writer.add_message(channel, arrival * 10**9, b"opaque", epoch + stamp)
-        writer.add_message(single, 1, b"", 1)
-        if drops is not None:
-            writer.add_metadata("dimos.recorder", {"dropped": drops})
-        writer.finish()
-
-    result = CliRunner().invoke(mem_app, ["summary", str(path), "--timing"])
-
-    assert result.exit_code == 0, result.output
-    assert "imu\t0.000000005" in result.output
-    assert "rt/lowstate\t1" in result.output.splitlines()
-    assert "single\tunavailable" in result.output
-    assert f"Recorder queue drops\t{drops or 'unrecorded'}" in result.output
-
-
-def test_timing_includes_idle_mcap_channel(tmp_path: Path) -> None:
-    path = tmp_path / "idle.mcap"
     with path.open("wb") as output:
         writer = Writer(output)
         writer.start()
+        source_time = {"dimos.observation_time": "publish_time"}
+        lidar = writer.register_channel("rt/lidar", "raw", 0, metadata=source_time)
+        camera = writer.register_channel("camera", "raw", 0)
         writer.register_channel("idle", "raw", 0)
+        epoch = 1_800_000_000 * 10**9
+        for arrival, stamp in enumerate((0, 8, 5)):
+            log_time = epoch + arrival * 10**9
+            writer.add_message(lidar, log_time, b"", epoch + stamp * 10**6)
+        writer.add_message(camera, epoch + 10**9 // 2, b"", epoch)
+        if drops is not None:
+            writer.add_metadata("dimos.recorder", {"dropped": drops})
         writer.finish()
+    plain = _summary_rows(str(path))
 
     result = CliRunner().invoke(mem_app, ["summary", str(path), "--timing"])
 
     assert result.exit_code == 0, result.output
-    assert result.output.splitlines().count("idle\tunavailable") == 1
-
-
-def test_sqlite_timing_reads_only_timestamps(tmp_path: Path) -> None:
-    path = tmp_path / "timing.db"
-    with closing(sqlite3.connect(path)) as database:
-        database.executescript("""
-            PRAGMA journal_mode=WAL;
-            CREATE TABLE _streams (name TEXT PRIMARY KEY, config TEXT);
-            INSERT INTO _streams VALUES ('gps', 'opaque');
-            CREATE TABLE gps (ts REAL);
-            INSERT INTO gps VALUES (1), (4.5), (2);
-        """)
-
-    result = CliRunner().invoke(mem_app, ["summary", str(path), "--timing"])
-
-    assert result.exit_code == 0, result.output
-    assert "gps\t2.5" in result.output.splitlines()
-    assert "Recorder queue drops\tunrecorded" in result.output
-    assert list(tmp_path.iterdir()) == [path]
+    rows = _table_rows(result.output)
+    added = {name: list(row.values())[-3:] for name, row in rows.items()}
+    assert added == {
+        "lidar": ["0.005s", "0.000s", "0.000s"],
+        "camera": ["—", "0.500s", "1.500s"],
+        "idle": ["—", "—", "—"],
+        "total": ["", "", ""],
+    }
+    assert {name: dict(list(row.items())[:-3]) for name, row in rows.items()} == plain
+    assert f"Recorder queue drops: {drops or 'unrecorded'}" in result.output
 
 
 def test_summary_skips_a_stream_whose_type_is_not_installed(
