@@ -22,6 +22,7 @@ from pathlib import Path
 import posixpath
 import tempfile
 import threading
+import time
 from typing import Any
 import uuid
 
@@ -31,12 +32,16 @@ from dimos.hardware.hardware_files import HARDWARE_USD
 from dimos.msgs.files.File import File
 from dimos.msgs.std_msgs.String import String
 from dimos.utils.logging_config import setup_logger
-from dimos.utils.usd_utils.assets import asset_hash, is_asset_hash, rename_assets
+from dimos.utils.usd_utils.assets import URL_PATTERN, asset_hash, is_asset_hash, rename_assets
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 logger = setup_logger()
 
 HARDWARE_FILES_CACHE = CACHE_DIR / "hardware_files"
+# Seconds a whole fetch may take before it fails: raise it for a scene of many large meshes on a slow link.
+FETCH_TIMEOUT = 30.0
+# Seconds between asking again for what is still owed, as a request or reply can be lost (the Rust loader's reask_interval).
+REASK_INTERVAL = 1.0
 
 
 def hardware_file_topics(namespace: str) -> tuple[str, str]:
@@ -81,7 +86,12 @@ def version_hashes(version: object, paths: Iterable[str]) -> dict[str, str] | No
     return dict(zip(ordered, hashes, strict=True))
 
 
-def fetch_hardware_files(namespace: str, cache: Path = HARDWARE_FILES_CACHE) -> Path:
+def fetch_hardware_files(
+    namespace: str,
+    cache: Path = HARDWARE_FILES_CACHE,
+    timeout: float = FETCH_TIMEOUT,
+    reask_interval: float = REASK_INTERVAL,
+) -> Path:
     """The local ``root.usda`` of the HardwareModule in ``namespace``, with every file it reaches under ``files/`` beside it."""
     request_topic, response_topic = hardware_file_topics(namespace)
     requests = make_transport(request_topic, String)
@@ -94,29 +104,37 @@ def fetch_hardware_files(namespace: str, cache: Path = HARDWARE_FILES_CACHE) -> 
         cache = cache.resolve()
         cache.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=cache) as temp:
-            return _fetch_tree(namespace, cache, Path(temp) / "tree", requests, responses)
+            fetching = _Fetching(namespace, cache, Path(temp) / "tree", requests.publish)
+            return _fetch_tree(fetching, responses, timeout, reask_interval)
 
 
-def _fetch_tree(namespace: str, cache: Path, staging: Path, requests: Any, responses: Any) -> Path:
-    fetching = _Fetching(namespace, cache, staging, requests.publish)
+def _fetch_tree(
+    fetching: "_Fetching", responses: Any, timeout: float, reask_interval: float
+) -> Path:
+    staging = fetching.tree
+    give_up_at = time.monotonic() + timeout
     unsubscribe = responses.subscribe(fetching.on_reply)
     try:
         fetching.advance()
-        if not fetching.done.wait(timeout=30):
-            raise TimeoutError(
-                f"Hardware files for {namespace!r} timed out. Check the serving module's USD verification and file streams."
-            )
+        while not fetching.done.wait(timeout=reask_interval):
+            if time.monotonic() >= give_up_at:
+                raise TimeoutError(
+                    f"Hardware files for {fetching.namespace!r} timed out. Check the serving module's USD verification and file streams."
+                )
+            fetching.reask()
     finally:
         unsubscribe()
+        fetching.close()
     if fetching.failure is not None:
         raise fetching.failure
-    # Publish only complete trees. Unversioned dependencies can change even
-    # when the root USD is byte-identical. All symlinks target hashed files.
+    # Named by every file's hash, since an unversioned dependency can change under a byte-identical root.
     manifest = {
         str(path.relative_to(staging)): asset_hash(path.read_bytes()) for path in fetching._received
     }
     manifest[HARDWARE_USD] = asset_hash((staging / HARDWARE_USD).read_bytes())
-    tree = cache / "trees" / _hex(asset_hash(json.dumps(manifest, sort_keys=True).encode()))
+    tree = (
+        fetching.cache / "trees" / _hex(asset_hash(json.dumps(manifest, sort_keys=True).encode()))
+    )
     tree.parent.mkdir(exist_ok=True)
     try:
         staging.rename(tree)
@@ -203,6 +221,17 @@ class _Fetching:
         for uri in fresh:
             self._publish(String(uri))
 
+    def reask(self) -> None:
+        """Ask again for whatever is still owed."""
+        with self._lock:
+            self._asked.clear()
+        self.advance()
+
+    def close(self) -> None:
+        """Stop taking replies; once this returns, no callback still running writes into the tree."""
+        with self._lock:
+            self.done.set()
+
     def _fail(self, error: Exception) -> None:
         self.failure = error
         self.done.set()
@@ -287,6 +316,8 @@ def _named_by(uri: str, stored: Path) -> dict[str, str | None]:
         return posixpath.normpath(posixpath.join(directory, name))
 
     for name, sha256 in declared_hashes(layer, reached_by).items():
+        if URL_PATTERN.match(name):
+            continue
         reached = reached_by(name)
         # Only a uri inside the module: not absolute, and never stepping up with ``..``.
         if not reached or reached.startswith("/") or ".." in reached.split("/"):

@@ -28,8 +28,10 @@ from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.modules.sensor import SimSensor
 from dimos.sim2.projection import ROBOT, DeviceState
+from dimos.sim2.protocols.devices import SimulatedWorldSpec
 from dimos.sim2.scene import LOGISTICS, SpawnMounts, scene_spawn_points, scene_usd
 from dimos.sim2.sensors.sampling import Acquisition
+from dimos.utils.usd_utils.frames import usd_frame_pose
 
 
 class SimSceneConfig(HardwareModuleConfig):
@@ -49,20 +51,23 @@ class SimScene(SimSensor):
     """Static hardware: a room whose spawn points are where robots, sensors and objects start. Its tf goes out stamped with wall time."""
 
     config: SimSceneConfig
+    # Only the optional viewer poses read the world, so a scene without them needs no world.
+    world: SimulatedWorldSpec | None = None  # type: ignore[assignment]
     scene_object_poses: Out[TFMessage]
 
     async def main(self) -> AsyncIterator[None]:
         enabled = self.config.object_pose_rate_hz and self.scene_object_poses.transport is not None
-        self._world = self.mirror_world()
         # Resolve the cached USD frames before registering the observation callback.
-        if enabled and self._object_frames:
+        if enabled and self._object_frames[1]:
+            if self.world is None:
+                raise ValueError("object_pose_rate_hz needs a simulated world in the blueprint")
+            self._world = self.mirror_world()
             self._pose_timer = Acquisition(self.config.object_pose_rate_hz)
             self._world.on_frame(self._publish_scene_objects)
         yield
 
     def _publish_scene_objects(self, world: DeviceState) -> None:
-        # A mirror caches still bodies between deltas. Send a complete sample
-        # so a viewer joining late also sees objects which haven't moved.
+        # A complete sample every time, so a viewer joining late also sees objects that have not moved.
         if not world.due(self._pose_timer):
             return
         sample = self._object_transforms(world)
@@ -70,11 +75,12 @@ class SimScene(SimSensor):
             self.scene_object_poses.publish(TFMessage(*sample))
 
     @cached_property
-    def _object_frames(self) -> dict[str, tuple[str, str]]:
-        # attach_frame resolves the default USD prim. Never reopen the stage
-        # on the observation callback or hold the mirror lock while doing so.
-        root = self.attach_frame
-        return {
+    def _object_frames(self) -> tuple[Transform, dict[str, tuple[str, str]]]:
+        """The inverse of the root's world pose (physics poses are in the world) and each object's (root, frame)."""
+        # Resolved before the observation callback, which must never open the stage under the mirror lock.
+        usd, root = self.config.usd, self.attach_frame
+        root_pose = usd_frame_pose(usd.usd, usd.top_frame, usd.asset_root)
+        return Transform.from_matrix(root_pose).inverse(), {
             child.rsplit("/", 1)[-1]: (parent, child)
             for parent, child in self.tf_edge_ids
             if parent == root and child.rpartition("/")[0] == root
@@ -83,20 +89,23 @@ class SimScene(SimSensor):
     def _object_transforms(self, world: DeviceState) -> list[Transform]:
         """Only direct children of the scene root, with an unambiguous declared USD edge."""
         result: list[Transform] = []
-        frames = self._object_frames
+        root_from_world, frames = self._object_frames
         with world.lock:
             for entity in world.entities.values():
                 if entity.pose is None or entity.cbor.get(ROBOT) or entity.path not in frames:
                     continue
                 root, child = frames[entity.path]
                 x, y, z, qx, qy, qz, qw = entity.pose
+                in_root = root_from_world + Transform(
+                    translation=Vector3(x, y, z), rotation=Quaternion(qx, qy, qz, qw)
+                )
                 result.append(
                     Transform(
                         frame_id=root,
                         child_frame_id=child,
                         ts=world.ts / 1e9,
-                        translation=Vector3(x, y, z),
-                        rotation=Quaternion(qx, qy, qz, qw),
+                        translation=in_root.translation,
+                        rotation=in_root.rotation,
                     )
                 )
         return result

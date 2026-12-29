@@ -54,10 +54,11 @@ class SimulatedRobot:
 
 
 def validate(simulated: Iterable[SimulatedRobot]) -> None:
-    robot_ids = [d.robot_id for d in simulated]
+    simulated = list(simulated)
+    robot_ids = [robot.robot_id for robot in simulated]
     if len(set(robot_ids)) != len(robot_ids):
         raise ValueError(f"duplicate simulated robot ids: {sorted(robot_ids)}")
-    unnamed = [d for d in simulated if not d.robot_id]
+    unnamed = [robot for robot in simulated if not robot.robot_id]
     if unnamed:
         raise ValueError(
             "a simulated robot is named by its namespace: put it in one, e.g. .namespace('g1')"
@@ -83,17 +84,20 @@ SIM_STREAMS = frozenset({"observations", "actions", "tf_static"})
 
 def on_mount(blueprint: BlueprintT, mount: Mount, shared: Iterable[str] = ()) -> BlueprintT:
     """``blueprint`` (a robot attached to ``mount`` and the hardware on it) under the mount's name, as attach() puts one module, with whichever SIM_STREAMS it has shared."""
-    names = _stream_names(cast("Blueprint | MetaBlueprint | ChoiceAtom", blueprint))
-    shared = SIM_STREAMS.intersection(names).union(shared)
-    return blueprint.namespace(mount.name, shared=shared)
-
-
-def _stream_names(blueprint: Blueprint | MetaBlueprint | ChoiceAtom) -> set[str]:
-    """Every stream name a blueprint's modules have, in any of its choices."""
-    if isinstance(blueprint, ChoiceAtom):
-        return set().union(*map(_stream_names, blueprint.choices.values()))
     if isinstance(blueprint, MetaBlueprint):
-        return set().union(*map(_stream_names, blueprint.blueprints))
+        # Which SIM_STREAMS it has is known only once its choices are made.
+        return blueprint._defer(_on_mount, mount.name, frozenset(shared))
+    return cast(
+        "BlueprintT", _on_mount(cast("Blueprint", blueprint), mount.name, frozenset(shared))
+    )
+
+
+def _on_mount(blueprint: Blueprint, prefix: str, shared: frozenset[str]) -> Blueprint:
+    shared_streams = SIM_STREAMS.intersection(_stream_names(blueprint)) | shared
+    return blueprint.namespace(prefix, shared=shared_streams)
+
+
+def _stream_names(blueprint: Blueprint) -> set[str]:
     return {
         name
         for atom in blueprint.blueprints

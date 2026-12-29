@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 import threading
@@ -85,16 +86,14 @@ def test_a_client_lays_the_files_out_so_its_layers_resolve_and_fetches_a_kept_fi
     fetched: list[str] = []
     with _providing(_robot(tmp_path / "robot"), namespace) as (files, announce, asked):
         # Asked before the files are announced: the request is sent again when they are.
-        result: list[Path] = []
-        fetching = threading.Thread(
-            target=lambda: result.append(fetch_hardware_files(namespace, cache))
-        )
-        fetching.start()
-        asked.wait()
-        announce()
-        fetching.join()
-        (usd,) = result
-        assert usd.read_text() == files.usd
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            fetching = pool.submit(fetch_hardware_files, namespace, cache)
+            # A fetch that fails before asking ends the wait too, and result() raises its error.
+            fetching.add_done_callback(lambda _: asked.set())
+            asked.wait()
+            announce()
+            usd = fetching.result()
+        assert usd.read_bytes() == files.announcement().data
 
         from pxr import Usd, UsdUtils
 
@@ -108,11 +107,20 @@ def test_a_client_lays_the_files_out_so_its_layers_resolve_and_fetches_a_kept_fi
 
         listening = make_transport(f"/{namespace}/hardware_file_response", File)
         listening.start()
-        unsubscribe = listening.subscribe(
-            lambda reply: fetched.append(reply.uri) if reply.data else None
-        )
+        drained, marker = threading.Event(), f"drained_{uuid.uuid4().hex}"
+
+        def listen(reply: File) -> None:
+            if reply.uri == marker:
+                drained.set()
+            elif reply.data:
+                fetched.append(reply.uri)
+
+        unsubscribe = listening.subscribe(listen)
         try:
             assert fetch_hardware_files(namespace, cache) == usd
+            # The listener runs on its own thread, behind the client's: it has seen every reply once it sees one sent after them.
+            listening.publish(File(marker, b""))
+            drained.wait()
         finally:
             unsubscribe()
             listening.stop()
@@ -340,3 +348,63 @@ def test_fetch_stops_both_transports_if_response_start_fails(mocker, tmp_path):
         fetch_hardware_files("robot", tmp_path)
     requests.stop.assert_called_once()
     responses.stop.assert_called_once()
+
+
+class _Bus:
+    """Both hardware file topics in-process: a request is answered (or dropped) as it is published."""
+
+    def __init__(self, files: dict[str, bytes], drop_first: set[str] = frozenset()) -> None:
+        self.files, self.unanswered = files, set(drop_first)
+        self.listeners: list[Callable[[File], None]] = []
+        self.asked: list[str] = []
+
+    def transports(self, mocker) -> list:
+        requests, responses = mocker.Mock(), mocker.Mock()
+        requests.publish.side_effect = self.answer
+        responses.subscribe.side_effect = lambda callback: (
+            self.listeners.append(callback) or (lambda: None)
+        )
+        return [requests, responses]
+
+    def answer(self, request: String) -> None:
+        self.asked.append(request.data)
+        if request.data in self.unanswered:
+            self.unanswered.discard(request.data)
+            return
+        self.reply(File(request.data, self.files.get(request.data, b"")))
+
+    def reply(self, reply: File) -> None:
+        for listener in list(self.listeners):
+            listener(reply)
+
+
+_REFERENCING_PART = (
+    b'#usda 1.0\n\ndef Xform "robot" (\n    prepend references = @part.usda@\n)\n{\n}\n'
+)
+_PART = b'#usda 1.0\n(\n    defaultPrim = "part"\n)\n\ndef Xform "part"\n{\n}\n'
+
+
+def test_a_lost_request_is_asked_again(mocker, tmp_path: Path) -> None:
+    bus = _Bus({HARDWARE_USD: _REFERENCING_PART, "part.usda": _PART}, drop_first={"part.usda"})
+    mocker.patch.object(hardware_file_client, "make_transport", side_effect=bus.transports(mocker))
+    usd = fetch_hardware_files("robot", tmp_path / "cache", reask_interval=0)
+    assert (usd.parent / "part.usda").read_bytes() == _PART
+    assert bus.asked.count("part.usda") == 2
+
+
+def test_a_reply_after_the_fetch_gave_up_writes_nothing(mocker, tmp_path: Path) -> None:
+    bus = _Bus({}, drop_first={HARDWARE_USD})
+    mocker.patch.object(hardware_file_client, "make_transport", side_effect=bus.transports(mocker))
+    with pytest.raises(TimeoutError):
+        fetch_hardware_files("robot", tmp_path / "cache", timeout=0, reask_interval=0)
+    # LCM can still be running a callback after unsubscribe returns.
+    bus.reply(File(HARDWARE_USD, _REFERENCING_PART))
+    assert [path for path in (tmp_path / "cache").rglob("*") if path.is_file()] == []
+
+
+def test_a_url_a_layer_names_is_not_asked_for(mocker, tmp_path: Path) -> None:
+    root = b'#usda 1.0\n\ndef Xform "robot" (\n    prepend references = @omniverse://localhost/Robots/arm.usd@\n)\n{\n}\n'
+    bus = _Bus({HARDWARE_USD: root})
+    mocker.patch.object(hardware_file_client, "make_transport", side_effect=bus.transports(mocker))
+    fetch_hardware_files("robot", tmp_path / "cache")
+    assert bus.asked == [HARDWARE_USD]
