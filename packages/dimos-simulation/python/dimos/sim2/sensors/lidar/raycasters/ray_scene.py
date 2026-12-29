@@ -174,14 +174,14 @@ class RayScene:
 
 
 def _seen(
-    model: mujoco.MjModel, g: int, groups: Collection[int], blind_to: Collection[int]
+    model: mujoco.MjModel, geom: int, groups: Collection[int], blind_to: Collection[int]
 ) -> bool:
-    """Whether a cast over `groups` hits geom g: mj_ray skips a fully transparent geom too."""
-    material = model.geom_matid[g]
-    alpha = model.mat_rgba[material, 3] if material >= 0 else model.geom_rgba[g, 3]
+    """Whether a cast over `groups` hits geom geom: mj_ray skips a fully transparent geom too."""
+    material = model.geom_matid[geom]
+    alpha = model.mat_rgba[material, 3] if material >= 0 else model.geom_rgba[geom, 3]
     return (
-        int(model.geom_group[g]) in groups
-        and int(model.geom_bodyid[g]) not in blind_to
+        int(model.geom_group[geom]) in groups
+        and int(model.geom_bodyid[geom]) not in blind_to
         and alpha > 0
     )
 
@@ -326,9 +326,9 @@ class RaySceneRaycaster:
         )
         del world_triangles
         self._seen_bodies = {
-            model.body(int(model.geom_bodyid[g])).name
-            for g in range(model.ngeom)
-            if _seen(model, g, (SCENE_VISUAL_GROUP,), blind)
+            model.body(int(model.geom_bodyid[geom])).name
+            for geom in range(model.ngeom)
+            if _seen(model, geom, (SCENE_VISUAL_GROUP,), blind)
         }
         self.body_ids, self._revision = geometry.body_ids, geometry.revision
         self._layout: tuple[str, ...] | None = None

@@ -15,7 +15,9 @@
 import numpy as np
 import pytest
 
+from dimos.msgs.raw.sensor_msgs.Imu import Imu as WireImu
 from dimos.msgs.raw.sensor_msgs.JointState import JointState as WireJointState
+from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.sim2.sensors.encoder.modules.encoder import EncoderConfig, SimJointEncoderModule
 
@@ -77,7 +79,8 @@ def test_encoder_can_select_the_complete_runtime_layout(poses):
 def test_encoder_wire_stamp_matches_physics_tick(poses, encoder):
     sample = encoder.measure(poses(time_ns=1_126_000_000))
     stamp = WireJointState.lcm_decode(sample.lcm_encode()).header.stamp
-    assert (stamp.sec, stamp.nsec) == (1, 126_000_000)
+    imu_stamp = WireImu.lcm_decode(Imu(ts=sample.ts).lcm_encode()).header.stamp
+    assert (stamp.sec, stamp.nsec) == (imu_stamp.sec, imu_stamp.nsec) == (1, 126_000_000)
 
 
 def test_encoder_noise_is_independent_of_the_imu_stream(poses):

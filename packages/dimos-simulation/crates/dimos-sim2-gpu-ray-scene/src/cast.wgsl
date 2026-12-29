@@ -397,6 +397,7 @@ fn sweep(@builtin(global_invocation_id) id: vec3<u32>) {
         let sigma = sqrt(params.noise_floor_m * params.noise_floor_m + params.noise_per_m * params.noise_per_m * dist * dist)
             / pow(max(cosine, params.min_cos_incidence), params.incidence_exponent);
         dist += normal01(ray, 1u) * sigma;
+        keep = keep && dist >= 0.0;
     }
     if keep {
         dist += normal01(ray, 3u) * params.range_std;
