@@ -104,7 +104,7 @@ impl ClosureSearch {
                 std::array::from_fn(|column| if row == column { isotropic } else { 0.0 })
             })
         };
-        let (t0, built_before) = (std::time::Instant::now(), built_s.get());
+        let (icp_start, built_before) = (std::time::Instant::now(), built_s.get());
         // the clouds' surface thickness (the sd off a point's surface patch, as the likelihood's width), which sets the gates
         let thickness = memo("pn", &mut || {
             let (source_cloud, target_cloud, target_tree) = clouds();
@@ -171,7 +171,7 @@ impl ClosureSearch {
                     .push(("icpr".to_string(), structure));
             }
         }
-        timing.icp_s += t0.elapsed().as_secs_f64() - (built_s.get() - built_before);
+        timing.icp_s += icp_start.elapsed().as_secs_f64() - (built_s.get() - built_before);
         timing.submap_s = built_s.get();
         if let Some((source, target, _)) = clouds_cell.get() {
             diag.single_source_points = source.len();
