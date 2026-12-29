@@ -39,7 +39,13 @@ def stage_bodies(
     frames: dict[str, Any] = {}
     meshes: dict[str, dict[str, str]] = {}
     for prim in stage.Traverse():
-        if not _collides(pxr, prim) or _owned(prim.GetPath().pathString, owners):
+        # Only shapes with an enabled collider; visual-only geometry never blocks anything.
+        collides = (
+            prim.IsA(pxr.UsdGeom.Gprim)
+            and prim.HasAPI(pxr.UsdPhysics.CollisionAPI)
+            and pxr.UsdPhysics.CollisionAPI(prim).GetCollisionEnabledAttr().Get() is not False
+        )
+        if not collides or _owned(prim.GetPath().pathString, owners):
             continue
         rigid = _rigid_body(pxr, prim)
         owner = rigid if rigid is not None else prim
@@ -60,15 +66,6 @@ def stage_bodies(
         path = body["name"].lstrip("/")
         body["name"] = frames.get(path, path)
     return found, meshes
-
-
-def _collides(pxr: Any, prim: Any) -> bool:
-    """A shape with an enabled UsdPhysics collider; visual-only geometry never blocks anything."""
-    return bool(
-        prim.IsA(pxr.UsdGeom.Gprim)
-        and prim.HasAPI(pxr.UsdPhysics.CollisionAPI)
-        and pxr.UsdPhysics.CollisionAPI(prim).GetCollisionEnabledAttr().Get() is not False
-    )
 
 
 def _owned(path: str, owners: Sequence[str]) -> bool:
