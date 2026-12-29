@@ -363,9 +363,8 @@ class RaySceneRaycaster:
     ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         if origins.shape != directions.shape or origins.ndim != 2 or origins.shape[1] != 3:
             raise ValueError("ray origins and directions must be matching N x 3 arrays")
-        # a lidar casts from its own body; the scene leaves bodies out when it loads, so it takes only one it does not see
-        if exclude_body is not None and exclude_body in self._seen_bodies:
-            raise ValueError(f"a ray scene sees {exclude_body!r}: leave it out when it loads")
+        if exclude_body is not None:
+            self.check_excluded(exclude_body)
         if len(origins) and not np.all(origins == origins[0]):
             raise ValueError("a ray scene casts from one origin at a time")
         if not len(origins):
@@ -373,5 +372,11 @@ class RaySceneRaycaster:
         # Any finite hit counts (the lidar's range model cuts its returns); a miss is infinitely far, past the largest float.
         return self._scene.cast(origins[0], directions, sys.float_info.max)
 
+    def check_excluded(self, body: str) -> None:
+        """Both packed sweeps and individual casts require the mount to be invisible."""
+        if body in self._seen_bodies:
+            raise ValueError(f"a ray scene sees {body!r}: leave it out when it loads")
+
     def close(self) -> None:
-        pass
+        if hasattr(self, "_scene"):
+            del self._scene

@@ -14,12 +14,13 @@
 
 """Mounted IMU measurement from physical motion, independent of the physics engine."""
 
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import Any, ClassVar, Literal
 
 import numpy as np
 from numpy.typing import NDArray
-from pydantic import model_validator
+from pydantic import ConfigDict, TypeAdapter, model_validator
+from pydantic.dataclasses import dataclass
 from scipy.spatial.transform import Rotation
 
 from dimos.core.core import rpc
@@ -38,7 +39,7 @@ from dimos.sim2.sensors.sampling import Acquisition, same_acquisition
 from dimos.sim2.state import ANGULAR_VELOCITY, BODY_WIDTH, LINEAR_ACCELERATION, ORIENTATION
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, config=ConfigDict(extra="forbid"))
 class ImuConfig:
     frame_id: str
     hz: float = 200
@@ -58,9 +59,7 @@ class ImuModuleConfig(SimHardwareConfig):
     @classmethod
     def describe_imu(cls, data: Any) -> Any:
         if isinstance(data, dict) and data.get("usd") is None:
-            sensor = data["sensor"]
-            if isinstance(sensor, dict):
-                sensor = ImuConfig(**sensor)
+            sensor = TypeAdapter(ImuConfig).validate_python(data.get("sensor"))
             model = sensor_model("imu", sensor.frame_id)
             return {**data, "usd": model, "sensor": replace(sensor, frame_id=model.root_link)}
         return data

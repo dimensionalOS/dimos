@@ -92,10 +92,10 @@ class SimHardwareModule(HardwareModule):
                 break
             pending = rest
         # Publish only the edges owned by this hardware, using physics truth.
-        for i, edge in enumerate(edges):
+        for index, edge in enumerate(edges):
             parent, child = poses.get(edge.frame_id), poses.get(edge.child_frame_id)
             if parent is not None and child is not None:
-                edges[i] = Transform.from_matrix(
+                edges[index] = Transform.from_matrix(
                     np.linalg.inv(parent) @ child,
                     frame_id=edge.frame_id,
                     child_frame_id=edge.child_frame_id,

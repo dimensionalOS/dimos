@@ -101,6 +101,7 @@ def _embree_linux() -> Path:
     url, sha256 = EMBREE_LINUX
     root = get_generated_data_dir(f"sim2/embree_{sha256[:12]}")
     if not (root / "lib").exists():
+        root.parent.mkdir(parents=True, exist_ok=True)
         archive = root.with_suffix(".tar.gz")
         urllib.request.urlretrieve(url, archive)
         if hashlib.sha256(archive.read_bytes()).hexdigest() != sha256:

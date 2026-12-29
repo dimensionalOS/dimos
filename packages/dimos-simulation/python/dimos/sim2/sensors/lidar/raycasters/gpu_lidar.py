@@ -174,27 +174,39 @@ class GpuLidarSweep(LidarSweep):
             # The world-frame truth cloud is sim2's sweep's.
             and not self.sensor.publish_truth
         ):
+            raycaster.check_excluded(self.sensor.frame_id)
             returns = None if response is None else _returns(response.model)
             self.gpu = raycaster.lidar(pattern.turn(), pattern.beams, returns)
             self._gpu_pattern, self._gpu_raycaster = pattern, raycaster
 
+    def close(self) -> None:
+        # The native lidar owns a reference to the GPU scene.
+        self.gpu = None
+        super().close()
+
     def cast(self, start: int) -> tuple[PointCloud2, PointCloud2 | None] | None:
         if self.gpu is None:
             return super().cast(start)
-        c = self.sensor
-        duration = round(1e9 / c.scan_hz)
+        sensor = self.sensor
+        duration = round(1e9 / sensor.scan_hz)
         steps, offsets = self._gpu_pattern.steps(start, duration)
+        if not offsets.size:
+            return None
+        # Native points carry uint32 simulation offsets. For longer sweeps keep
+        # int64 through the normal per-bucket path until acquisition time is mapped.
+        if offsets.min() < 0 or offsets.max() > np.iinfo(np.uint32).max:
+            return super().cast(start)
         # The geometry held per motion interval, each interval's pose the latest at its first step.
-        held = offsets // round(1e9 / c.motion_hz)
+        held = offsets // round(1e9 / sensor.motion_hz)
         intervals, buckets = np.unique(held, return_inverse=True)
         positions, rotations, poses = [], [], []
         for interval in intervals:
             stamp = start + int(offsets[np.argmax(held == interval)])
             state = next((s for s in reversed(self._history) if s.header.time_ns <= stamp), None)
-            if state is None or stamp - state.header.time_ns > c.max_pose_gap_ns:
+            if state is None or stamp - state.header.time_ns > sensor.max_pose_gap_ns:
                 self._count("gaps")
                 return None
-            pose = pose_array(poses_by_id(state)[c.frame_id])
+            pose = pose_array(poses_by_id(state)[sensor.frame_id])
             positions.append(pose[:3])
             rotations.append(Rotation.from_quat(pose[3:]).as_matrix().ravel())
             poses.append(self._gpu_raycaster.scene_poses(state))
@@ -206,16 +218,16 @@ class GpuLidarSweep(LidarSweep):
                 "sensor_pos": np.array(positions, dtype=np.float64),
                 "sensor_mat": np.array(rotations, dtype=np.float64),
                 "poses": poses,
-                "seed": (int(c.seed), int(self._epoch), int(start)),
-                "range_std": float(c.range_std),
-                "min_range": float(c.min_range),
-                "max_range": float(c.max_range),
+                "seed": (int(sensor.seed), int(self._epoch), int(start)),
+                "range_std": float(sensor.range_std),
+                "min_range": float(sensor.min_range),
+                "max_range": float(sensor.max_range),
             }
         )
         native = gpu_ray_scene_native()
         step = native.POINT_STEP
         if self.use_sim_time:
-            return PackedPointCloud2(data, step, c.frame_id, start / 1e9), None
+            return PackedPointCloud2(data, step, sensor.frame_id, start / 1e9), None
         # Map the retained returns through exactly the same acquisition stamps
         # as the CPU path. Leave the other packed fields on the fast path.
         field = next(offset for name, offset, _ in native.POINT_FIELDS if name == "offset_time")
@@ -231,7 +243,7 @@ class GpuLidarSweep(LidarSweep):
             buffer = bytearray(data)
             np.frombuffer(buffer, dtype=layout)["time"] = mapped
             data = bytes(buffer)
-        return PackedPointCloud2(data, step, c.frame_id, timestamp), None
+        return PackedPointCloud2(data, step, sensor.frame_id, timestamp), None
 
 
 def _returns(model: Any) -> dict[str, Any]:

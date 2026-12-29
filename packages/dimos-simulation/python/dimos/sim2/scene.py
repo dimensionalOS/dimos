@@ -242,8 +242,8 @@ def check_spawn_fits(root_usd: str, mounted: Sequence[tuple[str, str]]) -> None:
             continue
         low, high = size
         if any(
-            low[i] < spot.low[i] - _FIT_SLACK or high[i] > spot.high[i] + _FIT_SLACK
-            for i in range(3)
+            low[axis] < spot.low[axis] - _FIT_SLACK or high[axis] > spot.high[axis] + _FIT_SLACK
+            for axis in range(3)
         ):
             too_big.append(
                 f"{frame}: takes {_box(spot.low, spot.high)}, what is mounted there spans {_box(low, high)}"

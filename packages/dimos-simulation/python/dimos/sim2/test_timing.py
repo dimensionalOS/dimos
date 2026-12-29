@@ -251,3 +251,9 @@ def test_empty_first_scan_remains_a_timed_scan():
     decoded = PointCloud2.lcm_decode(cloud.lcm_encode())
     assert decoded.ts == 0
     assert decoded.offset_times_u32().size == 0
+
+
+def test_queued_later_clock_correction_does_not_invalidate_completed_firings():
+    timing = _scan_timing(scan_window(0, 10, 20, 5), 0, np.array([0, 19 * MS]))
+    assert timing is not None
+    np.testing.assert_array_equal(timing[1], [0, 19 * MS])

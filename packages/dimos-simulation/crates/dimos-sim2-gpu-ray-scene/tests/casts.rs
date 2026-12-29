@@ -189,6 +189,18 @@ fn casts_a_sweep_in_ray_order_from_each_buckets_pose() {
         let range = below / expected[2];
         assert!((f(0) - expected[0] * range).abs() < 1e-3);
     }
+    // The nearest raw hit is 1/sin(0.6) = 1.771 m. With the same seed,
+    // some measurements move inside 1.76 m after applying range noise.
+    let limited = Sweep {
+        max_range: 1.76,
+        ..sweep
+    };
+    assert!(lidar.sweep(&mut scene, &limited).unwrap().is_empty());
+    let noisy = Sweep {
+        range_std: 0.1,
+        ..limited
+    };
+    assert!(!lidar.sweep(&mut scene, &noisy).unwrap().is_empty());
 }
 
 #[test]

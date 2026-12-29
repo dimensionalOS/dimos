@@ -93,6 +93,20 @@ def test_nondivisible_export_rate_has_no_rounding_drift(make_sim):
     )
 
 
+def test_source_limit_preserves_existing_controllers_and_replay_protection(make_sim, command):
+    sim = make_sim(max_command_sources=1)
+    first = command(sim.inspect().header)
+    sim.submit(first)
+    wait_until(lambda: sim.status()["accepted_commands"] == 1, timeout=3)
+    second = command(sim.inspect().header)
+    second.header.source_id = "another-controller"
+    sim.submit(second)
+    sim.submit(first)
+    sim.submit(command(sim.inspect().header))
+    wait_until(lambda: sim.status()["rejected_commands"] == 2, timeout=3)
+    wait_until(lambda: sim.status()["accepted_commands"] == 2, timeout=3)
+
+
 def test_wrong_clock_and_duplicate_commands_are_rejected(make_sim, command):
     sim = make_sim()
     header = sim.inspect().header

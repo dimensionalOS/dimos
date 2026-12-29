@@ -36,12 +36,17 @@ class AiryScan:
         """The kept azimuth steps (global indices) over a span, and each one's offset from its start (ns)."""
         if self.keep_every < 1 or start_ns < 0 or duration_ns <= 0:
             raise ValueError("positive keep_every and duration and a nonnegative start required")
-        step_ns = 1e9 / (airy.AZIMUTH_STEPS * airy.FRAME_RATE)
-        first = int(np.ceil(start_ns / step_ns))
-        steps = np.arange(first, int((start_ns + duration_ns) / step_ns))
+        # Both ends of a half-open interval use the first firing at or after
+        # the boundary. Use integer arithmetic even far into a simulation.
+        rate = round(airy.AZIMUTH_STEPS * airy.FRAME_RATE)
+        first = -(-start_ns * rate // 1_000_000_000)
+        stop = -(-(start_ns + duration_ns) * rate // 1_000_000_000)
+        steps = np.arange(first, stop, dtype=np.int64)
         sweep, step = np.divmod(steps, airy.AZIMUTH_STEPS)
         steps = steps[(step + sweep) % self.keep_every == 0]
-        return steps, (steps * step_ns - start_ns).astype(np.int64)
+        # Multiply only the local step difference to avoid overflowing int64.
+        phase = first * 1_000_000_000 - start_ns * rate
+        return steps, ((steps - first) * 1_000_000_000 + phase) // rate
 
     def turn(self) -> NDArray[np.float64]:
         """Every direction of one turn, step-major: the rows ``steps`` index (step mod a turn's steps)."""

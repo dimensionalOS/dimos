@@ -69,9 +69,9 @@ def camera_frame(name):
 def composed(deployment):
     return compose_scene(
         [
-            deployment.get_instance(d.instance_name)
-            for d in deployment.list_modules()
-            if "get_usd" in d.rpc_names
+            deployment.get_instance(descriptor.instance_name)
+            for descriptor in deployment.list_modules()
+            if "get_usd" in descriptor.rpc_names
         ]
     )
 
@@ -340,3 +340,17 @@ def test_age_limit_applies_before_and_after_a_render(mocker, request, times, ren
     assert camera.renderer.render.call_count == renders
     assert camera.statistics()["stale_images"] == 1
     assert camera.statistics()["acquisitions"] == 0
+
+
+def test_mounted_camera_finds_its_namespaced_owner(mocker):
+    device = SimCameraModule(instance_name="robot/left/camera", sensor=CameraConfig("camera"))
+    owner = mocker.Mock(instance_name="robot/CameraRenderModule", rpcs=["camera_statistics"])
+    try:
+        assert device.camera_config(owner.instance_name).frame_id.startswith("robot/left/")
+        device.on_system_modules([owner])
+        device.on_system_modules_ready([owner])
+        owner.camera_statistics.assert_called_once()
+        with pytest.raises(ValueError, match="belongs"):
+            device.camera_config("other/CameraRenderModule")
+    finally:
+        device.dispose()

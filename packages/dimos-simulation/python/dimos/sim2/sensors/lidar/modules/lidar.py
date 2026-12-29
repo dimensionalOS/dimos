@@ -14,6 +14,7 @@
 
 """Rolling lidar acquisition from pose history and generic ray queries."""
 
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Any, ClassVar, cast
 
@@ -27,11 +28,11 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import sensor_model
 from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.sim2.publication import PublicationRate
-from dimos.sim2.sensors.lidar.config import LidarConfig
+from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import GpuLidarSweep
 from dimos.sim2.sensors.lidar.raycasters.lidar_render import RaycastConfig
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
-from dimos.sim2.sensors.poses import _PoseSensorModule
+from dimos.sim2.sensors.poses import _PoseSensorModule, renderer_names
 
 
 def _describe_lidar(data: Any) -> Any:
@@ -76,13 +77,16 @@ class SimLidarDevice(SimHardwareModule):
     @rpc
     def lidar_config(self, renderer_name: str) -> LidarConfig:
         """The sensor, its frame its tf frame, for this device's renderer."""
-        if renderer_name != self.config.renderer_name:
+        if renderer_name not in renderer_names(self.namespace, self.config.renderer_name):
             raise ValueError(f"lidar belongs to renderer {self.config.renderer_name!r}")
         return replace(self.config.sensor, frame_id=self.tf_frames[self.config.sensor.frame_id])
 
     @rpc
     def on_system_modules(self, modules: list[Any]) -> None:
-        matches = [m for m in modules if m.instance_name == self.config.renderer_name]
+        owners = renderer_names(self.namespace, self.config.renderer_name)
+        matches = [module for module in modules if module.instance_name in owners]
+        if len(matches) > 1:
+            raise ValueError("ambiguous lidar renderer, specify an absolute renderer_name")
         if len(matches) != 1 or "lidar_statistics" not in matches[0].rpcs:
             raise ValueError(f"no lidar renderer named {self.config.renderer_name!r}")
         self._renderer = matches[0]
@@ -91,7 +95,9 @@ class SimLidarDevice(SimHardwareModule):
     def statistics(self) -> dict[str, Any]:
         return cast(
             "dict[str, Any]",
-            self._renderer.lidar_statistics(self.lidar_config(self.config.renderer_name).frame_id),
+            self._renderer.lidar_statistics(
+                self.lidar_config(self._renderer.instance_name).frame_id
+            ),
         )
 
 
@@ -111,8 +117,21 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
         self._sweep = self.sweep_type(sensor, self.count, use_sim_time=self.clock.simulated)
         self._publication_rate = PublicationRate(self, "lidar", sensor.scan_hz)
 
+    @rpc
+    def build(self) -> None:
+        super().build()
+        self._factory = self.config.prepare_raycaster()
+
     def open_sensor(self, scene: UsdModel) -> None:
-        self.raycaster = self.config.make_raycaster()
+        factory = getattr(self, "_factory", self.config.make_raycaster)
+        try:
+            self._open_scene(scene, factory)
+        except BaseException:
+            self.close_sensor()
+            raise
+
+    def _open_scene(self, scene: UsdModel, factory: Callable[[], Raycaster]) -> None:
+        self.raycaster = factory()
         self.raycaster.load(scene, self.config.sensor.excluded_bodies)
         self._sweep.open(self.raycaster)
 
@@ -132,4 +151,6 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
             self.count("acquisitions")
 
     def close_sensor(self) -> None:
-        self.raycaster.close()
+        self._sweep.close()
+        if hasattr(self, "raycaster"):
+            self.raycaster.close()
