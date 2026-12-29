@@ -70,7 +70,7 @@ def sim(backends: Mapping[str, Blueprint | MetaBlueprint], default: str) -> Choi
 
 
 def meeting(spec: type[object], modules: Iterable[Any]) -> list[Any]:
-    """The running modules (as ``on_system_modules`` hands them over) that answer every rpc of ``spec``."""
+    """The running modules that answer every rpc of ``spec``."""
     rpcs = set(get_protocol_method_signatures(spec))
     return [module for module in modules if rpcs <= set(module.rpcs)]
 

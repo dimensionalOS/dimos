@@ -14,13 +14,15 @@
 
 """Compose the USD served by the blueprint's HardwareModules."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
 from dimos.constants import CACHE_DIR
-from dimos.core.module import ModuleConfig
+from dimos.core.module import Module, ModuleConfig
+from dimos.core.module_events import ModuleEvent
+from dimos.core.rpc_client import RPCClient
 from dimos.hardware.hardware_file_client import fetch_hardware_files
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.devices import meeting
@@ -38,6 +40,33 @@ class SceneConfig(ModuleConfig):
     # A supplied complete USD is useful for a physics test. Blueprints normally
     # leave this empty and contribute HardwareModules instead.
     scene: UsdModel | Path | None = None
+
+
+def when_scene_modules_started(module: Module, compose: Callable[[list[Any]], None]) -> None:
+    """Collect one deployment's providers before composing its immutable scene.
+
+    Hardware starts its file service in start(). Keep the coordinator's order
+    independent of the order in which the module events reach each worker.
+    """
+    names = module.config.deployed_modules
+    if not names:
+        return
+    clients: dict[str, RPCClient] = {}
+    complete = False
+
+    def receive(event: ModuleEvent) -> None:
+        nonlocal complete
+        if complete or event.name not in names:
+            return
+        if event.gone:
+            clients.pop(event.name, None)
+        elif event.event == "module_started":
+            clients[event.name] = module.module_client(event)
+            if len(clients) == len(names):
+                complete = True
+                compose([clients[name] for name in names])
+
+    module.watch_modules(receive)
 
 
 def fetched_usd(namespace: str) -> str:

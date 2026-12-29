@@ -1707,6 +1707,24 @@ fn assert_indexes_consistent(map: &VoxelMap, when: &str) {
     );
 }
 
+#[test]
+fn a_moved_voxel_folds_into_the_voxel_it_lands_on() {
+    let cfg = basic_config();
+    let mut map = VoxelMap::default();
+    map.track_live();
+    seed_all(&mut map, &[(5.5, 0.5, 0.5), (6.5, 0.5, 0.5)], &cfg);
+    update_map(&mut map, (2.25, 5.5, 0.5), &[(2.25, 0.25, 0.5)], &cfg);
+
+    let moved = map.move_live(&Isometry3::translation(3.0, 0.0, 0.0), cfg.voxel_size, None);
+    assert_eq!(moved.voxels, 1);
+    assert!(map.voxels.get(&(2, 0, 0)).is_none());
+    let landed = &map.voxels[&(5, 0, 0)];
+    assert!(!landed.is_premap());
+    assert_eq!(landed.health, 1);
+    assert!((landed.mean_offset() - Vector3::new(-0.125, -0.125, 0.0)).norm() < 1e-6);
+    assert_indexes_consistent(&map, "after the move");
+}
+
 fn sorted_chunks(map: &VoxelMap) -> Vec<ChunkKey> {
     let mut keys: Vec<ChunkKey> = map.healthy_chunk_keys().collect();
     keys.sort();
