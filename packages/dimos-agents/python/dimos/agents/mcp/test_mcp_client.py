@@ -12,13 +12,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from threading import Event
 from typing import Any
 
 from langchain_core.messages import HumanMessage, ToolMessage
 import pytest
 
 from dimos.agents.annotation import skill
+from dimos.core.core import rpc
 from dimos.core.module import Module
+from dimos.core.module_events import ModuleEvent
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.utils.data import get_data
 
@@ -40,6 +43,33 @@ def test_can_call_tool(agent_setup, mcp_server_last):
     )
 
     assert "33433" in history[-1].content
+    assert [message.content for message in history if isinstance(message, ToolMessage)] == ["33433"]
+
+
+class LateAdder(Adder):
+    """Still starting when the server and the agent have started."""
+
+    @rpc
+    def start(self) -> None:
+        super().start()
+        agent_ready = Event()
+
+        def on_event(event: ModuleEvent) -> None:
+            if (event.event, event.name) == ("module_ready", "Agent"):
+                agent_ready.set()
+
+        self.watch_modules(on_event)
+        # An agent that is ready by now has taken its tools without this module's.
+        agent_ready.wait(2.0)
+
+
+def test_the_first_turn_has_the_tools_of_a_module_that_starts_late(agent_setup):
+    history = agent_setup(
+        blueprints=[LateAdder.blueprint()],
+        messages=[HumanMessage("What is 33333 + 100? Use the tool.")],
+        fixture="test_can_call_tool.json",
+    )
+
     assert [message.content for message in history if isinstance(message, ToolMessage)] == ["33433"]
 
 
