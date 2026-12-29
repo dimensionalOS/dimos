@@ -182,31 +182,48 @@ def test_a_module_whose_process_dies_is_reported_as_crashed(
     assert crashed.error == "The module went away without stopping"
 
 
-def test_a_module_restarted_after_its_process_died_is_not_reported_as_crashed(
-    watch: Watch,
-) -> None:
-    coordinator = ModuleCoordinator(g=GlobalConfig(n_workers=2, viewer="none"))
+def test_a_module_restarted_after_its_process_died_is_not_reported_as_crashed() -> None:
+    events: Events = queue.Queue()
+    restarted = threading.Event()
+
+    def hold_at_the_ready(event: ModuleEvent) -> None:
+        events.put(event)
+        if (event.event, event.name) == ("module_ready", "ReadyLater"):
+            # A restart can take longer than a watcher waits before it reports a death,
+            # so this one learns of the death once the module has started again.
+            restarted.wait()
+
+    namespace = "runs/restarted/modules"
+    coordinator = ModuleCoordinator(
+        g=GlobalConfig(n_workers=2, viewer="none"), module_rpc_namespace=namespace
+    )
+    watcher = ModuleEventWatcher(hold_at_the_ready, namespace)
     coordinator.start()
+    watcher.start()
     try:
         coordinator.load_module(Steady)
         coordinator.load_module(ReadyLater)
-        events = _watch_run(coordinator, Steady, watch)
         _next(events, 3)
         workers = {
             name: worker
             for worker in coordinator._managers["python"].workers
             for name in worker.module_names
         }
+        coordinator.get_instance(ReadyLater).warm_up()
+        _next(events, 1)
 
         os.kill(workers["Steady"].started_pid, signal.SIGKILL)
         # A restart needs the exit code of the dead worker, which comes a moment later.
         wait_until(lambda: workers["Steady"].has_exited, timeout=EVENT_TIMEOUT_S, interval=0.01)
         coordinator.restart_module(Steady, reload_source=False)
+        restarted.set()
         # The report of this death is due after the one that a restart made obsolete.
         os.kill(workers["ReadyLater"].started_pid, signal.SIGKILL)
 
         after_the_kill = _next(events, 3)
     finally:
+        restarted.set()
+        watcher.stop()
         coordinator.stop()
     assert after_the_kill == [
         ("module_started", "Steady"),
