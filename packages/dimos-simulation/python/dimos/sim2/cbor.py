@@ -23,6 +23,7 @@ import cbor2
 
 from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
+from dimos.sim2.constants import REMEMBERED_OBSERVATION_BYTES, REMEMBERED_OBSERVATIONS
 
 
 @dataclass(frozen=True)
@@ -53,7 +54,7 @@ def validate_cbor_entries(
         if prop.value_length != len(prop.value):
             raise ValueError("CBOR byte count mismatch")
         raw = bytes(prop.value)
-        if isinstance(prop, CborObservation) and len(raw) <= 64 * 1024:
+        if isinstance(prop, CborObservation) and len(raw) <= REMEMBERED_OBSERVATION_BYTES:
             _validate_small_observation(raw)
         else:
             _validate_payload(raw)
@@ -69,7 +70,5 @@ def _validate_payload(raw: bytes) -> None:
         raise ValueError("CBOR entry must contain exactly one CBOR value")
 
 
-# Layouts and contact samples are repeated at the physics rate. Reuse only
-# successful validation of identical immutable bytes. Never cache commands.
-# At most 2 MiB of payloads per process, independently of scene duration.
-_validate_small_observation = lru_cache(maxsize=32)(_validate_payload)
+# Observations repeat at the physics rate, so a valid one is remembered (commands never).
+_validate_small_observation = lru_cache(maxsize=REMEMBERED_OBSERVATIONS)(_validate_payload)

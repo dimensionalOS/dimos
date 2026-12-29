@@ -445,3 +445,30 @@ def test_a_failed_scene_install_leaves_no_partial_file(mocker, tmp_path):
     with pytest.raises(OSError, match="full disk"):
         scene._write_whole(tmp_path / "layer.usda", b"layer")
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    ("metadata", "refusal"),
+    [("", None), ("metersPerUnit = 0.01", "metersPerUnit 0.01"), ('upAxis = "Y"', "upAxis 'Y'")],
+)
+def test_a_part_in_other_units_or_up_axis_is_refused(metadata: str, refusal: str | None) -> None:
+    part = usd_under_namespace(
+        f'#usda 1.0\n(\n    defaultPrim = "box"\n    {metadata}\n)\ndef Xform "box" {{}}\n', _SPOT
+    )
+    usds = [(scene_usd(LOGISTICS).usd, None), (part, _SPOT)]
+    if refusal is None:
+        compose_usds(usds)
+    else:
+        with pytest.raises(ValueError, match=refusal):
+            compose_usds(usds)
+
+
+def test_the_logistics_sun_shines_straight_down() -> None:
+    from pxr import Gf, Usd, UsdGeom, UsdLux
+
+    stage = Usd.Stage.Open(str(LOGISTICS))
+    (sun,) = [prim for prim in stage.Traverse() if prim.IsA(UsdLux.DistantLight)]
+    to_world = UsdGeom.Xformable(sun).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
+    # A DistantLight shines down its own -Z.
+    shines = to_world.TransformDir(Gf.Vec3d(0, 0, -1)).GetNormalized()
+    assert tuple(shines) == pytest.approx((0, 0, -1))
