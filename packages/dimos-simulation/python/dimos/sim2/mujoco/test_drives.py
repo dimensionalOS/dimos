@@ -162,12 +162,13 @@ def test_a_damping_only_velocity_drive_keeps_its_target_velocity_and_becomes_a_s
         "float drive:angular:physics:stiffness = 40\n                float drive:angular:physics:targetPosition = 0.25",
         "float drive:angular:physics:targetVelocity = 90",
     )
+    damping = 2.0
     assert usd_drives(description, key=frame_name)["elbow"] == pytest.approx(
-        (0.0, 2.0, 0.0, math.pi / 2)
+        (0.0, damping, 0.0, math.pi / 2)
     )
     gain, bias = _servos(description)["/arm/base/hand/elbow"]
-    assert gain[:1] == pytest.approx([2.0])
-    assert bias[1:3] == pytest.approx([0.0, -2.0])
+    assert gain[:1] == pytest.approx([damping])
+    assert bias[1:3] == pytest.approx([0.0, -damping])
 
 
 def test_a_drive_allowed_no_force_gets_no_actuator() -> None:

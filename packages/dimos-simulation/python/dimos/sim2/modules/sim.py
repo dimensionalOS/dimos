@@ -547,9 +547,12 @@ class SimModule(Module):
                     self._backend.place(*args)
                 future.set_result(self._inspect())
             except Exception as error:
+                # A rejected request leaves physics running; any other error stops it, before the caller hears.
+                stops = not isinstance(error, (ValueError, KeyError))
+                if stops:
+                    self._set_status(status="fault", error=repr(error))
                 future.set_exception(error)
-                # A rejected request leaves physics running; any other error stops it.
-                if not isinstance(error, (ValueError, KeyError)):
+                if stops:
                     raise
 
     def _publish(self) -> None:

@@ -18,8 +18,10 @@ import mujoco
 import numpy as np
 import pytest
 
+from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.geometry.mujoco import build_scene
+from dimos.sim2.physics.mujoco import MujocoBackend
 
 _ARM = """#usda 1.0
 (
@@ -110,3 +112,47 @@ def test_a_scene_opened_by_a_relative_path_keeps_its_referenced_geometry(
     monkeypatch.chdir(tmp_path / "elsewhere")
     model = build_scene(UsdModel.from_file("../scenes/room.usda")).compile()
     assert model.geom("/room/crate/box").type == mujoco.mjtGeom.mjGEOM_BOX
+
+
+def test_a_joint_two_actuators_drive_takes_no_one_target(mujoco_usd: None, tmp_path: Path) -> None:
+    scene = tmp_path / "arm.usda"
+    scene.write_text(_ARM)
+    backend = MujocoBackend()
+    backend.load(UsdModel.from_file(scene), 2_000_000)
+    target = [
+        JointCommand(
+            interface_name=interface,
+            joint_names_length=1,
+            joint_names=["arm/elbow"],
+            values_length=1,
+            values=[value],
+        )
+        for interface, value in (
+            ("position", 0.1),
+            ("velocity", 0),
+            ("kp", 10),
+            ("kd", 1),
+            ("effort", 0),
+        )
+    ]
+    with pytest.raises(ValueError, match="several actuators"):
+        backend.apply_action(target, [])
+
+
+def test_an_offline_world_opened_by_a_relative_path_keeps_its_referenced_geometry(
+    mujoco_usd: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "scenes").mkdir()
+    (tmp_path / "scenes" / "crate.usda").write_text(
+        '#usda 1.0\n(defaultPrim = "crate")\ndef Xform "crate" {\n'
+        '    def Cube "box" (prepend apiSchemas = ["PhysicsCollisionAPI"]) {\n'
+        "        double size = 0.5\n    }\n}\n"
+    )
+    (tmp_path / "scenes" / "room.usda").write_text(
+        '#usda 1.0\n(defaultPrim = "room")\ndef Xform "room" {\n'
+        '    def Xform "crate" (prepend references = @./crate.usda@) {\n    }\n}\n'
+    )
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.chdir(tmp_path / "elsewhere")
+    backend = MujocoBackend(UsdModel.from_file("../scenes/room.usda"))
+    assert backend.model.ngeom >= 1
