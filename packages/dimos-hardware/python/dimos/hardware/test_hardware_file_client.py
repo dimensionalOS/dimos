@@ -128,8 +128,7 @@ def test_a_client_lays_the_files_out_so_its_layers_resolve_and_fetches_a_kept_fi
         finally:
             unsubscribe()
             listening.stop()
-    # Each mesh is kept by the sha256 in its assetInfo; the part layer declares none, so it comes again.
-    # A set, as a re-ask can bring a second copy of a reply.
+    # Meshes are kept by their declared sha256 and the undeclared part layer comes again (a set: a re-ask can repeat a reply).
     assert sorted(set(fetched)) == ["files/parts/arm.usda", HARDWARE_USD]
 
 
