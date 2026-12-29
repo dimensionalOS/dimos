@@ -48,7 +48,6 @@ from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.modules.camera import SimCameraModule
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
-from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.utils.testing.waiting import wait_until
 
 pytestmark = pytest.mark.self_hosted
@@ -207,7 +206,7 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
             usd=LIDAR_MODEL,
             instance_name="lidar_mount/lidar",
             sensor=LIDAR,
-            raycaster=MujocoRaycaster,
+            lidar_backend="auto",
         )
         cleanup.callback(lidar.dispose)
         lidar.open_sensor(scene)

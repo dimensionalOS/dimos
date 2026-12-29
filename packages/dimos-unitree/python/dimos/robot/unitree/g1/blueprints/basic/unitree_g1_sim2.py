@@ -33,7 +33,6 @@ from dimos.sim2.sensors.imu.modules.imu import ImuConfig, SimImuModule
 from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.mid360 import Mid360Returns, Mid360Scan
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
-from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.utils.data import LfsPath
 
 IMU = ImuConfig("imu", orientation="ideal")
@@ -67,7 +66,7 @@ _lidar = SimLidarModule.attach(
     G1Desk.mounts.lidar_mount,
     instance_name="lidar",
     sensor=LIDAR,
-    raycaster=MujocoRaycaster,
+    lidar_backend="auto",
     usd=LIDAR_MODEL,
 ).remappings([(SimLidarModule, "lidar", "lidar_raw"), (SimLidarModule, "pointcloud", "pointcloud")])
 _scene = G1Desk.blueprint(instance_name="scene")
