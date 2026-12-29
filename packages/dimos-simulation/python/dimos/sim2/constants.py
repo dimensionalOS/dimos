@@ -20,6 +20,8 @@ import numpy as np
 KQ_NOTE_NSECONDS = 0x4
 # macOS <sys/event.h>: the timer is never coalesced with others.
 KQ_NOTE_CRITICAL = 0x20
+# The longest one kqueue timer can wait: its nanoseconds must fit the kevent's signed 64-bit data field.
+KQ_MAX_TIMER_S = (2**63 - 1) // 10**9
 # Bytes per pixel of the 8-bit RGB images the usdcam worker writes (its RGB_BYTES).
 RGB_BYTES = 3
 # How far an orientation quaternion's length may be from 1: 16 float32 rounding steps, a margin for poses from float32 code (sim2's own float64 poses are ~1e-15 off).
@@ -41,3 +43,7 @@ LINEAR_VELOCITY = slice(7, 10)
 ANGULAR_VELOCITY = slice(10, 13)
 LINEAR_ACCELERATION = slice(13, 16)
 ANGULAR_ACCELERATION = slice(16, 19)
+# Earth's standard gravity in world axes (z up), m/s².
+STANDARD_GRAVITY = (0.0, 0.0, -9.81)
+# The density UsdPhysics gives a rigid body that authors no mass, kg/m³.
+USD_PHYSICS_DEFAULT_DENSITY = 1000.0

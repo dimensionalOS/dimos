@@ -15,11 +15,12 @@
 
 """Author and read USD drives used by the MuJoCo backend; targets use SI units."""
 
-from collections.abc import Callable, Mapping
-from functools import partial
+from collections.abc import Callable
+import math
 from pathlib import Path
+from typing import NamedTuple
 
-import numpy as np
+import mujoco
 
 from dimos.utils.usd_utils.pxr import (
     Prim,
@@ -33,56 +34,31 @@ from dimos.utils.usd_utils.pxr import (
 )
 
 
-def usd_with_drives(
-    usd: str, drives: Mapping[str, tuple[float, float, float]], root: Path | str | None = None
-) -> str:
-    if not drives:
-        return usd
-    pxr = load_pxr()
-    layer = layer_from(pxr, usd, "a robot", root)
-    stage = pxr.Usd.Stage.Open(layer)
-    joints = {frame_path(prim): prim for prim in stage.Traverse() if _is_joint(pxr, prim)}
-    actuators = {
-        str(targets[0]): prim
-        for prim in stage.Traverse()
-        if prim.GetTypeName() == "MjcActuator"
-        and (targets := prim.GetRelationship("mjc:target").GetTargets())
-    }
-    missing = sorted(set(drives) - set(joints))
-    if missing:
-        raise ValueError(f"no joint for {missing} in this layer; it has {sorted(joints)}")
-    for name, (kp, kd, target) in drives.items():
-        joint = joints[name]
-        drive = pxr.UsdPhysics.DriveAPI.Apply(joint, _drive_kind(pxr, joint))
-        drive.CreateStiffnessAttr(float(kp))
-        drive.CreateDampingAttr(float(kd))
-        drive.CreateTargetPositionAttr(
-            float(target if _drive_kind(pxr, joint) == "linear" else np.degrees(target))
-        )
-        actuator = actuators.get(str(joint.GetPath()))
-        if actuator is None:
-            continue
-        _write_mjc_servo(pxr, actuator, kp, kd)
-    return str(layer.ExportToString())
+class UsdDrive(NamedTuple):
+    """A joint's USD drive in SI units: meters for a slider, radians for a hinge."""
+
+    stiffness: float
+    damping: float
+    target_position: float
+    target_velocity: float
 
 
 def _drive_kind(pxr: Pxr, joint: Prim) -> str:
     return "linear" if joint.IsA(pxr.UsdPhysics.PrismaticJoint) else "angular"
 
 
-def _is_joint(pxr: Pxr, prim: Prim) -> bool:
-    return bool(prim.IsA(pxr.UsdPhysics.Joint))
-
-
 def _write_mjc_servo(pxr: Pxr, actuator: Prim, kp: float, kd: float) -> None:
     bias = actuator.GetAttribute("mjc:biasType")
     was_a_motor = not (bias and bias.HasAuthoredValue() and str(bias.Get()) != "none")
     doubles = pxr.Sdf.ValueTypeNames.DoubleArray
-    # A pure velocity drive scales its control by kd. A position drive
-    # takes a position control and applies kd only to measured velocity.
+    # A velocity drive's control is its target velocity (scaled by kd); a position drive's is its target position.
     gain = kp if kp != 0 else kd
-    actuator.CreateAttribute("mjc:gainPrm", doubles).Set([float(gain), *[0.0] * 9])
-    actuator.CreateAttribute("mjc:biasPrm", doubles).Set([0.0, -float(kp), -float(kd), *[0.0] * 7])
+    actuator.CreateAttribute("mjc:gainPrm", doubles).Set(
+        [float(gain), *[0.0] * (mujoco.mjNGAIN - 1)]
+    )
+    actuator.CreateAttribute("mjc:biasPrm", doubles).Set(
+        [0.0, -float(kp), -float(kd), *[0.0] * (mujoco.mjNBIAS - 3)]
+    )
     actuator.CreateAttribute("mjc:biasType", pxr.Sdf.ValueTypeNames.Token).Set("affine")
     limits = actuator.GetAttribute("mjc:ctrlRange:min"), actuator.GetAttribute("mjc:ctrlRange:max")
     if was_a_motor and all(limit and limit.HasAuthoredValue() for limit in limits):
@@ -101,34 +77,34 @@ def usd_drives(
     root: Path | str | None = None,
     *,
     key: Callable[[Prim], str] = frame_path,
-) -> dict[str, tuple[float, float, float]]:
+) -> dict[str, UsdDrive]:
     """Read SI targets by full USD path, or by local joint name for one mounted robot."""
     pxr = load_pxr()
     stage = pxr.Usd.Stage.Open(layer_from(pxr, usd, "a robot", root))
     return _stage_drives(pxr, stage, key)
 
 
-def _stage_drives(
-    pxr: Pxr, stage: Stage, key: Callable[[Prim], str]
-) -> dict[str, tuple[float, float, float]]:
+def _stage_drives(pxr: Pxr, stage: Stage, key: Callable[[Prim], str]) -> dict[str, UsdDrive]:
     drives = {}
     for prim in stage.Traverse():
-        if not _is_joint(pxr, prim):
+        if not prim.IsA(pxr.UsdPhysics.Joint):
             continue
         kind = _drive_kind(pxr, prim)
         drive = pxr.UsdPhysics.DriveAPI(prim, kind)
-        stiffness = drive.GetStiffnessAttr()
-        if not stiffness or not stiffness.HasAuthoredValue():
+        stiffness, damping = drive.GetStiffnessAttr(), drive.GetDampingAttr()
+        # Stiffness defaults to zero, so a velocity drive may author only its damping.
+        if not any(gain and gain.HasAuthoredValue() for gain in (stiffness, damping)):
             continue
         name = key(prim)
         if name in drives:
             raise ValueError(f"ambiguous USD drive: {name}")
-        target = float(drive.GetTargetPositionAttr().Get() or 0.0)
-        drives[name] = (
-            float(stiffness.Get()),
-            float(drive.GetDampingAttr().Get() or 0.0),
-            target if kind == "linear" else float(np.deg2rad(target)),
-        )
+        position = float(drive.GetTargetPositionAttr().Get() or 0.0)
+        velocity = float(drive.GetTargetVelocityAttr().Get() or 0.0)
+        kp, kd = float(stiffness.Get() or 0.0), float(damping.Get() or 0.0)
+        if kind == "angular":
+            # Targets are in degrees; dimos robot assets author angular gains per radian, as their controllers use them.
+            position, velocity = math.radians(position), math.radians(velocity)
+        drives[name] = UsdDrive(kp, kd, position, velocity)
     return drives
 
 
@@ -151,23 +127,22 @@ def usd_with_mjc_servos(usd: str, root: Path | str | None = None) -> str:
     for prim in list(stage.Traverse()):
         if not prim.IsA(pxr.UsdPhysics.Joint) or frame_path(prim) not in drives:
             continue
+        maximum = pxr.UsdPhysics.DriveAPI(prim, _drive_kind(pxr, prim)).GetMaxForceAttr()
+        limited = bool(maximum and maximum.HasAuthoredValue() and maximum.Get() < float("inf"))
+        if limited and maximum.Get() <= 0:
+            # A drive that may apply no force drives nothing; MuJoCo has no empty force range.
+            continue
         actuator = actuators.get(str(prim.GetPath()))
         if actuator is None:
-            folder = stage.GetDefaultPrim().GetPath().AppendChild("dimos_drives")
+            folder = str(stage.GetDefaultPrim().GetPath().AppendChild("dimos_drives"))
             stage.DefinePrim(folder, "Scope")
-            name = unused_name(
-                frame_name(prim),
-                partial(_child_exists, stage, str(folder)),
-            )
-            actuator = stage.DefinePrim(folder.AppendChild(name), "MjcActuator")
+            taken = {child.GetName() for child in stage.GetPrimAtPath(folder).GetChildren()}
+            name = unused_name(frame_name(prim), taken)
+            actuator = stage.DefinePrim(f"{folder}/{name}", "MjcActuator")
             actuator.CreateRelationship("mjc:target").SetTargets([prim.GetPath()])
-        kp, kd, _target = drives[frame_path(prim)]
-        _write_mjc_servo(pxr, actuator, kp, kd)
-        drive = pxr.UsdPhysics.DriveAPI(
-            prim, "linear" if prim.IsA(pxr.UsdPhysics.PrismaticJoint) else "angular"
-        )
-        maximum = drive.GetMaxForceAttr()
-        if maximum and maximum.HasAuthoredValue() and 0 < maximum.Get() < float("inf"):
+        drive = drives[frame_path(prim)]
+        _write_mjc_servo(pxr, actuator, drive.stiffness, drive.damping)
+        if limited:
             actuator.CreateAttribute("mjc:forceLimited", pxr.Sdf.ValueTypeNames.Token).Set("true")
             for suffix, sign in (("min", -1), ("max", 1)):
                 actuator.CreateAttribute(
@@ -175,7 +150,3 @@ def usd_with_mjc_servos(usd: str, root: Path | str | None = None) -> str:
                 ).Set(sign * float(maximum.Get()))
         changed = True
     return str(layer.ExportToString()) if changed else usd
-
-
-def _child_exists(stage: Stage, folder: str, name: str) -> bool:
-    return bool(stage.GetPrimAtPath(f"{folder}/{name}"))

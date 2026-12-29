@@ -103,7 +103,13 @@ class _PoseSensorModule(Module, ABC):
         # Rolling sensors need history, before the async handler's LATEST mailbox.
         self.register_disposable(Disposable(self.observations.subscribe(self._on_observations)))
 
-        when_scene_modules_started(self, self._begin_scene)
+        when_scene_modules_started(self, self._begin_scene, self._fail_scene)
+
+    def _fail_scene(self, error: Exception) -> None:
+        # A scene provider crashed before the scene was built: logged and kept in statistics(), as a worker failure is.
+        logger.error("Simulated sensor has no scene", sensor=type(self).__name__, error=repr(error))
+        with self._stats_lock:
+            self._stats["error"] = repr(error)
 
     def _begin_scene(self, modules: list[Any]) -> None:
         if self._done.is_set():
