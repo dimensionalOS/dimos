@@ -1,11 +1,12 @@
 package world_msgs;
 
-// Backend-defined operation on a resolved body/joint name, or "world".
+// Backend-defined operation on a body or joint id, or 0 for the world.
 // key identifies the operation and its agreed payload format.
 // value is one CBOR item. Unknown keys or invalid payloads must be rejected;
 // this is a command, unlike an optional observed world_msgs.CborObservation property.
 struct CborCommand {
-    string entity_id;
+    // 0 is the world
+    int64_t entity_id;
     string key;
     int32_t value_length;
     byte value[value_length];

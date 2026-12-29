@@ -1,9 +1,11 @@
 package world_msgs;
 
 // One acquisition, independent of publication time. A complete packet replaces
-// all rows. A change packet replaces named body, joint and property rows of the
+// all rows. A change packet replaces listed body, joint and property rows of the
 // exact base in this (clock_id, epoch, source_id, model_revision). Optional CBOR
 // properties use (entity_id, key). Layout changes require a complete packet.
+// Entities are int64 ids (0 is the world) the producer assigns, stable within (clock_id, epoch, source_id, model_revision).
+// Each entity's name is its CborObservation with key "path" (a CBOR text string), in every complete packet, so a late listener can name everything from the next complete one.
 struct WorldState {
     common_msgs.SampleHeader header;
     // Unix nanoseconds at acquisition, including on incremental packets.
@@ -17,12 +19,16 @@ struct WorldState {
     // xyz (m), quaternion xyzw, linear and angular velocity, linear and angular
     // acceleration (SI). Linear acceleration includes gravity in free fall.
     int32_t body_ids_length;
-    string body_ids[body_ids_length];
+    int64_t body_ids[body_ids_length];
     int32_t body_values_length;
     double body_values[body_values_length];
 
-    // Scalar joints. Stamp matches header.time_ns. Effort is actuator-applied.
-    sensor_msgs.JointState joint_truth;
+    // One row of 3 doubles per scalar joint: position (rad or m), velocity (rad/s or m/s) and effort (N*m or N, actuator-applied).
+    int32_t joint_ids_length;
+    int64_t joint_ids[joint_ids_length];
+    int32_t joint_values_length;
+    double joint_values[joint_values_length];
+
     int32_t cbor_observations_length;
     CborObservation cbor_observations[cbor_observations_length];
 }
