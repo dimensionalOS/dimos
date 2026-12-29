@@ -175,7 +175,7 @@ class SimModule(Module):
             self._configure_backend(
                 [module.simulated_robot() for module in meeting(SimulatedRobotSpec, modules)]
             )
-            self._scene = compose_scene(modules)
+            self._scene = compose_scene(modules, self.config)
             if not self._done.is_set():
                 self._start_physics()
         except Exception as error:

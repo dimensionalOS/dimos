@@ -311,7 +311,7 @@ def test_the_world_usd_is_served_while_physics_is_still_compiling(
             compiled.wait()
             super().load(scene, dt_ns, gravity_world)
 
-    monkeypatch.setattr(sim_protocol, "compose_scene", lambda _hardware: world)
+    monkeypatch.setattr(sim_protocol, "compose_scene", lambda *_: world)
     sim_module = SimModule(backend=_StillCompiling)
     building = threading.Thread(target=sim_module._begin_scene, args=([],))
     building.start()
@@ -359,11 +359,15 @@ def test_held_free_base_needs_an_accepted_action_before_stepping(world, robot_mo
         ambiguous = JointTargets("dog", ("neck",), velocity=(0.2,), effort=(0.5,))
         with pytest.raises(ValueError, match="one interface"):
             backend.apply_action(
-                named_action(reader.action(ambiguous), entity_paths(sample))[0], []
+                named_action(
+                    reader.action(ambiguous, valid_for_ns=5 * module.config.dt_ns),
+                    entity_paths(sample),
+                )[0],
+                [],
             )
         assert backend.data.ctrl[backend.model.actuator("dog/neck").id] == 0.0
         target = JointTargets("dog", ("neck",), effort=(0.5,))
-        packet = reader.action(target)
+        packet = reader.action(target, valid_for_ns=5 * module.config.dt_ns)
         packet.valid_until_ns = packet.apply_at_ns
         module.submit(packet)
         module._apply_commands()
@@ -399,7 +403,7 @@ def test_wall_corrections_never_shift_action_time_or_renew_old_sensor_packets(
         assert reader.ts == after.acquired_at_wall_ns == clock.return_value
         assert after.header.time_ns - before.header.time_ns == round(backend.timestep * 1e9)
         assert (
-            reader.action(JointTargets("dog", ("neck",), effort=(0.5,))).apply_at_ns
+            reader.action(JointTargets("dog", ("neck",), effort=(0.5,)), valid_for_ns=1).apply_at_ns
             == after.header.time_ns
         )
         clock.return_value += 1_000_000_000
@@ -444,7 +448,7 @@ def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to
     assert crate.acceleration == pytest.approx(np.zeros(6), abs=1e-2)
 
     target = JointTargets("dog", ("neck",), effort=(0.5,))
-    packet = ActionCommand.lcm_decode(seen.action(target).lcm_encode())
+    packet = ActionCommand.lcm_decode(seen.action(target, valid_for_ns=1).lcm_encode())
     assert packet.based_on_time_ns == round(data.time * 1e9)
     joint_commands, cbor_commands = named_action(packet, entity_paths(backend.frame()))
     assert list(joint_commands[0].joint_names) == ["dog/neck"]

@@ -1,0 +1,37 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Fixed values sim2 needs from outside it."""
+
+import numpy as np
+
+# How far an orientation quaternion's length may be from 1: 16 float32 rounding steps, a margin for poses from float32 code (sim2's own float64 poses are ~1e-15 off).
+UNIT_QUATERNION_TOLERANCE = 16 * float(np.finfo(np.float32).eps)
+# Bytes of a header or entity id: an int64.
+ID_BYTES = np.dtype(np.int64).itemsize
+# Entity paths remembered decoded: more than any scene has entities, so a steady stream never decodes one twice.
+ENTITY_PATH_CACHE = 65536
+# Producers whose path naming is remembered: a world has one physics producer, plus a few on a handoff.
+NAMING_CACHE = 8
+# CBOR observations larger than this are checked every time rather than remembered.
+REMEMBERED_OBSERVATION_BYTES = 64 * 1024
+# Valid observations remembered: with REMEMBERED_OBSERVATION_BYTES, at most 2 MiB.
+REMEMBERED_OBSERVATIONS = 32
+# A WorldState body row, the wire layout every producer and reader shares: position, xyzw orientation, then linear and angular velocity and acceleration in world axes.
+POSITION = slice(0, 3)
+ORIENTATION = slice(3, 7)
+LINEAR_VELOCITY = slice(7, 10)
+ANGULAR_VELOCITY = slice(10, 13)
+LINEAR_ACCELERATION = slice(13, 16)
+ANGULAR_ACCELERATION = slice(16, 19)
