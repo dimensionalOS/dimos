@@ -408,3 +408,10 @@ def test_a_url_a_layer_names_is_not_asked_for(mocker, tmp_path: Path) -> None:
     mocker.patch.object(hardware_file_client, "make_transport", side_effect=bus.transports(mocker))
     fetch_hardware_files("robot", tmp_path / "cache")
     assert bus.asked == [HARDWARE_USD]
+
+
+def test_a_failed_write_leaves_no_partial_file(mocker, tmp_path: Path) -> None:
+    mocker.patch.object(hardware_file_client.os, "replace", side_effect=OSError("disk full"))
+    with pytest.raises(OSError, match="disk full"):
+        hardware_file_client._write(tmp_path / "kept" / "mesh.obj", b"mesh")
+    assert list((tmp_path / "kept").iterdir()) == []

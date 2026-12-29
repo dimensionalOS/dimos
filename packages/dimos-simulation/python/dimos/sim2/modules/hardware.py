@@ -71,8 +71,12 @@ class SimHardwareModule(HardwareModule):
         if not self._tf_acquisition.due(sample.header):
             return
         stamp = sample.acquired_at_wall_ns / 1e9
-        q = dict(zip(joint_names(sample), joint_rows(sample)[:, 0], strict=True))
-        positions = {name: q[path] for name, path in self._joint_paths.items() if path in q}
+        joint_positions = dict(zip(joint_names(sample), joint_rows(sample)[:, 0], strict=True))
+        positions = {
+            name: joint_positions[path]
+            for name, path in self._joint_paths.items()
+            if path in joint_positions
+        }
         edges = self.static_transforms(stamp) + self.moving_transforms(positions, stamp)
         poses = {WORLD_PATH: np.eye(4)}
         needed = {frame for edge in edges for frame in (edge.frame_id, edge.child_frame_id)}

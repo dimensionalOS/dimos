@@ -492,10 +492,6 @@ def _fetch_archive(reference_hash: str, store: Path) -> None:
         _remove_tree(staging)
 
 
-def _installed(unpacked: Path) -> bool:
-    return unpacked.is_dir() and not unpacked.stat().st_mode & 0o222
-
-
 def _get_stored_data(reference: Path, explicit: Path | None) -> Path:
     """Resolve ``<hash>/<path in the archive>`` in the store, downloading the archive once."""
     reference_hash = reference.parts[0]
@@ -503,12 +499,12 @@ def _get_stored_data(reference: Path, explicit: Path | None) -> Path:
     unpacked = store / reference_hash
     if ".." in reference.parts:
         raise ValueError(f"Reference leaves its archive: {reference}")
-    if explicit is None and not _installed(unpacked):
+    # A top still writable is from a fetch stopped between macOS's rename and its chmod.
+    if explicit is None and not (unpacked.is_dir() and not unpacked.stat().st_mode & 0o222):
         store.mkdir(parents=True, exist_ok=True)
         with FileLock(store / f".{reference_hash}.lock"):
             if not unpacked.is_dir():  # another process may have fetched it meanwhile
                 _fetch_archive(reference_hash, store)
-            # A fetch stopped between macOS's rename and its chmod left the top writable.
             unpacked.chmod(unpacked.stat().st_mode & ~0o222)
     path = store / reference
     if not path.resolve().is_relative_to(unpacked.resolve()):

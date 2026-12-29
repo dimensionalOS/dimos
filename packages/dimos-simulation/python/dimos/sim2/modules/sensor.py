@@ -32,7 +32,8 @@ from dimos.utils.usd_utils.lfs import pull_model_assets
 class SimSensor(HardwareModule):
     """Hardware on a mount that reads the one simulated world."""
 
-    world: SimulatedWorldSpec
+    # Only what reads the world needs one in its blueprint (a scene without viewer poses does not).
+    world: SimulatedWorldSpec | None = None
     observations: In[WorldState]
 
     @classmethod
@@ -52,6 +53,10 @@ class SimSensor(HardwareModule):
         return self.tf_frames[self.config.usd.root_link]
 
     def mirror_world(self) -> DeviceState:
+        if self.world is None:
+            raise ValueError(
+                f"{type(self).__name__} reads the world, so its blueprint needs a simulated world"
+            )
         world = DeviceState()
         self.register_disposable(
             Disposable(world.subscribe(self.observations, self.world.snapshot))

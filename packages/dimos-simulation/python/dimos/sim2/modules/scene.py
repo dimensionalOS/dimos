@@ -28,7 +28,6 @@ from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.modules.sensor import SimSensor
 from dimos.sim2.projection import ROBOT, DeviceState
-from dimos.sim2.protocols.devices import SimulatedWorldSpec
 from dimos.sim2.scene import LOGISTICS, SpawnMounts, scene_spawn_points, scene_usd
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.utils.usd_utils.frames import usd_frame_pose
@@ -51,16 +50,12 @@ class SimScene(SimSensor):
     """Static hardware: a room whose spawn points are where robots, sensors and objects start. Its tf goes out stamped with wall time."""
 
     config: SimSceneConfig
-    # Only the optional viewer poses read the world, so a scene without them needs no world.
-    world: SimulatedWorldSpec | None = None  # type: ignore[assignment]
     scene_object_poses: Out[TFMessage]
 
     async def main(self) -> AsyncIterator[None]:
         enabled = self.config.object_pose_rate_hz and self.scene_object_poses.transport is not None
         # Resolve the cached USD frames before registering the observation callback.
         if enabled and self._object_frames[1]:
-            if self.world is None:
-                raise ValueError("object_pose_rate_hz needs a simulated world in the blueprint")
             self._world = self.mirror_world()
             self._pose_timer = Acquisition(self.config.object_pose_rate_hz)
             self._world.on_frame(self._publish_scene_objects)

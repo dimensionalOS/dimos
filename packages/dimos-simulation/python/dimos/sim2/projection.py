@@ -170,7 +170,16 @@ class DeviceState:
             if packet is None:
                 return
             props = {(it.entity_id, it.key): bytes(it.value) for it in packet.cbor_observations}
-            layout = props.pop((WORLD_ID, LAYOUT))
+            layout = props.pop((WORLD_ID, LAYOUT), None)
+            if layout is None:
+                # A world with no mounted hardware sends no layout: each body is its own entity.
+                paths = entity_paths(packet)
+                layout = cbor2.dumps(
+                    [
+                        [paths[body], row, [], False, None]
+                        for row, body in enumerate(packet.body_ids)
+                    ]
+                )
             names = {key: props.pop(key) for key in [key for key in props if key[1] == PATH]}
             if (
                 previous is None

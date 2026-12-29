@@ -215,3 +215,13 @@ async def test_a_restarted_simulator_keeps_its_readers_ticking() -> None:
     update(0, "restarted")
     assert await waiting == 0.0
     await reader.aclose()
+
+
+def test_a_world_without_mounted_hardware_still_projects_its_bodies() -> None:
+    sample = acquisition(1.0, {"box": (1, 2, 3, 0, 0, 0, 1)})
+    sample.cbor_observations = [prop for prop in sample.cbor_observations if prop.key != LAYOUT]
+    sample.cbor_observations_length = len(sample.cbor_observations)
+    seen = DeviceState()
+    seen.apply(sample)
+    box = seen.entity("box")
+    assert box is not None and list(box.pose[:3]) == [1, 2, 3]

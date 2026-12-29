@@ -93,12 +93,7 @@ def on_mount(blueprint: BlueprintT, mount: Mount, shared: Iterable[str] = ()) ->
 
 
 def _on_mount(blueprint: Blueprint, prefix: str, shared: frozenset[str]) -> Blueprint:
-    shared_streams = SIM_STREAMS.intersection(_stream_names(blueprint)) | shared
-    return blueprint.namespace(prefix, shared=shared_streams)
-
-
-def _stream_names(blueprint: Blueprint) -> set[str]:
-    return {
+    stream_names = {
         name
         for atom in blueprint.blueprints
         for stream in atom.streams
@@ -106,3 +101,4 @@ def _stream_names(blueprint: Blueprint) -> set[str]:
             name := blueprint.remapping_map.get((atom.name, stream.name), stream.name), str
         )
     }
+    return blueprint.namespace(prefix, shared=SIM_STREAMS.intersection(stream_names) | shared)
