@@ -78,7 +78,7 @@ class PersonFollowSkillContainer(Module):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._latest_image: Image | None = None
-        self._image_received: float | None = None  # time.monotonic() of the latest image
+        self._image_received: float | None = None  # receipt time of the latest image
         self._latest_camera_info: CameraInfo | None = None
         self._latest_pointcloud: PointCloud2 | None = None
         self._vl_model: VlModel = create("qwen")
@@ -229,7 +229,7 @@ class PersonFollowSkillContainer(Module):
         return "Stopped following."
 
     def _on_color_image(self, image: Image) -> None:
-        received = time.monotonic()
+        received = self._tracking_time()
         with self._lock:
             if self._image_received is None or received >= self._image_received:
                 self._latest_image = image
@@ -313,16 +313,20 @@ class PersonFollowSkillContainer(Module):
             self._stop_following("tracking failed")
             watchdog.join()
 
+    def _tracking_time(self) -> float:
+        return self.clock.now() if self.clock.simulated else time.monotonic()
+
     def _watch_tracking(self, query: str) -> None:
         # A tracker or a transform lookup can block indefinitely. Only a command based on
         # a newer frame can extend the deadline, even when the camera is still sending.
         while not self._should_stop.is_set():
             with self._lock:
-                remaining = self._motion_deadline - time.monotonic()
+                remaining = self._motion_deadline - self._tracking_time()
                 if remaining <= 0:
                     self._stop_for_stale_image()
                     break
-            self._should_stop.wait(remaining)
+            if self.clock.sleep(remaining, self._should_stop):
+                break
 
         with self._lock:
             reason = self._stop_reason
@@ -333,7 +337,7 @@ class PersonFollowSkillContainer(Module):
         detection_navigation = DetectionNavigation(self._transforms, camera_info)
         lost_count = 0
         period = 1.0 / self._frequency
-        next_time = time.monotonic()
+        next_time = self._tracking_time()
 
         while not self._should_stop.is_set():
             next_time += period
@@ -382,18 +386,20 @@ class PersonFollowSkillContainer(Module):
                 if self._should_stop.is_set():
                     return
                 deadline = image_received + self._max_image_age
-                if time.monotonic() >= deadline:
+                if self._tracking_time() >= deadline:
                     self._stop_for_stale_image()
                     return
                 self._motion_deadline = deadline
 
             self.cmd_vel.publish(twist, cancelled=self._should_stop.is_set)
 
-            self._should_stop.wait(max(0.0, next_time - time.monotonic()))
+            if self.clock.sleep(max(0.0, next_time - self._tracking_time()), self._should_stop):
+                return
+            next_time = max(next_time, self._tracking_time())
 
     def _stop_for_stale_image(self) -> None:
         assert self._image_received is not None
-        if time.monotonic() - self._image_received >= self._max_image_age:
+        if self._tracking_time() - self._image_received >= self._max_image_age:
             self._stop_following("the camera stopped sending images")
         else:
             self._stop_following("the tracker fell behind the camera")
@@ -403,6 +409,7 @@ class PersonFollowSkillContainer(Module):
             if not self._should_stop.is_set():
                 self._stop_reason = reason
                 self._should_stop.set()
+                self.clock.wake()
 
     def _stop_and_join(self) -> int:
         with self._lock:

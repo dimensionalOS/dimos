@@ -34,7 +34,6 @@ from dimos.navigation.go2.replanning_a_star import global_planner
 from dimos.navigation.go2.replanning_a_star.local_planner import LocalPlanner, StopMessage
 from dimos.navigation.go2.replanning_a_star.module import ReplanningAStarPlanner
 from dimos.navigation.movement_manager.movement_manager import MovementManager
-from dimos.robot.unitree import unitree_skill_container
 from dimos.robot.unitree.unitree_skill_container import (
     _UNITREE_COMMANDS,
     UnitreeSkillContainer,
@@ -81,8 +80,8 @@ def test_move_to_before_planner_inputs_returns_failure(
     )
     tfbuffer.return_value.get.return_value = pose
     # Advance the skill's polling clock without sleeping or mocking navigation results.
-    clock = mocker.patch.object(unitree_skill_container, "time")
-    clock.monotonic.side_effect = count()
+    mocker.patch.object(skill.clock, "now", side_effect=count())
+    mocker.patch.object(skill, "sleep", return_value=False)
 
     result = skill.move_to(x=0.3, relative=True)
 
@@ -121,8 +120,8 @@ def test_move_to_reports_failed_turn_reason(
         UnitreeSkillContainer, "tfbuffer", new_callable=mocker.PropertyMock
     )
     tfbuffer.return_value.get.return_value = pose
-    clock = mocker.patch.object(unitree_skill_container, "time")
-    clock.monotonic.side_effect = count()
+    mocker.patch.object(skill.clock, "now", side_effect=count())
+    mocker.patch.object(skill, "sleep", return_value=False)
     log = mocker.spy(global_planner.logger, "info")
     set_goal = navigation.set_goal
 
@@ -186,8 +185,8 @@ def test_move_to_reports_external_cancellation(
         UnitreeSkillContainer, "tfbuffer", new_callable=mocker.PropertyMock
     )
     tfbuffer.return_value.get.return_value = pose
-    clock = mocker.patch.object(unitree_skill_container, "time")
-    clock.monotonic.side_effect = count()
+    mocker.patch.object(skill.clock, "now", side_effect=count())
+    sleep = mocker.patch.object(skill, "sleep", return_value=False)
     log = mocker.spy(global_planner.logger, "info")
     actions = {
         "rpc": navigation.cancel_goal,
@@ -206,7 +205,7 @@ def test_move_to_reports_external_cancellation(
             assert navigation.get_state() == NavigationState.FOLLOWING_PATH
             actions[source]()
 
-    clock.sleep.side_effect = cancel_during_wait
+    sleep.side_effect = cancel_during_wait
 
     result = skill.move_to(x=2, relative=True)
 

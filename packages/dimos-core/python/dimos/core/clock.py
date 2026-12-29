@@ -42,6 +42,7 @@ class Clock:
         self._ns = 0
         self._closed = False
         self._resets: list[Callable[[], None]] = []
+        self._listeners: list[Callable[[], None]] = []
         self._timers: dict[asyncio.Future[None], int] = {}
 
     @property
@@ -58,6 +59,11 @@ class Clock:
         """Register a state owner to discard its previous run's history."""
         with self._cv:
             self._resets.append(clear)
+
+    def on_tick(self, notify: Callable[[], None]) -> None:
+        """Wake a worker that also listens for I/O. Callbacks must not block."""
+        with self._cv:
+            self._listeners.append(notify)
 
     def advance(self, h: SampleHeader) -> bool:
         source = (h.clock_id, h.source_id)
@@ -76,11 +82,11 @@ class Clock:
                 return False
             self._source = source
             self._epoch, self._ns = h.epoch, h.time_ns
-            callbacks = tuple(self._resets) if reset else ()
+            callbacks = (tuple(self._resets) if reset else ()) + tuple(self._listeners)
             self._notify(reset)
         # User callbacks can take locks held by callers of now().
-        for clear in callbacks:
-            clear()
+        for callback in callbacks:
+            callback()
         return True
 
     def time(self) -> float:
@@ -165,6 +171,7 @@ class Clock:
         with self._cv:
             self._closed = True
             self._resets.clear()
+            self._listeners.clear()
             self._notify(True)
 
 

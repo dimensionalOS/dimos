@@ -13,7 +13,6 @@
 # limitations under the License.
 
 import threading
-import time
 from typing import TYPE_CHECKING, Any
 
 from reactivex.disposable import Disposable
@@ -273,15 +272,16 @@ class NavigationSkillContainer(Module):
             logger.warning("Could not start object tracking", result=tracking_result)
             return None
 
-        start_time = time.time()
+        start_time = self.clock.now()
         timeout = 30.0
         goal_set = False
 
-        while time.time() - start_time < timeout:
+        while self.clock.now() - start_time < timeout:
             # Check if navigator finished
             if self._navigation.get_state() == NavigationState.IDLE and goal_set:
                 logger.info("Waiting for goal result")
-                time.sleep(1.0)
+                if self.sleep(1.0):
+                    break
                 if not self._navigation.is_goal_reached():
                     logger.info(f"Goal cancelled, tracking '{query}' failed")
                     self._object_tracking.stop_track()
@@ -291,16 +291,13 @@ class NavigationSkillContainer(Module):
                     self._object_tracking.stop_track()
                     return f"Successfully arrived at '{query}'"
 
-            # If goal set and tracking lost, just continue (tracker will resume or timeout)
-            if goal_set and not self._object_tracking.is_tracking():
-                continue
-
             # BBoxNavigationModule automatically sends goals when tracker publishes
             # Just check if we have any detections to mark goal_set
             if self._object_tracking.is_tracking():
                 goal_set = True
 
-            time.sleep(0.25)
+            if self.sleep(0.25):
+                break
 
         logger.warning(f"Navigation to '{query}' timed out after {timeout}s")
         self._object_tracking.stop_track()

@@ -142,6 +142,9 @@ class Orchestrator(Module):
         self._thread: threading.Thread | None = None
         # Only the engine thread touches the timers.
         self._timers: list[Timer] = []
+        self._cancel_due: dict[Timer, float] = {}
+        if self.clock.simulated:
+            self.clock.on_tick(self._clock_tick)
         self._transports: list[Transport[object]] = []
         self._unsubscribes: list[Callable[[], None]] = []
         self._unreadable: set[str] = set()
@@ -234,12 +237,12 @@ class Orchestrator(Module):
         limits = Limits(self.config.cancel_deadline_s, self.config.transition_cap)
         runtime = Runtime({})
         try:
-            now = time.monotonic()
+            now = self.clock.now()
             runtime, effects = engine.start(checked, now, limits)
             self._perform(effects)
             self._publish(checked, runtime, now, "startup", effects)
             while (item := self._next()) is not None:
-                before, now = runtime, time.monotonic()
+                before, now = runtime, self.clock.now()
                 runtime, effects = engine.step(checked, runtime, item, now, limits)
                 self._perform(effects)
                 # A step that only wrote stream values is not published.
@@ -251,7 +254,7 @@ class Orchestrator(Module):
             self._cancel_all()
             stopped = replace(runtime, active=frozenset(), calls=(), timers=())
             rule = f"an engine error: {type(error).__name__}: {error}"
-            self._publish(checked, stopped, time.monotonic(), "engine error", [], rule)
+            self._publish(checked, stopped, self.clock.now(), "engine error", [], rule)
 
     def _publish(
         self,
@@ -295,21 +298,38 @@ class Orchestrator(Module):
         with self._publishing:
             latest = self._latest
         if message.data and latest is not None:
-            self._publish(*latest, time.monotonic(), "state request", [])
+            self._publish(*latest, self.clock.now(), "state request", [])
+
+    def _clock_tick(self) -> None:
+        with self._wake:
+            self._wake.notify()
 
     def _next(self) -> QueueItem | None:
         """The next queue item, after adding the timers that are due. None once stopped."""
         with self._wake:
             while self._running:
-                now = time.monotonic()
-                for timer in sorted(self._timers, key=lambda timer: timer.due):
-                    if timer.due <= now:
+                now = self.clock.now()
+                host_now = time.monotonic()
+
+                def remaining(timer: Timer, host_now: float = host_now, now: float = now) -> float:
+                    if timer in self._cancel_due:
+                        return self._cancel_due[timer] - host_now
+                    return timer.due - now
+
+                for timer in sorted(self._timers, key=remaining):
+                    if remaining(timer) <= 0:
                         self._timers.remove(timer)
+                        self._cancel_due.pop(timer, None)
                         engine.enqueue(self._queue, TimerItem(timer))
                 if self._queue:
                     return self._queue.popleft()
-                due = min((timer.due for timer in self._timers), default=None)
-                self._wake.wait(None if due is None else min(due - now, threading.TIMEOUT_MAX))
+                # A paused graph still needs to enforce RPC cancellation timeouts.
+                waits = [
+                    remaining(t)
+                    for t in self._timers
+                    if not self.clock.simulated or t in self._cancel_due
+                ]
+                self._wake.wait(min(*waits, threading.TIMEOUT_MAX) if waits else None)
             return None
 
     def _add(self, item: QueueItem) -> None:
@@ -325,9 +345,12 @@ class Orchestrator(Module):
                     self._send(call)
                 case SetTimer(timer):
                     self._timers.append(timer)
+                    if self.clock.simulated and not isinstance(timer, AfterTimer):
+                        self._cancel_due[timer] = time.monotonic() + self.config.cancel_deadline_s
                 case ClearTimer(timer):
                     if timer in self._timers:
                         self._timers.remove(timer)
+                        self._cancel_due.pop(timer, None)
                 case TransitionRecord(node, cause, goto):
                     logger.info("Orchestrator transition", node=node, cause=cause, goto=goto)
                 case FaultReport(rule, node, event, blackboard):
