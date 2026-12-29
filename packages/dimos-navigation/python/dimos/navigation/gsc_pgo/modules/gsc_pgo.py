@@ -187,6 +187,8 @@ class PGOConfig(NativeModuleConfig):
     fit_structure_diagnostics: bool = False
     # inliers its residual correlogram samples: more resolves short correlation lengths better, compute grows with its square
     fit_structure_correlogram_sample: int = 512
+    # cell sizes the diagnostics measure (the inlier cell times 2^0 .. 2^(steps-1)); raise it to see correlation lengths past 16 inlier cells
+    fit_structure_ladder_steps: int = 5
     # closure ICP iteration cap, a compute budget per fit
     closure_icp_max_iterations: int = 50
 
@@ -198,6 +200,10 @@ class PGOConfig(NativeModuleConfig):
     closure_gnc_max_rounds: int = 100
     # GNC stops when a round changes the weighted cost by less than this fraction (GTSAM's default); lower it if GNC stops early
     closure_gnc_relative_cost_tolerance: float = 1e-5
+    # GNC's least starting mu (GTSAM's default); raise it to skip GNC's gentlest rounds when a wildly wrong closure makes the start tiny
+    closure_gnc_least_start_mu: float = 1e-6
+    # floor on the previous cost in GNC's relative-change stop (GTSAM's); raise it so near-zero-cost graphs stop instead of rounding on noise
+    closure_gnc_least_previous_cost: float = 1e-7
     # the prior chance a landmark sighting is real, for one whose sender leaves inlier_probability unset
     landmark_inlier_probability: float = 0.9999
     # graph change heat: a solve reaches the map only while (published-pose jump m) x heat < limit; heat decays per scan

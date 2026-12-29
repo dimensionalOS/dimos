@@ -393,6 +393,8 @@ fn main() {
             gnc_mu_growth: config.closure_gnc_mu_growth,
             gnc_max_rounds: config.closure_gnc_max_rounds,
             gnc_relative_cost_tolerance: config.closure_gnc_relative_cost_tolerance,
+            gnc_least_start_mu: config.closure_gnc_least_start_mu,
+            gnc_least_previous_cost: config.closure_gnc_least_previous_cost,
             gnc_bent_state: config.gnc_bent_state_handling,
             evidence_core: config.odometry_error_estimate_evidence_core,
             learned_evidence: row["learned_evidence"].as_bool().unwrap(),

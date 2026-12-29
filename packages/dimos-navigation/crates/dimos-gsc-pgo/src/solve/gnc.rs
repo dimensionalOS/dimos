@@ -38,10 +38,6 @@ pub enum GncBentState {
 
 /// A closure GNC kept: its weight settles to 0 (rejected) or 1 (kept), so above half is kept.
 pub const KEPT_WEIGHT: f64 = 0.5;
-/// GTSAM GncParams' default least starting μ.
-const GTSAM_LEAST_START_MU: f64 = 1e-6;
-/// GTSAM GncOptimizer's floor on the previous cost in its relative-change stop.
-const GTSAM_LEAST_PREVIOUS_COST: f64 = 1e-7;
 
 #[derive(Clone)]
 pub struct SolveConfig {
@@ -53,6 +49,10 @@ pub struct SolveConfig {
     pub gnc_max_rounds: usize,
     /// GNC stops when a round changes the weighted cost by less than this fraction (`Config::closure_gnc_relative_cost_tolerance`).
     pub gnc_relative_cost_tolerance: f64,
+    /// GNC's least starting μ (`Config::closure_gnc_least_start_mu`).
+    pub gnc_least_start_mu: f64,
+    /// Floor on the previous cost in GNC's relative-change stop (`Config::closure_gnc_least_previous_cost`).
+    pub gnc_least_previous_cost: f64,
     /// How GNC's rounds and the final solve treat the state GNC's looser rounds bent (`gnc_bent_state_handling`).
     pub gnc_bent_state: GncBentState,
     /// The noise evidence reads only the kept closures' PCM core (`odometry_error_estimate_evidence_core`).
@@ -351,7 +351,7 @@ pub(crate) fn solve_core(
         .into_iter()
         .flatten()
         .fold(f64::INFINITY, f64::min)
-        .max(GTSAM_LEAST_START_MU);
+        .max(config.gnc_least_start_mu);
         // the μ from which a residual's TLS weight is 0 or 1: residual <= μ/(μ+1) c̄² or residual >= (μ+1)/μ c̄² (never, at residual = c̄²)
         let settles_at = |residual: f64, threshold: f64| {
             if residual < threshold {
@@ -431,9 +431,9 @@ pub(crate) fn solve_core(
                 .chain(&sighting_weights)
                 .all(|&weight| weight == 0.0 || weight == 1.0);
             let round_cost = weighted_cost(&state, &weights, &unary_weights, &sighting_weights);
-            // (GTSAM floors the previous cost at 1e-7)
             if settled
-                || (round_cost - previous_cost).abs() / previous_cost.max(GTSAM_LEAST_PREVIOUS_COST)
+                || (round_cost - previous_cost).abs()
+                    / previous_cost.max(config.gnc_least_previous_cost)
                     < config.gnc_relative_cost_tolerance
             {
                 gnc_stop = if settled {

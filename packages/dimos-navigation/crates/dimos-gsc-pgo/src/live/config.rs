@@ -97,6 +97,8 @@ config! {
     closure_gnc_mu_growth: f64,
     closure_gnc_max_rounds: usize,
     closure_gnc_relative_cost_tolerance: f64,
+    closure_gnc_least_start_mu: f64,
+    closure_gnc_least_previous_cost: f64,
     landmark_inlier_probability: f64,
     graph_change_heat_limit_m2: f64,
     graph_change_heat_decay_per_scan: f64,
@@ -135,6 +137,7 @@ config! {
     kd_tree_leaf_points: usize,
     fit_structure_diagnostics: bool,
     fit_structure_correlogram_sample: usize,
+    fit_structure_ladder_steps: usize,
     // loop_closure_event only once a keyframe moved past this (m, default 4 cm = the ray tracer's reform min_shift_m) or turn (rad)
     event_min_shift_m: f64,
     event_min_turn_rad: f64,

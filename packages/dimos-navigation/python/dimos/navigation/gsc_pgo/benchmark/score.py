@@ -66,6 +66,8 @@ class ScoreLimits:
     closure_off_m: float
     # tag sightings this far apart start a new visit
     visit_gap_s: float
+    # a closure whose final GNC weight is above this counts as kept (weights settle to 0 or 1, so any cut between works)
+    kept_weight: float
 
 
 def read_states(path: Path) -> list[tuple[float, np.ndarray]]:
@@ -556,7 +558,7 @@ def score_run(
         )
         | summarize((run / "run.log").read_text() if (run / "run.log").is_file() else ""),
         "committed": len(edges),
-        "kept": sum(1 for edge in edges if (edge.get("gnc_weight") or 0) > 0.5),
+        "kept": sum(1 for edge in edges if (edge.get("gnc_weight") or 0) > limits.kept_weight),
         "solves": {
             "total": len(solves),
             "overshoots": sum(1 for solve in solves if solve.get("overshoot")),
@@ -594,7 +596,7 @@ def score_run(
                     - scale * np.linalg.norm(edge["translation"])
                 )
                 > limits.closure_off_m,
-                (edge.get("gnc_weight") or 0) > 0.5,
+                (edge.get("gnc_weight") or 0) > limits.kept_weight,
             )
             for edge in edges
             if ok[edge["source_id"]] and ok[edge["target_id"]]
