@@ -15,7 +15,7 @@
 //! Marshalling between dimos messages and the plain arrays the pure crates take;
 //! shared by both modules so a plan is written and read by one convention.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use dimos_module::lcm_msgs::geometry_msgs::{Point, Pose, PoseStamped, Quaternion, Vector3};
 use dimos_module::lcm_msgs::nav_msgs::Path;
@@ -83,14 +83,6 @@ pub fn time_of_secs(ts: f64) -> Time {
         sec: sec.clamp(i32::MIN as f64, i32::MAX as f64) as i32,
         nsec: ((ts - sec) * 1e9) as i32,
     }
-}
-
-/// Wall clock now, as the stamp a published message carries.
-pub fn now_secs() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs_f64()
 }
 
 pub fn header(frame_id: &str, ts: f64) -> Header {

@@ -33,7 +33,7 @@ use dimos_module::lcm_msgs::nav_msgs::Path;
 use dimos_module::lcm_msgs::sensor_msgs::{PointCloud2, PointField};
 use dimos_module::lcm_msgs::std_msgs::{Header, Time};
 use dimos_module::nalgebra::Vector3;
-use dimos_module::time::now;
+use dimos_module::time::Clock;
 use dimos_module::{
     debug_throttled, error_throttled, warn_throttled, Input, Module, Output, Tf, Transform,
 };
@@ -234,6 +234,8 @@ impl SeedPairs {
 #[derive(Module)]
 #[module(setup = spawn_worker, teardown = stop_worker)]
 pub struct MlsPlanner {
+    #[clock]
+    clock: dimos_module::time::Clock,
     #[input(decode = PointCloud2::decode, handler = on_global_map)]
     global_map: Input<PointCloud2>,
 
@@ -302,6 +304,7 @@ impl MlsPlanner {
     async fn spawn_worker(&mut self) {
         let (viz_tx, viz_rx) = mpsc::channel(VIZ_QUEUE_CAPACITY);
         let publisher = VizPublisher {
+            clock: self.clock.clone(),
             batches: viz_rx,
             voxel_size: self.config.voxel_size,
             frame: self.config.world_frame.clone(),
@@ -311,6 +314,7 @@ impl MlsPlanner {
         };
         self.viz_publisher = Some(tokio::spawn(publisher.run()));
         let worker = Worker {
+            clock: self.clock.clone(),
             pending: Arc::clone(&self.pending),
             seed_regions: Arc::clone(&self.seed_regions),
             active_goal: Arc::clone(&self.active_goal),
@@ -537,6 +541,7 @@ fn goal_in_world(goal: &Goal, frame_to_world: &Transform) -> Goal {
 
 /// The worker's record of the active goal between passes.
 struct GoalProgress {
+    clock: Clock,
     blocked_timeout: Duration,
     stall_timeout: Duration,
     min_move_m: f32,
@@ -548,8 +553,9 @@ struct GoalProgress {
 }
 
 impl GoalProgress {
-    fn new(config: &Config) -> Self {
+    fn new(config: &Config, clock: Clock) -> Self {
         Self {
+            clock,
             blocked_timeout: Duration::from_secs_f32(config.blocked_timeout_s),
             stall_timeout: Duration::from_secs_f32(config.progress_timeout_s),
             min_move_m: config.progress_min_m,
@@ -563,7 +569,7 @@ impl GoalProgress {
 
     /// Time left before a blocked or stalled goal is aborted.
     fn time_left(&self) -> Option<Duration> {
-        let now = Instant::now();
+        let now = self.clock.instant();
         [
             self.blocked
                 .as_ref()
@@ -579,17 +585,19 @@ impl GoalProgress {
 
     /// Take the blocked goal once it has run out the timeout.
     fn take_timed_out(&mut self) -> Option<Blocked> {
-        let timed_out = self
-            .blocked
-            .take_if(|b| b.remaining(self.blocked_timeout, Instant::now()).is_zero())?;
+        let timed_out = self.blocked.take_if(|b| {
+            b.remaining(self.blocked_timeout, self.clock.instant())
+                .is_zero()
+        })?;
         Some(timed_out)
     }
 
     /// Take the followed goal once the robot has stood still for the whole timeout.
     fn take_stalled(&mut self) -> Option<Stall> {
-        let stalled = self
-            .stall
-            .take_if(|s| s.remaining(self.stall_timeout, Instant::now()).is_zero())?;
+        let stalled = self.stall.take_if(|s| {
+            s.remaining(self.stall_timeout, self.clock.instant())
+                .is_zero()
+        })?;
         Some(stalled)
     }
 
@@ -602,7 +610,7 @@ impl GoalProgress {
             self.stall.take(),
             self.min_move_m,
             self.min_turn_rad,
-            Instant::now(),
+            self.clock.instant(),
         ));
     }
 
@@ -612,7 +620,7 @@ impl GoalProgress {
             goal,
             reason,
             self.blocked.take(),
-            Instant::now(),
+            self.clock.instant(),
         ));
         self.stall = None;
     }
@@ -660,6 +668,7 @@ impl GoalProgress {
 /// off the handle loop. Woken by the handlers. Each pass takes a live update
 /// or goal first, else one seed region, else waits.
 struct Worker {
+    clock: dimos_module::time::Clock,
     pending: Shared<MapUpdate>,
     seed_regions: Arc<Mutex<VecDeque<QueuedSeed>>>,
     active_goal: Shared<Goal>,
@@ -675,6 +684,7 @@ struct Worker {
 /// Builds and publishes viz messages from the worker's ticks, so the worker
 /// only reads the graph and goes back to its queue.
 struct VizPublisher {
+    clock: Clock,
     batches: mpsc::Receiver<VizBatch>,
     voxel_size: f32,
     frame: String,
@@ -686,7 +696,7 @@ struct VizPublisher {
 impl VizPublisher {
     async fn run(mut self) {
         while let Some(batch) = self.batches.recv().await {
-            let stamp = now();
+            let stamp = self.clock.time();
             for (cell, update) in batch.regions {
                 if let Some(points) = update.surface {
                     let surface = tokio::task::block_in_place(|| {
@@ -717,7 +727,7 @@ impl Worker {
             self.config.viz_sweep_cells as usize,
         );
         let mut seed_progress = SeedProgress::default();
-        let mut progress = GoalProgress::new(&self.config);
+        let mut progress = GoalProgress::new(&self.config, self.clock.clone());
         loop {
             self.abort_if_timed_out(&mut progress).await;
             self.abort_if_stalled(&mut progress).await;
@@ -766,15 +776,12 @@ impl Worker {
             // Wait for a wake, unless a seed load may settle or a goal may
             // time out first.
             let seeding = seed_progress.in_flight();
-            let wait = [seeding.then_some(SEED_SETTLE), progress.time_left()]
-                .into_iter()
-                .flatten()
-                .min();
-            match wait {
-                Some(wait) => {
-                    let _ = tokio::time::timeout(wait, self.wake.notified()).await;
-                }
-                None => self.wake.notified().await,
+            // Seed transfer is host I/O. Only motion deadlines freeze with physics.
+            let wait = progress.time_left();
+            tokio::select! {
+                _ = self.wake.notified() => {},
+                _ = tokio::time::sleep(SEED_SETTLE), if seeding => {},
+                _ = self.clock.sleep(wait.unwrap_or_default()), if wait.is_some() => {},
             }
             // A seed whose queue stays quiet has finished.
             if seeding && seed_progress.settled() {
@@ -975,7 +982,11 @@ impl Worker {
             return;
         }
         progress.followed = None;
-        publish_path(&self.path, &empty_path(&self.config.world_frame, now())).await;
+        publish_path(
+            &self.path,
+            &empty_path(&self.config.world_frame, self.clock.time()),
+        )
+        .await;
         let reason = match (position, self.world_goal(&stalled.goal)) {
             (Some(p), Some(world)) => stall_reason(&world, p, &self.config),
             _ => NO_PROGRESS,
@@ -1002,7 +1013,11 @@ impl Worker {
                 info!("Goal cancelled, clearing the path.");
                 progress.release();
                 progress.followed = None;
-                publish_path(&self.path, &empty_path(&self.config.world_frame, now())).await;
+                publish_path(
+                    &self.path,
+                    &empty_path(&self.config.world_frame, self.clock.time()),
+                )
+                .await;
             }
             GoalStep::NoPose(goal) => progress.block(goal, NO_POSE),
             GoalStep::Plan { start, goal } => match self.world_goal(&goal) {
@@ -1034,7 +1049,11 @@ impl Worker {
             Replan::Reached => {
                 progress.unblock();
                 if progress.arrive(goal.id) {
-                    publish_path(&self.path, &empty_path(&self.config.world_frame, now())).await;
+                    publish_path(
+                        &self.path,
+                        &empty_path(&self.config.world_frame, self.clock.time()),
+                    )
+                    .await;
                 }
                 self.clear_goal(&goal);
                 self.status.report(report).await;
@@ -1043,7 +1062,11 @@ impl Worker {
             Replan::Planned(Plan::Blocked) => {
                 progress.block(goal, NO_SAFE_PATH);
                 progress.followed = None;
-                publish_path(&self.path, &empty_path(&self.config.world_frame, now())).await;
+                publish_path(
+                    &self.path,
+                    &empty_path(&self.config.world_frame, self.clock.time()),
+                )
+                .await;
                 self.status.report(report).await;
                 return;
             }
@@ -1052,10 +1075,14 @@ impl Worker {
         };
         progress.unblock();
         let plan_ms = ms_since(plan_start);
-        let since_last_ms =
-            progress.follow(goal, start, heading_error(&world, facing), Instant::now());
+        let since_last_ms = progress.follow(
+            goal,
+            start,
+            heading_error(&world, facing),
+            self.clock.instant(),
+        );
 
-        let stamp = now();
+        let stamp = self.clock.time();
         let path_msg =
             build_path_from_waypoints(&waypoints, heading, &self.config.world_frame, stamp);
         debug_throttled!(
@@ -1659,7 +1686,7 @@ mod tests {
             progress_timeout_s: 0.0,
             ..test_config()
         };
-        let mut progress = GoalProgress::new(&config);
+        let mut progress = GoalProgress::new(&config, Clock::default());
         let goal = goal_at(1, (5.0, 0.0, 0.0));
         progress.block(goal.clone(), NO_SAFE_PATH);
         assert_eq!(
@@ -1955,7 +1982,7 @@ mod tests {
     #[test]
     fn a_reached_goal_keeps_its_path_until_a_cancel_clears_it() {
         let goal = goal_at(1, (5.0, 0.0, 0.0));
-        let mut progress = GoalProgress::new(&test_config());
+        let mut progress = GoalProgress::new(&test_config(), Clock::default());
         let id = goal.id;
         progress.follow(goal, (0.0, 0.0, 0.0), None, Instant::now());
         // The follower is on this goal's path, so it settles on its own.

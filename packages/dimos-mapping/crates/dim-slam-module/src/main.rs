@@ -252,6 +252,8 @@ fn quantile_ms(values: &mut [f64], q: f64) -> f64 {
 #[derive(Module)]
 #[module(setup = init, teardown = report)]
 struct DimSlam {
+    #[clock]
+    clock: dimos_module::time::Clock,
     #[input(decode = CameraInfo::decode)]
     camera_info: Input<CameraInfo>,
     /// Every camera, told apart by frame_id.
@@ -322,6 +324,7 @@ impl DimSlam {
                         tracing::warn!(publish_with = %self.config.publish_with, "publish_with ignored: publish_freq_sec is set");
                     }
                     spawn_timed_publisher(
+                        self.clock.clone(),
                         self.locator.clone(),
                         self.odometry.clone(),
                         self.tf.clone(),
@@ -511,7 +514,10 @@ impl DimSlam {
             tracing::warn!(frame = %msg.header.frame_id, "cloud dropped: no little-endian float32 x/y/z");
             return;
         };
-        let (start, age) = (std::time::Instant::now(), age_s(scan.timestamp_ns));
+        let (start, age) = (
+            std::time::Instant::now(),
+            age_s(&self.clock, scan.timestamp_ns),
+        );
         self.refresh_body();
         if self.unplaced_body.is_some() {
             self.place_body();
@@ -535,7 +541,7 @@ impl DimSlam {
 
     /// Skips (warning) a sweep whose lidar's next sweep is already out: keeping up beats queueing; IMU is never skipped.
     fn behind_on(&mut self, frame_id: &str, stamp_ns: i64) -> bool {
-        let age = age_s(stamp_ns);
+        let age = age_s(&self.clock, stamp_ns);
         let window = self.config.recent_window;
         let clock = self.sweep_clock.entry(frame_id.to_string()).or_default();
         let Some((usual_age, period_s)) = clock.record(stamp_ns, age, window) else {
@@ -559,7 +565,10 @@ impl DimSlam {
 
     async fn handle_imu(&mut self, msg: Imu) {
         let sample = to_imu_sample(&msg);
-        let (start, age) = (std::time::Instant::now(), age_s(sample.timestamp_ns));
+        let (start, age) = (
+            std::time::Instant::now(),
+            age_s(&self.clock, sample.timestamp_ns),
+        );
         match lock(&self.slam).as_mut() {
             Some(slam) => slam.handle_imu(&sample, &tf_lookup(&self.tf)),
             None => return,
@@ -611,7 +620,9 @@ impl DimSlam {
         if let Some(estimate) = pose {
             let every = self.config.stats_every_scans as usize;
             if every > 0 {
-                self.stats.pose_ages.push(age_s(estimate.timestamp_ns));
+                self.stats
+                    .pose_ages
+                    .push(age_s(&self.clock, estimate.timestamp_ns));
                 // a camera-only run has no scans to report on: its poses report as often
                 if self.stats.pose_ages.len() >= every && self.stats.scans == 0 {
                     self.log_stats();
@@ -799,6 +810,7 @@ async fn publish_pose(
 
 /// Publishes the estimate at the wall clock's now every period_s, for as long as the module runs.
 fn spawn_timed_publisher(
+    clock: dimos_module::time::Clock,
     locator: SharedLocator,
     odometry: Output<Odometry>,
     tf: Tf,
@@ -815,15 +827,13 @@ fn spawn_timed_publisher(
             return;
         }
     };
-    let mut ticks = tokio::time::interval(period);
+    let mut ticks = clock.interval(period);
     // a late tick is skipped, not made up in a burst
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     tokio::spawn(async move {
         loop {
             ticks.tick().await;
-            let now_ns = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos() as i64);
+            let now_ns = clock.time_ns();
             let estimate = lock_locator(&locator)
                 .as_ref()
                 .and_then(|locator| locator.location_at(now_ns));
@@ -891,11 +901,9 @@ fn pin_to(cpus: &[usize]) {
 }
 
 /// Seconds from a message's stamp to now on this host's clock (the stamps are the lidar's PTP clock).
-fn age_s(stamp_ns: i64) -> f64 {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64());
-    now - stamp_ns as f64 / 1e9
+fn age_s(clock: &dimos_module::time::Clock, stamp_ns: i64) -> f64 {
+    // Different transport routes can deliver a scan before its clock tick.
+    clock.time_ns().saturating_sub(stamp_ns).max(0) as f64 / 1e9
 }
 
 #[tokio::main]
