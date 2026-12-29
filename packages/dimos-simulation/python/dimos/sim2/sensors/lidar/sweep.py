@@ -43,7 +43,7 @@ def _scan_timing(
             return None
         return start_ns / 1e9, offsets.astype(np.uint32)
     end_ns = start_ns + (int(offsets.max()) if offsets.size else 0)
-    window = []
+    window: list[WorldState] = []
     for state in history:
         if state.header.time_ns <= start_ns:
             window.clear()
