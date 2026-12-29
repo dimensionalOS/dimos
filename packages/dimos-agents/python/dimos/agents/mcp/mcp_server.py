@@ -14,18 +14,19 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 import concurrent.futures
 import errno
 import json
 import os
+import re
 import socket
 import time
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 import uuid
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import Field
 from starlette.requests import Request
@@ -58,13 +59,101 @@ _SSE_KEEPALIVE_INTERVAL = 20.0  # seconds
 # `_can_wait` in `_handle_tools_call`).
 DEFAULT_CAP_ACQUIRE_TIMEOUT = 30.0  # seconds
 
+_LOCAL_ORIGIN = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$", re.IGNORECASE)
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+_WILDCARD_BINDS = frozenset({"", "0.0.0.0", "::", "[::]"})
+
 app = FastAPI()
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["POST", "GET"],
-    allow_headers=["*"],
-)
+app.state.trusted_origins = []
+app.state.listen_host = ""
+
+
+def _cors_headers(origin: str) -> dict[str, str]:
+    return {
+        "access-control-allow-origin": origin,
+        "access-control-allow-methods": "POST, GET",
+        "access-control-allow-headers": "*",
+        "vary": "Origin",
+    }
+
+
+@app.middleware("http")
+async def _allow_local_cors(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    origin = request.headers.get("origin")
+    host = request.headers.get("host")
+    if request.method == "OPTIONS" and origin:
+        if origin_allowed(origin, request_host=host):
+            return Response(status_code=204, headers=_cors_headers(origin))
+        return Response(status_code=403)
+    response = await call_next(request)
+    if origin and origin_allowed(origin, request_host=host):
+        for key, value in _cors_headers(origin).items():
+            response.headers.setdefault(key, value)
+    return response
+
+
+def origin_allowed(origin: str | None, *, request_host: str | None = None) -> bool:
+    """Browser calls may read MCP from a loopback page, a listen address, or a trusted origin.
+
+    Clients may send no Origin. Hostname and address lookup are not used.
+    Same-origin pages must present a ``Host`` that the server actually listens on.
+    """
+    if origin is None or origin == "":
+        return True
+    if _LOCAL_ORIGIN.fullmatch(origin) is not None:
+        return True
+    if (
+        request_host
+        and _host_is_listen_address(request_host)
+        and _origin_matches_host(origin, request_host)
+    ):
+        return True
+    trusted = {str(item).rstrip("/").lower() for item in getattr(app.state, "trusted_origins", [])}
+    return origin.rstrip("/").lower() in trusted
+
+
+def _listen_hostnames() -> set[str]:
+    hosts = set(_LOOPBACK_HOSTS)
+    bind = str(getattr(app.state, "listen_host", "") or "").strip().lower()
+    if bind.startswith("[") and bind.endswith("]"):
+        bind = bind[1:-1]
+    if bind and bind not in _WILDCARD_BINDS:
+        hosts.add(bind)
+    return hosts
+
+
+def _hostname_from_host_header(request_host: str) -> str | None:
+    host = request_host.strip()
+    if not host:
+        return None
+    hostname = urlparse(f"//{host}").hostname
+    return hostname.lower() if hostname else None
+
+
+def _host_is_listen_address(request_host: str) -> bool:
+    hostname = _hostname_from_host_header(request_host)
+    return hostname is not None and hostname in _listen_hostnames()
+
+
+def _origin_matches_host(origin: str, request_host: str) -> bool:
+    parsed = urlparse(origin)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return False
+    return parsed.netloc.lower() == request_host.strip().lower()
+
+
+def _reject_foreign_origin(request: Request) -> JSONResponse | None:
+    if origin_allowed(request.headers.get("origin"), request_host=request.headers.get("host")):
+        return None
+    return JSONResponse(
+        {"jsonrpc": "2.0", "id": None, "error": {"code": -32000, "message": "Origin not allowed"}},
+        status_code=403,
+    )
+
+
 app.state.skills = []
 app.state.skills_by_name = {}
 app.state.rpc_calls = {}
@@ -297,6 +386,9 @@ async def handle_request(
 
 @app.post("/mcp")
 async def mcp_endpoint(request: Request) -> Response:
+    rejected = _reject_foreign_origin(request)
+    if rejected is not None:
+        return rejected
     raw = await request.body()
     try:
         body = json.loads(raw)
@@ -348,7 +440,7 @@ def _fan_out_to_sse_queues(msg: dict[str, Any]) -> None:
 
 
 @app.get("/mcp")
-async def mcp_sse_endpoint() -> StreamingResponse:
+async def mcp_sse_endpoint(request: Request) -> Response:
     """Persistent server-to-client SSE channel for MCP notifications.
 
     This is the Streamable-HTTP transport's out-of-band channel for
@@ -356,6 +448,9 @@ async def mcp_sse_endpoint() -> StreamingResponse:
     so the subscription is live for the full client session and independent
     of any particular ``tools/call`` request.
     """
+    rejected = _reject_foreign_origin(request)
+    if rejected is not None:
+        return rejected
     queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
     # Remember the loop so the LCM subscriber (running on an LCM thread)
     # can schedule queue.put via run_coroutine_threadsafe.
@@ -394,6 +489,7 @@ async def mcp_sse_endpoint() -> StreamingResponse:
 class McpServerConfig(ModuleConfig):
     host: str = Field(default_factory=lambda m: m["g"].listen_host)
     port: int = Field(default=DEFAULT_MCP_PORT, ge=1, le=65535)
+    trusted_origins: list[str] = Field(default_factory=list)
 
 
 class McpServer(Module):
@@ -407,6 +503,8 @@ class McpServer(Module):
     @rpc
     def start(self) -> None:
         super().start()
+        app.state.trusted_origins = list(self.config.trusted_origins)
+        app.state.listen_host = self.config.host
         self._start_server()
         self._tool_stream_cleanup = tool_stream.subscribe(_fan_out_to_sse_queues)
 
@@ -437,6 +535,7 @@ class McpServer(Module):
                 pass
             self._socket = None
         self._bound_port = None
+        app.state.listen_host = ""
         super().stop()
 
     @rpc
