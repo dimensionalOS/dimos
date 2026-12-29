@@ -15,6 +15,7 @@
 """The sim2_ray_scene extension (Rust and Embree, the crate in packages/dimos-simulation/crates): an install ships it beside this file, a checkout builds it: with nix on macOS, and on Linux with cargo against Intel's Embree release, since a nix glibc newer than the system's cannot load into the venv's Python."""
 
 from collections.abc import Callable
+import fcntl
 import hashlib
 import importlib
 import importlib.machinery
@@ -23,6 +24,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
 from types import ModuleType
 import urllib.request
@@ -74,13 +76,12 @@ EMBREE_LINUX = (
 
 
 def nix_build(crate: Path, name: str) -> Path:
-    """Crate ``crate``'s library ``name``, built by nix the first time."""
+    """Crate ``crate``'s library ``name``, checked against the current checkout by nix."""
     # nix names the link to a derivation's lib output result-lib.
     out = crate / "result-lib"
-    if not out.exists():
-        native = get_project_root() / "native" / "rust"
-        build = ["nix", "build", "-L", "-f", str(native), f"{crate.name}.lib"]
-        subprocess.run([*build, "--out-link", str(crate / "result")], check=True)
+    native = get_project_root() / "native" / "rust"
+    build = ["nix", "build", "-L", "-f", str(native), f"{crate.name}.lib"]
+    subprocess.run([*build, "--out-link", str(crate / "result")], check=True)
     return next((out / "lib").glob(f"lib{name}.*"))
 
 
@@ -88,11 +89,10 @@ def _cargo_build() -> Path:
     embree = _embree_linux()
     target = get_generated_data_dir("sim2/ray_scene_target")
     library = target / "release" / f"lib{NAME}.so"
-    if not library.exists():
-        cargo = ["cargo", "rustc", "--lib", "--release", "-p", CRATE.name, "--features", "python"]
-        link = ["-L", str(embree), "-C", f"link-arg=-Wl,-rpath,{embree}"]
-        build = [*cargo, "--target-dir", str(target), "--", *link]
-        subprocess.run(build, check=True, cwd=get_project_root())
+    cargo = ["cargo", "rustc", "--lib", "--release", "-p", CRATE.name, "--features", "python"]
+    link = ["-L", str(embree), "-C", f"link-arg=-Wl,-rpath,{embree}"]
+    build = [*cargo, "--target-dir", str(target), "--", *link]
+    subprocess.run(build, check=True, cwd=get_project_root())
     return library
 
 
@@ -100,13 +100,22 @@ def _embree_linux() -> Path:
     """Embree's lib folder, downloaded and checked against its hash the first time."""
     url, sha256 = EMBREE_LINUX
     root = get_generated_data_dir(f"sim2/embree_{sha256[:12]}")
-    if not (root / "lib").exists():
-        root.parent.mkdir(parents=True, exist_ok=True)
-        archive = root.with_suffix(".tar.gz")
-        urllib.request.urlretrieve(url, archive)
-        if hashlib.sha256(archive.read_bytes()).hexdigest() != sha256:
-            raise RuntimeError(f"{url} does not match its sha256")
-        with tarfile.open(archive) as tar:
-            tar.extractall(root, filter="data")
-        archive.unlink()
-    return root / "lib"
+    library = root / "lib"
+    if library.is_dir():
+        return library
+    root.parent.mkdir(parents=True, exist_ok=True)
+    # The coordinator builds multiple lidar modules in separate workers.
+    with root.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if library.is_dir():
+            return library
+        with tempfile.TemporaryDirectory(dir=root.parent) as temp:
+            archive = Path(temp) / "embree.tar.gz"
+            urllib.request.urlretrieve(url, archive)
+            if hashlib.sha256(archive.read_bytes()).hexdigest() != sha256:
+                raise RuntimeError(f"{url} does not match its sha256")
+            staged = Path(temp) / "unpacked"
+            with tarfile.open(archive) as tar:
+                tar.extractall(staged, filter="data")
+            staged.rename(root)
+    return library
