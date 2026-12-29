@@ -1057,6 +1057,7 @@ def test_a_stored_archive_left_writable_by_a_stopped_fetch_is_made_read_only_wit
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
 ) -> None:
     monkeypatch.setenv("DIMOS_DATA_CACHE", str(tmp_path))
+    monkeypatch.setattr(data.sys, "platform", "darwin")
     fetch = mocker.patch.object(data, "_fetch_archive")
     unpacked = tmp_path / "abc123"
     unpacked.mkdir()
@@ -1080,4 +1081,21 @@ def test_a_linked_stored_archive_is_used_as_it_is(
     (tmp_path / "store" / "abc123").symlink_to(elsewhere)
     assert data._get_stored_data(Path("abc123/scene.usda"), None).read_text() == "#usda 1.0\n"
     assert elsewhere.stat().st_mode & 0o200
+    fetch.assert_not_called()
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_a_stored_archive_another_user_owns_is_read_as_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture, platform: str
+) -> None:
+    monkeypatch.setenv("DIMOS_DATA_CACHE", str(tmp_path))
+    monkeypatch.setattr(data.sys, "platform", platform)
+    monkeypatch.setattr(data.os, "getuid", lambda: os.stat(tmp_path).st_uid + 1)
+    fetch = mocker.patch.object(data, "_fetch_archive")
+    unpacked = tmp_path / "abc123"
+    unpacked.mkdir(mode=0o755)
+    (unpacked / "scene.usda").write_text("#usda 1.0\n")
+    chmod = mocker.spy(Path, "chmod")
+    assert data._get_stored_data(Path("abc123/scene.usda"), None).read_text() == "#usda 1.0\n"
+    chmod.assert_not_called()
     fetch.assert_not_called()
