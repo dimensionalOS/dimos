@@ -187,8 +187,8 @@ function moveRobots(dt: number): void {
         const arc = Math.min(Math.abs(turn), 2 * Math.PI) * Math.sign(turn)
         const steps = Math.ceil(Math.abs(arc) / (Math.PI / 90))
         const start = robot.yaw
-        for (let i = 1; i <= steps; i++) {
-            const yaw = start + arc * (i / steps)
+        for (let step = 1; step <= steps; step++) {
+            const yaw = start + arc * (step / steps)
             const rotation = { x: 0, y: 0, z: Math.sin(yaw / 2), w: Math.cos(yaw / 2) }
             const offset = rotate(rotation, { x, y, z })
             const center = { x: next.x + offset.x, y: next.y + offset.y, z: next.z + offset.z }
@@ -196,7 +196,7 @@ function moveRobots(dt: number): void {
                 center, rotation, robot.collider.shape, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
                 undefined, robot.collider,
             )) break
-            robot.yaw = i === steps ? start + turn : yaw
+            robot.yaw = step === steps ? start + turn : yaw
             robot.body.setNextKinematicRotation({ x: 0, y: 0, z: Math.sin(robot.yaw / 2), w: Math.cos(robot.yaw / 2) })
         }
     }
