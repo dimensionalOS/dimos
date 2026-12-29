@@ -260,6 +260,9 @@ class SimModule(Module):
             self._publisher.start()
         except Exception:
             self._stop_physics()
+            if self._physics.ident is None:
+                # The thread that closes the waker never ran.
+                self._waker.close()
             raise
 
     @rpc
@@ -489,6 +492,7 @@ class SimModule(Module):
         """Each pass catches the world up to wall time, at most a max burst of it, then sleeps to the next step."""
         self._wall.rebase(self._sim_ns)
         self._time_ns = self._wall.start_ns + self._sim_ns
+        self._set_status()
         # The start state is the first acquisition, so readiness never waits a (slow-speed) step for it.
         self._sample_truth()
         report_at, report_sim_ns = time.monotonic(), self._sim_ns
@@ -538,6 +542,10 @@ class SimModule(Module):
                         self._status["late_steps"] += 1
                     deadline = time.monotonic()
                 waker.wait(delay)
+                # A request ends the wait early: serve it, then sleep out the rest of the step.
+                while not self._done.is_set() and (delay := deadline - time.monotonic()) > 0:
+                    self._process_operations()
+                    waker.wait(delay)
 
     def _report(self, report_at: float, report_sim_ns: int) -> tuple[float, int]:
         now = time.monotonic()
