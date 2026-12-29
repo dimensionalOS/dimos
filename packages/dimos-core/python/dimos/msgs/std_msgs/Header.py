@@ -103,6 +103,5 @@ class Header(LCMHeader):  # type: ignore[misc]
         return f"Header(seq={self.seq}, stamp=Time(sec={self.stamp.sec}, nsec={self.stamp.nsec}), frame_id='{self.frame_id}')"
 
 
-# Plum registers both the constructor and return conversion on first use. Multiple hardware
-# publishers can serialize their first TF concurrently, so resolve under the import lock.
+# Plum resolves its dispatch on first use, which races when threads publish their first tf at once: do it under the import lock.
 Header(0.0, "")

@@ -143,13 +143,13 @@ def test_incompatible_epoch_or_layout_forces_a_complete_frame() -> None:
 
 def test_unknown_row_never_updates_a_known_baseline() -> None:
     first, second = frame(5), frame(7, 1)
-    m = WorldMirror()
-    m.apply(first)
+    mirror = WorldMirror()
+    mirror.apply(first)
     delta = changes_from(first, second)
     delta.body_ids = [JOINT + 1]
     with pytest.raises(ValueError, match="unknown row"):
-        m.apply(wire(delta))
-    assert m.current is None
+        mirror.apply(wire(delta))
+    assert mirror.current is None
 
 
 @pytest.mark.parametrize(

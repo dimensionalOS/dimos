@@ -29,24 +29,30 @@ class Acquisition:
         self.last_ns = -1
         self.next_ns = 0
 
-    def due(self, h: SampleHeader) -> bool:
-        if h.time_ns < 0:
+    def due(self, header: SampleHeader) -> bool:
+        if header.time_ns < 0:
             raise ValueError("negative acquisition time")
-        if self.clock_id is not None and h.clock_id != self.clock_id:
-            raise ValueError("source clock changed; rebind the sensor")
-        if h.epoch < self.epoch:
+        # A new clock (a restarted simulator) starts its own timeline, as a new epoch does.
+        if header.clock_id != self.clock_id or header.epoch > self.epoch:
+            self.clock_id, self.epoch, self.last_ns, self.next_ns = (
+                header.clock_id,
+                header.epoch,
+                -1,
+                0,
+            )
+        if header.epoch < self.epoch or header.time_ns <= self.last_ns:
             return False
-        if h.epoch > self.epoch:
-            self.epoch, self.last_ns, self.next_ns = h.epoch, -1, 0
-        self.clock_id = h.clock_id
-        if h.time_ns <= self.last_ns:
+        self.last_ns = header.time_ns
+        if header.time_ns < self.next_ns:
             return False
-        self.last_ns = h.time_ns
-        if h.time_ns < self.next_ns:
-            return False
-        self.next_ns = (h.time_ns // self.period_ns + 1) * self.period_ns
+        self.next_ns = (header.time_ns // self.period_ns + 1) * self.period_ns
         return True
 
 
-def same_acquisition(a: SampleHeader, b: SampleHeader | None) -> bool:
-    return b is not None and (a.clock_id, a.epoch, a.time_ns) == (b.clock_id, b.epoch, b.time_ns)
+def same_acquisition(sample: SampleHeader, previous: SampleHeader | None) -> bool:
+    """Whether ``sample`` is the acquisition ``previous`` already was (same clock, epoch and time)."""
+    return previous is not None and (sample.clock_id, sample.epoch, sample.time_ns) == (
+        previous.clock_id,
+        previous.epoch,
+        previous.time_ns,
+    )

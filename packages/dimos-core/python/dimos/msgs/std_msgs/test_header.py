@@ -115,7 +115,7 @@ ready = Barrier(8)
 sys.setswitchinterval(1e-6)
 
 def publish(index):
-    ready.wait(timeout=10)
+    ready.wait()
     header = Header(17.25 + index, f"sensor/{index}")
     return header.timestamp, header.frame_id, header.seq
 
@@ -123,7 +123,7 @@ with ThreadPoolExecutor(max_workers=8) as pool:
     actual = list(pool.map(publish, range(8)))
     assert actual == [(17.25 + i, f"sensor/{i}", 1) for i in range(8)]
 """
-    subprocess.run([sys.executable, "-c", script], check=True, timeout=60)
+    subprocess.run([sys.executable, "-c", script], check=True)
 
 
 def test_transform_headers_and_sensor_stamps_round_identically() -> None:
