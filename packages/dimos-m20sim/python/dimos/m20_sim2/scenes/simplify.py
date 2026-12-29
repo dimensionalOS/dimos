@@ -68,6 +68,8 @@ class Simplification:
     drop: tuple[str, ...] = ()
     # Surface roughness of the flat materials.
     roughness: float = 0.8
+    # Metal sheen of the flat stand-in materials; raise it for scenes whose looks need metal sheen.
+    metallic: float = 0.0
     # Meshes this big or bigger that cross the square's edge keep only their faces inside it.
     clip_min_points: int = 64
     # A path (x, y points) the scene is kept along: prims farther than corridor_m from every point are dropped too (empty: the square alone).
@@ -477,7 +479,7 @@ def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, in
                 Gf.Vec3f(*(min(1.0, k * step) for k in key))
             )
             shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(how.roughness)
-            shader.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(0.0)
+            shader.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(how.metallic)
             material.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(), "surface")
             materials[key] = material
         UsdShade.MaterialBindingAPI.Apply(prim).Bind(materials[key])
