@@ -99,22 +99,22 @@ def test_omitted_last_movement_recovers_and_ignores_out_of_order_packets() -> No
 
 
 def test_late_join_and_recovery_without_an_rpc() -> None:
-    a, b, c = frame(7), frame(11, 0.3), frame(14, 0.3)
+    first, second, third = frame(7), frame(11, 0.3), frame(14, 0.3)
     mirror = WorldMirror()
-    assert mirror.apply(wire(changes_from(a, b))) is None
+    assert mirror.apply(wire(changes_from(first, second))) is None
     assert mirror.current is None
-    mirror.apply(wire(a))
-    assert mirror.apply(wire(changes_from(b, c))) is None
+    mirror.apply(wire(first))
+    assert mirror.apply(wire(changes_from(second, third))) is None
     assert mirror.current is None
-    assert mirror.apply(wire(c)) is not None
+    assert mirror.apply(wire(third)) is not None
     assert mirror.current is not None and mirror.current.body_values[0] == 0.3
 
 
 def test_gap_can_recover_the_precise_base_then_apply_the_delta() -> None:
-    b, c = frame(3, 0.1), frame(5, 0.2)
-    mirror = WorldMirror(lambda: wire(b))
-    result = mirror.apply(wire(changes_from(b, c)))
-    assert result is not None and result.lcm_encode() == c.lcm_encode()
+    base, latest = frame(3, 0.1), frame(5, 0.2)
+    mirror = WorldMirror(lambda: wire(base))
+    result = mirror.apply(wire(changes_from(base, latest)))
+    assert result is not None and result.lcm_encode() == latest.lcm_encode()
 
 
 def test_acceleration_and_effort_only_changes_are_delivered() -> None:
@@ -156,22 +156,22 @@ def test_unknown_row_never_updates_a_known_baseline() -> None:
     "damage", ["duplicate", "count", "nonfinite", "quaternion", "base", "wall"]
 )
 def test_malformed_state_is_rejected(damage: str) -> None:
-    x = frame(8)
+    sample = frame(8)
     if damage == "duplicate":
-        x.body_ids[0] = x.body_ids[1]
+        sample.body_ids[0] = sample.body_ids[1]
     if damage == "count":
-        x.joint_values_length += 1
+        sample.joint_values_length += 1
     if damage == "nonfinite":
-        x.body_values[0] = float("nan")
+        sample.body_values[0] = float("nan")
     if damage == "quaternion":
-        x.body_values[6] = 0
+        sample.body_values[6] = 0
     if damage == "wall":
-        x.acquired_at_wall_ns = -1
+        sample.acquired_at_wall_ns = -1
     if damage == "base":
-        x.incremental = True
-        x.base_sequence = x.header.sequence
+        sample.incremental = True
+        sample.base_sequence = sample.header.sequence
     with pytest.raises(ValueError):
-        WorldMirror().apply(x)
+        WorldMirror().apply(sample)
 
 
 def test_stale_keyframe_cannot_undo_a_gap_even_across_a_reset() -> None:
@@ -192,17 +192,17 @@ def test_stale_keyframe_cannot_undo_a_gap_even_across_a_reset() -> None:
 
 
 def test_contact_updates_are_sparse_and_property_layout_changes_send_a_keyframe() -> None:
-    a, b, c, d, e = (frame(i) for i in range(5))
-    for sample, value in ((b, b"\xf5"), (c, b"\xf5"), (d, b"\xf4")):
+    first, second, third, fourth, fifth = (frame(i) for i in range(5))
+    for sample, value in ((second, b"\xf5"), (third, b"\xf5"), (fourth, b"\xf4")):
         sample.cbor_observations.extend([contact("cart", value), contact("tin", b"\xf4")])
         sample.cbor_observations_length = len(sample.cbor_observations)
     mirror = WorldMirror()
-    mirror.apply(wire(a))
+    mirror.apply(wire(first))
     for before, after, incremental, count in [
-        (a, b, False, 2),
-        (b, c, True, 0),
-        (c, d, True, 1),
-        (d, e, False, 0),
+        (first, second, False, 2),
+        (second, third, True, 0),
+        (third, fourth, True, 1),
+        (fourth, fifth, False, 0),
     ]:
         packet = wire(changes_from(before, after))
         assert packet.incremental == incremental
@@ -213,11 +213,11 @@ def test_contact_updates_are_sparse_and_property_layout_changes_send_a_keyframe(
         assert view is not None and view.lcm_encode() == after.lcm_encode()
 
     # Missing an update invalidates even a later packet with no changed rows.
-    stopped = wire(d)
+    stopped = wire(fourth)
     stopped.header.sequence += 1
     late = WorldMirror(lambda: wire(stopped))
-    late.apply(wire(c))
-    view = late.apply(wire(changes_from(d, stopped)))
+    late.apply(wire(third))
+    view = late.apply(wire(changes_from(fourth, stopped)))
     assert view is not None and view.lcm_encode() == stopped.lcm_encode()
     assert late.recoveries == 1
 
@@ -268,8 +268,8 @@ def test_a_complete_packet_names_every_row_and_a_change_packet_keeps_the_names()
 
 
 def test_a_complete_packet_without_a_rows_path_is_rejected() -> None:
-    x = frame(3)
-    x.cbor_observations = [prop for prop in x.cbor_observations if prop.entity_id != CART]
-    x.cbor_observations_length = len(x.cbor_observations)
+    sample = frame(3)
+    sample.cbor_observations = [prop for prop in sample.cbor_observations if prop.entity_id != CART]
+    sample.cbor_observations_length = len(sample.cbor_observations)
     with pytest.raises(ValueError, match="path"):
-        WorldMirror().apply(x)
+        WorldMirror().apply(sample)

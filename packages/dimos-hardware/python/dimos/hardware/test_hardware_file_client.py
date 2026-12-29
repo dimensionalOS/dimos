@@ -129,7 +129,8 @@ def test_a_client_lays_the_files_out_so_its_layers_resolve_and_fetches_a_kept_fi
             unsubscribe()
             listening.stop()
     # Each mesh is kept by the sha256 in its assetInfo; the part layer declares none, so it comes again.
-    assert sorted(fetched) == ["files/parts/arm.usda", HARDWARE_USD]
+    # A set, as a re-ask can bring a second copy of a reply.
+    assert sorted(set(fetched)) == ["files/parts/arm.usda", HARDWARE_USD]
 
 
 def test_a_client_fetches_a_binary_layer_the_robot_references(tmp_path: Path) -> None:
@@ -419,3 +420,12 @@ def test_a_failed_write_leaves_no_partial_file(mocker, tmp_path: Path) -> None:
     with pytest.raises(OSError, match="disk full"):
         hardware_file_client._write(tmp_path / "kept" / "mesh.obj", b"mesh")
     assert list((tmp_path / "kept").iterdir()) == []
+
+
+def test_a_fetch_gives_up_at_its_timeout_even_when_the_reask_interval_is_longer(
+    mocker, tmp_path: Path
+) -> None:
+    bus = _Bus({}, drop_first={HARDWARE_USD})
+    mocker.patch.object(hardware_file_client, "make_transport", side_effect=bus.transports(mocker))
+    with pytest.raises(TimeoutError):
+        fetch_hardware_files("robot", tmp_path / "cache", timeout=0, reask_interval=math.inf)

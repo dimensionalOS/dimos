@@ -1066,3 +1066,18 @@ def test_a_stored_archive_left_writable_by_a_stopped_fetch_is_made_read_only_wit
     fetch.assert_not_called()
     # So pytest can clean it up.
     unpacked.chmod(0o755)
+
+
+def test_a_linked_stored_archive_is_used_as_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> None:
+    monkeypatch.setenv("DIMOS_DATA_CACHE", str(tmp_path / "store"))
+    fetch = mocker.patch.object(data, "_fetch_archive")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "scene.usda").write_text("#usda 1.0\n")
+    (tmp_path / "store").mkdir()
+    (tmp_path / "store" / "abc123").symlink_to(elsewhere)
+    assert data._get_stored_data(Path("abc123/scene.usda"), None).read_text() == "#usda 1.0\n"
+    assert elsewhere.stat().st_mode & 0o200
+    fetch.assert_not_called()

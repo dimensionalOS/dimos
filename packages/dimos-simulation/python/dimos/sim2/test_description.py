@@ -16,6 +16,7 @@ import pytest
 
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import SceneConfig, compose_scene, materialize_scene, scene_revision
+from dimos.utils.usd_utils.pxr import load_pxr
 
 
 @pytest.fixture
@@ -84,10 +85,9 @@ def test_scene_revision_changes_when_a_file_it_references_changes(tmp_path):
 
 def test_a_scene_from_a_relative_path_resolves_its_files_beside_it(tmp_path, monkeypatch):
     pytest.importorskip("pxr")
-    from pxr import Usd
-
     _room(tmp_path / "fixtures", "box")
     monkeypatch.chdir(tmp_path)
     cached = materialize_scene(UsdModel.from_file("fixtures/room.usda"))
-    stage = Usd.Stage.Open(str(cached.source_path))
+    pxr = load_pxr()
+    stage = pxr.Usd.Stage.Open(str(cached.source_path))
     assert stage.GetPrimAtPath("/world/object").GetTypeName() == "Cube"
