@@ -22,9 +22,8 @@ from dimos.spec.utils import Spec
 
 
 class HardwareSpec(Spec, Protocol):
-    """Hardware that contributes a namespaced USD at a named mount."""
+    """Hardware that contributes a namespaced USD (served by its hardware file service) at a named mount."""
 
-    def get_usd(self) -> str: ...
     # A module can have a namespace without being mounted; this tells them apart.
     def attached_to(self) -> str | None: ...
 
