@@ -30,7 +30,6 @@ from pytest_mock import MockerFixture
 import websockets.asyncio.client as ws_client
 from websockets.exceptions import InvalidStatus
 
-from dimos.core.global_config import GlobalConfig
 from dimos.visualization.rerun.websocket_server import RerunWebSocketServer
 
 
@@ -105,7 +104,7 @@ class MockViewerPublisher:
 @pytest.fixture()
 def server(wait_for_server: Any) -> RerunWebSocketServer:
     # Port 0 avoids collisions between parallel test workers.
-    module = RerunWebSocketServer(port=0, g=GlobalConfig(allowed_pages=""))
+    module = RerunWebSocketServer(port=0)
     try:
         module.start()
         wait_for_server(module.bound_port)
@@ -270,9 +269,9 @@ def test_other_pages_are_refused(server: RerunWebSocketServer, origin: str, host
     assert not _gets_in(server, origin, host)
 
 
-def test_allowed_pages_lets_the_listed_pages_in() -> None:
-    allowed = GlobalConfig(allowed_pages="https://a.example, https://b.example,null")
-    server = RerunWebSocketServer(port=0, g=allowed)
+def test_trusted_origins_get_in() -> None:
+    trusted = ["https://a.example", "https://B.example/", "null"]
+    server = RerunWebSocketServer(port=0, trusted_origins=trusted)
     try:
         server.start()
         assert _gets_in(server, "https://a.example")
@@ -284,14 +283,14 @@ def test_allowed_pages_lets_the_listed_pages_in() -> None:
 
 
 def test_a_refused_page_is_logged_once(server: RerunWebSocketServer, mocker: MockerFixture) -> None:
-    warning = mocker.patch("dimos.utils.web_origin.logger.warning")
+    warning = mocker.patch("dimos.visualization.rerun.websocket_server.logger.warning")
     page = f"https://{uuid4().hex}.example"
 
     for _ in range(3):
         assert not _gets_in(server, page)
 
     warning.assert_called_once()
-    assert "--allowed-pages" in warning.call_args.args[0]
+    assert "--rerunwebsocketserver.trusted-origins" in warning.call_args.args[0]
     assert warning.call_args.kwargs["page"] == page
 
 

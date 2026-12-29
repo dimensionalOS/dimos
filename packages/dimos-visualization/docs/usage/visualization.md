@@ -68,6 +68,12 @@ or `lsof -nP -iTCP:9877 -iTCP:9878 -sTCP:LISTEN` on macOS. Wildcard addresses
 such as `0.0.0.0`, `[::]`, or `*` mean all interfaces. A firewall does not
 change that bind address, so also verify blocked access from another machine.
 
+The Rerun websocket (TCP 3030) takes clicks and steering commands from a viewer. A web page can
+use it when it comes from this computer, or from the host it connects to under an IP address or
+a local name such as `robot.local`. Every other page is refused and named in the log. Programs
+that send no `Origin`, such as the native viewer, are not affected. If you trust another page,
+list it: `dimos run unitree-go2 --rerunwebsocketserver.trusted-origins '["https://ops.example.com"]'`.
+
 ## Viewer Modes Explained
 
 ### Rerun Native (`rerun`, `--rerunbridgemodule.rerun-open native`), the default

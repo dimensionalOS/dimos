@@ -16,12 +16,15 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+from functools import lru_cache
 from http import HTTPStatus
+from ipaddress import IPv4Address, IPv6Address, ip_address
 import json
 import logging
 import threading
 import time
 from typing import Any, Literal, TypedDict, Union
+from urllib.parse import urlsplit
 
 from pydantic import Field
 import websockets
@@ -36,7 +39,6 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.utils.generic import connect_host
 from dimos.utils.logging_config import setup_logger
-from dimos.utils.web_origin import page_allowed
 from dimos.visualization.rerun.constants import RERUN_WEBSOCKET_PORT
 
 logger = setup_logger()
@@ -79,9 +81,64 @@ def _handshake_noise_filter(record: logging.LogRecord) -> bool:
     return not ("opening handshake failed" in msg or "did not receive a valid HTTP request" in msg)
 
 
+# Only a local network hands out these names. The owner of any other name can point it at
+# this computer, and then their page has the same host as this server.
+_LOCAL_SUFFIXES = (".local", ".lan", ".internal", ".home.arpa", ".ts.net")
+
+
+def _page_allowed(origin: str | None, host: str | None, trusted_origins: list[str]) -> bool:
+    """Whether a client with these `Origin` and `Host` headers may connect, and so move the robot.
+
+    A browser names the page in `Origin`, and the page cannot change that. Programs such as the
+    native viewer send none. A page gets in when it comes from this computer, when it is trusted,
+    or when it comes from the host it connects to, under an IP address or a local name. The port
+    does not matter, because the page of a viewer is served on another one.
+    """
+    if origin is None:
+        return True
+    page = _host(origin)
+    if isinstance(page, str):
+        this_computer = page == "localhost" or page.endswith(".localhost")
+        local_name = "." not in page or page.endswith(_LOCAL_SUFFIXES)
+    else:
+        this_computer = page.is_loopback
+        local_name = True
+    same_host = local_name and page == _host(f"//{host or ''}")
+    trusted = origin.lower() in (item.rstrip("/").lower() for item in trusted_origins)
+    # `null` has no host. Any website can send it, so it cannot be trusted either.
+    if page and (this_computer or same_host or trusted):
+        return True
+    _log_refused(origin, host)
+    return False
+
+
+def _host(url: str) -> str | IPv4Address | IPv6Address:
+    """The host of a URL. An address is parsed, because IPv6 can spell the same one in many ways."""
+    try:
+        name = urlsplit(url).hostname or ""
+    except ValueError:  # an IPv6 address that is none
+        return ""
+    try:
+        return ip_address(name)
+    except ValueError:
+        return name
+
+
+@lru_cache(maxsize=128)  # So that a page that keeps trying is logged once.
+def _log_refused(origin: str, host: str | None) -> None:
+    logger.warning(
+        "Refused a web page that is not from this computer. If you trust it, open it from "
+        "localhost, not as a file, or add "
+        "`--rerunwebsocketserver.trusted-origins '[\"<page>\"]'` to `dimos run`",
+        page=origin,
+        server=host,
+    )
+
+
 class RerunWebSocketConfig(ModuleConfig):
     host: str = Field(default_factory=lambda m: m["g"].listen_host)
     port: int = RERUN_WEBSOCKET_PORT
+    trusted_origins: list[str] = Field(default_factory=list)
 
 
 class RerunWebSocketServer(Module):
@@ -192,7 +249,7 @@ class RerunWebSocketServer(Module):
         self, connection: ws_server.ServerConnection, request: Request
     ) -> Response | None:
         origin, host = request.headers.get("Origin"), request.headers.get("Host")
-        if page_allowed(origin, host, self.config.g.allowed_pages):
+        if _page_allowed(origin, host, self.config.trusted_origins):
             return None
         return connection.respond(HTTPStatus.FORBIDDEN, "This web page may not connect.\n")
 
