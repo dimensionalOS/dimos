@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 import asyncio
+from collections import deque
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 from functools import partial
@@ -166,6 +167,9 @@ class ModuleBase(Configurable, CompositeResource):
     # Python never decodes the inputs, e.g. native modules, or when a heavy
     # input is optional.
     warm_up_inputs: ClassVar[bool] = True
+
+    # LATEST by default. Exact-time joins can retain a short burst per input.
+    input_queue_depths: ClassVar[dict[str, int]] = {}
 
     # The dotted path of a class that `dimos shell` builds with this module's handle
     # and binds to the variable the class gives as `name`. Its `banner` is one line
@@ -625,14 +629,19 @@ class ModuleBase(Configurable, CompositeResource):
         self,
         observable: "Observable[Any]",
         async_cb: Callable[[Any], Any],
+        *,
+        queue_depth: int = 1,
     ) -> "DisposableBase":
         """Subscribe `async_cb` (an async function) to `observable`, dispatching
         each emitted value onto self._loop. Invocations are serialized through a
-        per-subscription dispatcher task with LATEST coalescing. The subscription
-        is registered for cleanup on stop()."""
+        per-subscription dispatcher task. Keep the last queue_depth pending
+        messages in arrival order, dropping the oldest on overflow. The default
+        keeps only the latest message. The subscription is disposed on stop()."""
         if not inspect.iscoroutinefunction(async_cb):
             raise TypeError("process_observable requires an `async def` callback")
-        on_msg, dispatcher_disp = self._make_async_dispatch(async_cb)
+        if queue_depth < 1:
+            raise ValueError("input queue depth must be positive")
+        on_msg, dispatcher_disp = self._make_async_dispatch(async_cb, queue_depth)
         sub = observable.subscribe(on_msg)
         return self.register_disposable(CompositeDisposable(sub, dispatcher_disp))
 
@@ -778,7 +787,7 @@ class ModuleBase(Configurable, CompositeResource):
         subscribe it via process_observable so it runs on self._loop.
         """
         # Validate every handler before subscribing any of them.
-        bindings: list[tuple[Any, Callable[[Any], Any]]] = []
+        bindings: list[tuple[Any, Callable[[Any], Any], int]] = []
         for input_name, in_stream in {**self.inputs, **self.ios}.items():
             handler = getattr(self, f"handle_{input_name}", None)
             if handler is None:
@@ -793,48 +802,31 @@ class ModuleBase(Configurable, CompositeResource):
                     f"{type(self).__name__}.handle_{input_name} must be `async def` "
                     "(use a manual self.<input>.subscribe(...) for sync handlers)"
                 )
-            bindings.append((in_stream, handler))
+            bindings.append((in_stream, handler, self.input_queue_depths.get(input_name, 1)))
 
-        for in_stream, handler in bindings:
-            # process_observable runs each handler through a per-subscription
-            # dispatcher task on self._loop that serializes invocations and
-            # keeps only the latest unprocessed message. We subscribe to
-            # pure_observable() because the dispatcher already provides
-            # backpressure.
-            self.process_observable(in_stream.pure_observable(), handler)
+        for in_stream, handler, depth in bindings:
+            # The dispatcher already bounds pending work for each subscription.
+            self.process_observable(in_stream.pure_observable(), handler, queue_depth=depth)
 
     def _make_async_dispatch(
-        self, async_handler: Callable[[Any], Any]
+        self, async_handler: Callable[[Any], Any], queue_depth: int = 1
     ) -> tuple[Callable[[Any], None], "DisposableBase"]:
-        """Build a sync callback that delivers `msg` into a single-slot LATEST
-        mailbox drained by a dedicated dispatcher task on `self._loop`.
-
-        Guarantees:
-          - The handler is invoked at most one-at-a-time (no interleaving across
-            awaits).
-          - If messages arrive faster than the handler can process them,
-            intermediate messages are dropped and only the most recent unprocessed
-            message is kept (LATEST policy).
-          - The returned Disposable cancels the dispatcher task.
-        """
+        """Serialize handler invocations across awaits on this module's loop."""
         loop = self._loop
         if loop is None or not loop.is_running():
             raise RuntimeError(f"{type(self).__name__}._loop is not running")
 
-        async def _bootstrap() -> tuple[asyncio.Event, dict[str, Any], asyncio.Task[None]]:
+        async def _bootstrap() -> tuple[asyncio.Event, deque[Any], asyncio.Task[None]]:
             event = asyncio.Event()
-            slot: dict[str, Any] = {"value": None, "has_value": False}
+            pending: deque[Any] = deque(maxlen=queue_depth)
 
             async def dispatcher() -> None:
                 try:
                     while True:
                         await event.wait()
-                        event.clear()
-                        if not slot["has_value"]:
-                            continue
-                        msg = slot["value"]
-                        slot["value"] = None
-                        slot["has_value"] = False
+                        msg = pending.popleft()
+                        if not pending:
+                            event.clear()
                         try:
                             await async_handler(msg)
                         except asyncio.CancelledError:
@@ -844,9 +836,11 @@ class ModuleBase(Configurable, CompositeResource):
                 except asyncio.CancelledError:
                     return
 
-            return event, slot, asyncio.create_task(dispatcher())
+            return event, pending, asyncio.create_task(dispatcher())
 
-        event, slot, task = asyncio.run_coroutine_threadsafe(_bootstrap(), loop).result(timeout=5.0)
+        event, pending, task = asyncio.run_coroutine_threadsafe(_bootstrap(), loop).result(
+            timeout=5.0
+        )
 
         def on_msg(msg: Any) -> None:
             loop_now = self._loop
@@ -854,8 +848,7 @@ class ModuleBase(Configurable, CompositeResource):
                 return
 
             def _set() -> None:
-                slot["value"] = msg
-                slot["has_value"] = True
+                pending.append(msg)
                 event.set()
 
             loop_now.call_soon_threadsafe(_set)

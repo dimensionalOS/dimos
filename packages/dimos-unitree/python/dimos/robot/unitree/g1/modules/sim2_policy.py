@@ -21,7 +21,7 @@ not a replacement connection, coordinator, or hardware firmware emulator.
 import math
 import threading
 import time
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 
@@ -71,6 +71,8 @@ class G1PolicyConfig(SceneConfig):
 
 
 class G1PolicyModule(Module):
+    # Preserve two control periods at 200 Hz IMU and 50 Hz joint rates.
+    input_queue_depths: ClassVar[dict[str, int]] = {"imu": 8, "joint_state": 2}
     _simulation: SimModule
     config: G1PolicyConfig
     # Only physics-time measurements can set the command validity window.
@@ -176,9 +178,17 @@ class G1PolicyModule(Module):
         if identity is None:
             return
         with self._lock:
-            if identity < self._identity:
-                return
-            if identity == self._identity:
+            # An early IMU for t+20 ms must not evict the sample for t while
+            # its matching encoder packet is still in flight. Drop pairs once
+            # the command based on that acquisition would already be invalid.
+            newest = max(
+                identity,
+                round(self.clock.now() * 1e9),
+                max(self._imus, default=-1),
+                max(self._joints, default=-1),
+            )
+            cutoff = max(self._identity, newest - self.config.command_ttl_ns)
+            if identity <= cutoff:
                 return
             if isinstance(sample, JointState):
                 self._joints[identity] = sample
@@ -195,9 +205,9 @@ class G1PolicyModule(Module):
                 action = self.compute(self._joints.pop(identity), self._imus.pop(identity))
                 if action is not None:
                     self.actions.publish(action)
-            # Bounded join; old samples can never satisfy a later boundary.
-            self._joints = {k: v for k, v in self._joints.items() if k >= identity}
-            self._imus = {k: v for k, v in self._imus.items() if k >= identity}
+            cutoff = max(cutoff, self._identity)
+            self._joints = {k: v for k, v in self._joints.items() if k > cutoff}
+            self._imus = {k: v for k, v in self._imus.items() if k > cutoff}
 
     def compute(self, joints: JointState, imu: Imu) -> ActionCommand | None:
         with self._lock:

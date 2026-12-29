@@ -217,3 +217,24 @@ def test_stop_cancels_in_flight_handler(cleanup_a_transport, cleanup_started_tra
     # observed on a healthy run) while still catching a stop() that waits for
     # the handler.
     assert elapsed < 10.0, f"stop() took {elapsed:.2f}s (handler not cancelled)"
+
+
+@pytest.mark.parametrize(("depth", "expected"), [(1, [4]), (3, [2, 3, 4])])
+def test_bounded_input_retains_the_newest_burst_in_order(request, depth, expected):
+    module = Module()
+    request.addfinalizer(module.stop)
+    observed = Queue()
+
+    async def handle(value):
+        observed.put(value)
+
+    receive, subscription = module._make_async_dispatch(handle, depth)
+    module.register_disposable(subscription)
+
+    # Deliver one burst from the same loop turn so no timing assumptions are needed.
+    def burst():
+        for value in range(5):
+            receive(value)
+
+    module._loop.call_soon_threadsafe(burst)
+    assert [observed.get(timeout=2) for _ in expected] == expected

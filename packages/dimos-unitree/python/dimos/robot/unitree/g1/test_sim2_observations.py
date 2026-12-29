@@ -236,3 +236,23 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
         assert np.ptp(floor[:, 0]) > 4
         assert np.ptp(floor[:, 1]) > 4
         assert np.median(raw.points_f32()[:, 2]) > 0
+
+
+@pytest.mark.parametrize("imu_first", [True, False])
+def test_g1_pairs_out_of_order_samples_only_within_the_command_window(request, mocker, imu_first):
+    policy = G1PolicyModule(use_sim_time=True)
+    request.addfinalizer(policy.dispose)
+    compute = mocker.patch.object(policy, "compute", return_value=None)
+    first, second = (Imu, JointState) if imu_first else (JointState, Imu)
+    policy._receive(first(ts=0.02))
+    policy._receive(first(ts=0.04))
+    policy._receive(second(ts=0.02))
+    policy._receive(second(ts=0.04))
+    assert [(j.ts, i.ts) for (j, i), _ in compute.call_args_list] == [(0.02, 0.02), (0.04, 0.04)]
+    policy._receive(first(ts=0.06))
+    assert policy.clock.advance(SampleHeader(clock_id="test", time_ns=160_000_000))
+    policy._receive(second(ts=0.06))
+    assert compute.call_count == 2
+    for step in range(9, 50):
+        policy._receive(first(ts=step * 0.02))
+    assert len(policy._imus) + len(policy._joints) <= 5

@@ -15,7 +15,7 @@
 """Encoder acquisition from selected joint truth; no actuator feedback shortcut."""
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 
@@ -46,6 +46,9 @@ class EncoderModuleConfig(ModuleConfig):
 
 
 class SimJointEncoderModule(Module):
+    # Preserve 40 ms of 200 Hz observations when the worker wakes up late.
+    input_queue_depths: ClassVar[dict[str, int]] = {"observations": 8}
+
     config: EncoderModuleConfig
     observations: In[WorldState]
     joint_state: Out[JointState]
