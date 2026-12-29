@@ -39,7 +39,11 @@ def resolve(names: Iterable[str], wanted: str) -> str:
     if len(tail) == 1:
         return tail[0]
     if not tail:
-        raise KeyError(f"no {wanted!r} among {_sample(available)}")
+        leaf = wanted.rsplit("/", 1)[-1]
+        alike = sorted(name for name in available if name.rsplit("/", 1)[-1] == leaf)
+        raise KeyError(
+            f"no {wanted!r} among {len(available)} names; those ending in {leaf!r}: {alike}"
+        )
     raise KeyError(f"{wanted!r} is ambiguous: {sorted(tail)}")
 
 
@@ -194,9 +198,3 @@ def _rewrap(spec: Any, renames: Mapping[str, str], wraps: Sequence[Sequence[Wrap
                 remade.wrap_geom(target, side)
             else:
                 raise ValueError(f"tendon {name!r} has a {kind} wrap, which can't be renamed")
-
-
-def _sample(available: list[str], most: int = 6) -> str:
-    shown = sorted(available)[:most]
-    rest = len(available) - len(shown)
-    return ", ".join(shown) + (f", ... ({rest} more)" if rest > 0 else "")
