@@ -16,6 +16,7 @@
 
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from time import monotonic
 from typing import TYPE_CHECKING, Any
 import uuid
 
@@ -58,6 +59,13 @@ def world() -> UsdModel:
 
 class PushEvalConfig(EnvironmentConfig):
     oracle_path: Path
+
+
+def _remaining(deadline: float) -> float:
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        raise TimeoutError("simulation observation budget exhausted")
+    return remaining
 
 
 class PushEnvironment(Environment):
@@ -128,11 +136,15 @@ class PushEnvironment(Environment):
                 ],
             )
         )
-        self._observe_until(sim, end_ns)
+        self._observe_until(sim, end_ns, deadline=monotonic() + 5)
 
-    def _observe_until(self, sim: "ModuleProxy", end_ns: int) -> None:
-        wait_until(lambda: sim.status()["time_ns"] >= end_ns, timeout=5)
-        snapshot = sim.inspect()
+    def _observe_until(self, sim: "ModuleProxy", end_ns: int, *, deadline: float) -> None:
+        wait_until(
+            lambda: sim.status.call_with_timeout(_remaining(deadline))["time_ns"] >= end_ns,
+            timeout=_remaining(deadline),
+            interval=0.01,
+        )
+        snapshot = sim.inspect.call_with_timeout(_remaining(deadline))
         pose = poses_by_id(snapshot)["world/world/box_mount/box/box"].position
         self._rows.append([snapshot.header.time_ns / 1e9, pose.x, pose.y, pose.z])
 
@@ -143,10 +155,17 @@ class PushEnvironment(Environment):
             raise RuntimeError("environment not started")
         # Observe only. The subject's last target must expire on its own schedule.
         sim = self._sim
-        start = sim.inspect().header.time_ns
+        # One wall deadline bounds the whole wait, even if physics stops advancing.
+        deadline = monotonic() + budget_s
         duration = round(min(budget_s, 1.0) * 1e9)
-        for elapsed in range(0, duration, 100_000_000):
-            self._observe_until(sim, start + min(elapsed + 100_000_000, duration))
+        try:
+            start = sim.inspect.call_with_timeout(_remaining(deadline)).header.time_ns
+            for elapsed in range(0, duration, 100_000_000):
+                end = start + min(elapsed + 100_000_000, duration)
+                self._observe_until(sim, end, deadline=deadline)
+        except TimeoutError:
+            if monotonic() < deadline:
+                raise
 
     def _record(self) -> None:
         self.config.oracle_path.parent.mkdir(parents=True, exist_ok=True)
@@ -189,7 +208,7 @@ class ScriptedPusher(EvalSubject):
 def test_settling_never_renews_the_last_target(tmp_path, world, mocker):
     environment = PushEnvironment(world, oracle_path=tmp_path / "oracle.npz")
     sim = environment._sim = mocker.Mock()
-    sim.inspect.return_value.header.time_ns = 0
+    sim.inspect.call_with_timeout.return_value.header.time_ns = 0
     observe = mocker.patch.object(environment, "_observe_until")
     environment.settle(0.25)
     assert [call.args[1] for call in observe.call_args_list] == [
@@ -197,6 +216,19 @@ def test_settling_never_renews_the_last_target(tmp_path, world, mocker):
         200_000_000,
         250_000_000,
     ]
+    sim.submit.assert_not_called()
+
+
+def test_stalled_simulation_does_not_renew_the_settling_budget(tmp_path, world, mocker):
+    environment = PushEnvironment(world, oracle_path=tmp_path / "oracle.npz")
+    sim = environment._sim = mocker.Mock()
+    sim.inspect.call_with_timeout.return_value.header.time_ns = 0
+    sim.status.call_with_timeout.side_effect = TimeoutError
+    mocker.patch(f"{__name__}.monotonic", side_effect=[0, 0, 0.05, 0.125, 0.25])
+    environment.settle(0.25)
+    sim.inspect.call_with_timeout.assert_called_once_with(0.25)
+    sim.status.call_with_timeout.assert_called_once_with(0.125)
+    assert not environment._rows
     sim.submit.assert_not_called()
 
 
