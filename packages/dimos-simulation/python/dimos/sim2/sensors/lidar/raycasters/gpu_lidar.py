@@ -195,6 +195,9 @@ class GpuLidarSweep(LidarSweep):
         # int64 through the normal per-bucket path until acquisition time is mapped.
         if offsets.min() < 0 or offsets.max() > np.iinfo(np.uint32).max:
             return super().cast(start)
+        # A long scan can fit the timestamp field but exceed a single dispatch.
+        if steps.size * self._gpu_pattern.beams > self.gpu.max_sweep_rays:
+            return super().cast(start)
         # The geometry held per motion interval, each interval's pose the latest at its first step.
         held = offsets // round(1e9 / sensor.motion_hz)
         intervals, buckets = np.unique(held, return_inverse=True)

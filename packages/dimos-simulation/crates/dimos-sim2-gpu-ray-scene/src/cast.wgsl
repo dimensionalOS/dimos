@@ -153,8 +153,20 @@ fn quadratic(a: f32, b: f32, c: f32) -> Quadratic {
 }
 
 fn sphere_distance(pos: vec3<f32>, radius_sqr: f32, origin: vec3<f32>, direction: vec3<f32>) -> f32 {
-    let dif = origin - pos;
-    return quadratic(dot(direction, direction), dot(direction, dif), dot(dif, dif) - radius_sqr).smallest;
+    // Measure perpendicular distance before subtracting. In f32 a 5 mm
+    // radius squared disappears when subtracted from 30 m squared.
+    let center = pos - origin;
+    let length_sqr = dot(direction, direction);
+    let along = dot(center, direction) / length_sqr;
+    let perpendicular = center - along * direction;
+    let chord_sqr = radius_sqr - dot(perpendicular, perpendicular);
+    if chord_sqr < MIN_VALUE {
+        return -1.0;
+    }
+    let half_chord = sqrt(chord_sqr / length_sqr);
+    let near_hit = along - half_chord;
+    let far_hit = along + half_chord;
+    return select(select(-1.0, far_hit, far_hit >= 0.0), near_hit, near_hit >= 0.0);
 }
 
 // The plane through the pose with normal its z axis, hit from its front only, within its half sizes where positive.
@@ -298,11 +310,12 @@ fn trace(origin: vec3<f32>, direction: vec3<f32>, bucket: u32) -> vec4<f32> {
         if shape.kind == PLANE {
             hit = plane(pose, shape.size_radius.xyz, origin, direction);
         } else {
-            // The bounding sphere first, as RayScene's _near tests it.
+            // Bound the unit ray by its perpendicular distance to the center.
             let center = pose.position - origin;
             let along = dot(center, direction);
+            let perpendicular = center - along * direction;
             let radius = shape.size_radius.w;
-            if !(along * along > dot(center, center) - radius * radius && along > -radius) {
+            if along < -radius || dot(perpendicular, perpendicular) > radius * radius {
                 continue;
             }
             hit = rounded(shape.kind, pose, shape.size_radius.xyz, origin, direction);
