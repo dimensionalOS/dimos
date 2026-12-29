@@ -150,7 +150,8 @@ def Xform "robot"
     with _providing(robot, namespace) as (files, announce, _):
         announce()
         usd = fetch_hardware_files(namespace, tmp_path / "cache")
-        assert Usd.Stage.Open(str(usd)).GetPrimAtPath(f"/{namespace}/robot/base")
+        stage = Usd.Stage.Open(str(usd))
+        assert stage.GetPrimAtPath(f"/{namespace}/robot/base")
 
 
 def test_a_layer_also_called_root_usda_is_fetched_as_itself(tmp_path: Path) -> None:
@@ -169,7 +170,8 @@ def test_a_layer_also_called_root_usda_is_fetched_as_itself(tmp_path: Path) -> N
     with _providing(robot, namespace) as (_files, announce, _):
         announce()
         usd = fetch_hardware_files(namespace, tmp_path / "cache")
-        assert Usd.Stage.Open(str(usd)).GetPrimAtPath(f"/{namespace}/robot/plate")
+        stage = Usd.Stage.Open(str(usd))
+        assert stage.GetPrimAtPath(f"/{namespace}/robot/plate")
 
 
 def test_a_relative_cache_still_links_to_its_files(
@@ -182,7 +184,8 @@ def test_a_relative_cache_still_links_to_its_files(
     with _providing(_robot(tmp_path / "robot"), namespace) as (_files, announce, _):
         announce()
         usd = fetch_hardware_files(namespace, Path("cache"))
-        assert Usd.Stage.Open(str(usd)).GetPrimAtPath(f"/{namespace}/robot/arm/forearm")
+        stage = Usd.Stage.Open(str(usd))
+        assert stage.GetPrimAtPath(f"/{namespace}/robot/arm/forearm")
 
 
 def _answering(namespace: str, files: dict[str, bytes], cache: Path) -> list[str]:
@@ -275,7 +278,8 @@ def test_each_copy_of_a_part_gets_its_own_files_even_when_declared_or_alike(
     # One mesh link per part copy, each beside the layer that names it.
     linked = sorted(path.read_bytes() for path in usd.parent.rglob("*.obj"))
     assert linked == sorted([_HULL, _HULL, _FOREARM])
-    assert Usd.Stage.Open(str(usd)).GetPrimAtPath(f"/{namespace}/robot/right")
+    stage = Usd.Stage.Open(str(usd))
+    assert stage.GetPrimAtPath(f"/{namespace}/robot/right")
 
 
 def test_a_prim_naming_several_files_declares_each_one_ordered_by_path() -> None:
@@ -308,3 +312,21 @@ def Mesh "stale" (
         "a.obj": None,
         "b.usdc": None,
     }
+
+
+def test_unversioned_files_do_not_change_an_earlier_tree(tmp_path: Path) -> None:
+    root = tmp_path / "robot"
+    root.mkdir()
+    robot = root / "robot.usda"
+    robot.write_text('#usda 1.0\n def Xform "robot" (prepend references = @part.usda@) {}\n')
+    part = root / "part.usda"
+    namespace = f"files_{uuid.uuid4().hex[:8]}"
+    paths = []
+    for name in ("first", "second"):
+        part.write_text(f'#usda 1.0\n(defaultPrim = "{name}")\ndef Xform "{name}" {{}}\n')
+        with _providing(robot, namespace) as (_, announce, _):
+            announce()
+            paths.append(fetch_hardware_files(namespace, tmp_path / "cache"))
+    assert paths[0].read_bytes() == paths[1].read_bytes()
+    assert paths[0] != paths[1]
+    assert "first" in (paths[0].parent / "files/part.usda").read_text()
