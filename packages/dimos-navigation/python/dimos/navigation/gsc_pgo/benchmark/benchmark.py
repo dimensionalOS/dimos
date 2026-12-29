@@ -293,7 +293,11 @@ def score(args: argparse.Namespace) -> None:
             RECORDINGS[name],
             db,
             ScoreLimits(
-                args.min_live_keyframes, args.gt_span_slack_s, args.closure_off_m, args.visit_gap_s
+                args.min_live_keyframes,
+                args.gt_span_slack_s,
+                args.closure_off_m,
+                args.visit_gap_s,
+                args.kept_weight,
             ),
         )
         records = overshoots.read(run_dir)
@@ -367,6 +371,12 @@ def add_score_flags(parser: argparse.ArgumentParser) -> None:
         type=float,
         default=20.0,
         help="tag sightings this far apart start a new visit",
+    )
+    parser.add_argument(
+        "--kept-weight",
+        type=float,
+        default=0.5,
+        help="a closure whose final GNC weight is above this counts as kept",
     )
     parser.add_argument(
         "--worst-overshoots",

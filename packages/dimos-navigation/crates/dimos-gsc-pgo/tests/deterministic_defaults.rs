@@ -21,6 +21,13 @@ use dimos_gsc_pgo::config::DeterministicConfig;
 fn deterministic_defaults_equal_jetson_timing_file() {
     let jetson_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../python/dimos/navigation/gsc_pgo/benchmark/jetson.json");
+    if !jetson_path.exists() {
+        eprintln!(
+            "{} isn't in this source tree (a crate-only build); skipped",
+            jetson_path.display()
+        );
+        return;
+    }
     let jetson: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&jetson_path).unwrap()).unwrap();
     let jetson_config: DeterministicConfig =

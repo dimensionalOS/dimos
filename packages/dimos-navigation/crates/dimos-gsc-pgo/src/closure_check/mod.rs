@@ -492,18 +492,12 @@ impl ClosureSearch {
             } else {
                 ""
             },
-        ) + &format!(
-            // the seed's turn (whole degrees) changes where ICP starts, and a place match's turn follows the graph's headings
-            ":s{}",
-            self.init_rotation[1][0]
-                .atan2(self.init_rotation[0][0])
-                .to_degrees()
-                .round()
-        ) + if self.landmark_seed_covariance.is_some() {
-            ":lm"
-        } else {
-            ""
-        }
+        ) + &seed_turn_tag(&self.init_rotation)
+            + if self.landmark_seed_covariance.is_some() {
+                ":lm"
+            } else {
+                ""
+            }
     }
 }
 
@@ -644,6 +638,14 @@ impl GscPgo {
 }
 
 /// The world turn about z that seeds `source` onto `target` for a place match at `yaw` (the body heading from source to target, `yaw_from_shift`): only the heading the graph doesn't already give, so each keyframe keeps its own roll and pitch.
+/// A seed's turn as a cache key tag (":s<whole degrees>"): it changes where ICP starts, and a place match's turn follows the graph's headings.
+pub(crate) fn seed_turn_tag(rotation: &Mat3) -> String {
+    format!(
+        ":s{}",
+        rotation[1][0].atan2(rotation[0][0]).to_degrees().round()
+    )
+}
+
 pub(crate) fn place_match_turn(
     key_poses: &KeyFrames,
     source: usize,

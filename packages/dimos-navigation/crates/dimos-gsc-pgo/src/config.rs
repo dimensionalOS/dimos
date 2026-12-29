@@ -297,6 +297,10 @@ pub struct Config {
     pub closure_gnc_max_rounds: usize,
     /// GNC stops when a round changes the weighted cost by less than this fraction (GTSAM's relativeCostTol); lower it to keep rounding when GNC stops early.
     pub closure_gnc_relative_cost_tolerance: f64,
+    /// GNC's least starting μ (GTSAM's muInit floor); raise it to skip GNC's gentlest rounds when a wildly wrong closure makes the start tiny.
+    pub closure_gnc_least_start_mu: f64,
+    /// Floor on the previous cost in GNC's relative-change stop (GTSAM's); raise it so near-zero-cost graphs stop instead of rounding on noise.
+    pub closure_gnc_least_previous_cost: f64,
     /// Prior chance a landmark sighting is real, for one whose sender leaves `inlier_probability` unset (GNC cutoff, consistency check).
     pub landmark_inlier_probability: f64,
     /// Graph change heat (`schedule::heat`): a solve moving the pose by jump m publishes only while jump x heat < this (m^2); hand-picked on huge_l1.
@@ -376,6 +380,8 @@ pub struct Config {
     pub fit_structure_diagnostics: bool,
     /// Inliers the diagnostics' residual correlogram subsamples (evenly by index; all pairs among them, so compute grows with its square).
     pub fit_structure_correlogram_sample: usize,
+    /// Cell sizes the diagnostics measure (the inlier cell times 2^0 .. 2^(steps-1)); raise it to see correlation lengths past 16 inlier cells.
+    pub fit_structure_ladder_steps: usize,
     /// A loop_closure_event goes out once a keyframe moved past this (m) or `event_min_turn_rad`; 4 cm = half the ray tracer's 8 cm voxel, so a smaller move rarely changes which voxel a point falls in.
     pub event_min_shift_m: f64,
     pub event_min_turn_rad: f64,
@@ -414,6 +420,18 @@ impl Config {
             return Err(format!(
                 "closure_gnc_relative_cost_tolerance must be >= 0 (got {})",
                 self.closure_gnc_relative_cost_tolerance
+            ));
+        }
+        if !(self.closure_gnc_least_start_mu > 0.0) {
+            return Err(format!(
+                "closure_gnc_least_start_mu must be > 0 (got {})",
+                self.closure_gnc_least_start_mu
+            ));
+        }
+        if !(self.closure_gnc_least_previous_cost > 0.0) {
+            return Err(format!(
+                "closure_gnc_least_previous_cost must be > 0 (got {})",
+                self.closure_gnc_least_previous_cost
             ));
         }
         if !(self.relocalization_separation_m >= 0.0) {
@@ -531,6 +549,10 @@ impl Config {
                 "fit_structure_correlogram_sample",
                 self.fit_structure_correlogram_sample,
             ),
+            (
+                "fit_structure_ladder_steps",
+                self.fit_structure_ladder_steps,
+            ),
             ("fast_match_workers", self.fast_match_workers),
             ("sc_buffer_size", self.sc_buffer_size),
             ("verification_workers", self.verification_workers),
@@ -543,6 +565,12 @@ impl Config {
             if count == 0 {
                 return Err(format!("{name} must be >= 1"));
             }
+        }
+        if self.fit_structure_ladder_steps > 63 {
+            return Err(format!(
+                "fit_structure_ladder_steps must be <= 63 (got {})",
+                self.fit_structure_ladder_steps
+            ));
         }
         if !(self.overshoot_warning_interval_s >= 0.0) {
             return Err("overshoot_warning_interval_s must be >= 0".into());
@@ -612,6 +640,8 @@ impl Default for Config {
             closure_gnc_mu_growth: 1.4,
             closure_gnc_max_rounds: 100,
             closure_gnc_relative_cost_tolerance: 1e-5,
+            closure_gnc_least_start_mu: 1e-6,
+            closure_gnc_least_previous_cost: 1e-7,
             landmark_inlier_probability: 0.9999,
             graph_change_heat_limit_m2: 100.0,
             graph_change_heat_decay_per_scan: 0.99,
@@ -653,6 +683,7 @@ impl Default for Config {
             solve_log_path: String::new(),
             fit_structure_diagnostics: false,
             fit_structure_correlogram_sample: 512,
+            fit_structure_ladder_steps: 5,
             event_min_shift_m: 0.04,
             event_min_turn_rad: 0.004,
         }

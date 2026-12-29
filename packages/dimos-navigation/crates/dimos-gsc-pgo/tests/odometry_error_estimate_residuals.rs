@@ -103,6 +103,8 @@ fn residuals_measure_translation_and_heading_noise_apart() {
         gnc_mu_growth: 1.4,
         gnc_max_rounds: 100,
         gnc_relative_cost_tolerance: 1e-5,
+        gnc_least_start_mu: 1e-6,
+        gnc_least_previous_cost: 1e-7,
         gnc_bent_state: GncBentState::Rc4,
         evidence_core: false,
         learned_evidence: true,

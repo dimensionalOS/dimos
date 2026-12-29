@@ -267,7 +267,11 @@ impl ClosureSearch {
         let fitness_gate = self.fitness_gate(self.single_fit_target_grid());
         let encoded = memo(
             seed.keyframe,
-            &format!("la{}icpr", self.target_idx),
+            &format!(
+                "la{}icpr{}",
+                self.target_idx,
+                crate::closure_check::seed_turn_tag(&seed.rotation)
+            ),
             0,
             &mut || {
                 let target = self.stacked_cloud(window.iter().copied());
@@ -349,6 +353,7 @@ impl ClosureSearch {
                     &place.stack.index,
                     params,
                     self.config.fit_structure_correlogram_sample,
+                    self.config.fit_structure_ladder_steps,
                 ) {
                     self.fit_structures
                         .lock()
@@ -642,12 +647,17 @@ impl ClosureSearch {
             let (icp, likelihood, evidence) = scored(&round, keyframe_id, &placed);
             target.evidence += evidence;
             // the same cloud onto each look-alike in parallel; evidence added in place order so sums are deterministic
-            let tag = format!("la{target_idx}xi{keyframe_id}");
             let evidences: Vec<Option<f64>> = places
                 .par_iter()
                 .zip(look_alike_placed.par_iter())
-                .map(|(place, placed)| {
+                .zip(look_alikes.par_iter())
+                .map(|((place, placed), seed)| {
                     placed.as_ref().map(|placed| {
+                        // each look-alike's own seed turn: its rounds start from its single fit
+                        let tag = format!(
+                            "la{target_idx}xi{keyframe_id}{}",
+                            crate::closure_check::seed_turn_tag(&seed.rotation)
+                        );
                         let round =
                             self.round_fit(place, keyframe_id, &params, inliers, &tag, memo);
                         scored(&round, keyframe_id, placed).2

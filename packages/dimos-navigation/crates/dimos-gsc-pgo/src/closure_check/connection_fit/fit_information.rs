@@ -129,28 +129,26 @@ pub(crate) fn fit_information(
     Some(information.map(|row| row.map(|entry| entry / variance * independent / residual_count)))
 }
 
-/// Correlation-length ladder of `fit_structure`: cells and correlogram bins at the inlier cell times 2^0 .. 2^(LADDER-1).
-pub const FIT_STRUCTURE_LADDER: usize = 5;
-
-/// Diagnostics only (`Config::fit_structure_diagnostics`): occupied cells and residual correlogram per ladder step, for point-error correlation length.
+/// Diagnostics only (`Config::fit_structure_diagnostics`): occupied cells and residual correlogram per ladder step (the inlier cell times 2^step), for point-error correlation length.
 #[derive(Clone, Debug, Default)]
 #[cfg_attr(feature = "native", derive(serde::Serialize))]
 pub struct FitStructure {
     pub cell_m: f64,
     pub inliers: usize,
-    pub cells: [usize; FIT_STRUCTURE_LADDER],
-    pub correlation: [f64; FIT_STRUCTURE_LADDER],
-    pub correlation_pairs: [usize; FIT_STRUCTURE_LADDER],
+    pub cells: Vec<usize>,
+    pub correlation: Vec<f64>,
+    pub correlation_pairs: Vec<usize>,
     pub residual_variance: f64,
 }
 
-/// `FitStructure` of the placed `moved` points against `target`, its correlogram over `correlogram_sample` inliers; None without inliers.
+/// `FitStructure` of the placed `moved` points against `target` over `ladder_steps` cell sizes, its correlogram over `correlogram_sample` inliers; None without inliers.
 pub(crate) fn fit_structure(
     moved: &[[f32; 3]],
     target: &[[f32; 3]],
     tree: &impl NearestIndex,
     params: &IcpParams,
     correlogram_sample: usize,
+    ladder_steps: usize,
 ) -> Option<FitStructure> {
     let normals: Vec<std::sync::OnceLock<Option<[f64; 3]>>> = (0..target.len())
         .map(|_| std::sync::OnceLock::new())
@@ -186,9 +184,12 @@ pub(crate) fn fit_structure(
     let mut out = FitStructure {
         cell_m: cell,
         inliers: points.len(),
-        ..Default::default()
+        cells: vec![0; ladder_steps],
+        correlation: vec![0.0; ladder_steps],
+        correlation_pairs: vec![0; ladder_steps],
+        residual_variance: 0.0,
     };
-    for step in 0..FIT_STRUCTURE_LADDER {
+    for step in 0..ladder_steps {
         let size = cell * (1u64 << step) as f64;
         let occupied: std::collections::HashSet<[i64; 3]> = points
             .iter()
@@ -204,14 +205,14 @@ pub(crate) fn fit_structure(
     out.residual_variance = mean_square;
     let stride = (points.len() / correlogram_sample).max(1);
     let sample: Vec<&([f64; 3], f64)> = points.iter().step_by(stride).collect();
-    let mut sums = [0.0; FIT_STRUCTURE_LADDER];
+    let mut sums = vec![0.0; ladder_steps];
     for first_sample in 0..sample.len() {
         for second_sample in first_sample + 1..sample.len() {
             let separation = mat3::norm(&mat3::sub(
                 &sample[first_sample].0,
                 &sample[second_sample].0,
             ));
-            let Some(step) = (0..FIT_STRUCTURE_LADDER)
+            let Some(step) = (0..ladder_steps)
                 .find(|&candidate_step| separation < cell * (1u64 << candidate_step) as f64)
             else {
                 continue;

@@ -15,10 +15,10 @@
 //! Stage 3, connection fit quality: ICP of the source scan onto the target submap, its fitness and likelihood ratio.
 
 use fit_information::fit_information;
+pub use fit_information::FitStructure;
 pub(crate) use fit_information::{
     closure_noise, fit_structure, quantization_floor, weakest_translation_sd,
 };
-pub use fit_information::{FitStructure, FIT_STRUCTURE_LADDER};
 pub(crate) use likelihood::least_spread_direction;
 
 mod fit_information;
