@@ -63,6 +63,11 @@ class TrajectoryFollowerNativeConfig(NativeModuleConfig):
         if self.stop_radius is None:
             body = self.embodiment
             self.stop_radius = max(body.precision, body.coast(self.min_walk_speed))
+        if self.stop_radius >= self.goal_tolerance:
+            raise ValueError(
+                f"stop_radius {self.stop_radius:.3f} m must be under goal_tolerance "
+                f"{self.goal_tolerance:.3f} m, or the body stops short of a goal it never reaches"
+            )
         return self
 
 

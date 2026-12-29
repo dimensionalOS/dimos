@@ -30,7 +30,7 @@ pub struct HintedParams {
     /// Below this the slip correction fades to zero, so a stop stays a stop.
     pub slip_ramp: f64,
     /// The slowest intended ground speed driven. A slower one is raised to it, or is a stop
-    /// within `stop_radius` of the target, so the gait never marches in place.
+    /// within `stop_radius` of a target the body stops at, so the gait never marches in place.
     pub min_walk_speed: f64,
     /// How close to a turn's spot, or to a target the floor would overshoot, counts as there.
     pub stop_radius: f64,
@@ -133,9 +133,15 @@ pub fn update(
     let headway = base.lookahead / base.max_speed.max(1e-6);
     let look = (vmax * headway).max(vmax / base.k_pos.abs().max(1e-6));
 
-    let (target_xy, target_yaw) = turn_ahead(pose, path, &arcs, i, look, base, cfg.stop_radius)
-        .or_else(|| fan_target(path, &arcs, i, pyaw, base))
-        .unwrap_or_else(|| carrot_lerp(path, &arcs, i, look));
+    // A turn's spot, a fan's hold and the path's end are where the body stops, a carrot is not.
+    let (target_xy, target_yaw, stops) =
+        turn_ahead(pose, path, &arcs, i, look, base, cfg.stop_radius)
+            .or_else(|| fan_target(path, &arcs, i, pyaw, base))
+            .map(|(xy, yaw)| (xy, yaw, true))
+            .unwrap_or_else(|| {
+                let (xy, yaw) = carrot_lerp(path, &arcs, i, look);
+                (xy, yaw, arcs[i] + look >= arcs[path.len() - 1])
+            });
 
     let (bx, by) = body_error(px, py, pyaw, target_xy);
     let (mut vx, mut vy) = (base.k_pos * bx, base.k_pos * by);
@@ -145,7 +151,7 @@ pub fn update(
         let want = speed.min(vmax);
         let want = if want >= cfg.min_walk_speed {
             want
-        } else if bx.hypot(by) <= cfg.stop_radius {
+        } else if stops && bx.hypot(by) <= cfg.stop_radius {
             0.0
         } else {
             cfg.min_walk_speed.min(vmax)

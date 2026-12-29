@@ -37,7 +37,10 @@ G1_LIDAR_FRAME = "mid360_sensor_link"
 # The URDF as posed on tf and shown by renderers: its meshes, the lidar's own frame, and base_link, where navigation
 # reads the pose, at the pelvis.
 G1_TF_MODEL = (
-    RobotModel.from_file(_G1_URDF, package_paths={"g1_description": LfsPath("g1_urdf")})
+    RobotModel.from_file(
+        _G1_URDF,
+        package_paths={"g1_description": LfsPath("c8e1ed990471461d54069876873b1fed/g1_urdf")},
+    )
     .with_renamed_joints(_G1_JOINT_RENAMES)
     .with_fixed_frame(G1_LIDAR_FRAME, "mid360_link", rpy=(math.pi, 0.0, 0.0))
     .with_fixed_frame("base_link", "pelvis")

@@ -14,6 +14,7 @@
 
 from dataclasses import replace
 
+from pydantic import ValidationError
 import pytest
 
 from dimos.navigation.embodiment.go2 import GO2
@@ -25,3 +26,9 @@ def test_the_stop_radius_is_how_far_the_body_coasts_from_its_walk_floor() -> Non
     config = TrajectoryFollowerNativeConfig(embodiment=laggy, min_walk_speed=0.2)
     assert config.stop_radius == pytest.approx(0.2 * 0.4 + 0.2 * 0.4)
     assert TrajectoryFollowerNativeConfig(embodiment=GO2).stop_radius == GO2.precision
+
+
+def test_a_stop_radius_reaching_the_goal_tolerance_is_refused() -> None:
+    laggy = replace(GO2, walk_dead_time=(0.4, 0.4, 0.2), walk_time_constant=(0.4, 0.4, 0.3))
+    with pytest.raises(ValidationError, match="goal_tolerance"):
+        TrajectoryFollowerNativeConfig(embodiment=laggy, min_walk_speed=0.3)

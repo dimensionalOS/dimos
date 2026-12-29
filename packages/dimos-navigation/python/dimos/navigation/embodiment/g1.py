@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The Unitree G1 under its stock walking controller, provisional: nothing below is measured on the robot yet."""
+"""The Unitree G1 under its stock walking controller, provisional: the gait is fitted on two robot runs, the rest is guessed."""
 
 from __future__ import annotations
 
