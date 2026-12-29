@@ -73,7 +73,6 @@ def _play_to_the_end(module: ReplayModule, port: str) -> list[Any]:
     module.outputs[port].subscribe(received.append)
     try:
         module.start()
-        module.on_system_modules_ready([])
         assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
     finally:
         module.stop()
