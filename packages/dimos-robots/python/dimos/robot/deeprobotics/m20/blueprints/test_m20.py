@@ -254,7 +254,7 @@ def test_every_module_config_m20_rust_builds_validates_as_its_board_will_parse_i
     choices: dict[str, str],
 ) -> None:
     """A Host validates each module's config when it starts the fragment; nothing the blueprint sets may fail there."""
-    for atom in _solid().active_blueprints:
+    for atom in _solid(**choices).active_blueprints:
         config_type = typing.get_type_hints(atom.module)["config"]
         config_type(**{key: value for key, value in atom.kwargs.items() if key != "instance_name"})
 
