@@ -24,6 +24,8 @@ import time
 from typing import Any, ClassVar, cast
 import uuid
 
+from reactivex.disposable import Disposable
+
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
@@ -117,6 +119,9 @@ class SimModule(Module):
     @rpc
     def start(self) -> None:
         super().start()
+        # A single stream multiplexes independent controllers. Queue every command
+        # before returning to the transport, including bursts within one loop tick.
+        self.register_disposable(Disposable(self.actions.subscribe(self.submit)))
         if self.config.scene is not None:
             self._scene = (
                 UsdModel.from_file(self.config.scene)
@@ -165,9 +170,6 @@ class SimModule(Module):
     @rpc
     def submit(self, command: ActionCommand) -> None:
         self._commands.put_nowait(command)
-
-    async def handle_actions(self, command: ActionCommand) -> None:
-        self.submit(command)
 
     @rpc
     def inspect(self) -> WorldState:

@@ -39,6 +39,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.sim2.description import compose_usds
 from dimos.sim2.devices import SimulatedRobot, sim
+from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.modules import sim as sim_protocol
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.mujoco.world import compile_world
@@ -89,6 +90,36 @@ def robot_model() -> UsdModel:
 @pytest.fixture
 def world(robot_model: UsdModel) -> UsdModel:
     return _composed(_scene(dog=_spot(0.0, 0.0, 1.0)), {"dog": robot_model})
+
+
+def test_kinematic_scene_omits_spawn_guides() -> None:
+    model = build_scene(UsdModel.from_file(LOGISTICS), kinematic=True).compile()
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    # The logistics spawn volume surrounds this point. The first return is the north wall.
+    distance = mujoco.mj_ray(
+        model,
+        data,
+        np.array([0.0, 0.0, 0.5]),
+        np.array([0.0, 1.0, 0.0]),
+        None,
+        1,
+        -1,
+        np.empty(1, dtype=np.int32),
+    )
+    assert distance == pytest.approx(4.9)
+
+
+@pytest.mark.parametrize(("kp", "kd"), [(2.0, 0.0), (0.0, 0.3)])
+def test_standalone_torque_motor_rejects_pd_gains(robot_model, motor_commands, kp, kd):
+    backend = MujocoBackend()
+    backend.load(robot_model, 2_000_000)
+    motor = (backend.joint_ids[0],)
+    with pytest.raises(ValueError, match="no position servo"):
+        backend.apply_action(motor_commands(motor, kp=kp, kd=kd), [])
+    assert not backend.data.ctrl.any()
+    backend.apply_action(motor_commands(motor, kp=0, kd=0, effort=0.05), [])
+    assert backend.data.ctrl[0] == pytest.approx(0.05)
 
 
 def test_offline_advance_applies_actions_and_refreshes_exact_physics_steps(
