@@ -102,9 +102,10 @@ class DeviceState:
         self._sequence = 0
         self._source = uuid.uuid4().hex
 
-    def subscribe(self, stream: Any, snapshot: Callable[[], WorldState]) -> None:
+    def subscribe(self, stream: Any, snapshot: Callable[[], WorldState]) -> Callable[[], None]:
         self._mirrored = WorldMirror(snapshot)
-        stream.subscribe(self.apply)
+        unsubscribe: Callable[[], None] = stream.subscribe(self.apply)
+        return unsubscribe
 
     def on_frame(self, listener: Callable[["DeviceState"], None]) -> None:
         self._listeners.append(listener)
