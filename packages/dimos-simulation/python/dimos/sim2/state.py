@@ -34,20 +34,22 @@ from numpy.typing import NDArray
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.cbor import NamedCbor, validate_cbor_entries
+
+# The row slices are re-exported here, beside the rows they index.
 from dimos.sim2.constants import (
+    ANGULAR_ACCELERATION as ANGULAR_ACCELERATION,
+    ANGULAR_VELOCITY as ANGULAR_VELOCITY,
     ENTITY_PATH_CACHE,
     ID_BYTES,
+    LINEAR_ACCELERATION as LINEAR_ACCELERATION,
+    LINEAR_VELOCITY as LINEAR_VELOCITY,
     NAMING_CACHE,
+    ORIENTATION as ORIENTATION,
+    POSITION as POSITION,
     UNIT_QUATERNION_TOLERANCE,
 )
 
 Rows: TypeAlias = NDArray[np.float64]
-POSITION = slice(0, 3)
-ORIENTATION = slice(3, 7)
-LINEAR_VELOCITY = slice(7, 10)
-ANGULAR_VELOCITY = slice(10, 13)
-LINEAR_ACCELERATION = slice(13, 16)
-ANGULAR_ACCELERATION = slice(16, 19)
 BODY_WIDTH = ANGULAR_ACCELERATION.stop
 # A joint row's values, in order.
 JOINT_FIELDS = ("position", "velocity", "effort")
