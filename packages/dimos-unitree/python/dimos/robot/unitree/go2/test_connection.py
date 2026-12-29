@@ -40,11 +40,9 @@ from dimos.core.coordination.blueprint_config.errors import BlueprintConfigError
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.global_config import GlobalConfig, global_config
-from dimos.memory.cli.dataset import open_store
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
-from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -52,6 +50,7 @@ from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.unitree.dimsim_connection import DimSimConnection
 from dimos.robot.unitree.go2 import connection as go2_conn
 from dimos.robot.unitree.go2.connection import ConnectionConfig, GO2Connection
+from dimos.robot.unitree.go2.dds.cli.mcap2db import copy_streams
 from dimos.robot.unitree.go2.replay import Go2Replay, Go2ReplayConfig
 from dimos.robot.unitree.mujoco_connection import MujocoConnection
 from dimos.simulation.mujoco.config import MujocoConfig
@@ -588,7 +587,7 @@ def _replay_odom(module: Go2Replay) -> tuple[list[PoseStamped], list[TFMessage]]
     tf: list[TFMessage] = []
     with (
         Disposable(module.stop),
-        # Keep the published pose before Go2's own odom subscriber rewrites its frame_id.
+        # Capture the pose before Go2's own subscriber updates its frame_id.
         Disposable(module.odom.subscribe(lambda msg: odom.append(copy(msg)))),
         Disposable(module.tf.subscribe(tf.append)),
     ):
@@ -597,8 +596,8 @@ def _replay_odom(module: Go2Replay) -> tuple[list[PoseStamped], list[TFMessage]]
     return odom, tf
 
 
-@pytest.mark.parametrize("dataset_kind", ["mcap", "sqlite"])
-def test_go2_replay_publishes_legacy_dds_odom_as_pose(tmp_path: Path, dataset_kind: str) -> None:
+@pytest.mark.parametrize("suffix", [".mcap", ".db"])
+def test_go2_replay_publishes_legacy_dds_odom_as_pose(tmp_path: Path, suffix: str) -> None:
     path = tmp_path / "go2.mcap"
     # Little-endian CDR Odometry with zero covariance and twist.
     header = struct.pack("<iII4sI10s2x", 12, 500_000_000, 4, b"map", 10, b"base_link")
@@ -613,15 +612,12 @@ def test_go2_replay_publishes_legacy_dds_odom_as_pose(tmp_path: Path, dataset_ki
         )
         writer.finish()
 
-    if dataset_kind == "sqlite":
-        db = path.with_suffix(".db")
-        with open_store(path) as source, SqliteStore(path=str(db)) as target:
-            row = source.streams.odom.first()
-            assert isinstance(row.data, Odometry)
-            target.stream("odom", Odometry).append(row.data, ts=row.ts)
-        path = db
+    dataset = path.with_suffix(suffix)
+    if suffix == ".db":
+        with SqliteStore(path=str(dataset)) as store:
+            copy_streams(path, store)
 
-    odom, tf = _replay_odom(Go2Replay(g=GlobalConfig(replay=True), dataset=str(path)))
+    odom, tf = _replay_odom(Go2Replay(g=GlobalConfig(replay=True), dataset=str(dataset)))
     assert len(odom) == 1
     assert isinstance(odom[0], PoseStamped)
     assert (odom[0].ts, odom[0].frame_id) == (12.5, "map")
@@ -631,9 +627,7 @@ def test_go2_replay_publishes_legacy_dds_odom_as_pose(tmp_path: Path, dataset_ki
 
 
 @pytest.mark.parametrize("dataset_kind", ["sqlite", "named-sqlite", "mcap"])
-def test_go2_replay_publishes_the_window_and_derives_tf(
-    tmp_path, monkeypatch, mocker, dataset_kind
-):
+def test_go2_replay_publishes_the_window_and_derives_tf(tmp_path, monkeypatch, dataset_kind):
     values = [
         PoseStamped(ts=12.5, frame_id="world"),
         PoseStamped(ts=13.5, frame_id="world"),
@@ -679,28 +673,28 @@ def test_go2_replay_publishes_the_window_and_derives_tf(
 
 
 @pytest.mark.parametrize(
-    "available, expected",
+    "available, lidar, camera, expected",
     [
-        ({"lidar", "odom", "color_image", "tf"}, ("lidar", "odom", "color_image", None)),
+        (
+            {"lidar", "odom", "color_image", "tf"},
+            True,
+            True,
+            ("lidar", "odom", "color_image", None),
+        ),
         (
             {"go2_lidar", "go2_odom", "color_image", "tf"},
+            True,
+            True,
             ("go2_lidar", "go2_odom", "color_image", None),
         ),
+        ({"go2_lidar", "color_image"}, False, True, (None, "odom", "color_image", None)),
+        ({"lidar", "color_image"}, True, False, ("lidar", "odom", None, None)),
     ],
 )
 def test_go2_replay_reads_mid360_stream_names_and_derives_tf(
-    available: set[str], expected: tuple[str | None, ...]
+    available: set[str], lidar: bool, camera: bool, expected: tuple[str | None, ...]
 ) -> None:
     ports = ("lidar", "odom", "color_image", "tf")
-    module = Go2Replay(g=GlobalConfig(replay=True))
-    try:
+    module = Go2Replay(g=GlobalConfig(replay=True), lidar=lidar, camera=camera)
+    with Disposable(module.stop):
         assert tuple(module._stream_name(p, available) for p in ports) == expected
-        module.config.lidar = module.config.camera = False
-        assert tuple(module._stream_name(p, available) for p in ports) == (
-            None,
-            expected[1],
-            None,
-            None,
-        )
-    finally:
-        module.stop()

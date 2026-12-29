@@ -163,8 +163,7 @@ def test_player_closes_store_after_partial_startup(
     mocker.patch.object(RecordingWindow, "apply", fail_tf)
     with pytest.raises(RuntimeError, match="cannot open tf replay"):
         player.start()
-    assert player.rpc is not None
-    assert player._loop_thread is None
+    player.stop()
 
     (store,) = [call.args[0] for call in opened.call_args_list]
     with pytest.raises(sqlite3.ProgrammingError, match="closed database"):

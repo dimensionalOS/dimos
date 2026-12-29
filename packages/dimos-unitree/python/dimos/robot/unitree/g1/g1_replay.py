@@ -48,7 +48,6 @@ class G1Replay(ReplayModule):
 
     config: G1ReplayConfig
     _require_sensor_data = True
-    _startup_calibration = ("realsense_camera_info", "realsense_depth_camera_info")
     dedicated_worker = True
 
     color_image: Out[Image]
