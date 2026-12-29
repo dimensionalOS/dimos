@@ -344,7 +344,7 @@ fn is_option(ty: &Type) -> bool {
 }
 
 const ONE_ATTR_ONLY: &str = "field has multiple module attributes; only one of #[input], \
-                             #[output], #[io], #[config], #[tf], #[rpc] is allowed";
+                             #[output], #[io], #[config], #[tf], #[frames], #[clock], #[rpc] is allowed";
 
 enum FieldKind {
     Input {

@@ -228,6 +228,8 @@ class TickLoop:
         self._tick_count += 1
 
         joint_states = self._read_all_joints()
+        if self._clock.simulated:
+            joint_states.timestamp = t_now
         state = CoordinatorState(
             joints=joint_states,
             t_now=t_now,

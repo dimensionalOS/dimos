@@ -24,6 +24,8 @@ struct Config {
 
 #[derive(Module)]
 struct Counter {
+    #[clock]
+    clock: dimos_module::time::Clock,
     #[config]
     config: Config,
     #[rpc]
@@ -61,6 +63,14 @@ impl Counter {
 
     fn fail(&self, message: String) -> Result<(), String> {
         Err(message)
+    }
+
+    fn clock_ns(&self) -> Result<i64, String> {
+        Ok(if self.clock.ready() {
+            self.clock.time_ns()
+        } else {
+            -1
+        })
     }
 
     fn started(&self) -> Result<bool, String> {

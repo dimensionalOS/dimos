@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 import math
+from queue import Queue
 import threading
 from threading import Event, Thread
 import time
@@ -46,9 +47,11 @@ from dimos.control.tasks.trajectory_task.trajectory_task import (
     joint_trajectory_task,
 )
 from dimos.control.tick_loop import TickLoop
+from dimos.core.clock import Clock
 from dimos.core.stream import In
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
 from dimos.msgs.trajectory_msgs.TrajectoryPoint import TrajectoryPoint
@@ -967,6 +970,28 @@ class TestArbitration:
 
 
 class TestTickLoop:
+    def test_graph_ticks_coalesce_and_stop_during_pause(self, request):
+        clock = Clock(True)
+        states = Queue()
+        loop = TickLoop(
+            tick_rate=50,
+            hardware_lock=threading.Lock(),
+            tasks={},
+            task_lock=threading.Lock(),
+            joint_to_hardware={},
+            clock=clock,
+            publish_callback=states.put,
+        )
+        request.addfinalizer(loop.stop)
+        loop.start()
+        assert states.empty()
+        for ms in (0, 20, 85):
+            clock.advance(SampleHeader(clock_id="sim", time_ns=ms * 1_000_000, sequence=ms))
+            assert states.get(timeout=2).ts == ms / 1_000
+        loop.stop()
+        assert loop.tick_count == 3
+        assert not loop._tick_thread.is_alive()
+
     def test_tick_loop_runs_active_tasks_until_stopped(self, wait_until):
         task = MagicMock()
         task.name = "test_task"
