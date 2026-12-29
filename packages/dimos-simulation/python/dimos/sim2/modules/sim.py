@@ -37,7 +37,12 @@ from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import validate_cbor_entries
-from dimos.sim2.description import SceneConfig, compose_scene, scene_revision
+from dimos.sim2.description import (
+    SceneConfig,
+    compose_scene,
+    scene_revision,
+    when_scene_modules_started,
+)
 from dimos.sim2.devices import meeting
 from dimos.sim2.physics.interface import MountedBackend, PhysicsBackend, capture
 from dimos.sim2.protocols.devices import SimulatedRobotSpec
@@ -76,6 +81,7 @@ class SimModule(Module):
 
     config: SimConfig
     dedicated_worker: ClassVar[bool] = True
+    ready_when_started: ClassVar[bool] = False
     actions: In[ActionCommand]
     observations: Out[WorldState]
     changes: Out[WorldState]
@@ -83,7 +89,8 @@ class SimModule(Module):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._backend = self.config.backend()
-        self._composed = threading.Event()
+        self._composed: Future[None] = Future()
+        self._first_sample = threading.Event()
         self._threads: list[threading.Thread] = []
         self._ticks: PubSubTransport[SampleHeader] | None = None
         self._paused = False
@@ -162,11 +169,26 @@ class SimModule(Module):
                 else self.config.scene
             )
             self._start_physics()
+        else:
+            when_scene_modules_started(self, self._begin_scene)
 
-    @rpc
-    def on_system_modules(self, modules: list[Any]) -> None:
-        if self._threads:
+    def _begin_scene(self, modules: list[Any]) -> None:
+        if self._done.is_set():
             return
+        try:
+            self._compose(modules)
+            if not self._done.is_set():
+                self._start_physics()
+        except Exception as error:
+            self._set_status(status="fault", error=repr(error))
+            if not self._composed.done():
+                self._composed.set_exception(error)
+            if not self._ready.done():
+                self._ready.set_exception(error)
+            self._first_sample.set()
+            raise
+
+    def _compose(self, modules: list[Any]) -> None:
         devices = [m.simulated_robot() for m in meeting(SimulatedRobotSpec, modules)]
         if devices or self.config.object_contact_rates:
             if not isinstance(self._backend, MountedBackend):
@@ -175,17 +197,15 @@ class SimModule(Module):
                 raise ValueError("Mounted devices require the complete joint set")
             self._backend.configure_mounts(devices, self.config.object_contact_rates)
         self._scene = compose_scene(modules)
-        self._start_physics()
 
     @rpc
     def get_world_usd(self) -> str:
         """The exact scene compiled for this run, available to independent renderers."""
-        if not self._composed.wait(timeout=60):
-            raise TimeoutError("SimModule did not receive a composed scene")
+        self._composed.result(timeout=60)
         return self._scene.usd
 
     def _start_physics(self) -> None:
-        self._composed.set()
+        self._composed.set_result(None)
         self._threads = [threading.Thread(target=self._run, name="sim2-physics", daemon=True)]
         try:
             self._threads[0].start()
@@ -211,6 +231,8 @@ class SimModule(Module):
     @rpc
     def snapshot(self) -> WorldState:
         """Latest published full acquisition, even when changes are coalesced or lost."""
+        self._ready.result(timeout=120)
+        self._first_sample.wait(timeout=5)
         sample = self._published
         if sample is None:
             raise RuntimeError("no published simulation observation yet")
@@ -447,6 +469,7 @@ class SimModule(Module):
             self._backend.close()
 
     def _request(self, operation: str, *args: Any) -> Any:
+        self._ready.result(timeout=120)
         if self._done.is_set():
             raise RuntimeError("simulation stopped")
         future: Future[Any] = Future()
@@ -497,6 +520,9 @@ class SimModule(Module):
                 if self._ticks is not None:
                     self.clock.advance(sample.header)
                     self._ticks.broadcast(None, sample.header)
+                if previous is None:
+                    self._first_sample.set()
+                    self.announce_ready()
                 self.observations.publish(sample)
                 if self.config.publish_changes:
                     # Only diff after dequeue. A dropped acquisition must never be the base.

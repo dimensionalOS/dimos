@@ -59,8 +59,7 @@ class CameraRenderModule(_PoseSensorModule):
         ] = {}
         self._jpeg_quality: dict[str, int | None] = {}
 
-    @rpc
-    def on_system_modules(self, modules: list[Any]) -> None:
+    def _configure(self, modules: list[Any]) -> None:
         """Resolve camera RPCs from discovery after every device has started."""
         if self._thread is not None:
             return
@@ -106,7 +105,7 @@ class CameraRenderModule(_PoseSensorModule):
                 if transport is not None:
                     self.register_disposable(Disposable(transport.stop))
 
-        super().on_system_modules(modules)
+        super()._configure(modules)
 
     def open_sensor(self, scene: UsdModel) -> None:
         self.renderer = self.config.renderer()
@@ -217,7 +216,7 @@ class CameraRenderModule(_PoseSensorModule):
     @rpc
     def camera_statistics(self, frame_id: str) -> dict[str, Any]:
         with self._stats_lock:
-            return {**self._stats, "acquisitions": self._counts[frame_id]}
+            return {**self._stats, "acquisitions": self._counts.get(frame_id, 0)}
 
     def interrupt_sensor(self) -> None:
         if hasattr(self, "renderer") and (cancel := getattr(self.renderer, "cancel", None)):

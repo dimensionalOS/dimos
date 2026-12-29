@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 import json
 from pathlib import Path
+import queue
 import shutil
 import subprocess
 
@@ -26,6 +27,7 @@ import pytest
 
 from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.core.global_config import global_config
+from dimos.core.module_events import ModuleEvent, ModuleEventWatcher
 from dimos.core.native_module import NativeModule, NativeModuleConfig, native_rpc
 from dimos.core.transport_factory import make_transport, rpc_backend
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
@@ -97,7 +99,7 @@ def counter(transport: str, counter_binary: Path, stop_marker: Path) -> Iterator
         executable=str(counter_binary), stop_marker=str(stop_marker), instance_name="counter"
     )
     try:
-        # As the coordinator does: build() launches the process, whose own start rpc it then calls.
+        # As the coordinator does: build() launches the process, then the module's start rpc is called.
         module.build()
         client = rpc_backend()()
         client.start()
@@ -139,6 +141,17 @@ def test_rust_clock_receives_python_ticks(
 
 def test_start_runs_the_rust_start_before_returning(counter: Counter) -> None:
     assert counter.started() is True
+
+
+def test_the_start_of_a_rust_module_is_published(counter: Counter) -> None:
+    events: queue.Queue[ModuleEvent] = queue.Queue()
+    watcher = ModuleEventWatcher(events.put, "counter")
+    watcher.start()
+    try:
+        started = events.get(timeout=10)
+    finally:
+        watcher.stop()
+    assert (started.event, started.name) == ("module_started", "counter")
 
 
 def test_the_stop_rpc_runs_the_rust_stop_and_replies(counter: Counter, stop_marker: Path) -> None:

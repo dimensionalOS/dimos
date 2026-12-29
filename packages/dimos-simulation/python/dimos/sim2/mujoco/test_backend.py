@@ -283,7 +283,7 @@ def test_the_world_usd_is_served_while_physics_is_still_compiling(
 
     monkeypatch.setattr(sim_protocol, "compose_scene", lambda _hardware: world)
     sim_module = SimModule(backend=_StillCompiling)
-    building = threading.Thread(target=sim_module.on_system_modules, args=([],))
+    building = threading.Thread(target=sim_module._begin_scene, args=([],))
     building.start()
     try:
         assert compiling.wait(timeout=10)

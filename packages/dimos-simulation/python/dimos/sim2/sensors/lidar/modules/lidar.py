@@ -21,6 +21,7 @@ from typing import Any, ClassVar, cast
 from pydantic import model_validator
 
 from dimos.core.core import rpc
+from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import Out
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -32,7 +33,7 @@ from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import GpuLidarSweep
 from dimos.sim2.sensors.lidar.raycasters.lidar_render import RaycastConfig
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
-from dimos.sim2.sensors.poses import _PoseSensorModule, renderer_names
+from dimos.sim2.sensors.poses import _PoseSensorModule, renderer_names, watch_renderer
 
 
 def _describe_lidar(data: Any) -> Any:
@@ -81,23 +82,24 @@ class SimLidarDevice(SimHardwareModule):
             raise ValueError(f"lidar belongs to renderer {self.config.renderer_name!r}")
         return replace(self.config.sensor, frame_id=self.tf_frames[self.config.sensor.frame_id])
 
+    _renderer: RPCClient | None = None
+
     @rpc
-    def on_system_modules(self, modules: list[Any]) -> None:
-        owners = renderer_names(self.namespace, self.config.renderer_name)
-        matches = [module for module in modules if module.instance_name in owners]
-        if len(matches) > 1:
-            raise ValueError("ambiguous lidar renderer, specify an absolute renderer_name")
-        if len(matches) != 1 or "lidar_statistics" not in matches[0].rpcs:
-            raise ValueError(f"no lidar renderer named {self.config.renderer_name!r}")
-        self._renderer = matches[0]
+    def start(self) -> None:
+        super().start()
+        watch_renderer(self, self.config.renderer_name, "lidar", self._bind_renderer)
+
+    def _bind_renderer(self, renderer: RPCClient | None) -> None:
+        self._renderer = renderer
 
     @rpc
     def statistics(self) -> dict[str, Any]:
+        renderer = self._renderer
+        if renderer is None:
+            return {"acquisitions": 0, "error": "lidar renderer unavailable"}
         return cast(
             "dict[str, Any]",
-            self._renderer.lidar_statistics(
-                self.lidar_config(self._renderer.instance_name).frame_id
-            ),
+            renderer.lidar_statistics(self.lidar_config(renderer.instance_name).frame_id),
         )
 
 

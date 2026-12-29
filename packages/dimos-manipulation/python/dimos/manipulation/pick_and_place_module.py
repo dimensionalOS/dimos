@@ -27,6 +27,7 @@ from dimos.agents.capabilities import CAP_MOVEMENT
 from dimos.agents.skill_result import SkillResult
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
+from dimos.core.module_events import ModuleEvent
 from dimos.core.rpc_client import RPCClient
 from dimos.manipulation.grasp_verification import (
     GraspVerificationConfig,
@@ -165,13 +166,24 @@ class PickAndPlaceModule(Module):
         self._grasp_generators: dict[str, RPCClient] = {}
 
     @rpc
-    def on_system_modules(self, modules: list[RPCClient]) -> None:
-        """Keep the stack's grasp generators: the modules that answer propose_grasps_for."""
-        self._grasp_generators = {
-            module.instance_name: module
-            for module in modules
-            if "propose_grasps_for" in module.rpcs
-        }
+    def start(self) -> None:
+        super().start()
+        self.watch_modules(self._on_module_event)
+
+    def _on_module_event(self, event: ModuleEvent) -> None:
+        """Keep the stack's grasp generators: the running modules that answer propose_grasps_for."""
+        # A new dict each time, since the skills read it on other threads.
+        if event.event == "module_started" and "propose_grasps_for" in event.rpcs:
+            self._grasp_generators = {
+                **self._grasp_generators,
+                event.name: self.module_client(event),
+            }
+        elif event.gone:
+            self._grasp_generators = {
+                name: generator
+                for name, generator in self._grasp_generators.items()
+                if name != event.name
+            }
 
     @skill
     def list_grasp_generators(self) -> list[str]:
