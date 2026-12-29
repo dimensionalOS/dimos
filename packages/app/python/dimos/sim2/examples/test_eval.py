@@ -85,7 +85,6 @@ class PushEnvironment(Environment):
         self._resources.callback(deployment.stop)
         self._sim = deployment.get_instance(SimModule)
         self._rows.clear()
-        self._last_x = 0.0
         self._resources.callback(self._record)
         return RunningEnvironment(
             mcp_url="", streams=(), artifacts={"oracle": self.config.oracle_path}
@@ -95,7 +94,6 @@ class PushEnvironment(Environment):
         """Public robot action, then advance 100 ms. Does not return private scene truth."""
         if self._sim is None:
             raise RuntimeError("environment not started")
-        self._last_x = x
         sim = self._sim
         sample = sim.inspect().header
         end_ns = sample.time_ns + 100_000_000
@@ -130,7 +128,9 @@ class PushEnvironment(Environment):
                 ],
             )
         )
-        # The subject observes elapsed simulation time; physics never waits for it.
+        self._observe_until(sim, end_ns)
+
+    def _observe_until(self, sim: "ModuleProxy", end_ns: int) -> None:
         wait_until(lambda: sim.status()["time_ns"] >= end_ns, timeout=5)
         snapshot = sim.inspect()
         pose = poses_by_id(snapshot)["world/world/box_mount/box/box"].position
@@ -139,8 +139,14 @@ class PushEnvironment(Environment):
     def settle(self, budget_s: float) -> None:
         if budget_s <= 0:
             return
-        for _ in range(10):
-            self.act(self._last_x)
+        if self._sim is None:
+            raise RuntimeError("environment not started")
+        # Observe only. The subject's last target must expire on its own schedule.
+        sim = self._sim
+        start = sim.inspect().header.time_ns
+        duration = round(min(budget_s, 1.0) * 1e9)
+        for elapsed in range(0, duration, 100_000_000):
+            self._observe_until(sim, start + min(elapsed + 100_000_000, duration))
 
     def _record(self) -> None:
         self.config.oracle_path.parent.mkdir(parents=True, exist_ok=True)
@@ -178,6 +184,20 @@ class ScriptedPusher(EvalSubject):
             self._action(min(0.65, step * 0.02) if self._push else 0.0)
         trajectory = TrajectoryBuilder(inputs, name="scripted-pusher", model="none")
         return trajectory.build("answer")
+
+
+def test_settling_never_renews_the_last_target(tmp_path, world, mocker):
+    environment = PushEnvironment(world, oracle_path=tmp_path / "oracle.npz")
+    sim = environment._sim = mocker.Mock()
+    sim.inspect.return_value.header.time_ns = 0
+    observe = mocker.patch.object(environment, "_observe_until")
+    environment.settle(0.25)
+    assert [call.args[1] for call in observe.call_args_list] == [
+        100_000_000,
+        200_000_000,
+        250_000_000,
+    ]
+    sim.submit.assert_not_called()
 
 
 def test_actual_physical_outcome_grades_push_and_noop_differently(

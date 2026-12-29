@@ -177,8 +177,10 @@ epoch. `based_on_time_ns` identifies the measurement. `apply_at_ns` schedules
 the command and `valid_until_ns` is exclusive. Late, still valid commands apply
 before the next step. Stale epochs, duplicate sequences, malformed values and
 unsupported operations reject the whole command. A joint keeps its target
-until replacement or expiry. Expiry holds only the affected joints. Optional
-CBOR commands execute once on acceptance.
+until replacement or expiry. Expiry holds only the affected joints. A backend
+that implements a CBOR operation executes it once on acceptance. MuJoCo and
+DimSim reject actions containing CBOR commands, including any accompanying
+joint targets.
 
 | Backend | Supported dynamics and controls |
 | --- | --- |
