@@ -26,6 +26,7 @@ from dimos.sim2.state import ORIENTATION, POSITION, body_names, body_rows
 
 
 def pose_array(pose: Pose) -> NDArray[np.float64]:
+    """A pose as [x, y, z, qx, qy, qz, qw], the layout the lidar raycasters take."""
     p, q = pose.position, pose.orientation
     return np.asarray([p.x, p.y, p.z, q.x, q.y, q.z, q.w])
 

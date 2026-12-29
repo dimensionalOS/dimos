@@ -16,42 +16,77 @@
 
 from collections.abc import Callable
 import math
+import os
 import select
 import sys
 import threading
 import time
 from typing import Any
 
-from dimos.sim2.constants import KQ_NOTE_CRITICAL, KQ_NOTE_NSECONDS
+from dimos.sim2.constants import KQ_MAX_TIMER_S, KQ_NOTE_CRITICAL, KQ_NOTE_NSECONDS
 
 
 class Waker:
-    """Waits to a loop's next due time, returning whether ``stop`` is set; on macOS a critical kqueue timer, as it coalesces a 20 ms wait to ~150 ms."""
+    """Sleeps a loop to its next due time, ended early by wake(); on macOS a critical kqueue timer, as it coalesces a 20 ms wait to ~150 ms."""
 
-    def __init__(self, stop: threading.Event) -> None:
-        self._stop = stop
+    def __init__(self) -> None:
+        self._woken = threading.Event()
+        self._lock = threading.Lock()
         self._kqueue: Any = None
+        self._pipe: tuple[int, int] | None = None
         # The platform checks are plain `if sys.platform` blocks, so a type check for Linux skips the macOS-only calls.
         if sys.platform == "darwin":
+            # A byte on this pipe ends a kqueue wait, which a threading.Event cannot.
+            self._pipe = os.pipe()
+            for end in self._pipe:
+                os.set_blocking(end, False)
             self._kqueue = select.kqueue()
-
-    def wait(self, seconds: float) -> bool:
-        if self._kqueue is None or seconds <= 0 or self._stop.is_set():
-            return self._stop.wait(max(0.0, seconds))
-        if sys.platform == "darwin":
-            timer = select.kevent(
-                0,
-                filter=select.KQ_FILTER_TIMER,
-                flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
-                fflags=KQ_NOTE_NSECONDS | KQ_NOTE_CRITICAL,
-                data=max(1, round(seconds * 1e9)),
+            readable = select.kevent(
+                self._pipe[0], filter=select.KQ_FILTER_READ, flags=select.KQ_EV_ADD
             )
-            self._kqueue.control([timer], 1, None)
-        return self._stop.is_set()
+            self._kqueue.control([readable], 0, 0)
+
+    def wake(self) -> None:
+        """End the current or next wait at once (a request is waiting, or the loop is stopping)."""
+        with self._lock:
+            self._woken.set()
+            if self._pipe is not None:
+                try:
+                    os.write(self._pipe[1], b"\0")
+                except BlockingIOError:
+                    # The pipe is full, so a wake is already pending.
+                    pass
+
+    def wait(self, seconds: float) -> None:
+        if seconds > 0 and not self._woken.is_set():
+            if self._kqueue is None:
+                self._woken.wait(min(seconds, threading.TIMEOUT_MAX))
+            elif sys.platform == "darwin":
+                timer = select.kevent(
+                    0,
+                    filter=select.KQ_FILTER_TIMER,
+                    flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                    fflags=KQ_NOTE_NSECONDS | KQ_NOTE_CRITICAL,
+                    data=max(1, round(min(seconds, KQ_MAX_TIMER_S) * 1e9)),
+                )
+                self._kqueue.control([timer], 1, None)
+        with self._lock:
+            self._woken.clear()
+            if self._pipe is not None:
+                try:
+                    while os.read(self._pipe[0], select.PIPE_BUF):
+                        pass
+                except BlockingIOError:
+                    pass
 
     def close(self) -> None:
-        if self._kqueue is not None:
-            self._kqueue.close()
+        with self._lock:
+            if self._kqueue is not None:
+                self._kqueue.close()
+            if self._pipe is not None:
+                for end in self._pipe:
+                    os.close(end)
+            self._kqueue = self._pipe = None
 
 
 class WallClock:
@@ -95,18 +130,16 @@ class WallClock:
             excess = due - self.max_steps
             self._started_ns += excess * self.dt_ns / self.speed
             self.dropped_ns += excess * self.dt_ns
-            self._rebase_pending = True
             due = self.max_steps
+            # Before the burst steps: the burst covers the last max burst of wall time, so what expired before it stays expired.
+            self._stamp(sim_ns + due * self.dt_ns)
+            self._rebase_pending = True
         return max(due, 0)
 
-    def stepped(self) -> bool:
-        """Call after the steps ``steps_due`` gave: rebases the stamps if time was dropped; True if it did."""
-        if not self._rebase_pending:
-            return False
-        self._rebase_pending = False
-        # The schedule's time, not the world's: stepping took time, which the next steps catch up.
-        self._stamp(round((self._monotonic_ns() - self._started_ns) * self.speed))
-        return True
+    def rebased(self) -> bool:
+        """True once after a ``steps_due`` that dropped time and moved the stamps forward."""
+        rebased, self._rebase_pending = self._rebase_pending, False
+        return rebased
 
     def wait_s(self, sim_ns: int) -> float:
         """Seconds until the step after ``sim_ns`` is due."""

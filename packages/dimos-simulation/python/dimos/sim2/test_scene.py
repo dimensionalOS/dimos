@@ -464,11 +464,10 @@ def test_a_part_in_other_units_or_up_axis_is_refused(metadata: str, refusal: str
 
 
 def test_the_logistics_sun_shines_straight_down() -> None:
-    from pxr import Gf, Usd, UsdGeom, UsdLux
-
-    stage = Usd.Stage.Open(str(LOGISTICS))
-    (sun,) = [prim for prim in stage.Traverse() if prim.IsA(UsdLux.DistantLight)]
-    to_world = UsdGeom.Xformable(sun).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
+    pxr = load_pxr()
+    stage = pxr.Usd.Stage.Open(str(LOGISTICS))
+    (sun,) = [prim for prim in stage.Traverse() if prim.GetTypeName() == "DistantLight"]
+    to_world = pxr.UsdGeom.Xformable(sun).ComputeLocalToWorldTransform(pxr.Usd.TimeCode.Default())
     # A DistantLight shines down its own -Z.
-    shines = to_world.TransformDir(Gf.Vec3d(0, 0, -1)).GetNormalized()
+    shines = to_world.TransformDir(pxr.Gf.Vec3d(0, 0, -1)).GetNormalized()
     assert tuple(shines) == pytest.approx((0, 0, -1))
