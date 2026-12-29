@@ -34,6 +34,7 @@ from numpy.typing import NDArray
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.cbor import NamedCbor, validate_cbor_entries
+from dimos.sim2.constants import UNIT_QUATERNION_TOLERANCE
 
 Rows: TypeAlias = NDArray[np.float64]
 BODY_WIDTH = 19
@@ -155,21 +156,21 @@ class EntityIds:
 
 
 def _identity(state: WorldState) -> tuple[int, int, int, int]:
-    h = state.header
-    return h.clock_id, h.epoch, h.source_id, state.model_revision
+    header = state.header
+    return header.clock_id, header.epoch, header.source_id, state.model_revision
 
 
 def validate_state(state: WorldState) -> None:
     """Validate detached numeric data before it can become a reader's baseline."""
-    h = state.header
+    header = state.header
     if (
-        not h.clock_id
-        or not h.source_id
+        not header.clock_id
+        or not header.source_id
         or not state.model_revision
-        or min(h.epoch, h.sequence, h.time_ns, state.acquired_at_wall_ns) < 0
+        or min(header.epoch, header.sequence, header.time_ns, state.acquired_at_wall_ns) < 0
     ):
         raise ValueError("invalid acquisition identity")
-    if state.incremental and not 0 <= state.base_sequence < h.sequence:
+    if state.incremental and not 0 <= state.base_sequence < header.sequence:
         raise ValueError("invalid base sequence")
     rows = (*state.body_ids, *state.joint_ids)
     if WORLD_ID in rows or len(set(rows)) != len(rows):
@@ -186,7 +187,9 @@ def validate_state(state: WorldState) -> None:
     bodies, joints = body_rows(state), joint_rows(state)
     if not np.isfinite(bodies).all() or not np.isfinite(joints).all():
         raise ValueError("nonfinite world state")
-    if not np.allclose(np.linalg.norm(bodies[:, ORIENTATION], axis=1), 1, atol=1e-6, rtol=0):
+    if not np.allclose(
+        np.linalg.norm(bodies[:, ORIENTATION], axis=1), 1, atol=UNIT_QUATERNION_TOLERANCE, rtol=0
+    ):
         raise ValueError("invalid body quaternion")
 
 
@@ -276,27 +279,26 @@ def changes_from(previous: WorldState | None, current: WorldState) -> WorldState
         return current
     bodies = body_rows(current)
     joints = joint_rows(current)
-    bi = np.flatnonzero(np.any(body_rows(previous) != bodies, axis=1))
-    ji = np.flatnonzero(np.any(joint_rows(previous) != joints, axis=1))
-    # Sensors often repeat one contact acquisition for several physics
-    # steps. Compare the encoded bytes without decoding or losing precision.
+    changed_bodies = np.flatnonzero(np.any(body_rows(previous) != bodies, axis=1))
+    changed_joints = np.flatnonzero(np.any(joint_rows(previous) != joints, axis=1))
+    # By encoded bytes, as a contact reading repeats over physics steps: no decoding, no precision lost.
     properties = [
         new
         for old, new in zip(previous.cbor_observations, current.cbor_observations, strict=True)
         if old.value != new.value
     ]
     if (
-        bi.size == len(bodies)
-        and ji.size == len(joints)
+        changed_bodies.size == len(bodies)
+        and changed_joints.size == len(joints)
         and len(properties) == len(current.cbor_observations)
     ):
         return current
     return world_state(
         current,
-        [current.body_ids[i] for i in bi],
-        bodies[bi],
-        [current.joint_ids[i] for i in ji],
-        joints[ji],
+        [current.body_ids[row] for row in changed_bodies],
+        bodies[changed_bodies],
+        [current.joint_ids[row] for row in changed_joints],
+        joints[changed_joints],
         properties,
         base=previous.header.sequence,
     )
@@ -329,29 +331,27 @@ class WorldMirror:
 
     def apply(self, packet: WorldState) -> WorldState | None:
         current = self.current
-        h = packet.header
-        # Keep the newest sequence even while a gap has invalidated the rows.
-        # A late keyframe must not resurrect state from before the gap.
-        stamp = h.clock_id, h.epoch, h.source_id, h.sequence
-        if self._latest is not None and h.clock_id == self._latest[0]:
+        header = packet.header
+        # The newest sequence is kept even through a gap, so a late keyframe cannot bring back state from before it.
+        stamp = header.clock_id, header.epoch, header.source_id, header.sequence
+        if self._latest is not None and header.clock_id == self._latest[0]:
             # Epoch orders the run. Sequence numbers belong to their own producer.
-            if h.epoch < self._latest[1]:
+            if header.epoch < self._latest[1]:
                 return None
-            # Sequence numbers restart on a handoff. Simulation time remains
-            # ordered across sources on this clock within the same epoch.
+            # A handoff restarts sequence numbers, but simulation time stays ordered across sources in an epoch.
             if (
-                h.epoch == self._latest[1]
-                and h.source_id != self._latest[2]
-                and h.time_ns <= self._latest_time_ns
+                header.epoch == self._latest[1]
+                and header.source_id != self._latest[2]
+                and header.time_ns <= self._latest_time_ns
             ):
                 return None
             if stamp[:3] == self._latest[:3] and (
-                h.sequence < self._latest[3] or (stamp == self._latest and current is not None)
+                header.sequence < self._latest[3] or (stamp == self._latest and current is not None)
             ):
                 return None
         validate_state(packet)
         self._latest = stamp
-        self._latest_time_ns = h.time_ns
+        self._latest_time_ns = header.time_ns
         if not packet.incremental:
             self.current = packet
             return packet
@@ -367,9 +367,14 @@ class WorldMirror:
             validate_state(current)
             if current.incremental or _identity(current) != _identity(packet):
                 return None
-            if current.header.sequence >= h.sequence:
+            if current.header.sequence >= header.sequence:
                 self.current = current
-                self._latest = h.clock_id, h.epoch, h.source_id, current.header.sequence
+                self._latest = (
+                    header.clock_id,
+                    header.epoch,
+                    header.source_id,
+                    current.header.sequence,
+                )
                 self._latest_time_ns = current.header.time_ns
                 self.recoveries += 1
                 return current

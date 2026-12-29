@@ -1,0 +1,80 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+from pathlib import Path
+from unittest.mock import Mock
+
+from pydantic import Field
+import pytest
+
+pytest.importorskip("pxr")
+
+from dimos.core.coordination.module_coordinator import _connect_module_refs
+from dimos.robot.assets.model import UsdModel
+from dimos.sim2.modules.scene import Logistics, SimScene, SimSceneConfig
+from dimos.sim2.projection import DeviceState
+from dimos.sim2.scene import SpawnMounts, scene_usd
+from dimos.sim2.test_projection import acquisition
+
+# The room's root sits 5 m along x, turned 90 degrees about z.
+_MOVED_ROOM = """#usda 1.0
+(
+    defaultPrim = "room"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+def Xform "room" {
+    double3 xformOp:translate = (5, 0, 0)
+    float xformOp:rotateZ = 90
+    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+    def Xform "desk" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+        double3 xformOp:translate = (1, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Xform "spot" (prepend apiSchemas = ["DimosSpawnAPI"]) {
+        def Cube "volume" {
+            uniform token purpose = "guide"
+            double size = 1
+        }
+    }
+}
+"""
+
+
+def test_a_scene_without_viewer_poses_builds_without_a_simulated_world() -> None:
+    _connect_module_refs(Logistics.blueprint(), Mock())
+
+
+def test_scene_object_poses_are_relative_to_a_moved_scene_root(
+    tmp_path: Path, request: pytest.FixtureRequest
+) -> None:
+    path = tmp_path / "moved.usda"
+    path.write_text(_MOVED_ROOM)
+
+    class _RoomConfig(SimSceneConfig):
+        usd: UsdModel = Field(default_factory=lambda: scene_usd(path))
+
+    class _Room(SimScene):
+        config: _RoomConfig
+        mounts = SpawnMounts(path)
+
+    room = _Room(object_pose_rate_hz=25)
+    request.addfinalizer(room.stop)
+    world = DeviceState()
+    # Physics reports the desk where the USD puts it in the world: 1 m along the root's turned x.
+    world.apply(acquisition(1.0, {"desk": (5, 1, 0, 0, 0, 0.70710678, 0.70710678)}))
+    (pose,) = room._object_transforms(world)
+    assert (pose.frame_id, pose.child_frame_id) == ("room", "room/desk")
+    assert pose.translation.x == pytest.approx(1) and pose.translation.y == pytest.approx(0)
+    assert pose.rotation.w == pytest.approx(1)

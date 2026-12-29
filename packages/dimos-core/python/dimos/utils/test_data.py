@@ -1047,3 +1047,17 @@ def test_every_reference_in_the_repository_is_in_the_bucket() -> None:
 
     assert hashes
     assert missing == []
+
+
+def test_a_stored_archive_left_writable_by_a_stopped_fetch_is_made_read_only_without_fetching(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> None:
+    monkeypatch.setenv("DIMOS_DATA_CACHE", str(tmp_path))
+    fetch = mocker.patch.object(data, "_fetch_archive")
+    unpacked = tmp_path / "abc123"
+    unpacked.mkdir()
+    (unpacked / "scene.usda").write_text("#usda 1.0\n")
+    assert data._get_stored_data(Path("abc123/scene.usda"), None).read_text() == "#usda 1.0\n"
+    assert not unpacked.stat().st_mode & 0o222
+    fetch.assert_not_called()
+    unpacked.chmod(0o755)

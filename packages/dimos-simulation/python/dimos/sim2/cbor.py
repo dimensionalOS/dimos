@@ -69,7 +69,5 @@ def _validate_payload(raw: bytes) -> None:
         raise ValueError("CBOR entry must contain exactly one CBOR value")
 
 
-# Layouts and contact samples are repeated at the physics rate. Reuse only
-# successful validation of identical immutable bytes. Never cache commands.
-# At most 2 MiB of payloads per process, independently of scene duration.
+# Observations repeat at the physics rate, so a valid one is remembered (commands never): 32 of at most 64 KiB is 2 MiB.
 _validate_small_observation = lru_cache(maxsize=32)(_validate_payload)
