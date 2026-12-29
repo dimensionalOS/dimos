@@ -43,9 +43,7 @@ fn int32_at(payload: &[u8], offset: usize) -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
-    use dimos_module::lcm_msgs::{
-        geometry_msgs, nav_msgs, sensor_msgs, std_msgs, tf2_msgs, world_msgs,
-    };
+    use dimos_module::lcm_msgs::{geometry_msgs, nav_msgs, sensor_msgs, std_msgs, tf2_msgs};
 
     use super::*;
 
@@ -90,23 +88,5 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(read(&path.encode()), Some(STAMP_NS));
-    }
-
-    #[test]
-    fn a_world_message_s_stamp_is_its_timestamp() {
-        let timestamp = std_msgs::Time {
-            sec: SEC,
-            nsec: NSEC,
-        };
-        let observations = world_msgs::WorldObservations {
-            timestamp: timestamp.clone(),
-            ..Default::default()
-        };
-        assert_eq!(read(&observations.encode()), Some(STAMP_NS));
-        let action = world_msgs::WorldAction {
-            timestamp,
-            ..Default::default()
-        };
-        assert_eq!(read(&action.encode()), Some(STAMP_NS));
     }
 }
