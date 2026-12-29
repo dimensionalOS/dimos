@@ -37,7 +37,7 @@ from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.modules.sim import SimModule
-from dimos.sim2.physics.interface import capture as capture_state, entity_paths_of
+from dimos.sim2.physics.interface import capture as capture_state
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.state import entity_ids, hashed_id, naming
 
@@ -170,7 +170,7 @@ def command(world):
             if not unmounted:
                 backend = MujocoBackend()
                 backend.load(world, 2_000_000)
-                unmounted.update(naming(entity_paths_of(backend))[0])
+                unmounted.update(naming((*backend.body_ids, *backend.joint_ids))[0])
                 backend.close()
             ids = unmounted
         return [ids[name] for name in names]

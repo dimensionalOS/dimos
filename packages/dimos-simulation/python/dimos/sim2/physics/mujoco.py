@@ -33,10 +33,10 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.description import scene_revision
 from dimos.sim2.devices import SimulatedRobot, validate
-from dimos.sim2.geometry.mujoco import compile_scene
-from dimos.sim2.mujoco.mounts import Mounts
+from dimos.sim2.geometry.mujoco import build_scene
+from dimos.sim2.mujoco.mounts import SCALAR_JOINTS, Mounts
 from dimos.sim2.mujoco.world import compile_world
-from dimos.sim2.physics.drives import usd_drives, usd_with_mjc_servos
+from dimos.sim2.physics.drives import UsdDrive, usd_drives, usd_with_mjc_servos
 from dimos.sim2.physics.interface import capture
 from dimos.sim2.projection import JointTargets, named_interfaces
 from dimos.sim2.scene import usd_layer
@@ -48,10 +48,13 @@ from dimos.sim2.state import (
     LINEAR_VELOCITY,
     ORIENTATION,
     POSITION,
+    WORLD_PATH,
     Rows,
     hashed_id,
     random_clock_id,
 )
+from dimos.utils.usd_utils.frames import world_frame_prims
+from dimos.utils.usd_utils.pxr import open_stage
 
 
 class MujocoBackend:
@@ -67,19 +70,20 @@ class MujocoBackend:
         simulated: Iterable[SimulatedRobot] = (),
         *,
         object_contact_rates: Mapping[str, float] | None = None,
+        dt_ns: int | None = None,
     ) -> None:
+        """With ``scene``, an offline evaluator stepped by ``advance``; ``dt_ns`` None keeps the scene's own timestep."""
         self._mounted: Mounts | None = None
         self._devices: list[SimulatedRobot] = []
         self._object_rates: Mapping[str, float] = {}
         self._offline = scene is not None
         self.wall_origin_ns: int | None = None
-        self._last_frame: WorldState | None = None
         if scene is not None:
             self._revision = scene_revision(scene)
             self._clock = random_clock_id()
             self._sequence = 0
             self.configure_mounts(list(simulated), object_contact_rates or {})
-            self.load(scene, 2_000_000)
+            self.load(scene, dt_ns)
 
     def configure_mounts(
         self, devices: list[SimulatedRobot], object_contact_rates: Mapping[str, float]
@@ -93,7 +97,10 @@ class MujocoBackend:
         return float(self.model.opt.timestep)
 
     def load(
-        self, scene: UsdModel, dt_ns: int, gravity_world: tuple[float, float, float] = (0, 0, -9.81)
+        self,
+        scene: UsdModel,
+        dt_ns: int | None,
+        gravity_world: tuple[float, float, float] = (0, 0, -9.81),
     ) -> None:
         self.usd = scene.usd
         body_frames: dict[str, str] = {}
@@ -101,11 +108,15 @@ class MujocoBackend:
         if mounted:
             layer = usd_layer(scene, transform=usd_with_mjc_servos)
             self.model = compile_world(layer, self._devices, body_frames=body_frames).compile()
-            if not self._offline:
+            if dt_ns is not None:
                 self.model.opt.timestep = dt_ns / 1e9
             self.model.opt.gravity[:] = gravity_world
         else:
-            self.model = compile_scene(scene, dt_ns, gravity_world=gravity_world)
+            # MuJoCo's USD reader ignores UsdPhysics drives, so spell them as its own servos first.
+            servos = UsdModel.from_layer(
+                usd_with_mjc_servos(scene.usd, scene.asset_root), scene.source_path
+            )
+            self.model = build_scene(servos, dt_ns, gravity_world=gravity_world).compile()
         self.data = mujoco.MjData(self.model)
         root = scene.source_path.parent if scene.source_path else None
 
@@ -113,18 +124,27 @@ class MujocoBackend:
             body_frames.get(name, name)
             for name in (self.model.body(i).name or f"body{i}" for i in range(1, self.model.nbody))
         )
+        # Free and ball joints have no scalar position, so they are bodies' poses, not joints.
         self.joint_ids = tuple(
             self.model.joint(i).name
             for i in range(self.model.njnt)
-            if self.model.jnt_type[i] != mujoco.mjtJoint.mjJNT_FREE
+            if int(self.model.jnt_type[i]) in SCALAR_JOINTS
         )
         if mounted:
             self._mounted = Mounts(
                 self.model, self._devices, self._object_rates, self.joint_ids, self.body_ids
             )
-            self._initial = self._mounted.initial
+            self._initial: dict[str, UsdDrive] = self._mounted.initial
+            self._layout = self._mounted.layout
         else:
-            self._initial = {n: values[2] for n, values in usd_drives(scene.usd, root).items()}
+            # Readers of the world need its layout row even with no robot in it.
+            self._layout = Mounts(self.model, [], {}, self.joint_ids, self.body_ids).layout
+            # The compiled joints carry their tf frame names (see _bind_names), not their prim paths.
+            prims = world_frame_prims(open_stage(scene.usd, root=scene.asset_root))
+            frames = {path.lstrip("/"): name for name, path in prims.items()}
+            self._initial = {
+                frames.get(path, path): drive for path, drive in usd_drives(scene.usd, root).items()
+            }
         # An actuator name need not match its driven joint (in particular, mounted grippers).
         self._drives = {
             self.model.joint(int(self.model.actuator_trnid[i, 0])).name: i
@@ -151,8 +171,7 @@ class MujocoBackend:
             raise ValueError(f"unsupported CBOR command: {command.key}")
         if not joint_commands:
             return
-        # ROS JointCommand carries one interface across named joints. Sim2's
-        # motor profile supplies all five interfaces in one atomic action.
+        # Sim2's motor profile sends all five JointCommand interfaces in one atomic action.
         interfaces = ("position", "velocity", "kp", "kd", "effort")
         rows: dict[str, dict[str, float]] = {}
         for command in joint_commands:
@@ -200,31 +219,34 @@ class MujocoBackend:
             joint = self.model.joint(name)
             if kp and self.model.jnt_limited[joint.id]:
                 bounded = np.clip(position, *joint.range)
-                # USD degrees -> URDF radians -> decimal text can round a
-                # boundary slightly beyond the native importer's limit.
-                if abs(position - bounded) > 1e-10:
+                # USD keeps limits as 32-bit floats, so allow one 32-bit step of round-off past them.
+                if abs(position - bounded) > np.spacing(np.float32(np.abs(joint.range).max())):
                     raise ValueError(f"target outside joint limits: {name}")
                 row[0] = bounded
             aid = self._drives[name]
+            gear = self.model.actuator_gear[aid, 0]
             if (
                 self.model.actuator_forcelimited[aid]
                 and kp == kd == 0
                 and not self.model.actuator_forcerange[aid, 0]
-                <= effort
+                <= effort / gear
                 <= self.model.actuator_forcerange[aid, 1]
             ):
                 raise ValueError(f"effort outside limits: {name}")
             ids.append(aid)
         position, velocity, kp, kd, feedforward = values.T
+        # An actuator acts on gear * joint coordinate and pushes the joint with gear * its force.
+        gear = self.model.actuator_gear[ids, 0]
         self.model.actuator_gainprm[ids] = 0
-        # USD-native servos may constrain *position* controls. Keep the
-        # corresponding gain so ctrlrange remains a position limit.
-        gain = np.where(kp > 0, kp, 1.0) if self._mounted is not None else np.ones_like(kp)
+        # With a kp gain the control stays an actuator position, so ctrlrange still limits position.
+        gain = (
+            np.where(kp > 0, kp / gear**2, 1.0) if self._mounted is not None else np.ones_like(kp)
+        )
         self.model.actuator_gainprm[ids, 0] = gain
         self.model.actuator_biasprm[ids] = 0
-        self.model.actuator_biasprm[ids, 1] = -kp
-        self.model.actuator_biasprm[ids, 2] = -kd
-        self.data.ctrl[ids] = (kp * position + kd * velocity + feedforward) / gain
+        self.model.actuator_biasprm[ids, 1] = -kp / gear**2
+        self.model.actuator_biasprm[ids, 2] = -kd / gear**2
+        self.data.ctrl[ids] = (kp * position + kd * velocity + feedforward) / (gear * gain)
         if self._mounted is not None:
             self._mounted.commanded(names)
 
@@ -265,39 +287,37 @@ class MujocoBackend:
             self.model.actuator_gainprm[aid] = self._gain[aid]
             self.model.actuator_biasprm[aid] = self._bias[aid]
             self.data.ctrl[aid] = (
-                self.data.qpos[self.model.joint(name).qposadr[0]]
-                if self._native_kind(aid) == "position"
-                else 0.0
+                self.data.actuator_length[aid] if self._native_kind(aid) == "position" else 0.0
             )
 
         mujoco.mj_forward(self.model, self.data)
 
     def step(self) -> None:
+        if self._integrate():
+            # Refresh derived poses and sensors, which mj_step leaves at the previous step.
+            mujoco.mj_forward(self.model, self.data)
+
+    def _integrate(self) -> bool:
+        """One solver step, or only the clock while a robot waits for its first command (the whole world waits with it)."""
         if self._mounted is not None and self._mounted.held:
-            # Policy-driven free bases need fresh initial IMU + encoders before the first write.
             self.data.time += self.timestep
-            return
+            return False
         mujoco.mj_step(self.model, self.data)
-        # mj_step leaves derived positions/sensors at the previous integration boundary.
-        # Refresh for coherent pose, joint and accelerometer samples at the new time.
-        mujoco.mj_forward(self.model, self.data)
+        return True
 
     def read_bodies(self) -> Rows:
         """One detached dense buffer, including fixed sensor frames, at this same step."""
         model, data = self.model, self.data
-        # World-welded bodies have zero physical twist and acceleration, even
-        # under gravity. Keep their poses and rows, skip two native calls per
-        # fixed body. An offset sensor welded to a moving link still moves.
+        # World-welded bodies keep zero twist and acceleration rows; links welded to moving ones still move.
         values = np.zeros((len(self.body_ids), BODY_WIDTH))
         values[:, POSITION] = data.xpos[1:]
         values[:, ORIENTATION] = data.xquat[1:, (1, 2, 3, 0)]
         if self._mounted is not None and self._mounted.held:
-            # step() freezes the whole model until the first accepted commands.
-            # Forward dynamics would instead report unsupported bodies in free fall.
+            # The world is frozen (see _integrate); forward dynamics would report free fall.
             return values
         mujoco.mj_rnePostConstraint(model, data)
         moving = np.flatnonzero(model.body_weldid[1:])
-        velocity, acceleration = np.empty(6), np.empty(6)
+        velocity, acceleration = np.empty_like(data.cvel[0]), np.empty_like(data.cacc[0])
         for index in moving.tolist():
             body = index + 1
             row = values[index]
@@ -333,7 +353,7 @@ class MujocoBackend:
 
     def read_cbor_observations(self, acquired_at_wall_ns: int) -> list[NamedCbor]:
         if self._mounted is None:
-            return []
+            return [self._layout]
         return self._mounted.observations(self.data, acquired_at_wall_ns)
 
     def frame(self) -> WorldState:
@@ -346,15 +366,11 @@ class MujocoBackend:
             time_ns=round(self.data.time * 1e9),
             source_id=hashed_id("eval"),
             sequence=self._sequence,
-            frame_id="world",
+            frame_id=WORLD_PATH,
         )
         # A stepped evaluation may supply a deterministic wall clock.
         stamp = None if self.wall_origin_ns is None else self.wall_origin_ns + header.time_ns
-        self._last_frame = capture(self, header, self._revision, acquired_at_wall_ns=stamp)
-        return self._last_frame
-
-    def snapshot(self) -> WorldState:
-        return self._last_frame if self._last_frame is not None else self.frame()
+        return capture(self, header, self._revision, acquired_at_wall_ns=stamp)
 
     def advance(
         self,
@@ -374,7 +390,7 @@ class MujocoBackend:
             self.apply_action(named_interfaces(target, names), [])
         for _ in range(steps):
             start = float(self.data.time)
-            mujoco.mj_step(self.model, self.data)
+            self._integrate()
             if on_substep is not None:
                 on_substep(start, self.data)
         mujoco.mj_forward(self.model, self.data)
@@ -383,27 +399,39 @@ class MujocoBackend:
     def close(self) -> None:
         pass
 
+    def interrupt(self) -> None:
+        """Nothing to unblock: a MuJoCo step always returns."""
+
     def reset(self) -> None:
         mujoco.mj_resetData(self.model, self.data)
-        self._last_frame = None
         if self._mounted is not None:
             self._mounted.reset()
-        for name, position in self._initial.items():
-            self.data.qpos[self.model.joint(name).qposadr[0]] = position
+        for name, drive in self._initial.items():
+            self.data.qpos[self.model.joint(name).qposadr[0]] = drive.target_position
         mujoco.mj_forward(self.model, self.data)
         self.hold(self.driven_joint_ids)
+        # A velocity servo starts at its authored target velocity; hold() would stop it.
+        for name, drive in self._initial.items():
+            aid = self._drives.get(name)
+            if aid is not None and self._native_kind(aid) == "velocity":
+                self.data.ctrl[aid] = drive.target_velocity
 
     def place(self, body: str, pose: tuple[float, ...]) -> None:
-        if body not in self.root_ids or len(pose) != 7 or not np.isfinite(pose).all():
+        values = np.asarray(pose, dtype=float)
+        if (
+            body not in self.root_ids
+            or values.shape != (ORIENTATION.stop,)
+            or not np.isfinite(values).all()
+        ):
             raise ValueError("place requires a free root and finite xyz/xyzw pose")
-        b = self.model.body(self.body_ids.index(body) + 1)
-        jid = int(b.jntadr[0])
-        if b.jntnum[0] != 1 or self.model.jnt_type[jid] != mujoco.mjtJoint.mjJNT_FREE:
+        placed = self.model.body(self.body_ids.index(body) + 1)
+        jid = int(placed.jntadr[0])
+        if placed.jntnum[0] != 1 or self.model.jnt_type[jid] != mujoco.mjtJoint.mjJNT_FREE:
             raise ValueError("only floating roots can be placed")
-        quat = Rotation.from_quat(pose[3:]).as_quat(scalar_first=True)
-        q, v = self.model.jnt_qposadr[jid], self.model.jnt_dofadr[jid]
-        self.data.qpos[q : q + 7] = (*pose[:3], *quat)
-        self.data.qvel[v : v + 6] = 0
+        quat = Rotation.from_quat(values[ORIENTATION]).as_quat(scalar_first=True)
+        qpos_at, qvel_at = self.model.jnt_qposadr[jid], self.model.jnt_dofadr[jid]
+        self.data.qpos[qpos_at : qpos_at + ORIENTATION.stop] = (*values[POSITION], *quat)
+        self.data.qvel[qvel_at : qvel_at + len(self.data.cvel[0])] = 0
         self.data.qfrc_applied[:] = 0
         self.data.qacc_warmstart[:] = 0
         mujoco.mj_forward(self.model, self.data)

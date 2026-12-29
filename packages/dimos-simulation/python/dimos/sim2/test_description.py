@@ -72,7 +72,7 @@ def test_compose_once_after_all_deployed_providers_have_started(mocker):
     module.config.deployed_modules = ("one", "two")
     module.module_client.side_effect = lambda event: event.name
     compose = mocker.Mock()
-    when_scene_modules_started(module, compose)
+    when_scene_modules_started(module, compose, mocker.Mock())
     receive = module.watch_modules.call_args.args[0]
     for name, event in [
         ("other", "module_started"),
@@ -85,3 +85,28 @@ def test_compose_once_after_all_deployed_providers_have_started(mocker):
     for name in ("two", "two", "one"):
         receive(ModuleEvent(event="module_started", name=name, rpc_name=name, timestamp=0))
     compose.assert_called_once_with(["one", "two"])
+
+
+def test_compose_runs_at_once_without_deployed_providers(mocker):
+    module = mocker.Mock()
+    module.config.deployed_modules = ()
+    compose, fail = mocker.Mock(), mocker.Mock()
+    when_scene_modules_started(module, compose, fail)
+    compose.assert_called_once_with([])
+    fail.assert_not_called()
+
+
+def test_a_provider_crash_fails_the_scene_instead_of_waiting(mocker):
+    module = mocker.Mock()
+    module.config.deployed_modules = ("one", "two")
+    compose, fail = mocker.Mock(), mocker.Mock()
+    when_scene_modules_started(module, compose, fail)
+    receive = module.watch_modules.call_args.args[0]
+    receive(ModuleEvent(event="module_started", name="one", rpc_name="one", timestamp=0))
+    receive(
+        ModuleEvent(event="module_crashed", name="two", rpc_name="two", timestamp=0, error="boom")
+    )
+    receive(ModuleEvent(event="module_started", name="two", rpc_name="two", timestamp=0))
+    compose.assert_not_called()
+    fail.assert_called_once()
+    assert "two" in str(fail.call_args.args[0])

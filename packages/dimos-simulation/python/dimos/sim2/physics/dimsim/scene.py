@@ -39,11 +39,7 @@ def stage_bodies(
     frames: dict[str, Any] = {}
     meshes: dict[str, dict[str, str]] = {}
     for prim in stage.Traverse():
-        if (
-            not prim.IsA(pxr.UsdGeom.Gprim)
-            or _owned(prim.GetPath().pathString, owners)
-            or is_guide(pxr, prim)
-        ):
+        if not _collides(pxr, prim) or _owned(prim.GetPath().pathString, owners):
             continue
         rigid = _rigid_body(pxr, prim)
         owner = rigid if rigid is not None else prim
@@ -54,7 +50,7 @@ def stage_bodies(
             pose, frames[path] = _pose(pxr, owner)
             bodies[path] = {"name": path, **pose, "geoms": []}
             if rigid is not None:
-                bodies[path]["mass"] = _mass(pxr, stage, rigid, cache)
+                bodies[path]["mass"] = _mass(pxr, rigid, cache)
         geom = _geom(pxr, prim, frames[path], cache, meshes)
         if geom is not None:
             bodies[path]["geoms"].append(geom)
@@ -66,11 +62,13 @@ def stage_bodies(
     return found, meshes
 
 
-def is_guide(pxr: Any, prim: Any) -> bool:
-    """A guide that is no collider, such as a spawn point's volume: neither collides nor renders."""
-    return pxr.UsdGeom.Imageable(
-        prim
-    ).ComputePurpose() == pxr.UsdGeom.Tokens.guide and not prim.HasAPI(pxr.UsdPhysics.CollisionAPI)
+def _collides(pxr: Any, prim: Any) -> bool:
+    """A shape with an enabled UsdPhysics collider; visual-only geometry never blocks anything."""
+    return bool(
+        prim.IsA(pxr.UsdGeom.Gprim)
+        and prim.HasAPI(pxr.UsdPhysics.CollisionAPI)
+        and pxr.UsdPhysics.CollisionAPI(prim).GetCollisionEnabledAttr().Get() is not False
+    )
 
 
 def _owned(path: str, owners: Sequence[str]) -> bool:
@@ -78,29 +76,35 @@ def _owned(path: str, owners: Sequence[str]) -> bool:
 
 
 def _fixed_to_world(pxr: Any, stage: Any, owners: Sequence[str]) -> set[str]:
-    """The bodies a fixed joint holds to the world (no body0, or one in no rigid body); a joint between scene bodies is refused."""
+    """The bodies an enabled fixed joint holds to the world (either end empty or in no rigid body); a joint between scene bodies is refused."""
     fixed = set()
     for prim in stage.Traverse():
         if not prim.IsA(pxr.UsdPhysics.Joint) or _owned(prim.GetPath().pathString, owners):
             continue
         joint = pxr.UsdPhysics.Joint(prim)
-        held = [str(path) for path in joint.GetBody1Rel().GetTargets()]
-        holders = [stage.GetPrimAtPath(path) for path in joint.GetBody0Rel().GetTargets()]
-        to_world = not any(holder and _rigid_body(pxr, holder) is not None for holder in holders)
-        if prim.IsA(pxr.UsdPhysics.FixedJoint) and to_world:
-            fixed.update(held)
-        elif not all(_owned(path, owners) for path in held):
+        if joint.GetJointEnabledAttr().Get() is False:
+            continue
+        ends = [
+            _rigid_body(pxr, stage.GetPrimAtPath(targets[0])) if targets else None
+            for targets in (joint.GetBody0Rel().GetTargets(), joint.GetBody1Rel().GetTargets())
+        ]
+        moving = [end.GetPath().pathString for end in ends if end is not None]
+        if prim.IsA(pxr.UsdPhysics.FixedJoint) and len(moving) == 1:
+            fixed.update(moving)
+        elif not all(_owned(path, owners) for path in moving):
             raise ValueError(
-                f"{prim.GetPath()} joins {held} to {[str(h.GetPath()) for h in holders]}: the dimsim "
-                f"world has only free bodies and bodies fixed to the world, no joint between bodies"
+                f"{prim.GetPath()} joins {moving}: the dimsim world has only free bodies and "
+                f"bodies fixed to the world, no joint between bodies"
             )
     return fixed
 
 
 def _rigid_body(pxr: Any, prim: Any) -> Any:
+    """The enabled rigid body that moves ``prim``; a disabled one is static, as UsdPhysics defines it."""
     while prim and not prim.IsPseudoRoot():
         if prim.HasAPI(pxr.UsdPhysics.RigidBodyAPI):
-            return prim
+            enabled = pxr.UsdPhysics.RigidBodyAPI(prim).GetRigidBodyEnabledAttr().Get()
+            return None if enabled is False else prim
         prim = prim.GetParent()
     return None
 
@@ -196,14 +200,14 @@ def _trimesh(pxr: Any, prim: Any, scale: list[float]) -> dict[str, str] | None:
             triangles.append((fan[0], fan[corner], fan[corner + 1]))
     if not triangles:
         return None
-    scaled = (points.reshape(-1, 3) * np.asarray(scale, dtype="<f4")).astype("<f4")
+    scaled = (points * np.asarray(scale, dtype="<f4")).astype("<f4")
     return {
-        "vertices": _b64(scaled),
-        "faces": _b64(np.asarray(triangles, dtype="<u4")),
+        "vertices": base64.b64encode(scaled.tobytes()).decode(),
+        "faces": base64.b64encode(np.asarray(triangles, dtype="<u4").tobytes()).decode(),
     }
 
 
-def _mass(pxr: Any, stage: Any, prim: Any, cache: Any) -> float:
+def _mass(pxr: Any, prim: Any, cache: Any) -> float:
     """Its authored mass, else, as UsdPhysics computes it, its density (or the default) times its volume, here its bounding box's."""
     own = pxr.UsdPhysics.MassAPI(prim).GetMassAttr()
     if own and own.HasAuthoredValue() and float(own.Get() or 0.0) > 0:
@@ -218,15 +222,10 @@ def _mass(pxr: Any, stage: Any, prim: Any, cache: Any) -> float:
     density_attribute = pxr.UsdPhysics.MassAPI(prim).GetDensityAttr()
     density = float(density_attribute.Get() or 0.0) if density_attribute else 0.0
     size = cache.ComputeWorldBound(prim).ComputeAlignedRange().GetSize()
-    meters = pxr.UsdGeom.GetStageMetersPerUnit(stage)
-    volume = float(np.prod([max(float(side), 0.0) * meters for side in size]))
+    volume = float(np.prod([max(float(side), 0.0) for side in size]))
     return (density if density > 0 else _USD_PHYSICS_DEFAULT_DENSITY) * volume
 
 
 def _xyzw(quat: Any) -> list[float]:
     imaginary = quat.GetImaginary()
     return [float(imaginary[0]), float(imaginary[1]), float(imaginary[2]), float(quat.GetReal())]
-
-
-def _b64(array: np.ndarray) -> str:
-    return base64.b64encode(np.ascontiguousarray(array).tobytes()).decode()

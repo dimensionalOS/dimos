@@ -15,7 +15,7 @@
 """DimOS simulation module: time, commands, stepping and physical truth."""
 
 from collections.abc import Callable
-from concurrent.futures import Future
+from concurrent.futures import Future, InvalidStateError
 import math
 from pathlib import Path
 from queue import Empty, Full, Queue
@@ -23,7 +23,7 @@ import threading
 import time
 from typing import Any, ClassVar, cast
 
-from pydantic import PositiveInt
+from pydantic import PositiveFloat, PositiveInt
 from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
@@ -40,44 +40,61 @@ from dimos.sim2.description import (
     scene_revision,
     when_scene_modules_started,
 )
-from dimos.sim2.devices import meeting
+from dimos.sim2.devices import SimulatedRobot, meeting
 from dimos.sim2.physics.interface import (
     MountedBackend,
     PhysicsBackend,
     capture,
-    entity_paths_of,
     named_action,
 )
 from dimos.sim2.protocols.devices import SimulatedRobotSpec
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.state import WORLD_ID, WORLD_PATH, changes_from, hashed_id, naming, random_clock_id
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.usd_utils.assets import resolve_usd_assets
 
 logger = setup_logger()
-WARNING_INTERVAL_S = 5.0
 
 
 class SimConfig(SceneConfig):
     gravity_world: tuple[float, float, float] = (0.0, 0.0, -9.81)
     backend: Callable[[], PhysicsBackend]
-    dt_ns: int = 2_000_000
+    dt_ns: PositiveInt = 2_000_000
     pace_to_wall_time: bool = True
     observation_hz: float = 500
-    # The local observations stream stays complete, even for LATEST mailboxes.
-    # This additional stream is opt-in for remote subscribers with WorldMirror.
+    # An opt-in diff stream for remote WorldMirror subscribers; observations stays complete.
     publish_changes: bool = False
-    keyframe_interval: int = 100
-    # Each controller reuses a stable source ID for the life of this run.
+    keyframe_interval: PositiveInt = 100
+    # Sources are never evicted (that would let an old source replay); raise it for more controllers.
     max_command_sources: PositiveInt = 256
+    # Actions waiting for their time; raise it for controllers that queue far ahead.
+    max_pending_commands: PositiveInt = 256
+    # How far ahead an action may start or stay valid; raise it for slow planners.
+    max_command_horizon_ns: PositiveInt = 10_000_000_000
+    # Acquisitions held for a slow publisher before the oldest is dropped; more rides out longer stalls.
+    observation_buffer: PositiveInt = 4
+    # Seconds between repeats of one warning; lower it to see each one while debugging.
+    warning_interval_s: PositiveFloat = 5.0
+    # The wall-clock window of the real-time factor, and the factor below which it warns.
+    real_time_window_s: PositiveFloat = 1.0
+    min_real_time_factor: PositiveFloat = 0.9
     joint_ids: tuple[str, ...] = ()
     object_contact_rates: dict[str, float] = {}
+
+
+def _settle(future: Future[Any], error: Exception) -> None:
+    try:
+        future.set_exception(error)
+    except InvalidStateError:
+        pass
 
 
 class SimModule(Module):
     """Advance fixed physics steps independently of command and sensor arrival.
 
     Due, unexpired actions apply before the next step. Joint targets persist
-    until replaced or expired; expiry holds the current joint position.
+    until replaced or expired; expiry returns each joint to its authored drive,
+    which holds still (a position servo at the measured position, a velocity servo at zero).
     """
 
     config: SimConfig
@@ -92,16 +109,19 @@ class SimModule(Module):
         self._backend = self.config.backend()
         self._composed: Future[None] = Future()
         self._first_sample = threading.Event()
-        self._threads: list[threading.Thread] = []
+        self._physics: threading.Thread | None = None
+        self._publisher: threading.Thread | None = None
         self._clock_id = random_clock_id()
         self._epoch = self._time_ns = 0
-        self._observations: Queue[WorldState] = Queue(4)
+        self._observations: Queue[WorldState | None] = Queue(self.config.observation_buffer)
         self._published: WorldState | None = None
         self._ready: Future[None] = Future()
-        self._commands: Queue[ActionCommand] = Queue(256)
+        self._commands: Queue[ActionCommand] = Queue()
         self._pending: list[ActionCommand] = []
-        self._operations: Queue[tuple[str, tuple[Any, ...], Future[Any]]] = Queue(32)
+        self._operations: Queue[tuple[str, tuple[Any, ...], Future[Any]]] = Queue()
+        self._operations_lock = threading.Lock()
         self._done = threading.Event()
+        self._starting = False
         self._status_lock = threading.Lock()
         self._status: dict[str, Any] = {
             "status": "starting",
@@ -120,7 +140,7 @@ class SimModule(Module):
         self._sequences: dict[str, int] = {}
         self._expires: dict[str, int] = {}
         self._next_sample_ns = 0
-        self._next_warning = 0.0
+        self._next_warning: dict[str, float] = {}
         self._publication_rate = PublicationRate(self, "observations", self.config.observation_hz)
 
     @rpc
@@ -134,66 +154,72 @@ class SimModule(Module):
     @rpc
     def start(self) -> None:
         super().start()
-        # A single stream multiplexes independent controllers. Queue every command
-        # before returning to the transport, including bursts within one loop tick.
+        # Queue every command before returning to the transport: one stream carries many controllers.
         self.register_disposable(Disposable(self.actions.subscribe(self.submit)))
-        if self.config.scene is not None:
-            self._scene = (
-                UsdModel.from_file(self.config.scene)
-                if isinstance(self.config.scene, Path)
-                else self.config.scene
-            )
-            self._start_physics()
-        else:
-            when_scene_modules_started(self, self._begin_scene)
+        self._starting = True
+        try:
+            if self.config.scene is not None:
+                scene = self.config.scene
+                self._scene = UsdModel.from_file(scene) if isinstance(scene, Path) else scene
+                self._configure_backend([])
+                self._start_physics()
+            else:
+                when_scene_modules_started(self, self._begin_scene, self._fail_startup)
+        finally:
+            self._starting = False
 
     def _begin_scene(self, modules: list[Any]) -> None:
         if self._done.is_set():
             return
         try:
-            self._compose(modules)
+            self._configure_backend(
+                [module.simulated_robot() for module in meeting(SimulatedRobotSpec, modules)]
+            )
+            self._scene = compose_scene(modules)
             if not self._done.is_set():
                 self._start_physics()
         except Exception as error:
-            self._set_status(status="fault", error=repr(error))
-            if not self._composed.done():
-                self._composed.set_exception(error)
-            if not self._ready.done():
-                self._ready.set_exception(error)
-            self._first_sample.set()
-            # This callback runs after start() has returned, outside the normal
-            # startup exception handler. Report the same lifecycle failure.
-            self._events.publish("module_crashed", error=error)
+            self._fail_startup(error)
             raise
 
-    def _compose(self, modules: list[Any]) -> None:
-        devices = [m.simulated_robot() for m in meeting(SimulatedRobotSpec, modules)]
-        if devices or self.config.object_contact_rates:
-            if not isinstance(self._backend, MountedBackend):
-                raise ValueError("Selected physics backend does not provide mounted body control")
-            if self.config.joint_ids:
-                raise ValueError("Mounted devices require the complete joint set")
-            self._backend.configure_mounts(devices, self.config.object_contact_rates)
-        self._scene = compose_scene(modules)
+    def _fail_startup(self, error: Exception) -> None:
+        self._set_status(status="fault", error=repr(error))
+        _settle(self._composed, error)
+        _settle(self._ready, error)
+        self._first_sample.set()
+        # start() reports its own failure; a deferred start has already returned.
+        if not self._starting:
+            self._events.publish("module_crashed", error=error)
+
+    def _configure_backend(self, devices: list[SimulatedRobot]) -> None:
+        if not devices and not self.config.object_contact_rates:
+            return
+        if not isinstance(self._backend, MountedBackend):
+            raise ValueError("Selected physics backend does not provide mounted body control")
+        if self.config.joint_ids:
+            raise ValueError("Mounted devices require the complete joint set")
+        self._backend.configure_mounts(devices, self.config.object_contact_rates)
 
     @rpc
     def get_world_usd(self) -> str:
-        """The exact scene compiled for this run, available to independent renderers."""
-        self._composed.result(timeout=60)
-        return self._scene.usd
+        """The exact scene compiled for this run, with its asset paths absolute, for independent renderers."""
+        self._composed.result()
+        source = self._scene.source_path
+        if source is None:
+            return self._scene.usd
+        return resolve_usd_assets(self._scene.usd, str(source.resolve().parent))
 
     def _start_physics(self) -> None:
         self._composed.set_result(None)
-        self._threads = [threading.Thread(target=self._run, name="sim2-physics", daemon=True)]
+        self._physics = threading.Thread(target=self._run, name="sim2-physics", daemon=True)
         try:
-            self._threads[0].start()
-            self._ready.result(timeout=120)
+            self._physics.start()
+            self._ready.result()
             self._publication_rate.begin()
-            publisher = threading.Thread(
+            self._publisher = threading.Thread(
                 target=self._publish, name="sim2-observations", daemon=True
             )
-            self._threads.append(publisher)
-            publisher.start()
+            self._publisher.start()
         except Exception:
             self._stop_physics()
             raise
@@ -209,8 +235,8 @@ class SimModule(Module):
     @rpc
     def snapshot(self) -> WorldState:
         """Latest published full acquisition, even when changes are coalesced or lost."""
-        self._ready.result(timeout=120)
-        self._first_sample.wait(timeout=5)
+        self._ready.result()
+        self._first_sample.wait()
         sample = self._published
         if sample is None:
             raise RuntimeError("no published simulation observation yet")
@@ -227,68 +253,66 @@ class SimModule(Module):
 
     @rpc
     def stop(self) -> None:
-        self._stop_physics()
-        super().stop()
+        try:
+            self._stop_physics()
+        finally:
+            # Closing the transports also frees a publisher blocked on one.
+            super().stop()
+            if self._publisher is not None and self._publisher.ident is not None:
+                self._publisher.join()
 
     def _stop_physics(self) -> None:
         self._done.set()
-        for thread in self._threads:
-            if thread.ident is None:
-                continue
-            thread.join(timeout=5)
-            if thread.is_alive():
-                raise RuntimeError(f"{thread.name} did not stop")
+        stopped = RuntimeError("simulation stopped")
+        _settle(self._composed, stopped)
+        _settle(self._ready, stopped)
+        self._first_sample.set()
+        self._backend.interrupt()
+        if self._physics is not None and self._physics.ident is not None:
+            self._physics.join()
 
     def _load(self) -> None:
-        c = self.config
-        if c.keyframe_interval < 1:
-            raise ValueError("keyframe interval must be positive")
-        if not 0 < c.dt_ns <= 20_000_000:
-            raise ValueError("physics dt must be in (0, 20 ms]")
-        if not math.isfinite(c.observation_hz) or not 0 < c.observation_hz <= 1e9 / c.dt_ns:
+        config = self.config
+        if not math.isfinite(config.observation_hz) or not (
+            0 < config.observation_hz <= 1e9 / config.dt_ns
+        ):
             raise ValueError("truth rate must be positive and no faster than physics")
         self._model_revision = scene_revision(self._scene)
-        self._backend.load(self._scene, c.dt_ns, c.gravity_world)
-        if not set(c.joint_ids) <= set(self._backend.joint_ids):
+        self._backend.load(self._scene, config.dt_ns, config.gravity_world)
+        if not set(config.joint_ids) <= set(self._backend.joint_ids):
             raise ValueError("unknown exported joint")
-        ids, _ = naming(entity_paths_of(self._backend))
+        ids, _ = naming((*self._backend.body_ids, *self._backend.joint_ids))
         self._paths = {WORLD_ID: WORLD_PATH, **{entity: path for path, entity in ids.items()}}
         self._joint_paths = {ids[path]: path for path in self._backend.joint_ids}
         self._set_status(status="running")
         self._ready.set_result(None)
 
-    def _header(self, source: str, frame: str = "") -> SampleHeader:
-        return SampleHeader(
+    def _inspect(self) -> WorldState:
+        """Capture one complete acquisition on the physics owner thread."""
+        header = SampleHeader(
             clock_id=self._clock_id,
             epoch=self._epoch,
             time_ns=self._time_ns,
-            source_id=hashed_id(source),
+            source_id=hashed_id("sim/observations"),
             sequence=self._time_ns // self.config.dt_ns,
-            frame_id=frame,
+            frame_id=WORLD_PATH,
         )
-
-    def _inspect(self) -> WorldState:
-        """Capture one complete acquisition on the physics owner thread."""
-        return capture(
-            self._backend,
-            self._header("sim/observations", "world"),
-            self._model_revision,
-            self.config.joint_ids,
-        )
+        return capture(self._backend, header, self._model_revision, self.config.joint_ids)
 
     def _apply_commands(self) -> None:
-        for _ in range(256 - len(self._pending)):
+        while True:
             try:
                 self._pending.append(self._commands.get_nowait())
             except Empty:
                 break
         pending, self._pending = self._pending, []
+        horizon = self.config.max_command_horizon_ns
         for command in pending:
             try:
-                h = command.header
-                if h.clock_id != self._clock_id or h.epoch != self._epoch:
+                header = command.header
+                if header.clock_id != self._clock_id or header.epoch != self._epoch:
                     raise ValueError("wrong clock or stale epoch")
-                if not h.source_id or h.time_ns < 0:
+                if not header.source_id or header.time_ns < 0:
                     raise ValueError("invalid action source or timestamp")
                 if (
                     not 0
@@ -299,19 +323,21 @@ class SimModule(Module):
                     raise ValueError("invalid action schedule")
                 # Evicting a source would allow replay of its earlier sequences.
                 if (
-                    h.source_id not in self._sequences
+                    header.source_id not in self._sequences
                     and len(self._sequences) >= self.config.max_command_sources
                 ):
                     raise ValueError("command source limit reached")
-                if h.sequence <= self._sequences.get(h.source_id, -1):
+                if header.sequence <= self._sequences.get(header.source_id, -1):
                     raise ValueError("duplicate or out-of-order command")
                 if command.apply_at_ns > self._time_ns:
-                    if command.apply_at_ns - self._time_ns > 10_000_000_000:
+                    if command.apply_at_ns - self._time_ns > horizon:
                         raise ValueError("command scheduled too far ahead")
+                    if len(self._pending) >= self.config.max_pending_commands:
+                        raise ValueError("too many commands waiting for their time")
                     self._pending.append(command)
                     continue
-                if not self._time_ns < command.valid_until_ns <= self._time_ns + 10_000_000_000:
-                    raise ValueError("command validity must be in (0, 10] simulation seconds")
+                if not self._time_ns < command.valid_until_ns <= self._time_ns + horizon:
+                    raise ValueError("command validity must end within the command horizon")
                 if command.joint_commands_length != len(command.joint_commands):
                     raise ValueError("invalid joint target count")
                 if command.cbor_commands_length != len(command.cbor_commands):
@@ -325,8 +351,8 @@ class SimModule(Module):
                 names = {name for row in joint_commands for name in row.joint_names}
                 # Backend validates the whole action before changing any native state.
                 self._backend.apply_action(joint_commands, cbor_commands)
-                self._expires.update((n, command.valid_until_ns) for n in names)
-                self._sequences[h.source_id] = h.sequence
+                self._expires.update((name, command.valid_until_ns) for name in names)
+                self._sequences[header.source_id] = header.sequence
                 with self._status_lock:
                     self._status["accepted_commands"] += 1
                     self._status["late_commands"] += int(command.apply_at_ns < self._time_ns)
@@ -337,16 +363,14 @@ class SimModule(Module):
                 self._warn("Simulation command rejected", reason=str(error))
 
     def _step(self) -> None:
-        expired = tuple(n for n, end in self._expires.items() if end <= self._time_ns)
+        expired = tuple(name for name, end in self._expires.items() if end <= self._time_ns)
         if expired:
             self._backend.hold(expired)
             for name in expired:
                 del self._expires[name]
             with self._status_lock:
                 self._status["expired_targets"] += len(expired)
-            self._warn(
-                "Simulation joint targets expired; holding current positions", joints=expired
-            )
+            self._warn("Simulation joint targets expired; holding still", joints=expired)
         self._backend.step()
         self._time_ns += self.config.dt_ns
         with self._status_lock:
@@ -357,28 +381,32 @@ class SimModule(Module):
             self._status.update(fields, time_ns=self._time_ns, epoch=self._epoch)
 
     def _sample_truth(self) -> None:
-        if self._time_ns >= self._next_sample_ns:
-            sample = self._inspect()
-            try:
-                self._observations.put_nowait(sample)
-            except Full:
-                # Publishing must not stall physics. Keep the newest acquisition.
-                try:
-                    self._observations.get_nowait()
-                except Empty:
-                    pass
-                self._observations.put_nowait(sample)
-                with self._status_lock:
-                    self._status["dropped_observations"] += 1
-                self._warn("Simulation publication is falling behind; dropping observations")
-            period = round(1e9 / self.config.observation_hz)
-            self._next_sample_ns = (self._time_ns // period + 1) * period
+        if self._time_ns < self._next_sample_ns:
+            return
+        sample = self._inspect()
+        try:
+            self._observations.put_nowait(sample)
+        except Full:
+            # Publishing must not stall physics. Keep the newest acquisition.
+            self._make_room()
+            self._observations.put_nowait(sample)
+            with self._status_lock:
+                self._status["dropped_observations"] += 1
+            self._warn("Simulation publication is falling behind; dropping observations")
+        period = round(1e9 / self.config.observation_hz)
+        self._next_sample_ns = (self._time_ns // period + 1) * period
+
+    def _make_room(self) -> None:
+        try:
+            self._observations.get_nowait()
+        except Empty:
+            pass
 
     def _warn(self, message: str, **fields: Any) -> None:
         now = time.monotonic()
-        if now >= self._next_warning:
+        if now >= self._next_warning.get(message, 0.0):
             logger.warning(message, **fields)
-            self._next_warning = now + WARNING_INTERVAL_S
+            self._next_warning[message] = now + self.config.warning_interval_s
 
     def _run(self) -> None:
         try:
@@ -388,17 +416,14 @@ class SimModule(Module):
             step_s = self.config.dt_ns / 1e9
             while not self._done.is_set():
                 self._process_operations()
-                if self.status()["status"] == "fault":
-                    self._done.wait(0.01)
-                    continue
                 self._apply_commands()
                 self._sample_truth()
                 self._step()
                 now = time.monotonic()
-                if now - report_at >= 1.0:
+                if now - report_at >= self.config.real_time_window_s:
                     factor = (self._time_ns - report_time_ns) / 1e9 / (now - report_at)
                     self._set_status(real_time_factor=factor)
-                    if factor < 0.9:
+                    if factor < self.config.min_real_time_factor:
                         self._warn("Simulation is running below real time", real_time_factor=factor)
                     report_at, report_time_ns = now, self._time_ns
                 if self.config.pace_to_wall_time:
@@ -412,42 +437,50 @@ class SimModule(Module):
         except Exception as error:
             # Thread boundary: preserve the error for RPC/status and unblock startup.
             self._set_status(status="fault", error=repr(error))
-            if not self._ready.done():
-                self._ready.set_exception(error)
+            _settle(self._ready, error)
         finally:
-            self._done.set()
+            with self._operations_lock:
+                self._done.set()
+            stopped = RuntimeError("simulation stopped")
+            while True:
+                try:
+                    _settle(self._operations.get_nowait()[2], stopped)
+                except Empty:
+                    break
+            # Wake the publisher so it sees the stop.
+            self._make_room()
+            self._observations.put_nowait(None)
             self._backend.close()
 
     def _request(self, operation: str, *args: Any) -> Any:
-        self._ready.result(timeout=120)
-        if self._done.is_set():
-            raise RuntimeError("simulation stopped")
+        self._ready.result()
         future: Future[Any] = Future()
-        self._operations.put_nowait((operation, args, future))
-        return future.result(timeout=5)
+        with self._operations_lock:
+            if self._done.is_set():
+                raise RuntimeError("simulation stopped")
+            self._operations.put_nowait((operation, args, future))
+        return future.result()
 
     def _process_operations(self) -> None:
-        try:
-            operation, args, future = self._operations.get_nowait()
-        except Empty:
-            return
-        try:
-            if operation == "place":
-                self._backend.place(*args)
-            elif operation != "inspect":
-                raise ValueError("unknown simulation operation")
-            future.set_result(self._inspect())
-        except (ValueError, KeyError) as error:
-            future.set_exception(error)
+        while True:
+            try:
+                operation, args, future = self._operations.get_nowait()
+            except Empty:
+                return
+            try:
+                if operation == "place":
+                    self._backend.place(*args)
+                future.set_result(self._inspect())
+            except Exception as error:
+                future.set_exception(error)
+                # A rejected request leaves physics running; any other error stops it.
+                if not isinstance(error, (ValueError, KeyError)):
+                    raise
 
     def _publish(self) -> None:
         count = 0
         try:
-            while not self._done.is_set():
-                try:
-                    sample = self._observations.get(timeout=0.05)
-                except Empty:
-                    continue
+            while (sample := self._observations.get()) is not None:
                 previous = self._published
                 self._published = sample
                 if previous is None:
@@ -461,9 +494,8 @@ class SimModule(Module):
                     count += 1
                 self._publication_rate.published()
         except Exception as error:
-            self._publication_failed(error)
-
-    def _publication_failed(self, error: Exception) -> None:
-        with self._status_lock:
-            self._status.update(status="fault", publication_error=repr(error))
-        self._done.set()
+            with self._status_lock:
+                self._status.update(status="fault", publication_error=repr(error))
+            self._done.set()
+        finally:
+            self._first_sample.set()

@@ -15,7 +15,10 @@
 
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
+from copy import copy
 from typing import Any
+
+import mujoco
 
 
 def resolve(names: Iterable[str], wanted: str) -> str:
@@ -62,11 +65,12 @@ def shorten(
     spec: Any, ids: Iterable[str] = (), placements: Mapping[str, str] | None = None
 ) -> dict[str, str]:
     owners = list(ids)
+    wraps = tendon_paths(spec)
     renames: dict[str, str] = {}
     for kind in ("bodies", "joints", "sites", "cameras", "actuators"):
         renames.update(_shortened(getattr(spec, kind, ()), owners, placements or {}))
     if renames:
-        _follow(spec, renames)
+        follow(spec, renames, wraps)
     return renames
 
 
@@ -100,8 +104,7 @@ def _shortened(
 
 def _wanted(name: str, owners: Sequence[str], placements: Mapping[str, str] | None = None) -> str:
     tail = name.rsplit("/", 1)[-1]
-    # A mounted device's namespace is a named frame, not necessarily a substring
-    # of its composed USD prim path. The deepest mount owns a nested device.
+    # A device's namespace is its mount's frame (not always in its prim path); the deepest mount owns a nested device.
     for owner, path in sorted(
         (placements or {}).items(), key=lambda item: len(item[1]), reverse=True
     ):
@@ -113,13 +116,84 @@ def _wanted(name: str, owners: Sequence[str], placements: Mapping[str, str] | No
     return name if owners else tail
 
 
-def _follow(spec: Any, renames: Mapping[str, str]) -> None:
+Wrap = tuple[Any, str, float, float, str]
+_TENDON_FIELDS = (
+    "actfrclimited",
+    "actfrcrange",
+    "armature",
+    "damping",
+    "frictionloss",
+    "group",
+    "limited",
+    "margin",
+    "material",
+    "range",
+    "rgba",
+    "solimp_friction",
+    "solimp_limit",
+    "solref_friction",
+    "solref_limit",
+    "springlength",
+    "stiffness",
+    "width",
+)
+
+
+def tendon_paths(spec: Any) -> list[list[Wrap]]:
+    """Each tendon's wraps by name, read before a rename: a wrap whose target is renamed no longer finds it."""
+    return [
+        [
+            (
+                wrap.type,
+                wrap.target.name if wrap.target else "",
+                wrap.coef,
+                wrap.divisor,
+                wrap.sidesite.name if wrap.sidesite else "",
+            )
+            for wrap in tendon.path
+        ]
+        for tendon in getattr(spec, "tendons", ())
+    ]
+
+
+def follow(spec: Any, renames: Mapping[str, str], wraps: Sequence[Sequence[Wrap]] = ()) -> None:
+    """Point every reference at its renamed element; ``wraps`` is ``tendon_paths`` from before the renames."""
     for kind, fields in _REFERENCES.items():
         for element in getattr(spec, kind, ()):
             for field in fields:
                 referred = getattr(element, field, None)
                 if isinstance(referred, str) and referred in renames:
                     setattr(element, field, renames[referred])
+    if any(
+        target in renames or side in renames for path in wraps for _, target, _, _, side in path
+    ):
+        _rewrap(spec, renames, wraps)
+
+
+def _rewrap(spec: Any, renames: Mapping[str, str], wraps: Sequence[Sequence[Wrap]]) -> None:
+    # A wrap's target has no setter, so each tendon is made again, in order, with its renamed path.
+    for tendon, path in zip(list(spec.tendons), wraps, strict=True):
+        name = tendon.name
+        fields = {field: copy(getattr(tendon, field)) for field in _TENDON_FIELDS}
+        userdata = list(tendon.userdata)
+        spec.delete(tendon)
+        remade = spec.add_tendon()
+        remade.name = name
+        remade.userdata = userdata
+        for field, value in fields.items():
+            setattr(remade, field, value)
+        for kind, target, coef, divisor, side in path:
+            target, side = renames.get(target, target), renames.get(side, side)
+            if kind == mujoco.mjtWrap.mjWRAP_JOINT:
+                remade.wrap_joint(target, coef)
+            elif kind == mujoco.mjtWrap.mjWRAP_SITE:
+                remade.wrap_site(target)
+            elif kind == mujoco.mjtWrap.mjWRAP_PULLEY:
+                remade.wrap_pulley(divisor)
+            elif kind in (mujoco.mjtWrap.mjWRAP_SPHERE, mujoco.mjtWrap.mjWRAP_CYLINDER):
+                remade.wrap_geom(target, side)
+            else:
+                raise ValueError(f"tendon {name!r} has a {kind} wrap, which can't be renamed")
 
 
 def _sample(available: list[str], most: int = 6) -> str:

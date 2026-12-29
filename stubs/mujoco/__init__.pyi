@@ -190,6 +190,10 @@ class mjtTrn:
 
 class mjtWrap:
     mjWRAP_JOINT: int
+    mjWRAP_PULLEY: int
+    mjWRAP_SITE: int
+    mjWRAP_SPHERE: int
+    mjWRAP_CYLINDER: int
 
 class mjtIntegrator:
     mjINT_IMPLICITFAST: int
