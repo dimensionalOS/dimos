@@ -31,7 +31,9 @@ from dimos.protocol.rpc.rpc_utils import RemoteError, SerializedException, seria
 from experimental.gateway.errors import ApiError
 
 # ModuleConfig fields the coordinator sets for its own wiring, not for editing
-INFRASTRUCTURE_FIELDS = frozenset({"rpc_transport", "g", "instance_name", "rpc_name"})
+INFRASTRUCTURE_FIELDS = frozenset(
+    {"rpc_transport", "g", "instance_name", "rpc_name", "deployed_modules"}
+)
 
 
 class RpcRaisedError(Exception):

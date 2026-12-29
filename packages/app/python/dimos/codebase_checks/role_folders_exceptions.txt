@@ -184,9 +184,6 @@ dimos/robot/manipulators/xarm/connection.py
 dimos/robot/raw_robot_bridge.py
 dimos/robot/unitree/demo_error_on_name_conflicts.py
 dimos/robot/unitree/g1/blueprints/basic/unitree_g1_teleop.py
-dimos/robot/unitree/g1/effectors/high_level/dds_sdk.py
-dimos/robot/unitree/g1/effectors/high_level/high_level_spec.py
-dimos/robot/unitree/g1/effectors/high_level/webrtc.py
 dimos/robot/unitree/g1/effectors/low_level/groot_wholebody.py
 dimos/robot/unitree/g1/g1_replay.py
 dimos/robot/unitree/go2/base.py
