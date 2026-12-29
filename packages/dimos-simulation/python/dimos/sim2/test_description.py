@@ -14,8 +14,14 @@
 
 import pytest
 
+from dimos.core.module_events import ModuleEvent
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.description import SceneConfig, compose_scene, scene_revision
+from dimos.sim2.description import (
+    SceneConfig,
+    compose_scene,
+    scene_revision,
+    when_scene_modules_started,
+)
 
 
 @pytest.fixture
@@ -59,3 +65,23 @@ def Xform "world" {{
     assert scene_revision(scenes[0]) == scene_revision(scenes[1])
     changed = UsdModel.from_layer(scenes[1].usd.replace('"object"', '"another_object"'))
     assert scene_revision(changed) != scene_revision(scenes[0])
+
+
+def test_compose_once_after_all_deployed_providers_have_started(mocker):
+    module = mocker.Mock()
+    module.config.deployed_modules = ("one", "two")
+    module.module_client.side_effect = lambda event: event.name
+    compose = mocker.Mock()
+    when_scene_modules_started(module, compose)
+    receive = module.watch_modules.call_args.args[0]
+    for name, event in [
+        ("other", "module_started"),
+        ("two", "module_started"),
+        ("two", "module_stopped"),
+        ("one", "module_started"),
+    ]:
+        receive(ModuleEvent(event=event, name=name, rpc_name=name, timestamp=0))
+    compose.assert_not_called()
+    for name in ("two", "two", "one"):
+        receive(ModuleEvent(event="module_started", name=name, rpc_name=name, timestamp=0))
+    compose.assert_called_once_with(["one", "two"])

@@ -260,7 +260,7 @@ def test_mounted_lidar_discovers_its_namespaced_renderer(mocker):
     device = SimLidarDevice(instance_name="robot/top/lidar", sensor=LidarConfig("lidar"))
     owner = mocker.Mock(instance_name="robot/LidarRenderModule", rpcs=["lidar_statistics"])
     try:
-        device.on_system_modules([owner])
+        device._bind_renderer(owner)
         assert device.lidar_config(owner.instance_name).frame_id.startswith("robot/top/")
         device.statistics()
         owner.lidar_statistics.assert_called_once()
