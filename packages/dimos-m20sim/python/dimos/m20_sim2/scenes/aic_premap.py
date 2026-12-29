@@ -120,13 +120,13 @@ def build_aic_premap(
     with SqliteStore(path=str(out)) as store:
         cloud = PointCloud2.from_numpy(points, frame_id=frame, timestamp=0.0)
         store.stream(stream_key(map_cloud_stream(AIC_MAP_NAME)), PointCloud2).append(cloud, ts=0.0)
-        locations = InteractiveMarkerUpdate(
+        named = InteractiveMarkerUpdate(
             [named_pose(name, where.pose(frame)) for name, where in locations.items()],
             server_id="aic_premap",
             seq_num=1,
         )
         store.stream(stream_key(f"{frame}/named_locations"), InteractiveMarkerUpdate).append(
-            locations, ts=0.0
+            named, ts=0.0
         )
     return {"viewpoints": len(viewpoints), "points": len(points), "locations": len(locations)}
 
