@@ -16,12 +16,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from functools import partial
 from typing import Any
 
 import numpy as np
-from numpy.typing import NDArray
 from pydantic import Field, model_validator
 from reactivex.disposable import Disposable
 from scipy.spatial.transform import Rotation
@@ -34,96 +33,13 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.sim2.modules.sim import SimModule
+from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
 from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.modules.lidar import LidarDeviceConfig, SimLidarDevice
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import ANGULAR_VELOCITY, BODY_WIDTH, LINEAR_ACCELERATION, ORIENTATION
 from dimos.simulation.sensors.airy import pattern as airy
 from dimos.simulation.sensors.airy.lidar import RETURNS
-from dimos.simulation.sensors.lidar import ReturnModel
-
-
-@dataclass(frozen=True)
-class AiryScan:
-    """The Airy's beams over a span of a sweep: every beam at every ``keep_every``-th azimuth step, the kept steps shifted by one each sweep, so any keep_every covers every azimuth within keep_every sweeps."""
-
-    keep_every: int
-    # A whole turn's beams: what a GPU lidar holds of the pattern (its rows: step * beams + beam).
-    beams: int = airy.BEAMS
-
-    def steps(self, start_ns: int, duration_ns: int) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
-        """The kept azimuth steps (global indices) over a span, and each one's offset from its start (ns)."""
-        if self.keep_every < 1 or start_ns < 0 or duration_ns <= 0:
-            raise ValueError("positive keep_every and duration and a nonnegative start required")
-        step_ns = 1e9 / (airy.AZIMUTH_STEPS * airy.FRAME_RATE)
-        first = int(np.ceil(start_ns / step_ns))
-        steps = np.arange(first, int((start_ns + duration_ns) / step_ns))
-        sweep, step = np.divmod(steps, airy.AZIMUTH_STEPS)
-        steps = steps[(step + sweep) % self.keep_every == 0]
-        return steps, (steps * step_ns - start_ns).astype(np.int64)
-
-    def turn(self) -> NDArray[np.float64]:
-        """Every direction of one turn, step-major: the rows ``steps`` index (step mod a turn's steps)."""
-        return _directions(np.arange(airy.AZIMUTH_STEPS * airy.BEAMS))
-
-    def rays(
-        self, start_ns: int, duration_ns: int
-    ) -> tuple[NDArray[np.float64], NDArray[np.int64], NDArray[np.uint8]]:
-        steps, step_offsets = self.steps(start_ns, duration_ns)
-        k = (steps[:, None] * airy.BEAMS + np.arange(airy.BEAMS)).ravel()
-        directions = _directions(k)
-        offsets = np.repeat(step_offsets, airy.BEAMS)
-        return directions, offsets, (k % airy.BEAMS).astype(np.uint8)
-
-
-def _directions(k: NDArray[np.int64]) -> NDArray[np.float64]:
-    """The unit directions of global point indices ``k`` (AiryPattern.directions, for any indices)."""
-    azimuth = (
-        2.0 * np.pi * (k // airy.BEAMS) / airy.AZIMUTH_STEPS + airy._AZIMUTH_OFFSET[k % airy.BEAMS]
-    )
-    elevation = airy._ELEVATION[k % airy.BEAMS]
-    return np.column_stack(
-        [
-            np.cos(elevation) * np.cos(azimuth),
-            -np.cos(elevation) * np.sin(azimuth),
-            np.sin(elevation),
-        ]
-    )
-
-
-@dataclass(frozen=True)
-class AiryReturns:
-    """The Airy's returns (``dimos.simulation.sensors.airy``'s ReturnModel): blind range, a detection range by target reflectivity, grazing dropout, range noise."""
-
-    # On surfaces of the twin's default reflectivity, as the twin configures it.
-    model: ReturnModel = field(
-        default_factory=lambda: replace(
-            RETURNS,
-            default_reflectivity=M20AirySimConfig.model_fields["surface_reflectivity"].default,
-        )
-    )
-
-    def measure(
-        self,
-        ranges: NDArray[np.float64],
-        cos_incidence: NDArray[np.float64],
-        rng: np.random.Generator,
-        reflectivity: float | NDArray[np.float64] | None = None,
-    ) -> NDArray[np.float64]:
-        """Measured ranges (negative: no return) of hits on targets of ``reflectivity`` (the model's default_reflectivity when None)."""
-        m = self.model
-        cosine = np.clip(np.abs(cos_incidence), 0.0, 1.0)
-        reach = m.detection_range(m.default_reflectivity if reflectivity is None else reflectivity)
-        keep = np.isfinite(ranges) & (ranges > m.blind_range) & (ranges <= reach)
-        incidence = np.degrees(np.arccos(cosine))
-        keep &= rng.random(len(ranges)) < np.interp(
-            incidence, m.incidence_deg, m.incidence_p_return
-        )
-        noise = (
-            np.hypot(m.noise_floor_m, m.noise_per_m * ranges)
-            / np.maximum(cosine, m.min_cos_incidence) ** m.incidence_exponent
-        )
-        return np.where(keep, ranges + rng.normal(0.0, 1.0, len(ranges)) * noise, -1.0)
 
 
 class M20AirySimConfig(LidarDeviceConfig):

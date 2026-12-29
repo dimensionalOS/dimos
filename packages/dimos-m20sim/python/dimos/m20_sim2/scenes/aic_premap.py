@@ -26,7 +26,6 @@ from numpy.typing import NDArray
 from dimos.m20_sim2.scenes.aic_locations import AIC_LOCATIONS_FILE, Location, load_aic_locations
 from dimos.m20_sim2.scenes.modules.aic_loop import AIC_LOOP_DIR, AIC_WALK
 from dimos.m20_sim2.scenes.simplify import SCENE
-from dimos.m20_sim2.sensors.ray_scene import RaySceneRaycaster
 from dimos.mapping.relocalization.utils import map_cloud_stream, named_map_frame, stream_key
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -36,6 +35,7 @@ from dimos.msgs.visualization_msgs.InteractiveMarkerUpdate import (
 )
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.deeprobotics.m20 import constants
+from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
 from dimos.simulation.m20_sim.world import STAND_HEIGHT as M20_STAND_HEIGHT
 from dimos.simulation.sensors.airy.lidar import DIM_TARGET_RANGE_M as AIRY_DIM_RANGE_M
 from dimos.utils.data import get_generated_data_dir
