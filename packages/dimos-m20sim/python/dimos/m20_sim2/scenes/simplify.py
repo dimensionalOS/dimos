@@ -175,6 +175,12 @@ def _input_value(
     return None
 
 
+def surface_material(prim: Any) -> bool:
+    """Whether ``prim`` has a material bound: a surface its scene shows."""
+    material, _ = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()
+    return bool(material)
+
+
 def surface_color(prim: Any) -> tuple[float, float, float] | None:
     """The mean diffuse color ``prim`` shows through its bound material, None without one."""
     material, _ = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()
@@ -396,6 +402,7 @@ def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, in
     remove: list[str] = []
     colors: dict[str, tuple[float, float, float]] = {}
     clip: list[str] = []
+    shown: list[str] = []
     iterator = iter(Usd.PrimRange(original.GetPseudoRoot()))
     for prim in iterator:
         path = str(prim.GetPath())
@@ -433,6 +440,8 @@ def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, in
         color = surface_color(prim)
         if color is not None:
             colors[path] = color
+        if prim.HasAPI(UsdPhysics.CollisionAPI) and surface_material(prim):
+            shown.append(path)
         if prim.IsA(UsdGeom.Mesh) and ((lo < low).any() or (hi > high).any()):
             clip.append(path)
 
@@ -473,6 +482,23 @@ def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, in
             materials[key] = material
         UsdShade.MaterialBindingAPI.Apply(prim).Bind(materials[key])
     counts["materials"] = len(materials)
+    # A collider with a material of its own (a door, a planter's pot) is a surface too, but colliders are hidden (and replaced when simplified): it keeps a shown copy beside it.
+    for path in shown:
+        prim = flat.GetPrimAtPath(path)
+        if not prim:
+            continue
+        copy = prim.GetPath().GetParentPath().AppendChild(prim.GetName() + "_shown")
+        Sdf.CopySpec(flat.GetRootLayer(), prim.GetPath(), flat.GetRootLayer(), copy)
+        surface = flat.GetPrimAtPath(copy)
+        for schema in surface.GetAppliedSchemas():
+            if "Collision" in schema:
+                surface.RemoveAppliedSchema(schema)
+        for name in surface.GetPropertyNames():
+            if name.startswith(("physics:", "physx", "mjc:", "newton:")):
+                surface.RemoveProperty(name)
+        if path in clip:
+            clip.append(str(copy))
+    counts["shown_colliders"] = len(shown)
     guides = []
     collided = _objects_with_colliders(flat, how.object_depth)
     for prim in list(flat.Traverse()):
