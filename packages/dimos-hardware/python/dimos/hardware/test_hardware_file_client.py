@@ -108,11 +108,20 @@ def test_a_client_lays_the_files_out_so_its_layers_resolve_and_fetches_a_kept_fi
 
         listening = make_transport(f"/{namespace}/hardware_file_response", File)
         listening.start()
-        unsubscribe = listening.subscribe(
-            lambda reply: fetched.append(reply.uri) if reply.data else None
-        )
+        drained, marker = threading.Event(), f"drained_{uuid.uuid4().hex}"
+
+        def listen(reply: File) -> None:
+            if reply.uri == marker:
+                drained.set()
+            elif reply.data:
+                fetched.append(reply.uri)
+
+        unsubscribe = listening.subscribe(listen)
         try:
             assert fetch_hardware_files(namespace, cache) == usd
+            # The listener runs on its own thread, behind the client's: it has seen every reply once it sees one sent after them.
+            listening.publish(File(marker, b""))
+            drained.wait()
         finally:
             unsubscribe()
             listening.stop()
