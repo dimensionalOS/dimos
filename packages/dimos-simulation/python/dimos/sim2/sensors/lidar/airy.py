@@ -91,16 +91,18 @@ class AiryReturns:
         reflectivity: float | NDArray[np.float64] | None = None,
     ) -> NDArray[np.float64]:
         """Measured ranges (negative: no return) of hits on targets of ``reflectivity`` (the model's default_reflectivity when None)."""
-        m = self.model
+        model = self.model
         cosine = np.clip(np.abs(cos_incidence), 0.0, 1.0)
-        reach = m.detection_range(m.default_reflectivity if reflectivity is None else reflectivity)
-        keep = np.isfinite(ranges) & (ranges > m.blind_range) & (ranges <= reach)
+        reach = model.detection_range(
+            model.default_reflectivity if reflectivity is None else reflectivity
+        )
+        keep = np.isfinite(ranges) & (ranges > model.blind_range) & (ranges <= reach)
         incidence = np.degrees(np.arccos(cosine))
         keep &= rng.random(len(ranges)) < np.interp(
-            incidence, m.incidence_deg, m.incidence_p_return
+            incidence, model.incidence_deg, model.incidence_p_return
         )
         noise = (
-            np.hypot(m.noise_floor_m, m.noise_per_m * ranges)
-            / np.maximum(cosine, m.min_cos_incidence) ** m.incidence_exponent
+            np.hypot(model.noise_floor_m, model.noise_per_m * ranges)
+            / np.maximum(cosine, model.min_cos_incidence) ** model.incidence_exponent
         )
         return np.where(keep, ranges + rng.normal(0.0, 1.0, len(ranges)) * noise, -1.0)

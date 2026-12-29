@@ -58,9 +58,8 @@ def gpu_ray_scene_native() -> ModuleType:
 def _cargo_build() -> Path:
     target = get_generated_data_dir("sim2/gpu_ray_scene_target")
     library = target / "release" / f"lib{NAME}.so"
-    if not library.exists():
-        build = ["cargo", "build", "--release", "-p", CRATE.name, "--features", "python"]
-        subprocess.run([*build, "--target-dir", str(target)], check=True, cwd=get_project_root())
+    build = ["cargo", "build", "--release", "-p", CRATE.name, "--features", "python"]
+    subprocess.run([*build, "--target-dir", str(target)], check=True, cwd=get_project_root())
     return library
 
 
