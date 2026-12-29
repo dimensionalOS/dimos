@@ -17,7 +17,12 @@ from typing import Any
 from dimos.memory.backend import Backend
 from dimos.memory.observationstore.memory import ListObservationStore
 from dimos.memory.store.base import Store, StoreConfig
-from dimos.memory.type.timing import RecordingTiming, StreamTiming, largest_gap
+from dimos.memory.type.timing import (
+    RECEPTION_TS_TAG,
+    RecordingTiming,
+    StreamTiming,
+    largest_gap,
+)
 
 
 class MemoryStoreConfig(StoreConfig):
@@ -57,8 +62,13 @@ class MemoryStore(Store):
     def timing(self) -> RecordingTiming:
         streams = {}
         for name, stream in self.streams.items():
-            times = sorted(obs.ts for obs in stream)
+            observations = list(stream)
+            received = [
+                obs.tags[RECEPTION_TS_TAG] for obs in observations if RECEPTION_TS_TAG in obs.tags
+            ]
+            complete = received and len(received) == len(observations)
             streams[name] = StreamTiming(
-                largest_gap=largest_gap(times), span=(times[0], times[-1]) if times else None
+                largest_gap=largest_gap(sorted(obs.ts for obs in observations)),
+                span=(min(received), max(received)) if complete else None,
             )
         return RecordingTiming(streams=streams, recorder_drops=None)

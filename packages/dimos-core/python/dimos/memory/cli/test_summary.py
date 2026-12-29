@@ -24,7 +24,7 @@ from typer.testing import CliRunner
 from dimos.memory.cli.app import mem_app
 from dimos.memory.cli.dataset import RECORDING_FORMATS, open_store
 from dimos.memory.store.sqlite import SqliteStore
-from dimos.memory.type.timing import RecordingTiming, StreamTiming
+from dimos.memory.type.timing import RECEPTION_TS_TAG, RecordingTiming, StreamTiming
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.utils.human import human_bytes
 
@@ -50,8 +50,8 @@ def _table_rows(output: str) -> dict[str, dict[str, str]]:
 def _write_db(path: Path) -> None:
     with SqliteStore(path=str(path)) as store:
         imu = store.stream("imu", Imu)
-        imu.append(Imu(ts=1.0), ts=1.0, pose=(1, 2, 3))
-        imu.append(Imu(ts=2.0), ts=2.0)
+        imu.append(Imu(ts=1.0), ts=1.0, pose=(1, 2, 3), tags={RECEPTION_TS_TAG: 1.0})
+        imu.append(Imu(ts=2.0), ts=2.0, tags={RECEPTION_TS_TAG: 2.0})
 
 
 def _write_mcap(path: Path) -> None:

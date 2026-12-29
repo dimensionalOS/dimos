@@ -34,7 +34,7 @@ Read-only: no append, blobs, vectors, or embeddings. Payloads decode lazily on
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property, partial
 import io
@@ -42,7 +42,7 @@ from math import inf, isfinite
 import os
 import re
 import shlex
-from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
+from typing import IO, TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 import warnings
 
 from dimos.memory.backend import Backend
@@ -64,7 +64,7 @@ from dimos.msgs.sensor_msgs.Image import Image
 from dimos.protocol.pubsub.impl.rospubsub_conversion import get_dimos_type
 
 if TYPE_CHECKING:
-    from mcap.records import ChunkIndex, Statistics
+    from mcap.records import ChunkIndex, MessageIndex, Statistics
     from mcap.summary import Summary
 
 
@@ -285,6 +285,22 @@ _MESSAGE_FIELDS_BYTES = 2 + 4 + 8 + 8
 _RECORD_PREFIX_BYTES = 1 + 8
 
 
+def _message_indexes(f: IO[bytes], chunk: ChunkIndex) -> Iterator[MessageIndex]:
+    """The log times and offsets of each channel in *chunk*, without opening it."""
+    from mcap.data_stream import ReadDataStream  # optional mcap dependency
+    from mcap.opcode import Opcode
+    from mcap.records import MessageIndex
+
+    f.seek(min(chunk.message_index_offsets.values()))
+    records = ReadDataStream(io.BytesIO(f.read(chunk.message_index_length)))
+    while records.count < chunk.message_index_length:
+        opcode, length = records.read1(), records.read8()
+        if opcode == Opcode.MESSAGE_INDEX:
+            yield MessageIndex.read(records)
+        else:
+            records.read(length)
+
+
 def _payload_bytes(path: str) -> dict[str, int]:
     """Payload bytes per topic, opening chunks only to look for schema or channel records.
 
@@ -293,22 +309,16 @@ def _payload_bytes(path: str) -> dict[str, int]:
     from mcap.data_stream import ReadDataStream, RecordBuilder  # optional mcap dependency
     from mcap.opcode import Opcode
     from mcap.reader import make_reader
-    from mcap.records import Chunk, Message, MessageIndex
+    from mcap.records import Chunk, Message
     from mcap.stream_reader import StreamReader, get_chunk_data_stream
 
     def indexed(chunk: ChunkIndex) -> tuple[Counter[int], int]:
         """Sizes per channel and the bytes before the first message, from the index."""
-        f.seek(min(chunk.message_index_offsets.values()))
-        records = ReadDataStream(io.BytesIO(f.read(chunk.message_index_length)))
-        starts: list[tuple[int, int]] = []
-        while records.count < chunk.message_index_length:
-            opcode, length = records.read1(), records.read8()
-            if opcode == Opcode.MESSAGE_INDEX:
-                index = MessageIndex.read(records)
-                starts += [(offset, index.channel_id) for _, offset in index.records]
-            else:
-                records.read(length)
-        starts.sort()
+        starts = sorted(
+            (offset, index.channel_id)
+            for index in _message_indexes(f, chunk)
+            for _, offset in index.records
+        )
         ends = [offset for offset, _ in starts[1:]] + [chunk.uncompressed_size]
         sizes: Counter[int] = Counter()
         for (start, channel_id), end in zip(starts, ends, strict=True):
@@ -669,39 +679,69 @@ class McapStore(Store):
             raise InvalidMcapError(f"Cannot read timing from {self.config.path}: {exc}") from exc
 
     def _scan_timing(self) -> RecordingTiming:
-        from mcap.records import Channel, Message, Metadata  # optional mcap dependency
-        from mcap.stream_reader import StreamReader
+        """Read times from the message index, opening only the chunks it cannot answer for."""
+        from mcap.data_stream import ReadDataStream  # optional mcap dependency
+        from mcap.reader import make_reader
+        from mcap.records import Chunk, Message
+        from mcap.stream_reader import StreamReader, breakup_chunk
 
+        summary, _ = read_summary(self.config.path)
         names = {self._stream_topic[name]: name for name in self.list_streams()}
-        stream_of: dict[int, str | None] = {}  # channel id -> stream name
+        stream_of = {
+            channel.id: names[channel.topic]
+            for channel in summary.channels.values()
+            if channel.topic in names
+        }
+        # The index has log times only.
+        by_publish_time = {
+            channel_id
+            for channel_id, name in stream_of.items()
+            if self._observation_uses_publish_time[name]
+        }
         times: dict[str, list[int]] = {name: [] for name in names.values()}
-        # Log times share one clock across streams, which publish times may not.
-        logged: dict[str, tuple[int, int]] = {}
+        spans: dict[str, tuple[int, int]] = {}
         drops = None
+
+        def add(channel_id: int, observed: list[int], first: int, last: int) -> None:
+            name = stream_of.get(channel_id)
+            if name is None:
+                return
+            times[name] += observed
+            start, end = spans.get(name, (first, last))
+            spans[name] = (min(start, first), max(end, last))
+
+        def add_messages(records: Iterable[Any]) -> None:
+            for record in records:
+                if isinstance(record, Message):
+                    published = record.channel_id in by_publish_time
+                    observed = record.publish_time if published else record.log_time
+                    add(record.channel_id, [observed], record.log_time, record.log_time)
+
         with open(self.config.path, "rb") as f:
-            for record in StreamReader(f).records:
-                if isinstance(record, Channel):
-                    stream_of[record.id] = names.get(record.topic)
-                elif isinstance(record, Message):
-                    name = stream_of[record.channel_id]
-                    if name is None:
-                        continue
-                    log_time = record.log_time
-                    published = self._observation_uses_publish_time[name]
-                    times[name].append(record.publish_time if published else log_time)
-                    first, last = logged.get(name, (log_time, log_time))
-                    logged[name] = (min(first, log_time), max(last, log_time))
-                elif isinstance(record, Metadata) and record.name == "dimos.recorder":
-                    value = record.metadata.get("dropped", "")
-                    if value.isascii() and value.isdecimal():
-                        drops = int(value)
+            if not summary.chunk_indexes:
+                add_messages(StreamReader(f).records)
+            for chunk in summary.chunk_indexes:
+                channels = chunk.message_index_offsets.keys()
+                if channels and by_publish_time.isdisjoint(channels):
+                    for index in _message_indexes(f, chunk):
+                        log_times = [log_time for log_time, _ in index.records]
+                        if log_times:
+                            add(index.channel_id, log_times, min(log_times), max(log_times))
+                else:
+                    f.seek(chunk.chunk_start_offset + _RECORD_PREFIX_BYTES)
+                    add_messages(breakup_chunk(Chunk.read(ReadDataStream(f))))
+            f.seek(0)
+            for metadata in make_reader(f).iter_metadata():
+                value = metadata.metadata.get("dropped", "")
+                if metadata.name == "dimos.recorder" and value.isascii() and value.isdecimal():
+                    drops = int(value)
 
         streams = {}
         for name, stamps in times.items():
             # Late arrivals can split a gap. Subtract integer nanoseconds before converting.
             stamps.sort()
             gap = largest_gap(stamps)
-            span = logged.get(name)
+            span = spans.get(name)
             streams[name] = StreamTiming(
                 largest_gap=None if gap is None else gap / 1e9,
                 span=None if span is None else (span[0] / 1e9, span[1] / 1e9),

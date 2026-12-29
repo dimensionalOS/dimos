@@ -174,7 +174,8 @@ Add `--timing` to find pauses that an average rate hides. It reads every
 timestamp and adds three columns: the largest gap between messages, and how long
 the stream was silent at the start and end of the recording. Below the table it
 prints how many messages the Rust engine dropped because its queue was full, or
-`unrecorded` if the file has no count.
+`unrecorded` if the file has no count. The silences are a dash if the recording
+does not say when the stream's messages arrived.
 
 To replay a dimOS recording without the original robot stack, use the `replay` blueprint.
 For a view-only export that does not publish to the bus, use `dimos mem rerun` with

@@ -35,6 +35,7 @@ from dimos.memory.store.null import NullStore
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.stream import Stream
 from dimos.memory.type.recording import OnExisting
+from dimos.memory.type.timing import RECEPTION_TS_TAG
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.utils.data import backup_file, writable_data_path
 from dimos.utils.logging_config import setup_logger
@@ -350,7 +351,7 @@ class Recorder(MemoryModule):
                     ts,
                     getattr(msg, "ts", None),
                 )
-            stream.append(msg, ts=ts, pose=pose, tags={"reception_ts": recv_ts})
+            stream.append(msg, ts=ts, pose=pose, tags={RECEPTION_TS_TAG: recv_ts})
 
         # Stamp arrival time before the coalescing dispatch queue.
         stamped = input_topic.pure_observable().pipe(ops.map(lambda msg: (time.time(), msg)))
@@ -409,9 +410,10 @@ class Recorder(MemoryModule):
         tf_stream = self.store.stream("tf", TFMessage)
 
         def on_tf(msg: TFMessage) -> None:
+            tags = {RECEPTION_TS_TAG: time.time()}
             try:
                 for transform in msg.transforms:
-                    tf_stream.append(TFMessage(transform), ts=transform.ts, pose=None)
+                    tf_stream.append(TFMessage(transform), ts=transform.ts, tags=tags)
             except sqlite3.ProgrammingError:
                 # A late LCM callback raced teardown and hit the closed store.
                 pass

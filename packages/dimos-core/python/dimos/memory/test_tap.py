@@ -15,6 +15,7 @@
 from collections.abc import Callable
 from contextlib import ExitStack, closing
 from pathlib import Path
+import time
 from typing import Any
 
 import numpy as np
@@ -27,6 +28,7 @@ from dimos.core.stream import Transport
 from dimos.memory import tap
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.tap import TransportRecorder
+from dimos.memory.type.timing import RECEPTION_TS_TAG
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
@@ -63,6 +65,7 @@ def test_taps_matching_dimos_streams(tmp_path: Path) -> None:
     unsub = rec.tap("odom", PoseStamped, odom)
     assert rec.tap("goal", PoseStamped, goal) is None  # filtered out
     assert rec.tap("lidar", dict, raw) is None  # not a dimos message type
+    started = time.time()
     odom.publish(PoseStamped(ts=1.0))
     odom.publish(PoseStamped(ts=2.0))
     goal.publish(PoseStamped(ts=3.0))
@@ -75,7 +78,9 @@ def test_taps_matching_dimos_streams(tmp_path: Path) -> None:
     store = SqliteStore(path=str(path), must_exist=True)
     store.start()
     assert store.list_streams() == ["odom"]
-    assert [o.ts for o in store.stream("odom", PoseStamped)] == [1.0, 2.0]
+    odometry = list(store.stream("odom", PoseStamped))
+    assert [o.ts for o in odometry] == [1.0, 2.0]
+    assert all(started <= o.tags[RECEPTION_TS_TAG] <= time.time() for o in odometry)
     store.stop()
 
 

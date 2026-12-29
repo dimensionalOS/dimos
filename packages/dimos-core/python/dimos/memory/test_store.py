@@ -26,6 +26,7 @@ import pytest
 
 from dimos.memory.backend import Backend
 from dimos.memory.blobstore.base import BlobStore
+from dimos.memory.type.timing import RECEPTION_TS_TAG, StreamTiming
 from dimos.memory.vectorstore.base import VectorStore
 
 if TYPE_CHECKING:
@@ -70,6 +71,25 @@ class TestStoreBasic:
         s.append("x")
         s.append("y")
         assert s.count() == 2
+
+    def test_timing_measures_silences_by_arrival(self, session: Store) -> None:
+        host = session.stream("host", float)
+        robot = session.stream("robot", float)
+        untagged = session.stream("untagged", float)
+        for arrival, stamp in ((10.0, 10.0), (14.0, 14.0), (12.0, 11.0)):
+            host.append(0.0, ts=stamp, tags={RECEPTION_TS_TAG: arrival})
+        for arrival in (11.0, 13.0):
+            robot.append(0.0, ts=arrival - 3600, tags={RECEPTION_TS_TAG: arrival})
+        untagged.append(0.0, ts=1.0)
+
+        timing = session.timing()
+
+        assert timing.streams == {
+            "host": StreamTiming(largest_gap=3.0, span=(10.0, 14.0)),
+            "robot": StreamTiming(largest_gap=2.0, span=(11.0, 13.0)),
+            "untagged": StreamTiming(largest_gap=None, span=None),
+        }
+        assert timing.silences() == {"host": (0.0, 0.0), "robot": (1.0, 1.0), "untagged": None}
 
     def test_pose_counts(self, session: Store) -> None:
         lidar = session.stream("lidar", float)

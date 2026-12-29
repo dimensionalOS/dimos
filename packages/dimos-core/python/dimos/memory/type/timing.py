@@ -20,6 +20,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from itertools import pairwise
 
+# Observation tag holding when the recorder received a message, in Unix seconds.
+RECEPTION_TS_TAG = "reception_ts"
+
 
 def largest_gap(ordered: Iterable[float]) -> float | None:
     """The largest step between consecutive times. None with fewer than two."""
@@ -28,10 +31,10 @@ def largest_gap(ordered: Iterable[float]) -> float | None:
 
 @dataclass(frozen=True)
 class StreamTiming:
-    """Times in seconds. A stream with no messages has no ``span``."""
+    """Times in seconds."""
 
     largest_gap: float | None
-    # First and last message, on a clock that every stream of the recording shares.
+    # When the recorder received the first and last message. None if it did not say.
     span: tuple[float, float] | None
 
 
