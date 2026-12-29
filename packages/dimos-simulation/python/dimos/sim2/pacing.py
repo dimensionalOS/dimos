@@ -60,7 +60,7 @@ class Waker:
     def wait(self, seconds: float) -> None:
         if seconds > 0 and not self._woken.is_set():
             if self._kqueue is None:
-                self._woken.wait(seconds)
+                self._woken.wait(min(seconds, threading.TIMEOUT_MAX))
             elif sys.platform == "darwin":
                 timer = select.kevent(
                     0,
@@ -74,7 +74,7 @@ class Waker:
             self._woken.clear()
             if self._pipe is not None:
                 try:
-                    while os.read(self._pipe[0], 4096):
+                    while os.read(self._pipe[0], select.PIPE_BUF):
                         pass
                 except BlockingIOError:
                     pass
