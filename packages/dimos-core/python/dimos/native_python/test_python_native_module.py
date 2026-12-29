@@ -19,10 +19,7 @@ from __future__ import annotations
 import ast
 from collections.abc import Iterator
 import inspect
-import json
 from pathlib import Path
-import signal
-import subprocess
 import sys
 import threading
 
@@ -41,8 +38,6 @@ class CounterProcess(NativeProcess):
     def start(self) -> None:
         if self.config.get("fail_start"):
             raise RuntimeError("refusing to start")
-        if self.config.get("say_started"):
-            print("started", flush=True)
 
     def stop(self) -> None:
         Path(self.config["stop_marker"]).write_text(f"stopped at {self.total:g}")
@@ -210,28 +205,3 @@ def test_a_wrapper_overrides_a_process_rpc(monkeypatch, executable: str, stop_ma
         assert module.add(2) == 2
     finally:
         module.stop()
-
-
-def test_without_a_wrapper_it_starts_at_once_and_stops_on_sigterm(
-    executable: str, stop_marker: Path
-) -> None:
-    launch = {
-        "topics": {},
-        "config": {"stop_marker": str(stop_marker), "say_started": True},
-        "session": {"mode": "peer", "multicast": False, "gossip": False},
-    }
-    process = subprocess.Popen(
-        [executable],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        env={},
-    )
-    assert process.stdin is not None
-    process.stdin.write(json.dumps(launch).encode() + b"\n")
-    process.stdin.close()
-    assert process.stdout is not None
-    # Its start ran, so its SIGTERM handler is in place.
-    assert process.stdout.readline() == b"started\n"
-    process.send_signal(signal.SIGTERM)
-    assert process.wait() == 0
-    assert stop_marker.read_text() == "stopped at 0"

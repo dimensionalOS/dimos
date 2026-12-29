@@ -20,7 +20,6 @@ from collections.abc import Callable
 import json
 import logging
 import queue
-import signal
 import sys
 import threading
 import traceback
@@ -89,10 +88,10 @@ class NativeProcess:
         self._calls: queue.Queue[tuple[str, Any]] = queue.Queue()
 
     def start(self) -> None:
-        """Runs on the module's start rpc, or at once when launched without a wrapper."""
+        """Runs on the module's start rpc."""
 
     def stop(self) -> None:
-        """Runs on the module's stop rpc, or on SIGTERM without a wrapper; the process exits after it."""
+        """Runs on the module's stop rpc; the process exits after it."""
 
     def exit_with_error(self, error: BaseException) -> None:
         """End the process with this error, from any thread, so the wrapper sees it die."""
@@ -108,10 +107,7 @@ class NativeProcess:
             process.session.close()
 
     def serve(self) -> None:
-        section = self.launch.get("rpc") or {}
-        if "start" not in section:
-            self._serve_without_a_wrapper()
-            return
+        section = self.launch["rpc"]
         # Only the calls the wrapper forwards: a method the wrapper overrides stays unserved.
         own_rpcs = set(rpc_names(type(self)))
         served = sorted(name for name in section.get("calls", {}) if name in own_rpcs)
@@ -157,13 +153,6 @@ class NativeProcess:
         finally:
             for queryable in queryables:
                 queryable.undeclare()
-
-    def _serve_without_a_wrapper(self) -> None:
-        signal.signal(signal.SIGTERM, lambda *_: self._calls.put(("stop", None)))
-        signal.signal(signal.SIGINT, lambda *_: self._calls.put(("stop", None)))
-        self.start()
-        self._next_call()
-        self.stop()
 
     def _next_call(self) -> tuple[str, Any]:
         name, query = self._calls.get()
