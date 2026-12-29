@@ -187,3 +187,9 @@ Stop the demo with Ctrl+C before switching blueprints. To expose Go2 skills on r
 | Default | `gpt-5.6-luna` | Requires `OPENAI_API_KEY` |
 | `ollama:llama3.1` | Local Ollama | Requires `ollama serve` running |
 | Custom | Any LangChain-compatible | Set via `Agent.blueprint(model="...")` |
+
+## M20 graph agent
+
+`dimos --robot-ip <ip> run m20-graph-agent` starts the vendor M20 stack with a live retrieval index. Graph adapters decode the front camera, project `slam_body_points` to sparse depth, and keep a `retrieval_index.v1` bank. Chat reaches the agent through MCP or `dimos agent-send`.
+
+Object names need OneFormer (`torch` and `transformers`). A checkout `uv sync` already installs those through the workspace test group. An installed package needs `uv sync --package dimos-agents --extra graph --inexact`. Captions need `OPENAI_API_KEY`. The graph run uses the vendor M20 mode; sim and rust modes do not publish the camera and body-cloud streams the graph reads.
