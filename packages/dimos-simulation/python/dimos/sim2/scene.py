@@ -14,7 +14,7 @@
 
 """The scene loader: a scene USD, its spawn points (DimosSpawnAPI prims), and overlaying every HardwareModule's USD onto it."""
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 import hashlib
 import importlib.util
@@ -28,6 +28,7 @@ from dimos.constants import CACHE_DIR
 from dimos.hardware.hardware_module import Mount, Mounts
 from dimos.robot.assets.model import UsdModel
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.frames import SPAWN_API, applies_api
 from dimos.utils.usd_utils.joints import weld
 from dimos.utils.usd_utils.lfs import pull_lfs_files, pull_usd_assets
@@ -47,6 +48,17 @@ logger = setup_logger()
 _CACHE = CACHE_DIR / "sim2-usd"
 
 
+def usd_layer(model: UsdModel, transform: Callable[[str], str] | None = None) -> Path:
+    """Write the model out as a layer file, optionally rewritten for whoever is about to read it."""
+    root = model.asset_root
+    layer = resolve_usd_assets(model.usd, str(root) if root is not None else "")
+    # Before the transform opens a stage of it, and as MuJoCo reads a Git LFS pointer as an empty mesh.
+    pull_usd_assets([layer])
+    if transform is not None:
+        layer = transform(layer)
+    return layer_file(layer, called=_name_of(model))
+
+
 def layer_file(layer: str, called: str = "layer") -> Path:
     out = _CACHE / f"{called}-{hashlib.sha256(layer.encode()).hexdigest()[:16]}.usda"
     if not out.exists():
@@ -61,6 +73,11 @@ def _write_whole(out: Path, data: bytes) -> None:
         partial = Path(staging) / out.name
         partial.write_bytes(data)
         partial.replace(out)
+
+
+def _name_of(model: UsdModel) -> str:
+    source = model.source_path
+    return source.stem if source is not None else "layer"
 
 
 # Overlaying namespaced layers into one world: each already sits at its tf frames.

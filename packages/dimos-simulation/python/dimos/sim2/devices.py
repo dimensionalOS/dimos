@@ -52,6 +52,18 @@ class SimulatedRobot:
             raise ValueError("Contact rate must be finite and nonnegative")
 
 
+def validate(simulated: Iterable[SimulatedRobot]) -> None:
+    simulated = list(simulated)
+    robot_ids = [robot.robot_id for robot in simulated]
+    if len(set(robot_ids)) != len(robot_ids):
+        raise ValueError(f"duplicate simulated robot ids: {sorted(robot_ids)}")
+    unnamed = [robot for robot in simulated if not robot.robot_id]
+    if unnamed:
+        raise ValueError(
+            "a simulated robot is named by its namespace: put it in one, e.g. .namespace('g1')"
+        )
+
+
 def meeting(spec: type[object], modules: Iterable[Any]) -> list[Any]:
     """The running modules that answer every rpc of ``spec``."""
     rpcs = set(get_protocol_method_signatures(spec))

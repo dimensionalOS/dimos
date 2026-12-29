@@ -29,7 +29,7 @@ pytest.importorskip("pxr")
 pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
 
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
-from dimos.core.coordination.blueprints import autoconnect
+from dimos.core.coordination.blueprints import ChoiceAtom, autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mounts
@@ -39,7 +39,7 @@ from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.sim2.description import compose_usds, scene_revision
-from dimos.sim2.devices import SimulatedRobot, sim
+from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.modules import sim as sim_protocol
 from dimos.sim2.modules.sim import SimModule
@@ -333,7 +333,11 @@ class _Dog(HardwareModule):
 
 def test_the_sim_builds_its_world_from_the_blueprints_hardware() -> None:
     blueprint = autoconnect(
-        sim({"mujoco": SimModule.blueprint(backend=MujocoBackend)}, default="mujoco"),
+        ChoiceAtom(
+            name="sim",
+            choices={"mujoco": SimModule.blueprint(backend=MujocoBackend)},
+            default="mujoco",
+        ),
         _Room.blueprint(),
         _Dog.attach(_Room.mounts.dog),
     ).solidify()

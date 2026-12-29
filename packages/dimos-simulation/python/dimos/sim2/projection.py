@@ -32,6 +32,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.control_msgs.JointCommand import JointCommand as NamedJointCommand
 from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
@@ -323,3 +324,17 @@ def _interface_values(target: JointTargets, count: int) -> list[tuple[str, list[
                 raise ValueError(f"{field_name} requires one finite value per joint")
             rows.append((field_name, list(values)))
     return rows
+
+
+def named_interfaces(target: JointTargets, names: list[str]) -> list[NamedJointCommand]:
+    """One backend JointCommand per interface ``target`` sets, addressed to the joints at ``names``."""
+    return [
+        NamedJointCommand(
+            interface_name=name,
+            joint_names_length=len(names),
+            joint_names=list(names),
+            values_length=len(values),
+            values=values,
+        )
+        for name, values in _interface_values(target, len(names))
+    ]

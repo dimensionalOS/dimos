@@ -12,12 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import pytest
 
 from dimos.core.coordination.blueprints import ChoiceAtom, autoconnect
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
 from dimos.hardware.hardware_module import Mount
-from dimos.sim2.devices import on_mount
+from dimos.robot.assets.model import UsdModel
+from dimos.sim2.devices import SimulatedRobot, on_mount, validate
 
 
 class Walker(Module):
@@ -45,3 +47,9 @@ def test_a_mounted_choice_shares_only_the_streams_its_selected_alternative_has()
             resolved.remapping_map.get((atom.name, stream.name), stream.name) == stream.name
             for stream in atom.streams
         )
+
+
+def test_an_unnamed_robot_is_refused_even_from_a_generator() -> None:
+    robot = SimulatedRobot("", UsdModel.from_layer("#usda 1.0\n"))
+    with pytest.raises(ValueError, match="named by its namespace"):
+        validate(robot for robot in [robot])
