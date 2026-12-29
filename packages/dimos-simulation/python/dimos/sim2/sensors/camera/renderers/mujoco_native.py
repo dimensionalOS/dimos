@@ -31,7 +31,7 @@ from scipy.spatial.transform import Rotation
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
-from dimos.sim2.geometry.mujoco import build_scene
+from dimos.sim2.geometry.optical import build_optical_scene
 from dimos.sim2.geometry.query import MujocoGeometry
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.renderers.mujoco import (
@@ -95,7 +95,7 @@ class _NativeMujocoRenderer:
             raise ValueError("cameras require distinct, nonempty frame IDs")
         if not all(camera.frame_id for camera in cameras):
             raise ValueError("cameras require distinct, nonempty frame IDs")
-        spec = build_scene(scene, kinematic=True)
+        spec = build_optical_scene(scene)
         _load_lights(spec, scene)
         if not spec.lights:
             # A scene that authors no light is lit by the camera's own headlight
