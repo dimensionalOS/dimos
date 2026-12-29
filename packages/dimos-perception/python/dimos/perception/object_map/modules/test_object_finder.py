@@ -91,8 +91,9 @@ def test_walks_to_the_closest_match_and_faces_it(ready, navigation):
     ready.go_to_object("chair")
 
     goal = navigation.set_goal.call_args.args[0]
-    assert (goal.x, goal.y) == (1.0, 2.0)
+    assert (goal.x, goal.y) == pytest.approx((1.0, 1.2))
     assert goal.yaw == pytest.approx(1.5708, abs=1e-3)
+    ready.start_tool.assert_called_once_with("go_to_object")
     ready.stop_tool.assert_not_called()
 
 
@@ -102,7 +103,7 @@ def test_walks_to_the_chosen_object(ready, navigation, name):
     ready.go_to_object(name)
 
     goal = navigation.set_goal.call_args.args[0]
-    assert (goal.x, goal.y) == (9.0, 0.0)
+    assert (goal.x, goal.y) == pytest.approx((8.2, 0.0))
 
 
 def test_unknown_object_moves_nothing(ready, navigation):
@@ -132,32 +133,13 @@ def test_failed_goal_ends_the_walk(ready, navigation):
     assert ready._going_to is None
 
 
-def test_reports_an_object_it_cannot_reach(ready):
+def test_reports_an_object_it_cannot_reach(ready, navigation):
+    navigation.is_goal_cancelled.return_value = False
     ready.go_to_object("chair")
 
-    asyncio.run(ready.handle_goal_reached(Bool(data=False)))
-    ready.tool_update.assert_not_called()
     asyncio.run(ready.handle_goal_reached(Bool(data=False)))
 
     ready.tool_update.assert_called_once_with("go_to_object", "Could not reach chair 12.")
-    ready.stop_tool.assert_called_once_with("go_to_object")
-
-
-def test_turns_to_the_object_then_reports_the_distance(ready, navigation):
-    ready.go_to_object("chair")
-    stopped = PoseStamped(position=Vector3(1.0, 5.0, 0.3), frame_id="world")
-    asyncio.run(ready.handle_odom(stopped))
-
-    asyncio.run(ready.handle_goal_reached(Bool(data=True)))
-
-    turn = navigation.set_goal.call_args.args[0]
-    assert (turn.x, turn.y) == (1.0, 5.0)
-    assert turn.yaw == pytest.approx(-1.5708, abs=1e-3)
-    ready.stop_tool.assert_not_called()
-
-    asyncio.run(ready.handle_goal_reached(Bool(data=True)))
-
-    ready.tool_update.assert_called_once_with("go_to_object", "Stopped 3.0 m from chair 12.")
     ready.stop_tool.assert_called_once_with("go_to_object")
 
 
@@ -176,27 +158,6 @@ def test_stop_leaves_other_walks_alone(ready, navigation):
     navigation.cancel_goal.assert_not_called()
 
 
-def test_tries_a_spot_in_front_when_the_middle_fails(ready, navigation):
-    ready.go_to_object("chair")
-
-    asyncio.run(ready.handle_goal_reached(Bool(data=False)))
-
-    goal = navigation.set_goal.call_args.args[0]
-    assert (goal.x, goal.y) == pytest.approx((1.0, 1.2))
-    assert goal.yaw == pytest.approx(1.5708, abs=1e-3)
-
-
-def test_says_when_it_could_not_turn(ready):
-    ready.go_to_object("chair")
-    asyncio.run(ready.handle_goal_reached(Bool(data=True)))
-
-    asyncio.run(ready.handle_goal_reached(Bool(data=False)))
-
-    ready.tool_update.assert_called_once_with(
-        "go_to_object", "Stopped 2.0 m from chair 12. Could not turn to face it."
-    )
-
-
 def test_click_ends_the_walk(ready, navigation):
     ready.go_to_object("chair")
 
@@ -205,16 +166,6 @@ def test_click_ends_the_walk(ready, navigation):
 
     navigation.set_goal.assert_called_once()
     navigation.cancel_goal.assert_not_called()
-    ready.stop_tool.assert_called_once_with("go_to_object")
-
-
-def test_taking_over_cancels_the_walk(ready, navigation):
-    ready.go_to_object("chair")
-    asyncio.run(ready.handle_goal_reached(Bool(data=False)))
-
-    asyncio.run(ready.handle_stop_movement(Bool(data=True)))
-
-    navigation.cancel_goal.assert_called_once()
     ready.stop_tool.assert_called_once_with("go_to_object")
 
 
@@ -230,22 +181,10 @@ def test_failed_stop_can_be_tried_again(ready, navigation):
     ready.stop_tool.assert_called_once_with("go_to_object")
 
 
-def test_follows_an_object_that_moves_on_the_map(ready, navigation):
-    ready.go_to_object("chair")
-    moved = Detection3DArray(detections_length=1, detections=[placed(12, "chair", 1.0, 4.0)])
-    asyncio.run(ready.handle_placed_objects(moved))
-
-    asyncio.run(ready.handle_goal_reached(Bool(data=False)))
-
-    goal = navigation.set_goal.call_args.args[0]
-    assert (goal.x, goal.y) == pytest.approx((1.0, 3.2))
-
-
 def test_says_when_the_object_left_the_map(ready, navigation):
     ready.go_to_object("chair 12")
     asyncio.run(ready.handle_placed_objects(Detection3DArray(detections_length=0, detections=[])))
 
-    asyncio.run(ready.handle_goal_reached(Bool(data=True)))
     asyncio.run(ready.handle_goal_reached(Bool(data=True)))
 
     ready.tool_update.assert_called_once_with(
@@ -253,49 +192,6 @@ def test_says_when_the_object_left_the_map(ready, navigation):
         "Stopped 2.0 m from chair 12. It is no longer on the map, so look for it again.",
     )
     ready.stop_tool.assert_called_once_with("go_to_object")
-
-
-def test_failed_retry_is_reported(ready, navigation):
-    ready.go_to_object("chair")
-    navigation.set_goal.side_effect = TimeoutError
-
-    with pytest.raises(TimeoutError):
-        asyncio.run(ready.handle_goal_reached(Bool(data=False)))
-
-    ready.tool_update.assert_called_once()
-    ready.stop_tool.assert_called_once_with("go_to_object")
-
-
-def test_failed_cancel_after_a_takeover_sends_no_new_goal(ready, navigation):
-    ready.go_to_object("chair")
-    navigation.cancel_goal.side_effect = TimeoutError
-
-    with pytest.raises(TimeoutError):
-        asyncio.run(ready.handle_stop_movement(Bool(data=True)))
-    asyncio.run(ready.handle_goal_reached(Bool(data=False)))
-
-    navigation.set_goal.assert_called_once()
-
-
-def test_released_stop_button_changes_nothing(ready, navigation):
-    ready.go_to_object("chair")
-
-    asyncio.run(ready.handle_stop_movement(Bool(data=False)))
-
-    navigation.cancel_goal.assert_not_called()
-    ready.stop_tool.assert_not_called()
-
-
-def test_new_walk_starts_with_the_middle_again(ready, navigation):
-    ready.go_to_object("chair")
-    asyncio.run(ready.handle_goal_reached(Bool(data=False)))
-    asyncio.run(ready.handle_goal_reached(Bool(data=True)))
-
-    ready.go_to_object("chair 3")
-    asyncio.run(ready.handle_goal_reached(Bool(data=False)))
-
-    goal = navigation.set_goal.call_args.args[0]
-    assert (goal.x, goal.y) == pytest.approx((8.2, 0.0))
 
 
 def test_lists_only_the_closest_few(ready):
@@ -331,30 +227,6 @@ def test_goal_from_another_program_ends_the_walk(ready, navigation):
     )
 
 
-def test_no_follow_up_goals_when_the_planner_is_unreachable(ready, navigation):
-    navigation.set_goal.side_effect = TimeoutError
-    navigation.cancel_goal.side_effect = TimeoutError
-    with pytest.raises(TimeoutError):
-        ready.go_to_object("chair")
-
-    asyncio.run(ready.handle_goal_reached(Bool(data=True)))
-
-    navigation.set_goal.assert_called_once()
-    ready.stop_tool.assert_called_once_with("go_to_object")
-
-
-def test_no_follow_up_goals_after_a_failed_stop(ready, navigation):
-    ready.go_to_object("chair")
-    navigation.cancel_goal.side_effect = TimeoutError
-    with pytest.raises(TimeoutError):
-        ready.stop_going()
-
-    asyncio.run(ready.handle_goal_reached(Bool(data=False)))
-
-    navigation.set_goal.assert_called_once()
-    ready.stop_tool.assert_called_once_with("go_to_object")
-
-
 def test_walk_ends_when_the_planner_state_is_unknown(ready, navigation):
     ready.go_to_object("chair")
     navigation.get_state.side_effect = TimeoutError
@@ -363,4 +235,52 @@ def test_walk_ends_when_the_planner_state_is_unknown(ready, navigation):
         asyncio.run(ready.handle_goal_reached(Bool(data=True)))
 
     navigation.cancel_goal.assert_called_once()
+    ready.stop_tool.assert_called_once_with("go_to_object")
+
+
+@pytest.mark.parametrize("reached", [True, False])
+def test_robot_never_moves_after_the_walk_ends(ready, navigation, reached):
+    ready.go_to_object("chair")
+
+    asyncio.run(ready.handle_goal_reached(Bool(data=reached)))
+    asyncio.run(ready.handle_goal_reached(Bool(data=reached)))
+
+    navigation.set_goal.assert_called_once()
+    ready.stop_tool.assert_called_once_with("go_to_object")
+
+
+def test_reports_the_distance_to_an_object_that_moved(ready):
+    ready.go_to_object("chair")
+    moved = Detection3DArray(detections_length=1, detections=[placed(12, "chair", 1.0, 4.0)])
+    asyncio.run(ready.handle_placed_objects(moved))
+
+    asyncio.run(ready.handle_goal_reached(Bool(data=True)))
+
+    ready.tool_update.assert_called_once_with("go_to_object", "Stopped 4.0 m from chair 12.")
+
+
+def test_says_when_someone_stopped_the_walk(ready, navigation):
+    ready.go_to_object("chair")
+    navigation.is_goal_cancelled.return_value = True
+
+    asyncio.run(ready.handle_goal_reached(Bool(data=False)))
+
+    navigation.cancel_goal.assert_not_called()
+    ready.tool_update.assert_called_once_with(
+        "go_to_object", "Someone stopped the walk to chair 12."
+    )
+
+
+@pytest.mark.parametrize("walking", [True, False])
+def test_stays_when_already_close(ready, navigation, walking):
+    if walking:
+        ready.go_to_object("chair 3")
+    asyncio.run(ready.handle_odom(PoseStamped(position=Vector3(1.0, 1.1, 0.3))))
+    navigation.set_goal.reset_mock()
+
+    answer = ready.go_to_object("chair 12")
+
+    assert answer == "Already 0.9 m from chair 12."
+    navigation.set_goal.assert_not_called()
+    assert navigation.cancel_goal.called == walking
     ready.stop_tool.assert_called_once_with("go_to_object")

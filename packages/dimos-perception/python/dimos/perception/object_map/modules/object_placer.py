@@ -107,13 +107,18 @@ class ObjectPlacer(Module):
         self._waiting: list[Sighting] = []
 
     async def handle_camera_info(self, camera_info: CameraInfo) -> None:
+        first = self._camera_info is None
         self._camera_info = camera_info
+        with self._lock:
+            # A short replay may send nothing more.
+            if first and self._cloud is not None:
+                self._place(_recent(self._waiting, self._cloud.ts), self._cloud)
 
     async def handle_color_image(self, image: Image) -> None:
         delay = SIMULATOR_DELAY if self.config.g.simulation else CAMERA_DELAY
         taken = image.ts - delay
         world_to_optical = self.tfbuffer.get("camera_optical", "world", taken, POSE_TOLERANCE)
-        if world_to_optical is None or self._camera_info is None:
+        if world_to_optical is None:
             return
         sightings = [
             Sighting(image.ts, found.name, found.confidence, found.bbox, world_to_optical)
@@ -123,7 +128,7 @@ class ObjectPlacer(Module):
         with self._lock:
             self._waiting = _recent(self._waiting, image.ts) + sightings
             if self._cloud is not None and abs(image.ts - self._cloud.ts) < RETRY_FOR:
-                self._place(sightings, self._cloud, self._camera_info)
+                self._place(sightings, self._cloud)
 
     def _on_lidar(self, scan: PointCloud2) -> None:
         with self._lock:
@@ -149,8 +154,7 @@ class ObjectPlacer(Module):
             self._cloud = cloud
             self._groups = PointGroups(cloud.points_f32())
             # More lidar gives a better position.
-            if self._camera_info is not None:
-                self._place(self._waiting, self._cloud, self._camera_info)
+            self._place(self._waiting, self._cloud)
 
     def _on_keyframes(self, keyframes: PoseArray) -> None:
         with self._lock:
@@ -160,13 +164,13 @@ class ObjectPlacer(Module):
             if self._cloud is not None:
                 self._publish(self._cloud)
 
-    def _place(
-        self, sightings: list[Sighting], cloud: PointCloud2, camera_info: CameraInfo
-    ) -> None:
+    def _place(self, sightings: list[Sighting], cloud: PointCloud2) -> None:
         """Place or re-place sightings, then publish the map."""
+        if self._camera_info is None:
+            return
         new = []
         for sighting in sightings:
-            points = place_box(sighting.box, cloud, camera_info, sighting.world_to_optical)
+            points = place_box(sighting.box, cloud, self._camera_info, sighting.world_to_optical)
             if points is None:
                 continue
             if not sighting.placed:

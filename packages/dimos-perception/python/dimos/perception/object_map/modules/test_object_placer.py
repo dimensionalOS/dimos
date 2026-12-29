@@ -387,3 +387,14 @@ async def test_uses_the_camera_pose_from_before_the_delay(
     await placer.handle_color_image(photo(10.0))
 
     assert lookup.call_args.args[2] == pytest.approx(pose_time)
+
+
+async def test_photos_wait_for_the_camera_info(placer, publish):
+    camera_info, placer._camera_info = placer._camera_info, None
+    placer._on_lidar(chair_scan(10.0))
+    await placer.handle_color_image(photo(10.0))
+    await placer.handle_color_image(photo(10.1))
+
+    await placer.handle_camera_info(camera_info)
+
+    assert [placed["label"] for placed in published(publish)] == ["chair id=0"]
