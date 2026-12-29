@@ -208,6 +208,7 @@ class WorldMirror:
         self.current: WorldState | None = None
         self.recoveries = 0
         self._latest: tuple[str, int, str, int] | None = None
+        self._latest_time_ns = -1
 
     def apply(self, packet: WorldState) -> WorldState | None:
         current = self.current
@@ -219,12 +220,21 @@ class WorldMirror:
             # Epoch orders the run. Sequence numbers belong to their own producer.
             if h.epoch < self._latest[1]:
                 return None
+            # Sequence numbers restart on a handoff. Simulation time remains
+            # ordered across sources on this clock within the same epoch.
+            if (
+                h.epoch == self._latest[1]
+                and h.source_id != self._latest[2]
+                and h.time_ns <= self._latest_time_ns
+            ):
+                return None
             if stamp[:3] == self._latest[:3] and (
                 h.sequence < self._latest[3] or (stamp == self._latest and current is not None)
             ):
                 return None
         validate_state(packet)
         self._latest = stamp
+        self._latest_time_ns = h.time_ns
         if not packet.incremental:
             self.current = packet
             return packet
@@ -243,6 +253,7 @@ class WorldMirror:
             if current.header.sequence >= h.sequence:
                 self.current = current
                 self._latest = h.clock_id, h.epoch, h.source_id, current.header.sequence
+                self._latest_time_ns = current.header.time_ns
                 self.recoveries += 1
                 return current
             if current.header.sequence != packet.base_sequence:

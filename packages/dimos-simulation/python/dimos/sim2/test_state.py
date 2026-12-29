@@ -233,3 +233,10 @@ def test_replacement_producer_has_its_own_sequence_numbers() -> None:
     assert not changes_from(before, after).incremental
     assert mirror.apply(after) is after
     assert mirror.apply(after) is None
+    assert mirror.apply(wire(before)) is None
+    assert mirror.current is after
+    newer = frame(2, x=0.1)
+    newer.header.source_id = after.header.source_id
+    newer.header.time_ns = after.header.time_ns + 2_000_000
+    result = mirror.apply(changes_from(after, newer))
+    assert result is not None and result.header.sequence == 2
