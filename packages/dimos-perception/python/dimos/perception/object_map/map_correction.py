@@ -34,7 +34,7 @@ class MapCorrection:
         self._start = 0
         self._moves: list[NDArray[np.float64]] = []
 
-    def update(self, keyframes: PoseArray, ts: float | None = None) -> None:
+    def update(self, keyframes: PoseArray, ts: float) -> None:
         """Takes all keyframe poses, oldest first."""
         poses = [Transform.from_pose("", pose).to_matrix() for pose in keyframes]
         if not poses:
@@ -42,23 +42,30 @@ class MapCorrection:
         self._start = self._find_start(poses)
         self._latest = poses[self._start :]
         for pose in self._latest[len(self._first) :]:
-            self._times.append(keyframes.ts if ts is None else ts)
+            self._times.append(ts)
             self._first.append(pose)
         self._moves = [
             now @ np.linalg.inv(first) for now, first in zip(self._latest, self._first, strict=True)
         ]
 
     def _find_start(self, poses: list[NDArray[np.float64]]) -> int:
-        """Skip a saved map, which joins in front of our keyframes."""
+        """Skip a saved map, which joins in front of new keyframes."""
         after_saved_map = max(len(poses) - len(self._latest) - 1, self._start)
         if not self._latest:
             return after_saved_map
-        for start in range(after_saved_map, self._start - 1, -1):
-            if np.allclose(poses[start], self._latest[0], atol=SMALLEST_MOVE):
-                return start
-        # Our first pose moved, so go by count.
+        # Most known poses are usually unchanged.
+        starts = range(self._start, after_saved_map + 1)
+        unchanged = [
+            np.isclose(poses[start : start + len(self._latest)], self._latest, atol=SMALLEST_MOVE)
+            .all(axis=(1, 2))
+            .sum()
+            for start in starts
+        ]
+        likely = [
+            start for start, same in zip(starts, unchanged, strict=True) if same == max(unchanged)
+        ]
         added = len(poses) - len(self._latest) - self._start
-        return self._start if added < MIN_SAVED_MAP else after_saved_map
+        return likely[0] if added < MIN_SAVED_MAP else likely[-1]
 
     def at(self, ts: float) -> NDArray[np.float64]:
         """The move for things seen at this time."""

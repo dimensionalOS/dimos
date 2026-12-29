@@ -25,6 +25,7 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
 from dimos.msgs.nav_msgs.Path import Path
 from dimos.msgs.sensor_msgs.Image import Image
+from dimos.navigation.spec import NO_HEADING
 from dimos.utils.data import get_data
 
 
@@ -79,9 +80,10 @@ def test_short_path_only_turns(length) -> None:
     assert [pose.orientation.euler.z for pose in resampled.poses] == pytest.approx([1.5, 1.5])
 
 
-def test_short_path_without_a_goal_heading_keeps_its_direction() -> None:
+@pytest.mark.parametrize("no_heading", [(0.0, 0.0, 0.0, 1.0), NO_HEADING])
+def test_short_path_without_a_goal_heading_keeps_its_direction(no_heading) -> None:
     path = Path(poses=[PoseStamped(position=[0.0, y, 0.0]) for y in (0.0, 0.05)])
-    goal = Pose(Vector3(0.0, 0.05, 0.0))
+    goal = Pose(Vector3(0.0, 0.05, 0.0), Quaternion(*no_heading))
 
     resampled = smooth_resample_path(path, goal, 0.1)
 

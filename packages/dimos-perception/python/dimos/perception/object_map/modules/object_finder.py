@@ -48,7 +48,7 @@ class ObjectFinder(Module):
 
     async def handle_placed_objects(self, objects: Detection3DArray) -> None:
         self._objects = objects.detections
-        # The object can move while we walk.
+        # The object can move during the walk.
         for found in self._objects:
             if self._going_to is not None and found.id == self._going_to.id:
                 self._going_to = found
@@ -87,7 +87,7 @@ class ObjectFinder(Module):
 
     async def handle_stop_movement(self, stop: Bool) -> None:
         if stop.data and self._going_to is not None:
-            # We may have just sent another goal.
+            # Another goal may have just been sent.
             self._finish(f"Someone stopped the walk to {_name(self._going_to)}.")
             self._navigation.cancel_goal(reason="ObjectFinder: someone took over")
 

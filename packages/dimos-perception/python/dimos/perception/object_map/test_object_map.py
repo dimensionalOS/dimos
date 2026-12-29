@@ -21,7 +21,7 @@ from dimos.msgs.geometry_msgs.PoseArray import PoseArray
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.std_msgs.Header import Header
 from dimos.perception.object_map.map_correction import MapCorrection
-from dimos.perception.object_map.object_map import MAX_SIGHTINGS, ObjectMap, Sighting
+from dimos.perception.object_map.object_map import MAX_PHOTOS, MAX_SIGHTINGS, ObjectMap, Sighting
 
 LEFT = (0.0, 0.0, 100.0, 100.0)
 RIGHT = (200.0, 0.0, 300.0, 100.0)
@@ -120,8 +120,10 @@ def test_sighting_that_moves_away_becomes_its_own_object(object_map):
 def test_object_moves_with_the_map(object_map):
     object_map.add(sighting(1.0, 3.0))
     correction = MapCorrection()
-    correction.update(PoseArray(Header(1.0, "world"), [Pose(0.0, 0.0, 0.0)]))
-    correction.update(PoseArray(Header(2.0, "world"), [Pose(0.0, 0.7, 0.0), Pose(1.0, 0.0, 0.0)]))
+    correction.update(PoseArray(Header(1.0, "world"), [Pose(0.0, 0.0, 0.0)]), 1.0)
+    correction.update(
+        PoseArray(Header(2.0, "world"), [Pose(0.0, 0.7, 0.0), Pose(1.0, 0.0, 0.0)]), 2.0
+    )
 
     object_map.move(correction)
 
@@ -147,8 +149,10 @@ def test_neighbors_stay_apart_when_the_map_moves(object_map):
     for ts, x in ((1.0, 3.0), (2.0, 4.0)):
         object_map.add(sighting(ts, x))
     correction = MapCorrection()
-    correction.update(PoseArray(Header(1.0, "world"), [Pose(0.0, 0.0, 0.0)]))
-    correction.update(PoseArray(Header(3.0, "world"), [Pose(1.0, 0.0, 0.0), Pose(5.0, 0.0, 0.0)]))
+    correction.update(PoseArray(Header(1.0, "world"), [Pose(0.0, 0.0, 0.0)]), 1.0)
+    correction.update(
+        PoseArray(Header(3.0, "world"), [Pose(1.0, 0.0, 0.0), Pose(5.0, 0.0, 0.0)]), 3.0
+    )
 
     object_map.move(correction)
 
@@ -229,3 +233,26 @@ def test_stray_photo_no_longer_counts(object_map):
     object_map.refresh()
 
     assert [found.photos() for found in object_map.objects] == [1, 1]
+
+
+def test_photo_history_has_a_limit(object_map):
+    for ts in range(MAX_PHOTOS + 5):
+        object_map.add(sighting(float(ts), 3.0))
+
+    assert [found.photos() for found in object_map.objects] == [MAX_PHOTOS]
+
+
+def test_sighting_older_than_the_history_can_leave(object_map):
+    old = sighting(0.0, 9.0)
+    for each in (old, sighting(0.1, 9.0), sighting(0.2, 9.0)):
+        object_map.add(each)
+    for ts in range(1, MAX_PHOTOS + 1):
+        object_map.add(sighting(float(ts), 3.0))
+    old.place(np.array([[3.0, 0.0, 0.5]]), 0.0)
+    object_map.refresh()
+    assert [found.photos() for found in object_map.objects] == [MAX_PHOTOS, 2]
+
+    old.place(np.array([[9.0, 0.0, 0.5]]), 0.0)
+    object_map.refresh()
+
+    assert sorted(found.photos() for found in object_map.objects) == [3, MAX_PHOTOS]

@@ -137,6 +137,7 @@ async def test_chair_follows_loop_closure(placer, publish):
     await placer.handle_color_image(photo(10.0))
     await placer.handle_color_image(photo(10.1))
 
+    placer._on_lidar(chair_scan(11.0))
     placer._on_keyframes(
         PoseArray(Header(11.0, "world"), [Pose(0.0, 0.5, 0.0), Pose(4.0, 0.0, 0.0)])
     )
@@ -284,6 +285,7 @@ def test_listens_to_lidar_and_map_corrections(placer, publish):
 async def test_new_objects_use_the_corrected_map(placer, publish):
     placer._on_lidar(chair_scan(10.0))
     placer._on_keyframes(PoseArray(Header(10.0, "world"), [Pose(0.0, 0.0, 0.0)]))
+    placer._on_lidar(chair_scan(12.0))
     placer._on_keyframes(
         PoseArray(Header(12.0, "world"), [Pose(0.0, 0.5, 0.0), Pose(9.0, 0.0, 0.0)])
     )
@@ -313,6 +315,35 @@ async def test_map_corrections_work_after_a_loop(placer, publish):
 
     [placed] = published(publish)
     assert placed["position"]["y"] == pytest.approx(0.5, abs=0.05)
+
+
+async def test_keyframes_between_rebuilds_keep_their_time(placer, publish):
+    placer._on_lidar(chair_scan(9.5))
+    placer._on_keyframes(PoseArray(Header(60.0, "world"), [Pose(0.0, 0.0, 0.0)]))
+    placer._on_lidar(chair_scan(10.0))
+    placer._on_lidar(chair_scan(10.4))
+    placer._on_keyframes(
+        PoseArray(Header(60.9, "world"), [Pose(0.0, 0.0, 0.0), Pose(4.0, 0.0, 0.0)])
+    )
+    await placer.handle_color_image(photo(10.0))
+    await placer.handle_color_image(photo(10.1))
+
+    corrected = [Pose(0.0, 0.5, 0.0), Pose(4.0, 0.0, 0.0), Pose(8.0, 0.0, 0.0)]
+    placer._on_keyframes(PoseArray(Header(61.5, "world"), corrected))
+
+    [placed] = published(publish)
+    assert placed["position"]["y"] == pytest.approx(0.5, abs=0.05)
+
+
+async def test_late_scan_keeps_waiting_photos(placer, publish):
+    placer._on_lidar(chair_scan(13.0, x=-5.0))
+    await placer.handle_color_image(photo(15.0))
+    await placer.handle_color_image(photo(15.1))
+
+    placer._on_lidar(chair_scan(10.9, x=-5.0))
+    placer._on_lidar(chair_scan(15.5))
+
+    assert len(published(publish)) == 1
 
 
 async def test_loop_forgets_old_corrections(placer, publish):

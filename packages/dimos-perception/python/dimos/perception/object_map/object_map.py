@@ -28,6 +28,7 @@ from dimos.perception.object_map.yaw import mean_yaw
 SAME_OBJECT = 0.6  # meters
 SAME_BOX = 0.6  # overlap, from 0 to 1
 MAX_SIGHTINGS = 50
+MAX_PHOTOS = 1000
 
 BoxesByPhoto = dict[float, list[BoundingBox]]
 
@@ -81,6 +82,8 @@ class MapObject:
 
     def refresh(self) -> None:
         """Agree on one label and one box."""
+        while len(self.boxes) > MAX_PHOTOS:
+            del self.boxes[min(self.boxes)]
         for sighting in self.sightings:
             sighting.changed = False
         self.label = Counter(seen.label for seen in self.sightings).most_common(1)[0][0]
@@ -124,6 +127,8 @@ class MapObject:
             strays = self._far_from(oldest.center)
         for stray in strays:
             self.sightings.remove(stray)
+            if stray.box not in self.boxes.get(stray.ts, []):
+                continue
             self.boxes[stray.ts].remove(stray.box)
             if not self.boxes[stray.ts]:
                 del self.boxes[stray.ts]

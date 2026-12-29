@@ -23,6 +23,7 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Path import Path
+from dimos.navigation.spec import NO_HEADING
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.transform_utils import euler_to_quaternion
 
@@ -194,11 +195,13 @@ def smooth_resample_path(
     total_length = np.sum(segment_lengths)
 
     if total_length < spacing:
-        _add_orientations_to_path(path, goal_pose.orientation)
-        if goal_pose.orientation != Quaternion(0, 0, 0, 1):
-            # Too short to walk, so only turn
-            for pose in path.poses:
-                pose.orientation = goal_pose.orientation
+        no_heading = Quaternion(0, 0, 0, 1)
+        if goal_pose.orientation in (no_heading, Quaternion(*NO_HEADING)):
+            _add_orientations_to_path(path, no_heading)
+            return path
+        # Too short to walk, so only turn
+        for pose in path.poses:
+            pose.orientation = goal_pose.orientation
         return path
 
     # Upsample: create many points along the original path using linear interpolation

@@ -100,6 +100,7 @@ class ObjectPlacer(Module):
         self._lidar = RecentLidar()
         self._cloud: PointCloud2 | None = None
         self._built = -math.inf
+        self._newest_scan = -math.inf
         self._old_scans = 0
         self._map.clear()
         self._correction = MapCorrection()
@@ -136,7 +137,8 @@ class ObjectPlacer(Module):
                 self._publish(scan)
             self._old_scans = 0
             self._lidar.add(scan)
-            if abs(scan.ts - self._built) < RETRY_EVERY:
+            self._newest_scan = max(self._newest_scan, scan.ts)
+            if scan.ts - self._built < RETRY_EVERY:
                 return
             self._built = scan.ts
             self._waiting = _recent(self._waiting, scan.ts)
@@ -152,9 +154,8 @@ class ObjectPlacer(Module):
 
     def _on_keyframes(self, keyframes: PoseArray) -> None:
         with self._lock:
-            # The mapper's clock runs ahead after a loop.
-            ahead = keyframes.ts - RETRY_FOR > self._built > -math.inf
-            self._correction.update(keyframes, self._built if ahead else keyframes.ts)
+            # Looped replays put the mapper ahead.
+            self._correction.update(keyframes, min(keyframes.ts, self._newest_scan))
             self._map.move(self._correction)
             if self._cloud is not None:
                 self._publish(self._cloud)
