@@ -49,14 +49,40 @@ AIC_LOOP_DIR = "m20_sim2/aic_loop1_v3831"
 # The recording's walk around the block (its camera's poses, in the scene's frame): the scene is kept along it, and mapped from it.
 AIC_WALK = AIC_LOOP_DATASET / "sim_live" / "traj.npz"
 
-# Jeff's sim test spawn, robot_open (spawns.v3241): on the sidewalk at (51.4, -29.7), its floor at z -4.014, facing -115 deg. A robot's USD stands on its own origin (the M20's body link is authored at its standing height), so the spawn point is on the floor, its volume the space above it the M20 takes; the M20's USD as authored has its legs straight, its wheels 4 cm under its origin, so the volume reaches 0.1 m under the floor.
+# Jeff's sim test spawn, robot_open (spawns.v3241): on the sidewalk at (51.4, -29.7), its floor at z -4.014, facing -115 deg; its volume (the space the M20 takes above it) is measured from the M20's body when the scene is built.
 ROBOT_OPEN = Spawn(
     path="/dimpi5_loop/spawns/robot_open",
     translate=(51.4, -29.7, -4.014),
     yaw_deg=-115.0,
-    low=(-0.6, -0.45, -0.1),
-    high=(0.6, 0.45, 1.3),
 )
+# Room left around the M20's own bounds in its spawn volume, so it fits as it settles onto the floor and its legs swing.
+SPAWN_MARGIN_M = 0.1
+
+
+def m20_spawn_volume(
+    margin_m: float,
+) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """The M20 body's bounds (its frame, meshes resolved), ``margin_m`` wider on every side."""
+    from dimos.m20_sim2.modules.robot import M20BodyConfig
+    from dimos.utils.usd_utils.pxr import layer_from, load_pxr
+
+    pxr = load_pxr()
+    body = M20BodyConfig().usd
+    stage = pxr.Usd.Stage.Open(layer_from(pxr, body.usd, "the M20", body.asset_root))
+    cache = pxr.UsdGeom.BBoxCache(
+        pxr.Usd.TimeCode.Default(),
+        [pxr.UsdGeom.Tokens.default_, pxr.UsdGeom.Tokens.render, pxr.UsdGeom.Tokens.proxy],
+    )
+    box = pxr.Gf.Range3d()
+    for prim in stage.GetPseudoRoot().GetChildren():
+        box.UnionWith(cache.ComputeWorldBound(prim).ComputeAlignedRange())
+    lo, hi = box.GetMin(), box.GetMax()
+    return (
+        (lo[0] - margin_m, lo[1] - margin_m, lo[2] - margin_m),
+        (hi[0] + margin_m, hi[1] + margin_m, hi[2] + margin_m),
+    )
+
+
 AIC_LOOP = Simplification(
     center=(ROBOT_OPEN.translate[0], ROBOT_OPEN.translate[1]),
     # the patrol's stops within one Airy range of robot_open, and the buildings a further Airy range out that the lidars and relocalization see from them
@@ -131,7 +157,11 @@ def main() -> None:
     )
     args = parser.parse_args()
     out = args.out or get_generated_data_dir(AIC_LOOP_DIR)
-    how = along_walk(AIC_LOOP, args.walk.expanduser())
+    low, high = m20_spawn_volume(SPAWN_MARGIN_M)
+    how = replace(
+        along_walk(AIC_LOOP, args.walk.expanduser()),
+        spawns=(replace(ROBOT_OPEN, low=low, high=high),),
+    )
     source = args.source.expanduser()
     # a pinned checkpoint names its version and content hash beside its root layer
     manifest = source.parent / "MANIFEST.json"
