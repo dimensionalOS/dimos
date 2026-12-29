@@ -81,6 +81,13 @@ of a `WorldState`. Unstamped events take the latest graph time at receipt,
 even when the clock topic is filtered out. MCAP `log_time` still records
 host receipt for diagnostics. dimOS replay uses `publish_time`. Include
 the clock topic when recording if downstream modules need ticks on replay.
+Replay restores the original clock topic, including names like `sim/ticks`, from
+the recording. Use the same `clock_topic` for consumers. Replay a recorded clock
+once per run. Looping would rewind it while consumers still hold the previous
+run's state, so replay rejects that combination.
+
+Streaming joint and Twist velocity tasks assume live input by default. Set
+`live_input=False` for a simulated producer whose watchdog should pause with physics.
 
 Python modules can use `self.sleep(seconds)`, `await self.clock.sleep_async(seconds)`
 or `self.clock.ticks(period)`. A synchronous wait returns true on interruption.

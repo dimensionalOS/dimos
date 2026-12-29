@@ -29,6 +29,7 @@ import fnmatch
 import os
 from pathlib import Path
 import queue
+import re
 import threading
 import time
 from typing import TYPE_CHECKING, Any
@@ -103,13 +104,24 @@ class TransportRecorder:
         self._writer.start()
 
     def _drain(self) -> None:
+        used: set[str] = set()
         while (item := self._queue.get()) is not None:
             name, stream_type, msg, ts = item
             try:
                 stream = self._streams.get(name)
                 if stream is None:
                     codec = codec_for(stream_type, sample=msg)
-                    stream = self.store.stream(name, stream_type, codec=codec)
+                    # SQL identifiers cannot contain a namespace separator. Retain the
+                    # wire name in the registry, even when two names have the same slug.
+                    identifier = re.sub(r"[^a-zA-Z0-9_]", "_", name.strip("/"))
+                    if not identifier or not identifier[0].isalpha():
+                        identifier = "stream_" + identifier
+                    while identifier.casefold() in used:
+                        identifier += "_"
+                    stream = self.store.stream(
+                        identifier, stream_type, codec=codec, recorded_topic=name
+                    )
+                    used.add(identifier.casefold())
                     self._streams[name] = stream
                 stream.append(msg, ts=ts)
             except Exception:
@@ -135,6 +147,10 @@ class TransportRecorder:
         def on_msg(msg: Any) -> None:
             try:
                 ts = observation_time(msg, self._clock)
+            except Exception:
+                logger.exception("--record: skipping invalid timestamp on %s", name)
+                return
+            try:
                 self._queue.put_nowait((name, stream_type, msg, ts))
             except queue.Full:
                 self.dropped += 1

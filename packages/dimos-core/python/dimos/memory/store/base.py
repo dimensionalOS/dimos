@@ -173,6 +173,10 @@ class Store(Configurable, CompositeResource):
         """Return names of all streams in this store."""
         return list(self._streams.keys())
 
+    def recorded_topic(self, name: str) -> str:
+        """Original transport topic for a recorded stream, if known."""
+        return name
+
     @abstractmethod
     def pose_counts(self) -> dict[str, int]:
         """Observations with an attached pose, per stream."""

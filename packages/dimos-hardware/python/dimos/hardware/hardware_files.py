@@ -77,22 +77,22 @@ class HardwareFiles:
         """``root.usda`` as provided."""
         return self._usd.decode()
 
-    def announcement(self) -> File:
+    def announcement(self, *, ts: float | None = None) -> File:
         """``root.usda`` whole, published once the module can answer requests."""
-        return File(HARDWARE_USD, self._usd)
+        return File(HARDWARE_USD, self._usd, ts=ts)
 
-    def reply(self, uri: str) -> File:
+    def reply(self, uri: str, *, ts: float | None = None) -> File:
         """The whole file, or one with empty data for a uri this does not provide."""
         if uri == HARDWARE_USD:
-            return File(uri, self._usd)
+            return File(uri, self._usd, ts=ts)
         path = self._files.get(uri) if uri.startswith(FILES + "/") else None
         if path is None:
-            return File(uri, b"")
+            return File(uri, b"", ts=ts)
         try:
-            return File(uri, path.read_bytes())
+            return File(uri, path.read_bytes(), ts=ts)
         except OSError as error:
             logger.warning(f"hardware_file_request for {uri!r}: {path} cannot be read: {error}")
-            return File(uri, b"")
+            return File(uri, b"", ts=ts)
 
 
 def _served(path: str, folder: str) -> str:

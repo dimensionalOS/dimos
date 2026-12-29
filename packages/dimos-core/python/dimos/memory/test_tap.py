@@ -21,12 +21,14 @@ import numpy as np
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.core.clock import Clock
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.global_config import global_config
 from dimos.core.stream import Transport
 from dimos.memory import tap
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.tap import TransportRecorder
+from dimos.memory.timestamps import observation_time
 from dimos.memory.utils.time_window import RecordingWindow
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -82,6 +84,16 @@ def test_taps_matching_dimos_streams(tmp_path: Path) -> None:
     assert store.list_streams() == ["odom"]
     assert [o.ts for o in store.stream("odom", PoseStamped)] == [1.0, 2.0]
     store.stop()
+
+
+def test_zero_stamp_is_unset_only_on_host(mocker) -> None:
+    host = Clock(False)
+    mocker.patch.object(host, "time", return_value=12345.0)
+    pose = PoseStamped.lcm_decode(PoseStamped(ts=0.0).lcm_encode())
+    assert observation_time(pose, host) == 12345.0
+    sim = Clock(True)
+    sim.advance(SampleHeader(clock_id="test", time_ns=15_000_000))
+    assert observation_time(pose, sim) == 0.0
 
 
 @pytest.mark.parametrize("ts", [10, 10.0])
@@ -204,10 +216,13 @@ def test_recording_leaves_the_rust_engine_to_dimos_run(
     assert not any(tmp_path.rglob("memory.*"))
 
 
+@pytest.mark.parametrize("clock_topic", ["clock", "sim/ticks"])
 @pytest.mark.parametrize("record_clock", [True, False])
 def test_simulated_recording_replays_all_streams_in_one_window(
-    tmp_path, mocker, monkeypatch, record_clock
+    tmp_path, mocker, monkeypatch, record_clock, clock_topic
 ):
+    monkeypatch.setattr(global_config, "clock_topic", clock_topic)
+    stream_name = clock_topic.replace("/", "_")
     monkeypatch.setattr(tap, "RECORDINGS_DIR", tmp_path)
     monkeypatch.setenv("DIMOS_RUN_ID", "test-clock")
     monkeypatch.setattr(global_config, "record", "sqlite")
@@ -247,9 +262,10 @@ def test_simulated_recording_replays_all_streams_in_one_window(
     assert not ticks.callbacks
     with SqliteStore(path=str(tap.recording_dir() / "memory.db"), must_exist=True) as store:
         window = RecordingWindow.from_store(store, 0.0, 0.03)
-        assert (global_config.clock_topic in store.list_streams()) == record_clock
+        assert (stream_name in store.list_streams()) == record_clock
         if record_clock:
-            assert [row.ts for row in store.stream(global_config.clock_topic)] == [
+            assert store.recorded_topic(stream_name) == clock_topic
+            assert [row.ts for row in store.stream(stream_name)] == [
                 0,
                 0.005,
                 0.02,

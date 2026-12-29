@@ -44,6 +44,8 @@ from dimos.memory.cli.dataset import open_dataset, open_store, resolve_dataset, 
 from dimos.memory.store.base import Store
 from dimos.memory.tap import check_topics, matching
 from dimos.memory.utils.time_window import RecordingWindow
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.utils.generic import classproperty
 from dimos.utils.logging_config import setup_logger
 from dimos.visualization.rerun.constants import is_rerun_bridge
@@ -101,10 +103,16 @@ def _wire_type(t: type) -> type:
 
 def stream_types_of(dataset: str) -> dict[str, type]:
     """Stream name -> port type for every stream in *dataset*."""
+    return _recorded_streams(dataset)[0]
+
+
+def _recorded_streams(dataset: str) -> tuple[dict[str, type], dict[str, str]]:
     store = open_dataset(dataset)
     store.start()
     try:
-        return {n: _wire_type(t) for n, t in stream_payload_types(store).items()}
+        types = {n: _wire_type(t) for n, t in stream_payload_types(store).items()}
+        topics = {n: store.recorded_topic(n) for n in types}
+        return types, topics
     finally:
         store.stop()
 
@@ -120,6 +128,7 @@ class ReplayModule(Module):
 
     config: ReplayModuleConfig
     stream_types: dict[str, type] = {}  # set by replay_module()
+    _recorded_topics: dict[str, str] = {}
     topics: str = "*"  # set by replay_module(); carried to workers via the blueprint kwargs
     _store: Store | None = None
     _static: list[tuple[Out[Any], Any]] = []
@@ -128,7 +137,18 @@ class ReplayModule(Module):
     def blueprint(cls) -> Any:  # noqa: N805
         from dimos.core.coordination.blueprints import Blueprint
 
-        return partial(Blueprint.create, cls, topics=cls.topics)  # type: ignore[arg-type]
+        def build(**kwargs: Any) -> Blueprint:
+            kwargs.setdefault("topics", cls.topics)
+            blueprint = Blueprint.create(cls, **kwargs)  # type: ignore[arg-type]
+            return blueprint.remappings(
+                [
+                    (blueprint.blueprints[0].name, name, topic)
+                    for name, topic in cls._recorded_topics.items()
+                    if topic != name
+                ]
+            )
+
+        return build
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -150,8 +170,8 @@ class ReplayModule(Module):
                 raise
 
     def _add_ports(self) -> None:
-        types = stream_types_of(self.config.dataset)
-        for name in _port_names(self.config.topics, types):
+        types, self._recorded_topics = _recorded_streams(self.config.dataset)
+        for name in _port_names(self.config.topics, types, self._recorded_topics):
             setattr(self, name, Out(types[name], name, self))
 
     @rpc
@@ -162,9 +182,19 @@ class ReplayModule(Module):
 
     def _start(self) -> None:
         """Open the recording and fill the playback buffer; runs once, under the start lock."""
-        super().start()
         if not self.config.dataset:
             raise ValueError("no recording: pass --replay-db <memory.db>")
+        ports = self.outputs
+        if self._recorded_topics and self.config.topics != "*":
+            types = {name: port.type for name, port in ports.items()}
+            selected = _port_names(self.config.topics, types, self._recorded_topics)
+            ports = {name: ports[name] for name in selected}
+        if self.config.loop and any(port.type is SampleHeader for port in ports.values()):
+            # Offsetting the scheduler cannot reset downstream clocks or stamped messages.
+            raise ValueError(
+                "Cannot loop a recorded simulation clock. Replay once or exclude the clock topic."
+            )
+        super().start()
         path = recording_path(self.config.dataset)
         store: Store = open_store(path)
         store.start()
@@ -172,9 +202,7 @@ class ReplayModule(Module):
         window = RecordingWindow.from_store(store, self.config.seek or 0.0, self.config.duration)
         available = set(store.list_streams())
         sources = {
-            n: source
-            for n in self.outputs
-            if (source := self._stream_name(n, available)) is not None
+            n: source for n in ports if (source := self._stream_name(n, available)) is not None
         }
         missing = sorted(n for n, source in sources.items() if source not in available)
         if missing:
@@ -185,11 +213,15 @@ class ReplayModule(Module):
             if source in available
         }
         bounds = {n: (r.first().ts, r.last().ts) for n, r in rows.items() if r.count()}
-        # A stream whose rows all carry one timestamp (camera_info recorded from a
-        # constant stamped at import, often long before the run) is republished at
-        # 1 Hz instead of replayed, and does not start the timeline: otherwise the
-        # replay would spend that lead time emitting nothing.
-        static = {n for n, (first, last) in bounds.items() if first == last and rows[n].count() > 1}
+        # Only constant metadata can predate the run and be republished at 1 Hz.
+        # Commands and other events can legitimately share one physics tick.
+        static = {
+            n
+            for n, (first, last) in bounds.items()
+            if first == last
+            and (self.outputs[n].type is CameraInfo or n.endswith(("camera_info", "tf_static")))
+            and _constant_metadata(rows[n])
+        }
         self._static = [(self.outputs[n], rows[n].first().data) for n in static]
         self._rows = {n: r for n, r in rows.items() if n not in static}
         timed = [bounds[n] for n in self._rows if n in bounds]
@@ -400,15 +432,32 @@ def recording_path(dataset: str) -> Path:
     return max(recordings, key=lambda p: p.stat().st_mtime)
 
 
+def _constant_metadata(rows: Stream[Any]) -> bool:
+    if rows.count() < 2:
+        return False
+    first = rows.first().data
+    if not hasattr(first, "lcm_encode"):
+        return False
+    payload = first.lcm_encode()
+    return all(row.data.lcm_encode() == payload for row in rows)
+
+
 def _republish(port: Out[Any], msg: Any, _tick: int) -> None:
     port.publish(msg)
 
 
-def _port_names(topics: str, types: dict[str, type]) -> list[str]:
-    check_topics(topics, types)
+def _port_names(topics: str, types: dict[str, type], recorded_topics: dict[str, str]) -> list[str]:
+    # Accept both the storage identifier and the original transport topic.
+    selected = matching(topics, [*types, *recorded_topics.values()])
+    if not selected:
+        check_topics(topics, types)
     names = []
-    for n in sorted(matching(topics, types)):
-        if hasattr(ReplayModule, n):
+    for n in sorted(types):
+        if n not in selected and recorded_topics[n] not in selected:
+            continue
+        # Replay uses its private _module_clock. Older recordings can have
+        # output ports named after the newer clock convenience methods.
+        if n not in {"time", "sleep"} and hasattr(ReplayModule, n):
             logger.warning(
                 "Skipping recorded stream %r: it clashes with a ReplayModule attribute", n
             )
@@ -425,14 +474,15 @@ def replay_module(dataset: str, topics: str = "*", name: str = "Replay") -> type
     """
     ports: dict[str, Any] = {}
     if dataset:
-        types = stream_types_of(dataset)
-        for n in _port_names(topics, types):
+        types, recorded_topics = _recorded_streams(dataset)
+        for n in _port_names(topics, types, recorded_topics):
             ports[n] = Out[types[n]]  # type: ignore[valid-type]
     caller = sys._getframe(1).f_globals.get("__name__", __name__)
     namespace = {
         "__annotations__": ports,
         "__module__": caller,
         "stream_types": {n: types[n] for n in ports} if dataset else {},
+        "_recorded_topics": {n: recorded_topics[n] for n in ports} if dataset else {},
         "topics": topics,
     }
     return type(name, (ReplayModule,), namespace)

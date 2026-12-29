@@ -181,7 +181,7 @@ class ModuleBase(Configurable, CompositeResource):
     _loop: asyncio.AbstractEventLoop | None = None
     _loop_thread: threading.Thread | None
     _module_closed: bool = False
-    _module_closed_lock: threading.Lock
+    _module_lifecycle: threading.RLock
     _loop_lock: threading.Lock
     _loop_thread_timeout: float = 2.0
     _main_gen: AsyncGenerator[None, None] | None = None
@@ -197,7 +197,7 @@ class ModuleBase(Configurable, CompositeResource):
         # A recorded graph can itself expose an input/output named "clock".
         if not isinstance(getattr(self, "clock", None), (In, Out, IO)):
             self.clock = self._module_clock
-        self._module_closed_lock = threading.Lock()
+        self._module_lifecycle = threading.RLock()
         self._loop_lock = threading.Lock()
         self._tools = {}
         self._tools_lock = threading.Lock()
@@ -276,56 +276,62 @@ class ModuleBase(Configurable, CompositeResource):
 
     @rpc
     def start(self) -> None:
-        if self._module_closed:
-            self._disposables = None
-            self._module_clock.restart()
-            self._module_closed = self._main_stopping = False
-            for port in [*self.inputs.values(), *self.outputs.values(), *self.ios.values()]:
-                port.owner = self
-            self._open_module()
-        self._start_clock()
+        # Reopening must wait for the previous RPC and event loop to finish closing.
+        with self._module_lifecycle:
+            if self._module_closed:
+                self._disposables = None
+                self._module_clock.restart()
+                self._module_closed = self._main_stopping = False
+                for port in [*self.inputs.values(), *self.outputs.values(), *self.ios.values()]:
+                    port.owner = self
+                self._open_module()
+            self._start_clock()
+        # Setup may be waiting for hardware. Allow stop() to cancel it.
         self._start_main()
         self._auto_bind_handlers()
 
     @rpc
     def stop(self) -> None:
-        self._module_clock.close()
-        self._stop_main()
-        super().stop()
-        self._close_module()
+        with self._module_lifecycle:
+            self._module_clock.close()
+            self._stop_main()
+            super().stop()
+            self._close_module()
 
     def _close_module(self) -> None:
-        with self._module_closed_lock:
+        with self._module_lifecycle:
             if self._module_closed:
                 return
             self._module_closed = True
 
-        self._close_all_tools()
-        self._close_rpc()
+            self._close_all_tools()
+            self._close_rpc()
 
-        # Save into local variables to avoid race when stopping concurrently
-        # (from RPC and worker shutdown)
-        with self._loop_lock:
-            loop_thread = getattr(self, "_loop_thread", None)
-            loop = getattr(self, "_loop", None)
+            # Save into local variables to avoid race when stopping concurrently
+            # (from RPC and worker shutdown)
+            with self._loop_lock:
+                loop_thread = getattr(self, "_loop_thread", None)
+                loop = getattr(self, "_loop", None)
 
-            if loop_thread:
-                if loop_thread.is_alive():
-                    if loop:
-                        loop.call_soon_threadsafe(loop.stop)
-                    loop_thread.join(timeout=self._loop_thread_timeout)
-                self._loop = None
-                self._loop_thread = None
+                if loop_thread:
+                    if loop_thread.is_alive():
+                        if loop:
+                            # Let dispatchers process the cancellations queued by dispose()
+                            # before closing the loop that owns their cleanup callbacks.
+                            loop.call_soon_threadsafe(loop.call_soon, loop.stop)
+                        loop_thread.join(timeout=self._loop_thread_timeout)
+                    self._loop = None
+                    self._loop_thread = None
 
-        if self._tf is not None:
-            self._tf.dispose()
-            self._tf = None
+            if self._tf is not None:
+                self._tf.dispose()
+                self._tf = None
 
-        # Stop transports and break the In/Out -> owner -> self reference
-        # cycle so the instance can be freed by refcount instead of waiting for GC.
-        for attr in [*self.inputs.values(), *self.outputs.values(), *self.ios.values()]:
-            attr.stop()
-            attr.owner = None
+            # Stop transports and break the In/Out -> owner -> self reference
+            # cycle so the instance can be freed by refcount instead of waiting for GC.
+            for attr in [*self.inputs.values(), *self.outputs.values(), *self.ios.values()]:
+                attr.stop()
+                attr.owner = None
 
     def _close_all_tools(self) -> None:
         with self._tools_lock:

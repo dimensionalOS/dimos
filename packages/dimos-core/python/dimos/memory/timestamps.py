@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from dimos.core.clock import NS, Clock
@@ -23,14 +24,17 @@ from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 
 
 def observation_time(msg: Any, clock: Clock) -> float:
-    """Preserve acquisition time, including zero. Only unstamped data uses receipt time."""
+    """Preserve acquisition time. Zero is a valid simulation stamp and unset on the host."""
     # A TF batch has no header of its own. Match the MCAP reader's first transform.
     transforms = getattr(msg, "transforms", None)
     if transforms:
         msg = transforms[0]
     ts = getattr(msg, "ts", None)
     if ts is not None:
-        return float(ts)
+        seconds = float(ts)
+        if not math.isfinite(seconds):
+            raise ValueError("Non-finite measurement timestamp")
+        return seconds if clock.simulated or seconds != 0 else clock.time()
     header = getattr(msg, "header", msg)
     if isinstance(header, SampleHeader):
         if clock.simulated:

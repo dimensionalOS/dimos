@@ -535,7 +535,7 @@ class HardwareModule(TfModule):
             return
         self._hardware_files_ready.set()
         if files is not None:
-            self.hardware_file_response.publish(files.announcement())
+            self.hardware_file_response.publish(files.announcement(ts=self.time()))
 
     @rpc
     def get_usd(self) -> str:
@@ -581,9 +581,9 @@ class HardwareModule(TfModule):
             files = self._hardware_files
         except ImportError:
             # Empty: what this module cannot provide here.
-            self.hardware_file_response.publish(File(request.data, b""))
+            self.hardware_file_response.publish(File(request.data, b"", ts=self.time()))
             return
-        self.hardware_file_response.publish(files.reply(request.data))
+        self.hardware_file_response.publish(files.reply(request.data, ts=self.time()))
 
     @cached_property
     def tf_usd(self) -> UsdModel:

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import threading
+import time
 from typing import TYPE_CHECKING, Any
 
 from dimos.control.task import (
@@ -52,12 +53,14 @@ class JointVelocityTaskConfig:
         priority: Priority for arbitration (higher wins)
         timeout: If no command received for this many seconds, trigger timeout behavior
         zero_on_timeout: If True, send zero velocities on timeout (safety). If False, go inactive.
+        live_input: Use a host watchdog for operator input. Set False for a simulated producer.
     """
 
     joint_names: list[str]
     priority: int = 10
     timeout: float = 0.2  # 200ms default - shorter for safety
     zero_on_timeout: bool = True  # Send zeros to stop motion
+    live_input: bool = True
 
 
 class JointVelocityTask(BaseControlTask):
@@ -145,7 +148,7 @@ class JointVelocityTask(BaseControlTask):
 
             # Check timeout
             if self._config.timeout > 0 and self._velocities is not None:
-                time_since_update = state.t_now - self._last_update_time
+                time_since_update = self._watchdog_time(state.t_now) - self._last_update_time
                 if time_since_update > self._config.timeout:
                     if not self._timed_out:
                         # Teleop sends a zero command on release, then stays silent.
@@ -193,6 +196,12 @@ class JointVelocityTask(BaseControlTask):
                 f"JointVelocityTask {self._name} preempted by {by_task} on joints {joints}"
             )
 
+    def _watchdog_time(self, t_now: float) -> float:
+        # The operator can disconnect while the simulated robot is paused.
+        if self._config.live_input and self._task_clock is not None and self._task_clock.simulated:
+            return time.monotonic()
+        return t_now
+
     def set_velocities(self, velocities: list[float], t_now: float) -> bool:
         """Set target joint velocities.
 
@@ -216,7 +225,7 @@ class JointVelocityTask(BaseControlTask):
             if self._estopped:
                 return False
             self._velocities = list(velocities)
-            self._last_update_time = t_now
+            self._last_update_time = self._watchdog_time(t_now)
             self._active = True
             self._timed_out = False
 
@@ -291,6 +300,7 @@ class JointVelocityTask(BaseControlTask):
 class JointVelocityTaskParams(BaseConfig):
     timeout: float = 0.2
     zero_on_timeout: bool = True
+    live_input: bool = True
 
 
 def create_task(cfg: Any) -> JointVelocityTask:
@@ -302,5 +312,6 @@ def create_task(cfg: Any) -> JointVelocityTask:
             priority=cfg.priority,
             timeout=params.timeout,
             zero_on_timeout=params.zero_on_timeout,
+            live_input=params.live_input,
         ),
     )

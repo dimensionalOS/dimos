@@ -413,16 +413,17 @@ class SimModule(Module):
                     # An inspection can wake physics but must never advance a step.
                     while not self._done.is_set():
                         self._wake.clear()
-                        if self._done.is_set() or (
-                            self._operations.empty() and not self._wake.wait(max(0, deadline - now))
-                        ):
+                        # A continuous backlog of inspections must yield to a due step.
+                        remaining = deadline - time.monotonic()
+                        if self._done.is_set() or remaining <= 0:
+                            break
+                        if self._operations.empty() and not self._wake.wait(remaining):
                             break
                         self._process_operations()
                         if self._paused or self._playback_rate != paced_rate:
                             deadline = time.monotonic()
                             report_at, report_time_ns = deadline, self._time_ns
                             break
-                        now = time.monotonic()
 
         except Exception as error:
             # Thread boundary: preserve the error for RPC/status and unblock startup.

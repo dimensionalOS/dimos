@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 import inspect
+import math
 from pathlib import Path
 import sqlite3
 import time
@@ -355,11 +356,25 @@ class Recorder(MemoryModule):
                 )
             stream.append(msg, ts=ts, pose=pose, tags={"reception_ts": recv_ts})
 
-        # Capture both before dispatch. Only reception_ts is host latency metadata.
+        def stamp(msg: Any) -> tuple[float, float, Any] | None:
+            # Capture before dispatch. Only reception_ts is host latency metadata.
+            try:
+                received = time.time()
+                ts = self._resolve_ts(name, msg)
+                if not math.isfinite(ts):
+                    raise ValueError("Non-finite recording timestamp")
+                return received, ts, msg
+            except Exception:
+                # An exception escaping an Rx operator terminates this subscription.
+                logger.exception("Skipping message with invalid timestamp on %s", name)
+                return None
+
         stamped = input_topic.pure_observable().pipe(
-            ops.map(lambda msg: (time.time(), self._resolve_ts(name, msg), msg))
+            ops.map(stamp), ops.filter(lambda item: item is not None)
         )
-        self.process_observable(stamped, on_msg)
+        # A start and stop can arrive in one tick before the async loop runs.
+        # Keep both by default and let high-rate streams choose a larger buffer.
+        self.process_observable(stamped, on_msg, queue_depth=self.input_queue_depths.get(name, 2))
 
     def _prepare_streams(self) -> None:
         """On APPEND, drop the streams this recorder is about to (re)write — the
@@ -416,7 +431,11 @@ class Recorder(MemoryModule):
         def on_tf(msg: TFMessage) -> None:
             try:
                 for transform in msg.transforms:
-                    tf_stream.append(TFMessage(transform), ts=transform.ts, pose=None)
+                    tf_stream.append(
+                        TFMessage(transform),
+                        ts=observation_time(transform, self._module_clock),
+                        pose=None,
+                    )
             except sqlite3.ProgrammingError:
                 # A late LCM callback raced teardown and hit the closed store.
                 pass

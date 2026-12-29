@@ -20,6 +20,7 @@ import threading
 import time
 from typing import Any
 from unittest import mock
+import uuid
 
 import pytest
 from pytest_mock import MockerFixture
@@ -28,15 +29,21 @@ from reactivex.disposable import Disposable
 from reactivex.testing import TestScheduler
 
 from dimos.constants import HUNG_TEST_TIMEOUT
+from dimos.core.clock import Clock
+from dimos.core.coordination.module_coordinator import stream_name_types
+from dimos.core.global_config import GlobalConfig
 from dimos.core.stream import Out
+from dimos.core.transport_factory import make_transport
 from dimos.memory.replay_module import recorded_rerun_config, replay_module
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.type.observation import Observation
 from dimos.memory.utils.time_window import RecordingWindow
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.robot.all_blueprints import all_blueprints
 from dimos.utils.testing.install import link_dimos
+from dimos.utils.testing.waiting import wait_until
 
 
 @pytest.fixture
@@ -416,5 +423,115 @@ def test_replay_a_recorded_clock_alongside_sensor_data(tmp_path: Path, dynamic: 
         assert module.replay_done.wait(5)
         assert ticks == [0, 20_000_000]
         assert poses == [0, 0.02]
+    finally:
+        module.stop()
+
+
+def test_replay_preserves_same_tick_commands_and_method_names(tmp_path: Path) -> None:
+    path = str(tmp_path / "events.db")
+    with SqliteStore(path=path) as store:
+        for speed in [0.2, 0.2, 0.0]:
+            store.stream("cmd_vel", Twist).append(Twist(linear=[speed, 0.0, 0.0]), ts=0.015)
+        store.stream("time", SampleHeader).append(
+            SampleHeader(clock_id="test", time_ns=15_000_000), ts=0.015
+        )
+        store.stream("sleep", PoseStamped).append(PoseStamped(ts=0.015), ts=0.015)
+
+    module = replay_module(path)(dataset=path)
+    speeds: list[float] = []
+    poses: list[float] = []
+    consumer = Clock(True)
+    try:
+        module.outputs["time"].subscribe(consumer.advance)
+        module.outputs["sleep"].subscribe(lambda msg: poses.append(msg.ts))
+        module.outputs["cmd_vel"].subscribe(lambda msg: speeds.append(msg.linear.x))
+        module.start()
+        module.on_system_modules_ready([])
+        assert module.replay_done.wait(3)
+        assert consumer.time() == 0.015
+        assert poses == [0.015]
+        assert speeds == [0.2, 0.2, 0.0]
+    finally:
+        module.stop()
+
+
+@pytest.mark.parametrize("suffix", ["db", "mcap"])
+def test_namespaced_clock_reaches_transport_subscriber(tmp_path: Path, suffix: str) -> None:
+    path = tmp_path / f"ticks.{suffix}"
+    graph = GlobalConfig(transport="zenoh", domain_id=uuid.uuid4().hex[:8], clock_topic="sim/ticks")
+    ticks = [SampleHeader(clock_id="test", time_ns=ns) for ns in (0, 20_000_000, 40_000_000)]
+    if suffix == "db":
+        with SqliteStore(path=str(path)) as store:
+            stream = store.stream("sim_ticks", SampleHeader, recorded_topic=graph.clock_topic)
+            for tick in ticks:
+                stream.append(tick, ts=tick.time_ns / 1e9)
+    else:
+        writer = pytest.importorskip("mcap.writer").Writer(str(path))
+        writer.start()
+        channel = writer.register_channel(
+            topic="dimos/sim/ticks/common_msgs.SampleHeader",
+            message_encoding="lcm",
+            schema_id=0,
+            metadata={"dimos.observation_time": "publish_time"},
+        )
+        for tick in ticks:
+            writer.add_message(
+                channel_id=channel,
+                log_time=1_800_000_000_000_000_000 + tick.time_ns,
+                publish_time=tick.time_ns,
+                data=tick.lcm_encode(),
+            )
+        writer.finish()
+
+    cls = replay_module(str(path), topics=graph.clock_topic)
+    blueprint = cls.blueprint(dataset=str(path))
+    assert stream_name_types(blueprint) == {(graph.clock_topic, SampleHeader)}
+    module = cls(dataset=str(path), g=graph)
+    consumer = Clock(True)
+    listener = make_transport(graph.clock_topic, SampleHeader, g=graph)
+    unsubscribe = listener.subscribe(consumer.advance)
+    try:
+        for port in module.outputs:
+            topic = blueprint.remapping_map.get((cls.name, port), port)
+            assert isinstance(topic, str)
+            module.set_transport(port, make_transport(topic, SampleHeader, g=graph))
+        module.start()
+        module.on_system_modules_ready([])
+        assert module.replay_done.wait(3)
+        wait_until(lambda: consumer.ready and consumer.time() == 0.04, timeout=3)
+    finally:
+        unsubscribe()
+        listener.stop()
+        module.stop()
+
+
+def test_loop_rejects_rewinding_a_recorded_clock(recording: str) -> None:
+    with SqliteStore(path=recording) as store:
+        for ns in (0, 20_000_000):
+            store.stream("clock", SampleHeader).append(
+                SampleHeader(clock_id="test", time_ns=ns), ts=ns / 1e9
+            )
+    module = replay_module(recording)(dataset=recording, loop=True)
+    try:
+        with pytest.raises(ValueError, match="Cannot loop a recorded simulation clock"):
+            module.start()
+    finally:
+        module.stop()
+
+
+def test_loop_can_exclude_clock_from_an_existing_replay_class(recording: str) -> None:
+    with SqliteStore(path=recording) as store:
+        store.stream("clock", SampleHeader).append(SampleHeader(clock_id="test"), ts=0)
+    module = replay_module(recording)(dataset=recording, loop=True, topics="odom")
+    calls: list[float] = []
+    ticks: list[int] = []
+    try:
+        module.outputs["clock"].subscribe(lambda msg: ticks.append(msg.time_ns))
+        module.outputs["odom"].subscribe(lambda msg: calls.append(msg.ts))
+        module.start()
+        module.on_system_modules_ready([])
+        wait_until(lambda: len(calls) >= 4, timeout=3)
+        assert calls[:4] == pytest.approx([1.0, 1.1, 1.2, 1.0])
+        assert ticks == []
     finally:
         module.stop()

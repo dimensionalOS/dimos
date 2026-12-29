@@ -161,8 +161,8 @@ class Orchestrator(Module):
         self._unreadable: set[str] = set()
         self._published = 0
         # The last state published, for orchestrator_state_request. Guarded by _publishing.
-        self._latest: tuple[CheckedDefinition, Runtime] | None = None
-        self._publishing = threading.Lock()
+        self._latest: tuple[CheckedDefinition, Runtime, dict[Timer, float]] | None = None
+        self._publishing = threading.RLock()
 
     @rpc
     def start(self) -> None:
@@ -254,6 +254,8 @@ class Orchestrator(Module):
             self._publish(checked, runtime, now, "startup", effects)
             while (item := self._next()) is not None:
                 before, now = runtime, self.clock.now()
+                if isinstance(item, TimerItem):
+                    self._cancel_due.pop(item.timer, None)
                 runtime, effects = engine.step(checked, runtime, item, now, limits)
                 self._perform(effects)
                 # A step that only wrote stream values is not published.
@@ -275,6 +277,8 @@ class Orchestrator(Module):
         handled: str,
         effects: list[Effect],
         error: str | None = None,
+        *,
+        cancellations: dict[Timer, float] | None = None,
     ) -> None:
         """Publish what one step did, the state after it and the definition, as JSON."""
         transitions: list[Plain] = [
@@ -291,13 +295,17 @@ class Orchestrator(Module):
             faults = [{"rule": error, "node": None}]
         with self._publishing:
             self._published += 1
-            self._latest = (checked, runtime)
+            if cancellations is None:
+                # Only the engine reads its live timers. State requests use this snapshot
+                # even if _next has already dequeued a deadline for the next step.
+                cancellations = self._cancel_due.copy()
+                self._latest = (checked, runtime, cancellations)
             message: dict[str, Plain] = {
                 "seq": self._published,
                 "handled": handled,
                 "transitions": transitions,
                 "fault": faults[0] if faults else None,
-                **_state(checked, runtime, now, self._cancel_due.copy()),
+                **_state(checked, runtime, now, cancellations),
                 "definition": checked.definition.model_dump(mode="json", by_alias=True),
                 **self._interface,
             }
@@ -307,9 +315,16 @@ class Orchestrator(Module):
     def _on_state_request(self, message: Bool) -> None:
         """Publish the state again, for a viewer that joined between steps."""
         with self._publishing:
-            latest = self._latest
-        if message.data and latest is not None:
-            self._publish(*latest, self.clock.now(), "state request", [])
+            if message.data and self._latest is not None:
+                checked, runtime, cancellations = self._latest
+                self._publish(
+                    checked,
+                    runtime,
+                    self.clock.now(),
+                    "state request",
+                    [],
+                    cancellations=cancellations,
+                )
 
     def _clock_tick(self) -> None:
         with self._wake:
@@ -328,7 +343,6 @@ class Orchestrator(Module):
                 for timer in sorted(self._timers, key=remaining):
                     if remaining(timer) <= 0:
                         self._timers.remove(timer)
-                        self._cancel_due.pop(timer, None)
                         engine.enqueue(self._queue, TimerItem(timer))
                 if self._queue:
                     return self._queue.popleft()
@@ -359,7 +373,7 @@ class Orchestrator(Module):
                 case ClearTimer(timer):
                     if timer in self._timers:
                         self._timers.remove(timer)
-                        self._cancel_due.pop(timer, None)
+                    self._cancel_due.pop(timer, None)
                 case TransitionRecord(node, cause, goto):
                     logger.info("Orchestrator transition", node=node, cause=cause, goto=goto)
                 case FaultReport(rule, node, event, blackboard):

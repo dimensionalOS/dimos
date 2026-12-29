@@ -18,6 +18,7 @@ from threading import Event
 import uuid
 
 import pytest
+from reactivex.subject import Subject
 
 from dimos.core.clock import Clock
 from dimos.core.global_config import GlobalConfig
@@ -100,28 +101,88 @@ def test_epoch_clears_tf_and_rejects_packets_from_before_reset():
 
 @pytest.mark.parametrize("backend", ["lcm", "zenoh"])
 def test_module_override_keeps_live_clock_in_simulated_graph(request, backend):
-    graph = GlobalConfig(
-        use_sim_time=True, transport=backend, clock_topic=f"ticks_{uuid.uuid4().hex[:8]}"
-    )
+    graph = GlobalConfig(use_sim_time=True, transport=backend)
     robot = Module(g=graph)
     request.addfinalizer(robot.stop)
     live = Module(g=graph, use_sim_time=False)
     request.addfinalizer(live.stop)
-    publisher = make_transport(graph.clock_topic, SampleHeader, g=graph)
-    request.addfinalizer(publisher.stop)
-    publisher.start()
     live.start()
     for ms in (30, 10):
+        # A late retry from the previous publisher must not reach the new subscription.
+        robot.config.g.clock_topic = f"ticks_{uuid.uuid4().hex[:8]}"
+        publisher = make_transport(robot.config.g.clock_topic, SampleHeader, g=robot.config.g)
+        request.addfinalizer(publisher.stop)
+        publisher.start()
         robot.start()
         assert not robot.clock.ready
 
-        def received(ms=ms):
+        def received(ms=ms, publisher=publisher):
+            if robot.time() == ms / 1000:
+                return True
             publisher.broadcast(None, tick(ms, epoch=1))
-            return robot.time() == ms / 1000
+            return False
 
         wait_until(received, timeout=3)
         assert live.time() > 1_000_000_000
         robot.stop()
+
+
+def test_restart_waits_for_previous_rpc_and_loop_to_close(request, mocker):
+    module = Module(use_sim_time=True)
+    request.addfinalizer(module.stop)
+    module.start()
+    module.clock.advance(tick(30))
+    old_loop = module._loop_thread
+    closing, release, restarting = Event(), Event(), Event()
+    close_rpc = module._close_rpc
+
+    def blocked_close():
+        closing.set()
+        assert release.wait(5)
+        close_rpc()
+
+    def restart():
+        restarting.set()
+        module.start()
+
+    mocker.patch.object(module, "_close_rpc", side_effect=blocked_close)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        stopping = pool.submit(module.stop)
+        try:
+            assert closing.wait(2)
+            starting = pool.submit(restart)
+            assert restarting.wait(2)
+            assert not starting.done()
+        finally:
+            release.set()
+        stopping.result(timeout=3)
+        starting.result(timeout=3)
+    assert not old_loop.is_alive()
+    assert module._loop_thread.is_alive()
+    assert module.rpc is not None
+    assert not module.clock.ready
+    assert module.clock.advance(tick(10))
+
+
+def test_stop_runs_cancelled_dispatcher_cleanup_before_restart(request):
+    module = Module()
+    request.addfinalizer(module.stop)
+    module.start()
+    messages = Subject()
+    started, cleaned = Event(), Event()
+
+    async def consume(_):
+        try:
+            started.set()
+            await asyncio.Event().wait()
+        finally:
+            cleaned.set()
+
+    module.process_observable(messages, consume)
+    messages.on_next(1)
+    assert started.wait(2)
+    module.stop()
+    assert cleaned.is_set()
 
 
 def test_declared_clock_output_does_not_replace_private_clock(request):

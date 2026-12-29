@@ -12,9 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from concurrent.futures import ThreadPoolExecutor
 from itertools import pairwise
 from queue import Queue
-from time import monotonic
+from time import monotonic, sleep
 
 import cbor2
 import pytest
@@ -366,3 +367,17 @@ def test_slow_pacing_allows_inspection_and_pause_between_steps(make_sim):
     sim.set_playback_rate(1.0)
     sim.set_paused(False)
     wait_until(lambda: sim.status()["time_ns"] > stamp, timeout=2)
+
+
+class SlowReadBackend(MujocoBackend):
+    def read_bodies(self):
+        sleep(0.002)
+        return super().read_bodies()
+
+
+def test_backlogged_inspections_yield_to_physics(make_sim):
+    sim = make_sim(backend_type=SlowReadBackend)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        stamps = list(pool.map(lambda _: sim.inspect().header.time_ns, range(60)))
+    # Inspect requests keep arriving faster than the backend can answer.
+    assert len(set(stamps)) > 2

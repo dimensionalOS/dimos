@@ -22,16 +22,19 @@ import threading
 
 import pytest
 from reactivex.scheduler import ThreadPoolScheduler
+from reactivex.subject import Subject
 
 from dimos.core.module import ModuleConfig
 from dimos.core.packages import MissingPackageError
 from dimos.core.stream import In, Out
 from dimos.core.transport import pLCMTransport
 from dimos.memory import module as memory_module
-from dimos.memory.module import MemoryModuleConfig, RecorderConfig, StreamModule
+from dimos.memory.module import MemoryModuleConfig, Recorder, RecorderConfig, StreamModule
 from dimos.memory.stream import Stream
 from dimos.memory.transform import Transformer
 from dimos.memory.type.observation import Observation
+from dimos.msgs.std_msgs.String import String
+from dimos.utils.testing.waiting import wait_until
 
 
 class Double(Transformer[int, int]):
@@ -141,3 +144,29 @@ def test_relative_db_path_is_resolved_from_the_write_root(
     assert RecorderConfig().db_path == tmp_path / "recording.db"
     assert MemoryModuleConfig(db_path="runs/a.db").db_path == tmp_path / "runs/a.db"
     assert MemoryModuleConfig(db_path="/abs/a.db").db_path == Path("/abs/a.db")
+
+
+class StatusRecorder(Recorder):
+    status: In[String]
+
+    def _resolve_ts(self, name: str, msg: String) -> float:
+        return float(msg.data)
+
+
+def test_bad_timestamp_skips_only_that_observation(tmp_path, mocker):
+    messages = Subject()
+    recorder = StatusRecorder(
+        db_path=tmp_path / "status.db", record_tf=False, poseless_streams=["status"]
+    )
+    mocker.patch.object(recorder.status, "pure_observable", return_value=messages)
+    with recorder:
+        # Deliver the burst before the dispatcher runs. Otherwise a single-slot
+        # input can pass by chance if the first value happens to be consumed.
+        def deliver():
+            for value in ("1.0", "invalid", "inf", "nan", "2.0"):
+                messages.on_next(String(value))
+
+        recorder._loop.call_soon_threadsafe(deliver)
+        stream = recorder.store.stream("status")
+        wait_until(lambda: stream.count() == 2, timeout=3)
+        assert [row.ts for row in stream] == [1.0, 2.0]

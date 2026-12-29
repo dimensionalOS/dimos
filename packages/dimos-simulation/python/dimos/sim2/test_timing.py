@@ -16,6 +16,7 @@
 
 from collections import deque
 from contextlib import ExitStack
+from threading import Event
 
 import numpy as np
 import pytest
@@ -31,6 +32,7 @@ from dimos.sim2.sensors.imu.modules.imu import ImuConfig, SimImuModule
 from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule, _scan_timing
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
+from dimos.utils.testing.waiting import wait_until
 
 MS = 1_000_000
 ORIGIN = 1_700_000_000_000_000_000
@@ -46,18 +48,25 @@ def run_with_pause(sim, command, mocker):
     frames = []
     expirations = []
 
-    def wait(delay):
+    step = sim._step
+
+    def observe_step():
+        # A step past its pacing deadline need not wait. Inspect every physics step.
+        step()
         state = sim._observations.get_nowait()
         frames.append(WorldState.lcm_decode(state.lcm_encode()))
         if sim.status()["expired_targets"]:
             expirations.append(state.header.time_ns)
         if state.header.time_ns >= 100 * MS or len(frames) >= 51:
             sim._done.set()
+
+    def wait(delay):
         # The wakeup after the 40 ms observation arrives 160 ms late.
         elapsed = round(delay * 1e9) + (160 * MS if len(frames) == 21 else 0)
         clock.time_ns.return_value += elapsed
         clock.monotonic.return_value += elapsed / 1e9
 
+    mocker.patch.object(sim, "_step", side_effect=observe_step)
     mocker.patch.object(sim._wake, "wait", side_effect=wait)
     sim.submit(command(sim._header("test"), ttl=0.1))
     sim._run()
@@ -148,6 +157,40 @@ async def test_host_pause_does_not_consume_a_scan_or_expire_a_target(
             assert 90 * MS < sweep <= 100 * MS
         else:
             assert sweep > 240 * MS
+
+
+def test_blocked_consumer_does_not_extend_target_or_stop_physics(mujoco_usd, world, command):
+    sim = SimModule(scene=world, use_sim_time=True, backend=MujocoBackend)
+    blocked, release = Event(), Event()
+
+    def stalled_policy(sample):
+        if not blocked.is_set():
+            blocked.set()
+            release.wait(5)
+            # Its first inference finished too late to apply.
+            late = command(sample.header, ttl=0.1)
+            late.header.source_id = "policy"
+            sim.submit(late)
+
+    unsubscribe = sim.observations.subscribe(stalled_policy)
+    try:
+        sim.submit(command(sim._header("test"), ttl=0.1))
+        sim._scene = world
+        sim._start_physics()
+        assert blocked.wait(2)
+        start = sim.status()["time_ns"]
+        wait_until(lambda: sim.status()["time_ns"] >= start + 200 * MS, timeout=3)
+        status = sim.status()
+        assert status["accepted_commands"] == status["expired_targets"] == 1
+        assert status["dropped_observations"] > 0
+        release.set()
+        wait_until(lambda: sim.status()["rejected_commands"] == 1, timeout=2)
+        assert sim.status()["accepted_commands"] == 1
+        assert "command validity" in sim.status()["last_rejection"]
+    finally:
+        release.set()
+        unsubscribe()
+        sim.stop()
 
 
 def scan_window(*wall_ms):
