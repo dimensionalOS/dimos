@@ -87,12 +87,13 @@ def compose_usds(described: Sequence[tuple[str, str | None]]) -> UsdModel:
     return UsdModel.from_layer(overlay_usds(roots[0], mounted))
 
 
-def scene_revision(scene: UsdModel) -> str:
+def scene_revision(scene: UsdModel) -> int:
+    """The scene's WorldState.model_revision: the first 8 bytes of its canonical USD's sha256, as a big-endian signed int64."""
     # Physics and a renderer may fetch the same files into different host caches.
     # Reuse the file server's public asset names so cache paths are not identity.
     root = scene.source_path.parent if scene.source_path else None
     canonical, _ = publish_usd_assets(scene.usd, root)
-    return sha256(canonical.encode()).hexdigest()
+    return int.from_bytes(sha256(canonical.encode()).digest()[:8], "big", signed=True)
 
 
 def materialize_scene(scene: UsdModel) -> UsdModel:

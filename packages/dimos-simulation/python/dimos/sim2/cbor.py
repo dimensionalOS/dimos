@@ -14,7 +14,8 @@
 
 """Shared envelope validation for CBOR properties and backend-defined commands."""
 
-from collections.abc import Sequence
+from collections.abc import Hashable, Sequence
+from dataclasses import dataclass
 from functools import lru_cache
 from io import BytesIO
 
@@ -24,11 +25,24 @@ from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 
 
+@dataclass(frozen=True)
+class NamedCbor:
+    """A CBOR property or command addressed by entity path ("world" for the world), as a physics backend reads and takes them."""
+
+    entity_id: str
+    key: str
+    value: bytes
+
+    @property
+    def value_length(self) -> int:
+        return len(self.value)
+
+
 def validate_cbor_entries(
-    entries: Sequence[CborObservation | CborCommand], entity_ids: set[str]
+    entries: Sequence[CborObservation | CborCommand], entity_ids: set[Hashable]
 ) -> None:
     """Reject ambiguous addressing or malformed CBOR; payload semantics belong to the addressed key."""
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[Hashable, str]] = set()
     for prop in entries:
         identity = (prop.entity_id, prop.key)
         if prop.entity_id not in entity_ids or not prop.key:

@@ -14,37 +14,51 @@
 
 """Loss and layout changes on the real generated wire representation."""
 
+import numpy as np
 import pytest
 
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.sensor_msgs.JointState import JointState
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
-from dimos.sim2.state import BODY_WIDTH, WorldMirror, changes_from
+from dimos.sim2.state import (
+    BODY_WIDTH,
+    WorldMirror,
+    body_names,
+    changes_from,
+    hashed_id,
+    joint_names,
+    named_world_state,
+)
+
+# frame()'s ids: its bodies, then its joint, from 1.
+TIN, CART, JOINT = 1, 2, 3
 
 
 def frame(sequence: int, x: float = 0, *, acceleration: float = 0, effort: float = 0) -> WorldState:
     values = [x, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, *([0.0] * 6), acceleration, *([0.0] * 5)]
-    return WorldState(
+    template = WorldState(
         header=SampleHeader(
-            clock_id="test", source_id="sim", sequence=sequence, time_ns=sequence * 2_000_000
+            clock_id=hashed_id("test"),
+            source_id=hashed_id("sim"),
+            sequence=sequence,
+            time_ns=sequence * 2_000_000,
         ),
         acquired_at_wall_ns=1_750_000_000_000_000_001 + sequence,
-        model_revision="kitchen",
-        body_ids_length=2,
-        body_ids=["tin", "cart"],
-        body_values_length=2 * BODY_WIDTH,
-        body_values=values + [0.0] * 6 + [1.0] + [0.0] * 12,
-        joint_truth=JointState(
-            name_length=1,
-            position_length=1,
-            velocity_length=1,
-            effort_length=1,
-            name=["joint"],
-            position=[1.0],
-            velocity=[0.0],
-            effort=[effort],
-        ),
+        model_revision=hashed_id("kitchen"),
+    )
+    return named_world_state(
+        template,
+        ["tin", "cart"],
+        np.asarray(values + [0.0] * 6 + [1.0] + [0.0] * 12).reshape(2, BODY_WIDTH),
+        ["joint"],
+        np.asarray([[1.0, 0.0, effort]]),
+    )
+
+
+def contact(path: str, value: bytes) -> CborObservation:
+    """A one-byte "contact" property of the entity at ``path`` in frame()'s naming."""
+    return CborObservation(
+        entity_id=TIN if path == "tin" else CART, key="contact", value_length=1, value=value
     )
 
 
@@ -58,7 +72,7 @@ def test_empty_delta_preserves_exact_wall_time_even_when_the_clock_steps_back() 
     mirror = WorldMirror()
     mirror.apply(wire(first))
     delta = wire(changes_from(first, second))
-    assert delta.incremental and not delta.body_ids and not delta.joint_truth.name
+    assert delta.incremental and not delta.body_ids and not delta.joint_ids
     assert not delta.cbor_observations
     assert delta.acquired_at_wall_ns == second.acquired_at_wall_ns
     result = mirror.apply(delta)
@@ -123,7 +137,7 @@ def test_incompatible_epoch_or_layout_forces_a_complete_frame() -> None:
     second.header.epoch = 1
     assert not changes_from(first, second).incremental
     second = frame(7)
-    second.model_revision = "table"
+    second.model_revision = hashed_id("table")
     assert not changes_from(first, second).incremental
 
 
@@ -132,7 +146,7 @@ def test_unknown_row_never_updates_a_known_baseline() -> None:
     m = WorldMirror()
     m.apply(first)
     delta = changes_from(first, second)
-    delta.body_ids = ["unknown"]
+    delta.body_ids = [JOINT + 1]
     with pytest.raises(ValueError, match="unknown row"):
         m.apply(wire(delta))
     assert m.current is None
@@ -146,7 +160,7 @@ def test_malformed_state_is_rejected(damage: str) -> None:
     if damage == "duplicate":
         x.body_ids[0] = x.body_ids[1]
     if damage == "count":
-        x.joint_truth.velocity_length += 1
+        x.joint_values_length += 1
     if damage == "nonfinite":
         x.body_values[0] = float("nan")
     if damage == "quaternion":
@@ -180,11 +194,8 @@ def test_stale_keyframe_cannot_undo_a_gap_even_across_a_reset() -> None:
 def test_contact_updates_are_sparse_and_property_layout_changes_send_a_keyframe() -> None:
     a, b, c, d, e = (frame(i) for i in range(5))
     for sample, value in ((b, b"\xf5"), (c, b"\xf5"), (d, b"\xf4")):
-        sample.cbor_observations_length = 2
-        sample.cbor_observations = [
-            CborObservation(entity_id="cart", key="contact", value_length=1, value=value),
-            CborObservation(entity_id="tin", key="contact", value_length=1, value=b"\xf4"),
-        ]
+        sample.cbor_observations.extend([contact("cart", value), contact("tin", b"\xf4")])
+        sample.cbor_observations_length = len(sample.cbor_observations)
     mirror = WorldMirror()
     mirror.apply(wire(a))
     for before, after, incremental, count in [
@@ -195,7 +206,9 @@ def test_contact_updates_are_sparse_and_property_layout_changes_send_a_keyframe(
     ]:
         packet = wire(changes_from(before, after))
         assert packet.incremental == incremental
-        assert packet.cbor_observations_length == count
+        assert packet.cbor_observations_length == (
+            count if incremental else len(after.cbor_observations)
+        )
         view = mirror.apply(packet)
         assert view is not None and view.lcm_encode() == after.lcm_encode()
 
@@ -217,7 +230,7 @@ def test_bad_sparse_properties_leave_no_usable_partial_frame(count: int, reason:
     change = changes_from(a, b)
     change.cbor_observations_length = count
     change.cbor_observations = [
-        CborObservation(entity_id="tin", key="new", value_length=1, value=b"\x00")
+        CborObservation(entity_id=TIN, key="new", value_length=1, value=b"\x00")
     ] * count
     with pytest.raises(ValueError, match=reason):
         mirror.apply(wire(change))
@@ -227,7 +240,7 @@ def test_bad_sparse_properties_leave_no_usable_partial_frame(count: int, reason:
 def test_replacement_producer_has_its_own_sequence_numbers() -> None:
     mirror = WorldMirror()
     before, after = frame(100), frame(1)
-    after.header.source_id = "other"
+    after.header.source_id = hashed_id("other")
     after.header.time_ns = before.header.time_ns + 2_000_000
     assert mirror.apply(before) is before
     assert not changes_from(before, after).incremental
@@ -240,3 +253,23 @@ def test_replacement_producer_has_its_own_sequence_numbers() -> None:
     newer.header.time_ns = after.header.time_ns + 2_000_000
     result = mirror.apply(changes_from(after, newer))
     assert result is not None and result.header.sequence == 2
+
+
+def test_a_complete_packet_names_every_row_and_a_change_packet_keeps_the_names() -> None:
+    first, second = frame(1), frame(2, 0.5)
+    assert (body_names(first), joint_names(first)) == (["tin", "cart"], ["joint"])
+    assert list(first.body_ids) == [TIN, CART] and list(first.joint_ids) == [JOINT]
+    mirror = WorldMirror()
+    mirror.apply(wire(first))
+    delta = wire(changes_from(first, second))
+    assert delta.incremental and list(delta.body_ids) == [TIN] and not delta.cbor_observations
+    result = mirror.apply(delta)
+    assert result is not None and body_names(result) == ["tin", "cart"]
+
+
+def test_a_complete_packet_without_a_rows_path_is_rejected() -> None:
+    x = frame(3)
+    x.cbor_observations = [prop for prop in x.cbor_observations if prop.entity_id != CART]
+    x.cbor_observations_length = len(x.cbor_observations)
+    with pytest.raises(ValueError, match="path"):
+        WorldMirror().apply(x)
