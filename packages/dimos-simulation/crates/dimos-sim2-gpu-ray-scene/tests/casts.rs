@@ -312,3 +312,22 @@ fn casts_only_once_every_mesh_is_built() {
         assert!(close(down[0].0, 3.0), "{down:?}");
     }
 }
+
+#[test]
+fn hits_a_small_sphere_at_range() {
+    let description = SceneDescription {
+        fixed: None,
+        bodies: vec![],
+        planes: vec![],
+        rounded: vec![(2, [0.005, 0.0, 0.0], 0.005)],
+    };
+    let mut scene = Scene::new(&description, &options()).expect("a GPU with ray queries");
+    let posed = poses(&[], &[], &[([30.0, 0.0, 0.0], IDENTITY)]);
+    let forward = [[1.0, 0.0, 0.0]];
+    let hits = scene.cast(&posed, [0.0; 3], &forward, 40.0).unwrap();
+    assert!(close(hits[0].0, 29.995), "{hits:?}");
+    let miss = scene
+        .cast(&posed, [0.0, 0.006, 0.0], &forward, 40.0)
+        .unwrap();
+    assert_eq!(miss[0].0, -1.0);
+}

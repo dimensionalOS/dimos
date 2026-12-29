@@ -126,8 +126,8 @@ class RayScene:
         self._plane_count = len(planes)
         # Where the moving bodies, planes and rounded geoms are now (set_poses moves them), as a cast and the GPU sweep read them.
         self.poses: Poses = tuple(
-            np.array(a, dtype=np.float64)
-            for a in (
+            np.array(pose_array, dtype=np.float64)
+            for pose_array in (
                 data.xpos[bodies],
                 data.xmat[bodies],
                 data.geom_xpos[planes],
@@ -343,10 +343,10 @@ class RaySceneRaycaster:
             raise ValueError("body pose sample does not match the resolved scene")
         layout = tuple(sample.body_ids)
         if self._layout != layout:
-            index = {name: i for i, name in enumerate(layout)}
+            index = {name: row for row, name in enumerate(layout)}
             if len(layout) != len(self.body_ids) or index.keys() != set(self.body_ids):
                 raise ValueError("body pose sample does not match the resolved scene")
-            self._order = np.array([index[n] for n in self.body_ids], dtype=np.int64)
+            self._order = np.array([index[name] for name in self.body_ids], dtype=np.int64)
             self._layout = layout
         rows = body_rows(sample)[self._order, :7]
         if not np.isfinite(rows).all() or not np.allclose(

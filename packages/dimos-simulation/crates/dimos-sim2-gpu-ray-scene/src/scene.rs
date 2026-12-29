@@ -779,9 +779,18 @@ impl Scene {
         rays.div_ceil(self.workgroup)
     }
 
+    fn dispatch_limit(&self) -> usize {
+        self.device.limits().max_compute_workgroups_per_dimension as usize * self.workgroup as usize
+    }
+
+    /// Maximum rays that fit one packed sweep and its point buffer.
+    pub fn max_sweep_rays(&self) -> usize {
+        self.dispatch_limit()
+            .min(self.device.limits().max_storage_buffer_binding_size as usize / POINT_STEP)
+    }
+
     fn check_rays(&self, rays: usize) -> Result<(), Error> {
-        let most = self.device.limits().max_compute_workgroups_per_dimension as usize
-            * self.workgroup as usize;
+        let most = self.dispatch_limit();
         if rays > most {
             return Err(error(format!(
                 "{rays} rays are more than one call casts ({most})"

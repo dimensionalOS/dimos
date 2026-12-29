@@ -106,8 +106,9 @@ the measured joint position unless a new command has arrived. A slow policy
 can still miss its deadline while physics continues.
 
 For a controller that needs simulation time, set `publish_sim_time=True` on
-the IMU and encoder. The `sim_imu` and `sim_joint_state` streams carry the same
-readings as `imu` and `joint_state` with elapsed timestamps.
+the IMU and encoder. In `sim2-basic` the mounted IMU publishes elapsed timestamps
+on `imu_mount/sim_imu` alongside `imu_mount/imu`. The unmounted encoder publishes
+`sim_joint_state` alongside `joint_state`. A different mount changes the IMU prefix.
 
 A rolling scan uses the recorded wall time at its start. The public cloud's
 point offsets interpolate between acquisition stamps, so the scan and TF
