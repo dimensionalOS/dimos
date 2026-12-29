@@ -32,3 +32,10 @@ NAMING_CACHE = 8
 REMEMBERED_OBSERVATION_BYTES = 64 * 1024
 # Valid observations remembered: with REMEMBERED_OBSERVATION_BYTES, at most 2 MiB.
 REMEMBERED_OBSERVATIONS = 32
+# A WorldState body row, the wire layout every producer and reader shares: position, xyzw orientation, then linear and angular velocity and acceleration in world axes.
+POSITION = slice(0, 3)
+ORIENTATION = slice(3, 7)
+LINEAR_VELOCITY = slice(7, 10)
+ANGULAR_VELOCITY = slice(10, 13)
+LINEAR_ACCELERATION = slice(13, 16)
+ANGULAR_ACCELERATION = slice(16, 19)
