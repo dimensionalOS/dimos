@@ -17,7 +17,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from dimos.m20_sim2.sensors.ray_scene import RaySceneRaycaster, take_world_meshes
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
@@ -26,6 +25,7 @@ from dimos.sim2.description import scene_revision
 from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
+from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster, take_world_meshes
 
 pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.
 

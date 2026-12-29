@@ -14,7 +14,6 @@
 
 """One lidar worker casts every lidar device's sweeps on one copy of the scene and publishes them on the devices' own outputs."""
 
-from collections.abc import Callable
 from typing import Any, ClassVar
 
 from reactivex.disposable import Disposable
@@ -26,12 +25,13 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
-from dimos.sim2.sensors.lidar.modules.lidar import LidarSweep
-from dimos.sim2.sensors.poses import PoseSensorConfig, _PoseSensorModule
+from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import GpuLidarSweep
+from dimos.sim2.sensors.lidar.raycasters.lidar_render import RaycastConfig
+from dimos.sim2.sensors.lidar.sweep import LidarSweep
+from dimos.sim2.sensors.poses import _PoseSensorModule
 
 
-class LidarRenderConfig(PoseSensorConfig):
-    raycaster: Callable[[], Raycaster]
+class LidarRenderConfig(RaycastConfig):
     # The lidar devices (SimLidarDevice) it casts for, by instance name; relative names are in its own namespace.
     lidars: tuple[str, ...]
 
@@ -41,7 +41,7 @@ class LidarRenderModule(_PoseSensorModule):
 
     config: LidarRenderConfig
     # How each lidar's sweep is cast (a subclass may cast it another way).
-    sweep_type: ClassVar[type[LidarSweep]] = LidarSweep
+    sweep_type: ClassVar[type[LidarSweep]] = GpuLidarSweep
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -102,7 +102,7 @@ class LidarRenderModule(_PoseSensorModule):
         for sweep in self._sweeps.values():
             groups.setdefault(tuple(sorted(sweep.sensor.excluded_bodies)), []).append(sweep)
         for excluded, sweeps in groups.items():
-            raycaster = self.config.raycaster()
+            raycaster = self.config.make_raycaster()
             self._raycasters.append(raycaster)
             raycaster.load(scene, excluded)
             for sweep in sweeps:

@@ -28,8 +28,6 @@ from pydantic import BaseModel, Field, field_validator
 from scipy.spatial.transform import Rotation
 
 from dimos.constants import DIMOS_PROJECT_ROOT
-from dimos.m20_sim2.sensors.native import load_extension, nix_build
-from dimos.m20_sim2.sensors.ray_scene import Poses, RaySceneRaycaster
 from dimos.msgs.raw.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
 from dimos.msgs.raw.sensor_msgs.PointField import PointField
 from dimos.msgs.raw.std_msgs.Header import Header
@@ -38,10 +36,12 @@ from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.sim2.geometry.poses import pose_array, poses_by_id
 from dimos.sim2.sensors.lidar.config import Raycaster
-from dimos.sim2.sensors.lidar.modules.lidar import LidarSweep
+from dimos.sim2.sensors.lidar.raycasters.native import load_extension, nix_build
+from dimos.sim2.sensors.lidar.raycasters.ray_scene import Poses, RaySceneRaycaster
+from dimos.sim2.sensors.lidar.sweep import LidarSweep
 from dimos.utils.data import get_generated_data_dir, get_project_root
 
-CRATE = DIMOS_PROJECT_ROOT / "packages/dimos-m20sim/crates/dimos-sim2-gpu-ray-scene"
+CRATE = DIMOS_PROJECT_ROOT / "packages/dimos-simulation/crates/dimos-sim2-gpu-ray-scene"
 NAME = "sim2_gpu_ray_scene"
 _loading = threading.Lock()
 _loaded: list[ModuleType] = []
@@ -56,7 +56,7 @@ def gpu_ray_scene_native() -> ModuleType:
 
 
 def _cargo_build() -> Path:
-    target = get_generated_data_dir("m20_sim2/gpu_ray_scene_target")
+    target = get_generated_data_dir("sim2/gpu_ray_scene_target")
     library = target / "release" / f"lib{NAME}.so"
     if not library.exists():
         build = ["cargo", "build", "--release", "-p", CRATE.name, "--features", "python"]
@@ -212,8 +212,24 @@ class GpuLidarSweep(LidarSweep):
                 "max_range": float(c.max_range),
             }
         )
-        step = gpu_ray_scene_native().POINT_STEP
-        return PackedPointCloud2(data, step, c.frame_id, start / 1e9), None
+        native = gpu_ray_scene_native()
+        step = native.POINT_STEP
+        # Map the retained returns through exactly the same acquisition stamps
+        # as the CPU path. Leave the other packed fields on the fast path.
+        field = next(offset for name, offset, _ in native.POINT_FIELDS if name == "offset_time")
+        layout = np.dtype(
+            {"names": ["time"], "formats": ["<u4"], "offsets": [field], "itemsize": step}
+        )
+        times = np.frombuffer(data, dtype=layout)["time"]
+        timing = self.timing(start, times.astype(np.int64))
+        if timing is None:
+            return None
+        timestamp, mapped = timing
+        if not np.array_equal(times, mapped):
+            buffer = bytearray(data)
+            np.frombuffer(buffer, dtype=layout)["time"] = mapped
+            data = bytes(buffer)
+        return PackedPointCloud2(data, step, c.frame_id, timestamp), None
 
 
 def _returns(model: Any) -> dict[str, Any]:

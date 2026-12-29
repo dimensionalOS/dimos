@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The sim2_ray_scene extension (Rust and Embree, the crate in packages/dimos-m20sim/crates): an install ships it beside this file, a checkout builds it: with nix on macOS, and on Linux with cargo against Intel's Embree release, since a nix glibc newer than the system's cannot load into the venv's Python."""
+"""The sim2_ray_scene extension (Rust and Embree, the crate in packages/dimos-simulation/crates): an install ships it beside this file, a checkout builds it: with nix on macOS, and on Linux with cargo against Intel's Embree release, since a nix glibc newer than the system's cannot load into the venv's Python."""
 
 from collections.abc import Callable
 import hashlib
@@ -30,7 +30,7 @@ import urllib.request
 from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.utils.data import get_generated_data_dir, get_project_root
 
-CRATE = DIMOS_PROJECT_ROOT / "packages/dimos-m20sim/crates/dimos-sim2-ray-scene"
+CRATE = DIMOS_PROJECT_ROOT / "packages/dimos-simulation/crates/dimos-sim2-ray-scene"
 NAME = "sim2_ray_scene"
 _loading = threading.Lock()
 _loaded: list[ModuleType] = []
@@ -81,7 +81,7 @@ def nix_build(crate: Path, name: str) -> Path:
 
 def _cargo_build() -> Path:
     embree = _embree_linux()
-    target = get_generated_data_dir("m20_sim2/ray_scene_target")
+    target = get_generated_data_dir("sim2/ray_scene_target")
     library = target / "release" / f"lib{NAME}.so"
     if not library.exists():
         cargo = ["cargo", "rustc", "--lib", "--release", "-p", CRATE.name, "--features", "python"]
@@ -94,7 +94,7 @@ def _cargo_build() -> Path:
 def _embree_linux() -> Path:
     """Embree's lib folder, downloaded and checked against its hash the first time."""
     url, sha256 = EMBREE_LINUX
-    root = get_generated_data_dir(f"m20_sim2/embree_{sha256[:12]}")
+    root = get_generated_data_dir(f"sim2/embree_{sha256[:12]}")
     if not (root / "lib").exists():
         archive = root.with_suffix(".tar.gz")
         urllib.request.urlretrieve(url, archive)

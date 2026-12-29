@@ -12,27 +12,26 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 import math
 
 import numpy as np
 import pytest
 
-from dimos.m20_sim2.sensors.modules.airy import AiryScan, M20AirySimConfig
-from dimos.m20_sim2.sensors.modules.gpu_lidar import (
+from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
+from dimos.sim2.sensors.lidar.config import LidarConfig
+from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
+from dimos.sim2.sensors.lidar.modules.render_module import LidarRenderModule
+from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import (
     GpuRaySceneRaycaster,
     PackedPointCloud2,
     _returns,
     gpu_ray_scene_native,
 )
-from dimos.m20_sim2.sensors.modules.lidar_render import M20LidarRenderModule
-from dimos.m20_sim2.sensors.ray_scene import RaySceneRaycaster
-from dimos.m20_sim2.sensors.test_ray_scene import pushers  # noqa: F401
-from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.sim2.conftest import backend, mujoco_usd, poses, world  # noqa: F401
-from dimos.sim2.sensors.lidar.config import LidarConfig
-from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
+from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
+from dimos.sim2.sensors.lidar.raycasters.test_ray_scene import pushers  # noqa: F401
 from dimos.sim2.state import BODY_WIDTH
 from dimos.simulation.sensors.airy import pattern as airy
 
@@ -172,7 +171,7 @@ def test_the_gpu_renderer_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves
         max_range=100.0,
         publish_truth=False,
     )
-    gpu = M20LidarRenderModule(lidars=("lidar",), lidar_backend="gpu")
+    gpu = LidarRenderModule(lidars=("lidar",), lidar_backend="gpu")
     sent = _Recorder()
     gpu.add_lidar(sensor, sent, _Recorder(), "lidar")
     cpu = SimLidarModule(scene=world, usd=world, sensor=sensor, raycaster=RaySceneRaycaster)
@@ -185,6 +184,7 @@ def test_the_gpu_renderer_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves
         cpu_scan = None
         for tick in range(51):
             sample = poses(tick * 2_000_000)
+            sample.acquired_at_wall_ns = 4_000_000_000 + tick * 5_000_000
             index = sample.body_ids.index(LIDAR_FRAME)
             sample.body_values[index * BODY_WIDTH] += tick * 0.002
             gpu.acquire(sample, latest=True)
@@ -214,6 +214,5 @@ def test_the_gpu_renderer_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves
 
 def test_the_gpu_returns_reach_as_far_as_the_cpu_returns_do():
     for reflectivity in (0.1, 0.2, 0.9):
-        sensor = M20AirySimConfig.model_validate({"surface_reflectivity": reflectivity}).sensor
-        model = sensor.response().model
+        model = replace(AiryReturns().model, default_reflectivity=reflectivity)
         assert _returns(model)["max_range"] == pytest.approx(model.detection_range(reflectivity))

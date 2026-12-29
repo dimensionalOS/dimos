@@ -28,8 +28,9 @@ from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.encoder.modules.encoder import EncoderConfig, SimJointEncoderModule
 from dimos.sim2.sensors.imu.modules.imu import ImuConfig, SimImuModule
 from dimos.sim2.sensors.lidar.config import LidarConfig
-from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule, _scan_timing
+from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
+from dimos.sim2.sensors.lidar.sweep import LidarSweep, _scan_timing
 
 MS = 1_000_000
 ORIGIN = 1_700_000_000_000_000_000
@@ -134,6 +135,24 @@ def scan_window(*wall_ms):
             )
         )
     return states
+
+
+def test_late_observations_do_not_shift_sweep_boundaries():
+    sweep = LidarSweep(LidarConfig("lidar"), lambda _: None)
+    starts = []
+    for ms in range(0, 313, 6):
+        sample = WorldState(
+            header=SampleHeader(time_ns=ms * MS), acquired_at_wall_ns=ORIGIN + ms * MS
+        )
+        start = sweep.due(sample)
+        if start is not None:
+            starts.append(start)
+            timing = sweep.timing(start, np.array([0, 99 * MS]))
+            assert timing is not None
+            stamp, offsets = timing
+            assert stamp == (ORIGIN + start) / 1e9
+            np.testing.assert_array_equal(offsets, [0, 99 * MS])
+    assert starts == [0, 100 * MS, 200 * MS]
 
 
 def test_scan_start_and_offsets_follow_the_recorded_samples_at_variable_speed():

@@ -12,24 +12,23 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The M20's lidar renderer: sim2's LidarRenderModule casting both Airy twins' sweeps on one copy of the scene, its rays in the Rust ray scene on Embree or the GPU."""
+"""Backend selection shared by standalone and multi-device LiDAR modules."""
 
-from functools import partial
+from collections.abc import Callable
 import subprocess
-from typing import Any, ClassVar, Literal
+from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field
 
-from dimos.m20_sim2.sensors.modules.gpu_lidar import (
+from dimos.sim2.sensors.lidar.config import Raycaster
+from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import (
     GpuLidarConfig,
-    GpuLidarSweep,
     GpuRaySceneRaycaster,
     gpu_ray_scene_native,
 )
-from dimos.m20_sim2.sensors.ray_scene import RaySceneRaycaster
-from dimos.sim2.sensors.lidar.config import Raycaster
-from dimos.sim2.sensors.lidar.modules.lidar import LidarSweep
-from dimos.sim2.sensors.lidar.modules.render_module import LidarRenderConfig, LidarRenderModule
+from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
+from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
+from dimos.sim2.sensors.poses import PoseSensorConfig
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -57,27 +56,16 @@ def lidar_raycaster(backend: Literal["auto", "embree", "gpu"], gpu: GpuLidarConf
     return GpuRaySceneRaycaster(gpu)
 
 
-class M20LidarRenderConfig(LidarRenderConfig):
-    """Its raycaster is the Rust ray scene on ``lidar_backend`` when none is given."""
+class RaycastConfig(PoseSensorConfig):
+    """An explicit factory takes precedence over the built-in backend selector."""
 
-    # Where the rays are cast: the GPU (each sweep cast, noised and packed in one GPU submission), Embree on the CPU, or auto: the GPU where this machine has one with ray queries, else Embree.
-    lidar_backend: Literal["auto", "embree", "gpu"] = "auto"
-    # The GPU work's tuning, when the rays are cast on the GPU.
+    raycaster: Callable[[], Raycaster] | None = None
+    lidar_backend: Literal["auto", "mujoco", "embree", "gpu"] = "mujoco"
     gpu: GpuLidarConfig = Field(default_factory=GpuLidarConfig)
 
-    @model_validator(mode="before")
-    @classmethod
-    def describe_raycaster(cls, data: Any) -> Any:
-        if isinstance(data, dict) and "raycaster" not in data:
-            backend = data.get("lidar_backend", cls.model_fields["lidar_backend"].default)
-            gpu = GpuLidarConfig.model_validate(data.get("gpu", {}))
-            return {**data, "raycaster": partial(lidar_raycaster, backend, gpu)}
-        return data
-
-
-class M20LidarRenderModule(LidarRenderModule):
-    """Every Airy twin's sweeps (``lidars``: their instance names), cast on one scene and published on each twin's own ``lidar``."""
-
-    config: M20LidarRenderConfig
-    # Each sweep whole on the GPU when the raycaster is the GPU's, else sim2's.
-    sweep_type: ClassVar[type[LidarSweep]] = GpuLidarSweep
+    def make_raycaster(self) -> Raycaster:
+        if self.raycaster is not None:
+            return self.raycaster()
+        if self.lidar_backend == "mujoco":
+            return MujocoRaycaster()
+        return lidar_raycaster(self.lidar_backend, self.gpu)

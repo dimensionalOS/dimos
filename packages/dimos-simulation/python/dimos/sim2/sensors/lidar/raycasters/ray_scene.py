@@ -25,16 +25,16 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
-from dimos.m20_sim2.sensors.native import ray_scene_native
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.constants import UNIT_QUATERNION_TOLERANCE
 from dimos.sim2.description import scene_revision
 from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.geometry.query import MujocoGeometry
+from dimos.sim2.sensors.lidar.raycasters.native import ray_scene_native
 from dimos.sim2.state import ORIENTATION, body_rows
 from dimos.simulation.sim_world.body import COLLISION_GROUP, SCENE_VISUAL_GROUP
 
+UNIT_QUATERNION_TOLERANCE = 16 * float(np.finfo(np.float32).eps)
 _BOX_CORNERS = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float)
 _BOX_FACES = np.array(
     [

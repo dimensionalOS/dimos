@@ -218,6 +218,7 @@ def test_two_mounted_lidars_publish_their_own_sweeps_in_their_own_frames(lidars)
                         time_ns=1_000_000_000 + tick * 5_000_000,
                         frame_id="world",
                     ),
+                    acquired_at_wall_ns=3_000_000_000 + tick * 10_000_000,
                     model_revision=scene_revision(scene),
                     body_ids_length=len(bodies),
                     body_ids=list(backend.body_ids),
@@ -225,7 +226,7 @@ def test_two_mounted_lidars_publish_their_own_sweeps_in_their_own_frames(lidars)
                     body_values=bodies.ravel().tolist(),
                 )
             )
-        clouds = {side: queue.get() for side, queue in messages.items()}
+        clouds = {side: queue.get(timeout=30) for side, queue in messages.items()}
     frames = {
         side: lidars.get_instance(f"{side}/{side}").lidar_config("LidarRenderModule").frame_id
         for side in clouds
@@ -233,7 +234,7 @@ def test_two_mounted_lidars_publish_their_own_sweeps_in_their_own_frames(lidars)
     assert frames["left"] != frames["right"]
     for side, cloud in clouds.items():
         assert cloud.frame_id == frames[side]
-        assert cloud.ts == pytest.approx(1.0)
+        assert cloud.ts == pytest.approx(3.0)
         assert len(cloud) > 30
         assert lidars.get_instance(f"{side}/{side}").statistics()["acquisitions"] == 1
     stats = render.statistics()
