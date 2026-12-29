@@ -187,7 +187,10 @@ class _PoseSensorModule(Module, ABC):
         with self._stats_lock:
             self._stats[key] += 1
             now = time.monotonic()
-            if key in ("dropped_inputs", "gaps", "overruns") and now >= self._next_warning:
+            if (
+                key in ("dropped_inputs", "dropped_sweeps", "gaps", "overruns")
+                and now >= self._next_warning
+            ):
                 logger.warning(
                     "Simulated sensor cannot keep up with its input or acquisition rate",
                     sensor=self.config.instance_name or type(self).__name__,

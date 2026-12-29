@@ -1,0 +1,106 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Encoder acquisition from selected joint truth; no actuator feedback shortcut."""
+
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from dimos.core.module import Module, ModuleConfig
+from dimos.core.stream import In, Out
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.sim2.projection import public_measurement
+from dimos.sim2.publication import PublicationRate
+from dimos.sim2.sensors.sampling import Acquisition, same_acquisition
+from dimos.sim2.state import joint_names, joint_rows
+
+
+@dataclass(frozen=True)
+class EncoderConfig:
+    # None selects the complete published set in scene order.
+    joints: tuple[str, ...] | None
+    hz: float = 500
+    offset: float = 0
+    resolution: float = 0
+    noise_std: float = 0
+    seed: int = 0
+
+
+class EncoderModuleConfig(ModuleConfig):
+    sensor: EncoderConfig
+    publish_sim_time: bool = False
+
+
+class SimJointEncoderModule(Module):
+    config: EncoderModuleConfig
+    observations: In[WorldState]
+    joint_state: Out[JointState]
+    sim_joint_state: Out[JointState]
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        c = self.config.sensor
+        self._sampling = Acquisition(c.hz)
+        self._publication_rate = PublicationRate(self, "joint_state", c.hz)
+        self._last: JointState | None = None
+        self._last_header: SampleHeader | None = None
+        if (
+            (c.joints is not None and (not c.joints or len(set(c.joints)) != len(c.joints)))
+            or not np.isfinite((c.offset, c.resolution, c.noise_std)).all()
+            or min(c.resolution, c.noise_std, c.seed) < 0
+        ):
+            raise ValueError("invalid encoder joint selection/calibration")
+
+    def measure(self, truth: WorldState) -> JointState | None:
+        c = self.config.sensor
+        if self._last is not None and same_acquisition(truth.header, self._last_header):
+            return self._last
+        if not self._sampling.due(truth.header):
+            return None
+        paths, rows = joint_names(truth), joint_rows(truth)
+        names = paths if c.joints is None else c.joints
+        indices = list(range(len(names))) if c.joints is None else [paths.index(n) for n in names]
+        position = rows[indices, 0] + c.offset
+        # Give encoders a distinct stream from the IMU at the same seed and tick.
+        seed = np.random.SeedSequence(
+            [c.seed, truth.header.epoch, truth.header.time_ns], spawn_key=(1,)
+        )
+        rng = np.random.default_rng(seed)
+        position += rng.normal(0, c.noise_std, len(indices))
+        if c.resolution:
+            position = np.round(position / c.resolution) * c.resolution
+        # Velocity is an explicitly ideal encoder channel; effort is NOT measured.
+        sample = JointState(
+            name=list(names),
+            position=position.tolist(),
+            velocity=rows[indices, 1].tolist(),
+            effort=[],
+            ts=truth.header.time_ns / 1e9,
+        )
+        self._last = sample
+        self._last_header = truth.header
+        return self._last
+
+    async def handle_observations(self, truth: WorldState) -> None:
+        self._publication_rate.begin()
+        sample = self.measure(truth)
+        if sample is not None:
+            if self.config.publish_sim_time:
+                self.sim_joint_state.publish(sample)
+            self.joint_state.publish(public_measurement(truth, sample))
+            self._publication_rate.published()
