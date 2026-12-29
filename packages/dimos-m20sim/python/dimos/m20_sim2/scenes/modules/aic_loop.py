@@ -41,9 +41,9 @@ logger = setup_logger()
 
 # The aic_loop1 recording's dataset folder, which the scene and its walk come from.
 AIC_LOOP_DATASET = Path("~/datasets/lite_recorder/aic_loop1")
-# The recording's sim scene checkpoint: the live scene (sim_live/live) at version 3783 (2026-12-29: the sidewalk crack fix, the moon light and 22 street lamps), every layer and asset its scene.usda names copied as they were, with MANIFEST.json (each file's sha256, one sha256 over them: 28023ffe6540...). Same frame as the earlier v3189 and v3692 checkpoints.
-AIC_LOOP_SOURCE = AIC_LOOP_DATASET / "checkpoints" / "aic_loop1_v3783" / "scene.usda"
-AIC_LOOP_DIR = "m20_sim2/aic_loop1_v3783"
+# The recording's sim scene checkpoint: the live scene (sim_live/live) at version 3831 (2026-12-29: the sidewalk crack fix, the moon light and 22 street lamps, each lamp pole with its collider), every layer and asset its scene.usda names copied as they were, with MANIFEST.json (each file's sha256, one sha256 over them: 5aa1ff8a61c3...). Same frame as the earlier v3189 and v3692 checkpoints.
+AIC_LOOP_SOURCE = AIC_LOOP_DATASET / "checkpoints" / "aic_loop1_v3831" / "scene.usda"
+AIC_LOOP_DIR = "m20_sim2/aic_loop1_v3831"
 # The recording's walk around the block (its camera's poses, in the scene's frame): the scene is kept along it, and mapped from it.
 AIC_WALK = AIC_LOOP_DATASET / "sim_live" / "traj.npz"
 
