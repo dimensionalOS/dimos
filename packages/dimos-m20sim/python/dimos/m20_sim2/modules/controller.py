@@ -241,7 +241,7 @@ class M20ControllerSim(M20Body):
             if not self._battery_sampling.due(sample.header):
                 return
             state = BatteryState(
-                ts=sample.header.time_ns / 1e9,
+                ts=sample.acquired_at_wall_ns / 1e9,
                 frame_id=body,
                 percentage=self._battery.percentage,
                 power_supply_status=self._battery.power_supply_status,
@@ -299,7 +299,7 @@ class M20ControllerSim(M20Body):
         index = {name: i for i, name in enumerate(truth.name)}
         rows = [index[name] for name in self._world_names]
         return JointState(
-            ts=sample.header.time_ns / 1e9,
+            ts=sample.acquired_at_wall_ns / 1e9,
             name=list(self._names),
             position=np.asarray(truth.position)[rows].tolist(),
             velocity=np.asarray(truth.velocity)[rows].tolist(),

@@ -132,5 +132,5 @@ class M20AirySim(SimLidarDevice):
             frame_id=frame,
             # The Airy's IMU has no attitude estimate.
             orientation_covariance=[-1.0] + [0.0] * 8,
-            ts=truth.header.time_ns / 1e9,
+            ts=truth.acquired_at_wall_ns / 1e9,
         )
