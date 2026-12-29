@@ -42,8 +42,6 @@ from dimos.utils.usd_utils.pxr import (
     load_pxr,
 )
 
-# Layer files a stage or engine can open.
-
 logger = setup_logger()
 
 # Under this user's cache, not the shared temp dir: these files are loaded as scene content.
@@ -222,6 +220,24 @@ def spawn_volume_paths(layer: Path) -> set[str]:
         if child.attributes.get("purpose") is not None
         and child.attributes["purpose"].default == pxr.UsdGeom.Tokens.guide
     }
+
+
+def check_same_units(root_usd: str, parts: Iterable[str]) -> None:
+    """Refuse a part that states other units or another up axis than the scene: overlaying copies its numbers as they are."""
+    pxr = load_pxr()
+    scene = pxr.Usd.Stage.Open(layer_from(pxr, root_usd, "a scene", None))
+    expected = {
+        "metersPerUnit": pxr.UsdGeom.GetStageMetersPerUnit(scene),
+        "upAxis": pxr.UsdGeom.GetStageUpAxis(scene),
+    }
+    for usd in parts:
+        part = layer_from(pxr, usd, "a mounted part", None)
+        for key, value in expected.items():
+            if part.pseudoRoot.HasInfo(key) and part.pseudoRoot.GetInfo(key) != value:
+                raise ValueError(
+                    f"the part {part.defaultPrim!r} has {key} {part.pseudoRoot.GetInfo(key)!r} but the "
+                    f"scene has {value!r}: author it in the scene's units and up axis"
+                )
 
 
 def check_spawn_fits(root_usd: str, mounted: Sequence[tuple[str, str]]) -> None:

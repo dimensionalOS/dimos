@@ -481,8 +481,7 @@ def _fetch_archive(reference_hash: str, store: Path) -> None:
         with tarfile.open(archive, "r:gz") as tar:
             tar.extractall(staging, filter="data")
         _remove_write_permission(staging)
-        # macOS requires write access to the directory being renamed, even
-        # between siblings. Keep every extracted entry read-only throughout.
+        # macOS renames only a writable directory, so the top is writable until it is in place.
         if sys.platform == "darwin":
             staging.chmod(staging.stat().st_mode | 0o200)
         published = staging.rename(store / reference_hash)
@@ -500,11 +499,13 @@ def _get_stored_data(reference: Path, explicit: Path | None) -> Path:
     unpacked = store / reference_hash
     if ".." in reference.parts:
         raise ValueError(f"Reference leaves its archive: {reference}")
-    if explicit is None and not unpacked.is_dir():
+    # A top still writable is from a fetch stopped between macOS's rename and its chmod.
+    if explicit is None and not (unpacked.is_dir() and not unpacked.stat().st_mode & 0o222):
         store.mkdir(parents=True, exist_ok=True)
         with FileLock(store / f".{reference_hash}.lock"):
             if not unpacked.is_dir():  # another process may have fetched it meanwhile
                 _fetch_archive(reference_hash, store)
+            unpacked.chmod(unpacked.stat().st_mode & ~0o222)
     path = store / reference
     if not path.resolve().is_relative_to(unpacked.resolve()):
         raise ValueError(f"Reference leaves its archive: {reference}")
