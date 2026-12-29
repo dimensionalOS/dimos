@@ -76,7 +76,7 @@ class ChaseRenderer(mujoco_native._NativeMujocoRenderer):
         self.geometry.model.cam_quat[camera] = Rotation.from_matrix(
             look_at(self.eye, self.target) @ np.diag([1, -1, -1])
         ).as_quat(scalar_first=True)
-        mujoco.mj_camlight(self.geometry.model, self.geometry.data)  # type: ignore[attr-defined]  # MuJoCo 4.0
+        mujoco.mj_camlight(self.geometry.model, self.geometry.data)
 
 
 class ChaseUsdcamRenderer(UsdcamRenderer):

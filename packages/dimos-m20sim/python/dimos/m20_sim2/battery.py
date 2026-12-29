@@ -49,14 +49,17 @@ class SimBattery:
         if math.isnan(self.percentage):
             self.percentage = self.config.initial
 
-    def update(self, walked_m: float, dt_s: float) -> None:
+    def update(self, walked_m: float, dt_s: float, xy: tuple[float, float]) -> None:
+        """Take ``walked_m`` and ``dt_s`` since the last update, now at ``xy``: off the charger's radius it is no longer docked."""
         if walked_m < 0 or dt_s < 0:
             raise ValueError("distance walked and time passed are never negative")
-        c = self.config
+        if self.docked and not self.at_charger(xy):
+            self.docked = False
+        config = self.config
         change = (
-            c.charge_per_s * dt_s
+            config.charge_per_s * dt_s
             if self.docked
-            else -(c.drain_per_m * walked_m + c.drain_per_s * dt_s)
+            else -(config.drain_per_m * walked_m + config.drain_per_s * dt_s)
         )
         self.percentage = min(1.0, max(0.0, self.percentage + change))
 

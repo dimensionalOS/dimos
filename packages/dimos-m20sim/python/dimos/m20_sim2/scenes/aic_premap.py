@@ -45,6 +45,8 @@ logger = setup_logger()
 
 AIC_MAP_NAME = "aic_loop1"
 AIC_PREMAP = "m20_sim2/aic_loop1_premap.db"
+# The files SQLite keeps beside a database, named by appending these to its path.
+SQLITE_SIDECARS = ("-wal", "-shm", "-journal")
 
 
 @dataclass(frozen=True)
@@ -100,6 +102,37 @@ def map_scene(
     return ((np.array(sorted(voxels), dtype=np.float64) + 0.5) * mapping.voxel_m).astype(np.float32)
 
 
+def _remove_db(path: Path) -> None:
+    """``path``'s SQLite database and its sidecar files, nothing else beside it."""
+    for suffix in ("", *SQLITE_SIDECARS):
+        Path(f"{path}{suffix}").unlink(missing_ok=True)
+
+
+def write_premap(out: Path, points: NDArray[np.float32], locations: dict[str, Location]) -> None:
+    """A premap of ``points`` and ``locations`` at ``out``, written beside it first, so a failed write leaves the last good map."""
+    frame = named_map_frame(AIC_MAP_NAME)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    building = out.with_name(f"{out.name}.building")
+    _remove_db(building)
+    with SqliteStore(path=str(building)) as store:
+        cloud = PointCloud2.from_numpy(points, frame_id=frame, timestamp=0.0)
+        store.stream(stream_key(map_cloud_stream(AIC_MAP_NAME)), PointCloud2).append(cloud, ts=0.0)
+        named = InteractiveMarkerUpdate(
+            [named_pose(name, where.pose(frame)) for name, where in locations.items()],
+            server_id="aic_premap",
+            seq_num=1,
+        )
+        store.stream(stream_key(f"{frame}/named_locations"), InteractiveMarkerUpdate).append(
+            named, ts=0.0
+        )
+    # the last good map is replaced only once the new one is written
+    _remove_db(out)
+    for suffix in ("", *SQLITE_SIDECARS):
+        written = Path(f"{building}{suffix}")
+        if written.exists():
+            written.replace(f"{out}{suffix}")
+
+
 def build_aic_premap(
     scene: Path,
     trajectory: Path,
@@ -113,21 +146,7 @@ def build_aic_premap(
     caster.load(UsdModel.from_file(scene))
     viewpoints = walk_viewpoints(trajectory, mapping, caster)
     points = map_scene(caster, viewpoints, mapping)
-    frame = named_map_frame(AIC_MAP_NAME)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    for stale in out.parent.glob(f"{out.name}*"):
-        stale.unlink()
-    with SqliteStore(path=str(out)) as store:
-        cloud = PointCloud2.from_numpy(points, frame_id=frame, timestamp=0.0)
-        store.stream(stream_key(map_cloud_stream(AIC_MAP_NAME)), PointCloud2).append(cloud, ts=0.0)
-        named = InteractiveMarkerUpdate(
-            [named_pose(name, where.pose(frame)) for name, where in locations.items()],
-            server_id="aic_premap",
-            seq_num=1,
-        )
-        store.stream(stream_key(f"{frame}/named_locations"), InteractiveMarkerUpdate).append(
-            named, ts=0.0
-        )
+    write_premap(out, points, locations)
     return {"viewpoints": len(viewpoints), "points": len(points), "locations": len(locations)}
 
 

@@ -41,6 +41,9 @@ logger = setup_logger()
 
 def m20_camera(width: int, height: int, hz: float, frame_id: str) -> CameraConfig:
     """A color camera with the real M20 cameras' focal length (M20CameraRelay's, given at 1280 px wide) at ``width``, its optical frame ``frame_id``, mounted on a camera frame (x forward, z up)."""
+    # Its frames go to H.264 as yuv420p, which halves both dimensions for color.
+    if width % 2 or height % 2:
+        raise ValueError(f"an M20 camera's size must be even for H.264, got {width}x{height}")
     focal = (
         M20CameraRelayConfig.model_fields["focal_length_1280_px"].default
         * width
@@ -95,6 +98,8 @@ class M20H264EncoderSim(Module):
         super().__init__(**kwargs)
         self._lock = threading.Lock()
         self._codec: Any = None
+        # Each frame still in the encoder, by pts: its stamp and frame_id, as its packet may leave on a later frame.
+        self._pending: dict[int, tuple[float, str]] = {}
         # The first frame's stamp and the last pts (set when the codec opens), so each frame's pts is its time since the first.
         self._start_ts: float
         self._last_pts: int
@@ -122,26 +127,35 @@ class M20H264EncoderSim(Module):
         self._start_ts, self._last_pts = image.ts, -1
         return codec
 
+    def _publish(self, packets: Any) -> None:
+        for packet in packets:
+            ts, frame_id = self._pending.pop(packet.pts)
+            self.video.publish(
+                CompressedVideo(bytes(packet), format="h264", frame_id=frame_id, ts=ts)
+            )
+
+    def _flush(self) -> None:
+        if self._codec is not None:
+            self._publish(self._codec.encode(None))
+            self._codec = None
+
     async def handle_image(self, image: Image) -> None:
         with self._lock:
             if self._codec is None or (self._codec.width, self._codec.height) != (
                 image.width,
                 image.height,
             ):
+                self._flush()
                 self._codec = self._open(image)
             frame = av.VideoFrame.from_ndarray(image.to_rgb().as_numpy(), format="rgb24")
             # A frame stamped no later than the last still gets a later pts, as the encoder needs.
             frame.pts = max(self._last_pts + 1, round((image.ts - self._start_ts) * 1e9))
             self._last_pts = frame.pts
-            for packet in self._codec.encode(frame):
-                self.video.publish(
-                    CompressedVideo(
-                        bytes(packet), format="h264", frame_id=image.frame_id, ts=image.ts
-                    )
-                )
+            self._pending[frame.pts] = (image.ts, image.frame_id)
+            self._publish(self._codec.encode(frame))
 
     @rpc
     def stop(self) -> None:
         with self._lock:
-            self._codec = None
+            self._flush()
         super().stop()

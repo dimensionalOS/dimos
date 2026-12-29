@@ -66,11 +66,11 @@ class Simplification:
     color_step: float = 1 / 48
     # Prims whose subtree is dropped whole (paths, matched as prefixes).
     drop: tuple[str, ...] = ()
-    # Surface roughness of the flat materials.
+    # Surface roughness of the flat stand-in materials; lower it for scenes that should look glossy (wet streets, polished floors).
     roughness: float = 0.8
     # Metal sheen of the flat stand-in materials; raise it for scenes whose looks need metal sheen.
     metallic: float = 0.0
-    # Meshes this big or bigger that cross the square's edge keep only their faces inside it.
+    # Meshes this big or bigger that cross the square's edge keep only their faces inside it (smaller ones are kept whole); lower it to clip more meshes for a lighter scene.
     clip_min_points: int = 64
     # A path (x, y points) the scene is kept along: prims farther than corridor_m from every point are dropped too (empty: the square alone).
     corridor: tuple[tuple[float, float], ...] = ()
@@ -86,11 +86,11 @@ class Simplification:
     guide_collider_prefix: str = "collider"
 
 
-def _srgb_to_linear(c: NDArray[np.float64]) -> NDArray[np.float64]:
+def _srgb_to_linear(color: NDArray[np.float64]) -> NDArray[np.float64]:
     return np.where(
-        c <= SRGB_LINEAR_CUTOFF,
-        c / SRGB_LINEAR_SLOPE,
-        ((c + SRGB_OFFSET) / (1 + SRGB_OFFSET)) ** SRGB_GAMMA,
+        color <= SRGB_LINEAR_CUTOFF,
+        color / SRGB_LINEAR_SLOPE,
+        ((color + SRGB_OFFSET) / (1 + SRGB_OFFSET)) ** SRGB_GAMMA,
     )
 
 

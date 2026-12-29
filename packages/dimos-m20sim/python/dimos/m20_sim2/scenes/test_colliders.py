@@ -247,3 +247,29 @@ def test_the_ground_follows_a_diagonal_curb_a_corner_beside_a_wall_and_a_ramp(tm
     assert ((tops >= lowest - exact) & (tops <= highest + exact))[ground].all()
     level = ground & (highest - lowest < exact)
     assert np.abs(tops - lowest)[level].max() < exact
+
+
+@pytest.mark.parametrize("mirrored", [False, True])
+def test_a_left_handed_or_mirrored_floor_still_becomes_ground(mirrored: bool) -> None:
+    """A floor wound clockwise seen from above faces up when its mesh is ``leftHanded``, or when its transform mirrors it."""
+    stage = _street()
+    floor = UsdGeom.Mesh.Define(stage, "/town/street/collision/floor")
+    corners = [(-2, -2, 0.2), (-2, 2, 0.2), (2, 2, 0.2), (2, -2, 0.2)]
+    if mirrored:
+        floor.AddScaleOp().Set(Gf.Vec3f(-1, 1, 1))
+    else:
+        floor.CreateOrientationAttr(UsdGeom.Tokens.leftHanded)
+    floor.CreatePointsAttr(corners)
+    floor.CreateFaceVertexCountsAttr([4])
+    floor.CreateFaceVertexIndicesAttr([0, 1, 2, 3] if not mirrored else [3, 2, 1, 0])
+    _collider(floor.GetPrim())
+    counts = simplify_colliders(
+        stage,
+        stage.GetDefaultPrim().GetPath().AppendChild("SimColliders"),
+        ColliderPolicy(rules=(("/town/street/collision/*", "support"),)),
+        np.array([-2.0, -2.0]),
+        np.array([2.0, 2.0]),
+    )
+    assert counts["ground_tiles"] == 1
+    (tile,) = [p for p in stage.Traverse() if p.GetName() == "ground00000"]
+    assert np.allclose(tile.GetAttribute("dimos:heightfield:heights").Get(), 0.2)

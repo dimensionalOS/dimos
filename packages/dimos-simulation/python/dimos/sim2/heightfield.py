@@ -80,7 +80,7 @@ def add_heightfields(spec: mujoco.MjSpec, stage: Any) -> int:
         hfield.userdata = ((rows - low) / rise).astype(np.float32).reshape(-1)
         spec.worldbody.add_geom(
             name=name,
-            type=mujoco.mjtGeom.mjGEOM_HFIELD,  # type: ignore[attr-defined]  # MuJoCo 4.0
+            type=mujoco.mjtGeom.mjGEOM_HFIELD,
             hfieldname=name,
             pos=[x0 + half[0] + shift[0], y0 + half[1] + shift[1], low + shift[2]],
             group=COLLISION_GROUP,

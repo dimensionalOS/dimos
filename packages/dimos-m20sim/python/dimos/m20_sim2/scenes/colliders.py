@@ -101,7 +101,8 @@ def _world_points(prim: Usd.Prim, xforms: UsdGeom.XformCache) -> NDArray[np.floa
     return placed
 
 
-def _triangles(prim: Usd.Prim) -> NDArray[np.int64]:
+def _triangles(prim: Usd.Prim, world: NDArray[np.float64]) -> NDArray[np.int64]:
+    """``prim``'s faces as triangles wound counterclockwise seen from their outside in world (its ``orientation`` and a mirroring ``world`` transform undone)."""
     mesh = UsdGeom.Mesh(prim)
     counts = np.asarray(mesh.GetFaceVertexCountsAttr().Get() or [], dtype=np.int64)
     indices = np.asarray(mesh.GetFaceVertexIndicesAttr().Get() or [], dtype=np.int64)
@@ -111,7 +112,11 @@ def _triangles(prim: Usd.Prim) -> NDArray[np.int64]:
         for s, n in zip(starts, counts, strict=True)
         for k in range(1, n - 1)
     ]
-    return np.asarray(fans, dtype=np.int64).reshape(-1, 3)
+    triangles = np.asarray(fans, dtype=np.int64).reshape(-1, 3)
+    left_handed = mesh.GetOrientationAttr().Get() == UsdGeom.Tokens.leftHanded
+    if left_handed != (np.linalg.det(world[:3, :3]) < 0):
+        triangles = triangles[:, ::-1]
+    return triangles
 
 
 def _oriented_box(points: NDArray[np.float64], axes: NDArray[np.float64] | None = None) -> _Box:
@@ -159,17 +164,22 @@ def _merge_boxes(boxes: list[_Box], tolerance: float, turn_tolerance: float) -> 
             merged: list[_Box] = []
             for group in groups.values():
                 along = sorted(
-                    group, key=lambda b: float((b.rotation.T @ b.center)[axis] - b.half[axis])
+                    group,
+                    key=lambda member: float(
+                        (member.rotation.T @ member.center)[axis] - member.half[axis]
+                    ),
                 )
                 current = along[0]
                 for box in along[1:]:
-                    a = current.rotation.T @ current.center
-                    b = box.rotation.T @ box.center
-                    a_low, a_high = a[axis] - current.half[axis], a[axis] + current.half[axis]
-                    b_low, b_high = b[axis] - box.half[axis], b[axis] + box.half[axis]
-                    if b_low <= a_high + tolerance:
-                        low, high = a_low, max(a_high, b_high)
-                        local = a.copy()
+                    current_local = current.rotation.T @ current.center
+                    box_local = box.rotation.T @ box.center
+                    current_low = current_local[axis] - current.half[axis]
+                    current_high = current_local[axis] + current.half[axis]
+                    box_low = box_local[axis] - box.half[axis]
+                    box_high = box_local[axis] + box.half[axis]
+                    if box_low <= current_high + tolerance:
+                        low, high = current_low, max(current_high, box_high)
+                        local = current_local.copy()
                         local[axis] = (low + high) / 2
                         half = current.half.copy()
                         half[axis] = (high - low) / 2
@@ -300,8 +310,8 @@ def _author_hull(
     faces = remap[hull.simplices]
     # qhull's facets face any way: turn each to face away from the hull's middle.
     middle = points[used].mean(0)
-    a, b, c = (points[hull.simplices[:, k]] for k in range(3))
-    flip = np.einsum("ij,ij->i", np.cross(b - a, c - a), a - middle) < 0
+    first, second, third = (points[hull.simplices[:, k]] for k in range(3))
+    flip = np.einsum("ij,ij->i", np.cross(second - first, third - first), first - middle) < 0
     faces[flip] = faces[flip][:, ::-1]
     mesh = UsdGeom.Mesh.Define(stage, path)
     mesh.CreatePointsAttr([Gf.Vec3f(*p) for p in points[used].tolist()])
@@ -350,7 +360,8 @@ def simplify_colliders(
             counts["skipped"] += 1
             continue
         if kind == "support" and prim.IsA(UsdGeom.Mesh):
-            ground.append(points[_triangles(prim)])
+            world = np.asarray(xforms.GetLocalToWorldTransform(prim), dtype=np.float64)
+            ground.append(points[_triangles(prim, world)])
             continue
         if prim.IsA(UsdGeom.Cube):
             world = np.asarray(xforms.GetLocalToWorldTransform(prim), dtype=np.float64)

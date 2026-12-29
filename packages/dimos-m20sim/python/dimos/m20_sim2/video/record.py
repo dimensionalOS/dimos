@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Record a running M20 sim2 blueprint for a video: the world's state at 30 Hz and the composed world USD. With ``--drive`` it walks the M20 itself on a plan of cmd_vel segments (published on ``cmd_vel``, as a planner would); without it, it only records (a nav goal or a person drives). ``python -m dimos.m20_sim2.video.render`` then renders the recording."""
+"""Record a running M20 sim2 blueprint for a video: the world's state at 30 Hz and the composed world USD. With ``--drive`` it walks the M20 itself on a plan of cmd_vel segments (published on ``cmd_vel``, as a planner would); without it, it only records (a nav goal or a person drives). ``python -m dimos.m20_sim2.video.render`` then renders the recording, an npz read with ``allow_pickle=False`` so a shared one cannot run code."""
 
 from __future__ import annotations
 
@@ -20,15 +20,15 @@ import argparse
 from functools import partial
 import json
 import math
+import os
 from pathlib import Path
-import pickle
 from queue import Queue
 import signal
 import struct
 import sys
 import threading
 import time
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, TextIO
 
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -41,6 +41,7 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.nav_msgs.Path import Path as NavPath
 from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
+from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.BatteryState import BatteryState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -82,12 +83,51 @@ PLAN: list[tuple[float, float | None, float | None]] = [
 ]
 
 
+def save_recording(out: Path, recording: dict[str, Any]) -> None:
+    """Write a recording as an npz, whole or not at all: written beside ``out``, then renamed over it."""
+    states, commands = recording["states"], recording["commands"]
+    temporary = out.with_name(f"{out.name}.partial")
+    with open(temporary, "wb") as file:
+        np.savez(
+            file,
+            usd=np.frombuffer(recording["usd"].encode(), dtype=np.uint8),
+            states=np.frombuffer(b"".join(states), dtype=np.uint8),
+            state_sizes=np.array([len(state) for state in states], dtype=np.int64),
+            command_ns=np.array([command[0] for command in commands], dtype=np.int64),
+            command_vx=np.array([command[1] for command in commands], dtype=np.float64),
+            command_wz=np.array([command[2] for command in commands], dtype=np.float64),
+            meta=np.array(
+                json.dumps({"hz": recording["hz"], "status": recording["status"]}, default=str)
+            ),
+        )
+    os.replace(temporary, out)
+
+
 def load_recording(out: Path) -> dict[str, Any]:
-    """A recording: its pickle, or, for a run stopped before writing it, the world USD and states streamed beside it as they came (``<out>.usd``, ``<out>.states``)."""
+    """A recording: its npz, or, for a run stopped before writing it, the world USD and states streamed beside it as they came (``<out>.usd``, ``<out>.states``)."""
     if out.exists():
-        with open(out, "rb") as f:
-            recording: dict[str, Any] = pickle.load(f)
-        return recording
+        with np.load(out, allow_pickle=False) as archive:
+            blob = archive["states"].tobytes()
+            ends = np.cumsum(archive["state_sizes"])
+            meta = json.loads(str(archive["meta"]))
+            return {
+                "usd": archive["usd"].tobytes().decode(),
+                "states": [
+                    blob[end - size : end]
+                    for size, end in zip(archive["state_sizes"], ends, strict=True)
+                ],
+                "commands": [
+                    (int(time_ns), float(vx), float(wz))
+                    for time_ns, vx, wz in zip(
+                        archive["command_ns"],
+                        archive["command_vx"],
+                        archive["command_wz"],
+                        strict=True,
+                    )
+                ],
+                "status": meta["status"],
+                "hz": meta["hz"],
+            }
     data = Path(f"{out}.states").read_bytes()
     states, at = [], 0
     while at + _LENGTH_BYTES <= len(data):
@@ -133,6 +173,56 @@ def load_clouds(path: Path) -> list[dict[str, Any]]:
         out.append(record)
         at = end
     return out
+
+
+class FrameSchedule:
+    """Which of a stream's timestamps start a video frame: the first at or after each deadline first + k / hz, so the frames keep the requested rate."""
+
+    def __init__(self, hz: float) -> None:
+        self.step_ns = round(1e9 / hz)
+        self.first_ns: int | None = None
+        self.next_ns = 0
+
+    def due(self, time_ns: int) -> bool:
+        if self.first_ns is None:
+            self.first_ns = time_ns
+        if time_ns < self.next_ns:
+            return False
+        frames_past = (time_ns - self.first_ns) // self.step_ns + 1
+        self.next_ns = self.first_ns + frames_past * self.step_ns
+        return True
+
+
+class EventLog:
+    """The ``--events`` json lines; a write after close (a callback still running at shutdown) is dropped."""
+
+    def __init__(self, file: TextIO) -> None:
+        self._file = file
+        self._lock = threading.Lock()
+        self._closed = False
+
+    def write(self, kind: str, data: dict[str, Any]) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._file.write(json.dumps({"wall": time.time(), "kind": kind, **data}) + "\n")
+            self._file.flush()
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            self._file.close()
+
+
+def wait_for_goal_end(over: Queue[tuple[int, int, int] | None], stamp: Time) -> int | None:
+    """The status ending the goal stamped ``stamp``, skipping other goals' ends (a replaced goal's PREEMPTED); None once the recording is done."""
+    while True:
+        ended = over.get()
+        if ended is None:
+            return None
+        status, sec, nsec = ended
+        if (sec, nsec) == (stamp.sec, stamp.nsec):
+            return status
 
 
 def path_event(which: str, path: NavPath) -> dict[str, Any]:
@@ -240,8 +330,7 @@ def main() -> None:
     lock = threading.Lock()
     states: list[bytes] = []
     commands: list[tuple[int, float, float]] = []
-    step_ns = round(1e9 / args.hz)
-    next_ns = [0]
+    schedule = FrameSchedule(args.hz)
     done = threading.Event()
     settled = threading.Event()
     cmd_vel = make_transport("cmd_vel", Twist)
@@ -274,11 +363,9 @@ def main() -> None:
 
     def on_state(msg: WorldState) -> None:
         """Keep a state each video frame, and drive the M20 then."""
-        t = msg.header.time_ns
         with lock:
-            if done.is_set() or t < next_ns[0]:
+            if done.is_set() or not schedule.due(msg.header.time_ns):
                 return
-            next_ns[0] = t + step_ns
             encoded = msg.lcm_encode()
             states.append(encoded)
             streamed.write(struct.pack("<I", len(encoded)) + encoded)
@@ -294,12 +381,11 @@ def main() -> None:
             else:
                 drive(vx, wz or 0.0)
 
-    events = open(args.events, "w") if args.events else None
+    events = EventLog(open(args.events, "w")) if args.events else None
 
     def event(kind: str, data: Any) -> None:
         if events is not None and not done.is_set():
-            events.write(json.dumps({"wall": time.time(), "kind": kind, **data}) + "\n")
-            events.flush()
+            events.write(kind, data)
 
     last_state: list[str] = [""]
 
@@ -318,17 +404,23 @@ def main() -> None:
     if events is not None:
         battery = make_transport("battery", BatteryState)
         battery.subscribe(
-            lambda b: event(
-                "battery", {"ts": b.ts, "percentage": b.percentage, "status": b.power_supply_status}
+            lambda battery_state: event(
+                "battery",
+                {
+                    "ts": battery_state.ts,
+                    "percentage": battery_state.percentage,
+                    "status": battery_state.power_supply_status,
+                },
             )
         )
         nav = make_transport("nav_status", GoalStatus)
         nav.subscribe(
-            lambda g: event(
+            lambda goal_status: event(
                 "nav_status",
                 {
-                    "status": g.status,
-                    "goal_stamp": g.goal_id.stamp.sec + g.goal_id.stamp.nsec / 1e9,
+                    "status": goal_status.status,
+                    "goal_stamp": goal_status.goal_id.stamp.sec
+                    + goal_status.goal_id.stamp.nsec / 1e9,
                 },
             )
         )
@@ -336,46 +428,47 @@ def main() -> None:
         orchestrator.subscribe(on_orchestrator)
         odometry = make_transport("slam_odom", Odometry)
         odometry.subscribe(
-            lambda o: event(
+            lambda odom: event(
                 "odom",
                 {
-                    "ts": o.ts,
-                    "frame": o.frame_id,
-                    "child": o.child_frame_id,
-                    "xyz": list(o.pose.position.to_tuple()),
-                    "quat": list(o.pose.orientation.to_tuple()),
+                    "ts": odom.ts,
+                    "frame": odom.frame_id,
+                    "child": odom.child_frame_id,
+                    "xyz": list(odom.pose.position.to_tuple()),
+                    "quat": list(odom.pose.orientation.to_tuple()),
                 },
             )
         )
         tf = make_transport("tf", TFMessage)
 
         def on_tf(message: TFMessage) -> None:
-            for t in message.transforms:
+            for transform in message.transforms:
                 # world -> map (odometry) and world -> the premap's frame (relocalization's fixes)
-                if t.frame_id == constants.WORLD_FRAME:
+                if transform.frame_id == constants.WORLD_FRAME:
                     event(
                         "tf",
                         {
-                            "ts": t.ts,
-                            "parent": t.frame_id,
-                            "child": t.child_frame_id,
-                            "xyz": list(t.translation.to_tuple()),
-                            "quat": list(t.rotation.to_tuple()),
+                            "ts": transform.ts,
+                            "parent": transform.frame_id,
+                            "child": transform.child_frame_id,
+                            "xyz": list(transform.translation.to_tuple()),
+                            "quat": list(transform.rotation.to_tuple()),
                         },
                     )
 
         tf.subscribe(on_tf)
         goal = make_transport("goal", PoseStamped)
         goal.subscribe(
-            lambda g: event("goal", {"frame": g.frame_id, "xyz": list(g.position.to_tuple())})
+            lambda goal_pose: event(
+                "goal", {"frame": goal_pose.frame_id, "xyz": list(goal_pose.position.to_tuple())}
+            )
         )
 
         # the global plan (MLS's) and the local planner's, as the follower gets them
-        def on_path(which: str, p: NavPath) -> None:
-            event("path", path_event(which, p))
-
         for topic, which in (("planner_path", "global"), ("path", "local")):
-            make_transport(topic, NavPath).subscribe(partial(on_path, which))
+            make_transport(topic, NavPath).subscribe(
+                partial(lambda which, path: event("path", path_event(which, path)), which)
+            )
     clouds = open(f"{args.events}.clouds", "wb") if args.events and args.clouds else None
     clouds_lock = threading.Lock()
 
@@ -390,14 +483,14 @@ def main() -> None:
     observations = make_transport("observations", WorldState)
     unsubscribe = observations.subscribe(on_state)
     goals = [tuple(float(v) for v in goal.split(",")) for goal in args.goals]
-    # each goal's end (its nav_status at or past PREEMPTED), None once the recording is done
-    over: Queue[int | None] = Queue()
+    # each goal's end (its nav_status at or past PREEMPTED, with its stamp), None once the recording is done
+    over: Queue[tuple[int, int, int] | None] = Queue()
     if not args.drive and not waypoints:
         cmd_vel.subscribe(on_cmd_vel)
 
         def on_nav_status(message: GoalStatus) -> None:
             if message.status >= SUCCEEDED_OR_OVER:
-                over.put(message.status)
+                over.put((message.status, message.goal_id.stamp.sec, message.goal_id.stamp.nsec))
 
         make_transport("nav_status", GoalStatus).subscribe(on_nav_status)
 
@@ -412,9 +505,9 @@ def main() -> None:
                     over.get_nowait()
                 if done.is_set():
                     return
-                planner.go_to(PoseStamped(frame_id=args.frame, position=Vector3(x, y, z)))
+                stamp = planner.go_to(PoseStamped(frame_id=args.frame, position=Vector3(x, y, z)))
                 logger.info("goal", index=index, goal=(x, y, z), attempt=attempt)
-                result = over.get()
+                result = wait_for_goal_end(over, stamp)
                 if result is None:
                     return
                 if result == SUCCEEDED:
@@ -450,20 +543,18 @@ def main() -> None:
             clouds.close()
     unsubscribe()
     observations.stop()
-    status = sim.status()
+    try:
+        status = sim.status.call_with_timeout(args.connect_timeout)
+    except TimeoutError:
+        # a sim gone or stuck still leaves its recording, without the optional status
+        logger.warning("no sim status for the recording", timeout=args.connect_timeout)
+        status = {}
     with lock:
         streamed.close()
-    with open(args.out, "wb") as f:
-        pickle.dump(
-            {
-                "usd": world_usd,
-                "states": states,
-                "commands": commands,
-                "status": status,
-                "hz": args.hz,
-            },
-            f,
-        )
+    save_recording(
+        Path(args.out),
+        {"usd": world_usd, "states": states, "commands": commands, "status": status, "hz": args.hz},
+    )
     logger.info("recorded", states=len(states), sim=status)
     app.stop()
 

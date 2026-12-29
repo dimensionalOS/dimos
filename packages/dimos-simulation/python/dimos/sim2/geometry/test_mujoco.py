@@ -156,3 +156,42 @@ def test_an_offline_world_opened_by_a_relative_path_keeps_its_referenced_geometr
     monkeypatch.chdir(tmp_path / "elsewhere")
     backend = MujocoBackend(UsdModel.from_file("../scenes/room.usda"))
     assert backend.model.ngeom >= 1
+
+
+@pytest.mark.self_hosted
+@pytest.mark.parametrize("kinematic", [False, True], ids=["physics", "sensors"])
+def test_referenced_and_inherited_spawn_guides_are_left_out(mujoco_usd, tmp_path, kinematic):
+    # A spawn point from a referenced layer, and one whose volume takes guide purpose from its spawn point.
+    (tmp_path / "spots.usda").write_text("""#usda 1.0
+(defaultPrim = "spots")
+def Xform "spots" {
+    def Xform "referenced" (prepend apiSchemas = ["DimosSpawnAPI"]) {
+        def Cube "volume" {
+            uniform token purpose = "guide"
+            double size = 1
+        }
+    }
+    def Xform "inherited" (prepend apiSchemas = ["DimosSpawnAPI"]) {
+        uniform token purpose = "guide"
+        def Cube "volume" {
+            double size = 1
+        }
+    }
+}
+""")
+    source = tmp_path / "world.usda"
+    source.write_text("""#usda 1.0
+(defaultPrim = "world")
+def Xform "world" {
+    def Cube "floor" {
+        double size = 1
+    }
+    def Xform "spots" (prepend references = @spots.usda@</spots>) {
+    }
+}
+""")
+    names = [
+        geom.name for geom in build_scene(UsdModel.from_file(source), kinematic=kinematic).geoms
+    ]
+    assert len(names) == 1
+    assert names[0].endswith("/floor")

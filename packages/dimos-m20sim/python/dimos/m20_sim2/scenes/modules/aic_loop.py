@@ -168,10 +168,16 @@ def main() -> None:
     )
     args = parser.parse_args()
     out = args.out or get_generated_data_dir(AIC_LOOP_DIR)
+    spawn = load_aic_locations(args.locations).spawn
+    if spawn.path != ROBOT_OPEN.path:
+        parser.error(
+            f"{args.locations}'s spawn path {spawn.path} is not {ROBOT_OPEN.path}, "
+            "the one AicLoop mounts the M20 at: move the spawn, keep its path"
+        )
     low, high = m20_spawn_volume(args.spawn_margin)
     how = replace(
         along_walk(AIC_LOOP, args.walk.expanduser()),
-        spawns=(replace(load_aic_locations(args.locations).spawn, low=low, high=high),),
+        spawns=(replace(spawn, low=low, high=high),),
     )
     source = args.source.expanduser()
     # a pinned checkpoint names its version and content hash beside its root layer

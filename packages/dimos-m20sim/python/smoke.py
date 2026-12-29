@@ -17,16 +17,21 @@
 bin/check-packages runs it in an environment that holds only the wheel and what it declares.
 """
 
+import math
+
 from dimos.m20_sim2.battery import SimBattery, SimBatteryConfig
 
 if __name__ == "__main__":
     # The M20's battery: walking drains it, and docked on the charger it fills.
-    battery = SimBattery(
-        SimBatteryConfig(initial=0.5, drain_per_m=0.01, charge_per_s=0.1, charger_xy=(0.0, 0.0))
+    config = SimBatteryConfig(
+        initial=0.5, drain_per_m=0.01, charge_per_s=0.1, charger_xy=(0.0, 0.0)
     )
-    battery.update(walked_m=10.0, dt_s=1.0)
+    battery = SimBattery(config)
+    walk_m, docked_s = 10.0, 1.0
+    battery.update(walked_m=walk_m, dt_s=1.0, xy=(walk_m, 0.0))
     walked = battery.percentage
-    battery.dock((0.0, 0.0))
-    battery.update(walked_m=0.0, dt_s=1.0)
-    print(f"after 10 m: {walked:.2f}, after 1 s docked: {battery.percentage:.2f}")
-    assert abs(walked - 0.4) < 1e-9 and abs(battery.percentage - 0.5) < 1e-9
+    battery.dock(config.charger_xy)
+    battery.update(walked_m=0.0, dt_s=docked_s, xy=config.charger_xy)
+    print(f"after {walk_m} m: {walked:.2f}, after {docked_s} s docked: {battery.percentage:.2f}")
+    assert math.isclose(walked, config.initial - walk_m * config.drain_per_m)
+    assert math.isclose(battery.percentage, walked + docked_s * config.charge_per_s)
