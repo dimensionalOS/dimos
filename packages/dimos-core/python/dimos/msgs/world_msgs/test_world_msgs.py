@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import hashlib
+
 import cbor2
 
 from dimos.msgs.helpers import resolve_msg_type
@@ -27,14 +29,23 @@ TIME_NS = 2_500_000_000
 WORLD, BASE, HIP, THIGH = 0, 7, 8, 9
 
 
-def sample_header(sequence: int) -> SampleHeader:
+def first_8_bytes_of_sha256(data: bytes) -> int:
+    return int.from_bytes(hashlib.sha256(data).digest()[:8], "big", signed=True)
+
+
+SOURCE_ID = first_8_bytes_of_sha256(b"mujoco")
+CLOCK_ID = -0x1234_5678_9ABC_DEF0
+MODEL_REVISION = first_8_bytes_of_sha256(b"<mujoco model='go2'/>")
+
+
+def sample_header(sequence: int, frame_id: str = "") -> SampleHeader:
     return SampleHeader(
-        clock_id="sim/go2",
-        epoch=3,
         time_ns=TIME_NS,
-        source_id="mujoco",
+        clock_id=CLOCK_ID,
+        epoch=3,
+        source_id=SOURCE_ID,
         sequence=sequence,
-        frame_id="world",
+        frame_id=frame_id,
     )
 
 
@@ -55,7 +66,7 @@ def complete_world_state() -> WorldState:
     return WorldState(
         header=sample_header(sequence=42),
         acquired_at_wall_ns=ACQUIRED_AT_WALL_NS,
-        model_revision="go2@1",
+        model_revision=MODEL_REVISION,
         incremental=False,
         base_sequence=0,
         body_ids_length=1,
@@ -105,11 +116,11 @@ def test_complete_world_state_round_trips_with_ids_and_names() -> None:
     received = WorldState.lcm_decode(sent.lcm_encode())
 
     header = received.header
-    assert (header.clock_id, header.epoch, header.time_ns) == ("sim/go2", 3, TIME_NS)
-    assert (header.source_id, header.sequence, header.frame_id) == ("mujoco", 42, "world")
+    assert (header.time_ns, header.clock_id, header.epoch) == (TIME_NS, CLOCK_ID, 3)
+    assert (header.source_id, header.sequence, header.frame_id) == (SOURCE_ID, 42, "")
     assert received.acquired_at_wall_ns == ACQUIRED_AT_WALL_NS
     assert (received.model_revision, received.incremental, received.base_sequence) == (
-        "go2@1",
+        MODEL_REVISION,
         False,
         0,
     )
@@ -146,7 +157,7 @@ def test_action_command_round_trips_with_ids() -> None:
     sent = action_command()
     received = ActionCommand.lcm_decode(sent.lcm_encode())
 
-    assert (received.header.source_id, received.header.sequence) == ("mujoco", 7)
+    assert (received.header.source_id, received.header.sequence) == (SOURCE_ID, 7)
     assert (received.based_on_time_ns, received.apply_at_ns, received.valid_until_ns) == (
         TIME_NS,
         TIME_NS + 2_000_000,
