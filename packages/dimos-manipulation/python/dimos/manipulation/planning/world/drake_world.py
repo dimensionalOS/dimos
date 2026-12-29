@@ -387,7 +387,6 @@ class DrakeWorld(WorldSpec, VisualizationSpec):
                     definition.joint_names,
                     definition.base_link,
                     definition.tip_link,
-                    definition.source,
                 )
         raise KeyError(f"Unknown planning group ID: {group_id}")
 

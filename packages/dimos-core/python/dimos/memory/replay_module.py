@@ -38,7 +38,6 @@ from reactivex import interval
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig, get_loop
-from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import Out
 from dimos.memory.cli.dataset import open_dataset, open_store, resolve_dataset, stream_payload_types
 from dimos.memory.store.base import Store
@@ -114,7 +113,7 @@ class ReplayModule(Module):
 
     Subclass it and declare the ports to replay; a class that declares none gets one
     per stream in its ``dataset``. ``start()`` fills the playback buffer, the clock
-    starts in ``on_system_modules_ready`` once every subscriber is listening, and
+    starts once every module of the deployment has started and so listens, and
     ``stop()`` stops reading before the recording closes.
     """
 
@@ -141,7 +140,6 @@ class ReplayModule(Module):
         self._start_lock = RLock()
         self._rolling_back = False
         self._reset_reader()
-        self._publisher: Thread | None = None
         self.replay_done = Event()  # set once the last frame is published, or the replay failed
         if self.config.dataset and not self.outputs:
             try:
@@ -153,6 +151,7 @@ class ReplayModule(Module):
     def _reset_reader(self) -> None:
         self._buffer = _Buffer(self.config.buffer_size)
         self._reader: Thread | None = None
+        self._publisher: Thread | None = None
         self._read_done = Event()
         self._rows: dict[str, Stream[Any]] = {}
         self._static = []
@@ -179,6 +178,7 @@ class ReplayModule(Module):
                 if self._loop is None:  # rollback closed the previous attempt's owned loop
                     self._loop, self._loop_thread = get_loop()
                 self._start()
+                self.when_modules_started(self._play)
             except Exception:
                 self._rolling_back = True
                 try:
@@ -271,22 +271,17 @@ class ReplayModule(Module):
         """The recorded stream that feeds *port* (the one of the same name), or None to not replay it."""
         return port
 
-    @rpc
-    def on_system_modules_ready(self, _modules: list[RPCClient]) -> None:
-        # Every module has started, so every subscriber is listening for the first frame.
+    def _play(self) -> None:
         with self._start_lock:
             if not self._accepts_playback() or self._reader is None or self._publisher is not None:
-                return  # not started, already playing, or stopped
-            self._play()
-
-    def _play(self) -> None:
-        for port, msg in self._static:
-            self.register_disposable(interval(1.0).subscribe(partial(_republish, port, msg)))
-        self._static = []
-        self._publisher = Thread(
-            target=self._publish, args=(time.monotonic(),), name="replay-publisher", daemon=True
-        )
-        self._publisher.start()
+                return
+            for port, msg in self._static:
+                self.register_disposable(interval(1.0).subscribe(partial(_republish, port, msg)))
+            self._static = []
+            self._publisher = Thread(
+                target=self._publish, args=(time.monotonic(),), name="replay-publisher", daemon=True
+            )
+            self._publisher.start()
 
     @rpc
     def stop(self) -> None:
@@ -400,8 +395,9 @@ class ReplayModule(Module):
             try:
                 self.outputs[name].publish(value)
             except Exception:
-                # A subscriber's bug is logged, not allowed to stop the replay for the others.
-                logger.exception("Replay subscriber failed", stream=name)
+                # A transport that cannot publish is logged, not allowed to stop the replay
+                # of the other streams. Out.publish logs a subscriber that raises itself.
+                logger.exception("Replay publish failed", stream=name)
 
     def _request_shutdown(self) -> None:
         logger.info("Requesting coordinator shutdown after replay", source=self.config.dataset)

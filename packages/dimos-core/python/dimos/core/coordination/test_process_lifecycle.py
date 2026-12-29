@@ -28,6 +28,7 @@ from dimos.core.coordination.process_lifecycle import (
     DIMOS_RUN_ID_ENV,
     is_pid_alive,
     kill_run_processes,
+    process_identity,
     spawn_watchdog,
     wait_for_pid_exit,
 )
@@ -78,6 +79,67 @@ def spawn_tagged():
                 proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 pass
+
+
+_PRINT_IDENTITY = """
+import sys
+from dimos.core.coordination.process_lifecycle import process_identity
+
+print(process_identity(int(sys.argv[1])))
+"""
+
+
+def test_process_identity_is_the_same_from_every_process_and_differs_between_processes(
+    spawn_tagged, run_id
+):
+    first = spawn_tagged(run_id)
+    # A start time is counted in clock ticks.
+    time.sleep(2 / os.sysconf("SC_CLK_TCK"))
+    second = spawn_tagged(run_id)
+
+    read_elsewhere = subprocess.run(
+        [sys.executable, "-c", _PRINT_IDENTITY, str(first.pid)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert process_identity(first.pid) == read_elsewhere.stdout.strip()
+    assert process_identity(first.pid) != process_identity(second.pid)
+
+
+_ODD_NAME = """
+import time
+
+# 16 bytes. The kernel keeps 15, which ends inside the last character.
+with open("/proc/self/comm", "wb") as comm:
+    comm.write(b"a) (b c) 12345" + "\u00e9".encode())
+print("named", flush=True)
+time.sleep(60)
+"""
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="reads /proc")
+def test_process_identity_reads_any_process_name():
+    odd = subprocess.Popen(
+        [sys.executable, "-c", _ODD_NAME], stdout=subprocess.PIPE, env=os.environ
+    )
+    try:
+        assert odd.stdout is not None
+        assert odd.stdout.readline() == b"named\n"
+        with open(f"/proc/{odd.pid}/comm", "rb") as comm:
+            assert comm.read() == b"a) (b c) 12345\xc3\n"
+
+        boot_id, _, start_ticks = (process_identity(odd.pid) or "").partition(":")
+        assert len(boot_id) == 36
+        assert start_ticks.isdigit()
+    finally:
+        odd.kill()
+        odd.wait()
+
+
+def test_process_identity_of_a_missing_process_is_none():
+    assert process_identity(2_000_000_000) is None
 
 
 def test_kill_run_processes_kills_only_matching_run_id(spawn_tagged, run_id):

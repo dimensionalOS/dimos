@@ -13,7 +13,7 @@
 # limitations under the License.
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 import json
 from pathlib import Path
 import runpy
@@ -27,10 +27,12 @@ from reactivex import operators as ops
 
 from dimos.constants import DIMOS_PROJECT_ROOT, HUNG_TEST_TIMEOUT
 from dimos.core.global_config import global_config
+from dimos.core.module_events import ModuleEventPublisher
 from dimos.core.transport import LCMTransport, PubSubTransport, ZenohTransport
 from dimos.core.transport_factory import make_transport
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.unitree.g1.g1_replay import G1Replay
 from dimos.utils.threadpool import run_in_thread
@@ -75,7 +77,6 @@ def test_replays_odometry_from_sqlite_and_mcap(tmp_path: Path, suffix: str) -> N
     replay.pointlio_odometry.subscribe(on_odometry)
     try:
         replay.start()
-        replay.on_system_modules_ready([])
         assert published.wait(5.0)
     finally:
         replay.stop()
@@ -94,7 +95,8 @@ def test_observation_can_stop_replay_during_startup_rollback(tmp_path: Path) -> 
 
 def test_retry_after_recording_becomes_available(tmp_path: Path) -> None:
     path = tmp_path / "g1.db"
-    module = G1Replay(dataset=str(path))
+    module = G1Replay(dataset=str(path), deployed_modules=["g1_viewer"])
+    viewer = ModuleEventPublisher("g1_viewer", "g1_viewer", ["start"])
     received: list[Odometry] = []
     module.pointlio_odometry.subscribe(received.append)
 
@@ -103,8 +105,6 @@ def test_retry_after_recording_becomes_available(tmp_path: Path) -> None:
     def retry_from_finalizer() -> None:
         with pytest.raises(RuntimeError, match="rolling back"):
             module.start()
-        with pytest.raises(RuntimeError, match="rolling back"):
-            module.on_system_modules_ready([])
         rollback_finished.set()
 
     observation = module.pointlio_odometry.pure_observable().pipe(
@@ -118,12 +118,71 @@ def test_retry_after_recording_becomes_available(tmp_path: Path) -> None:
         with SqliteStore(path=str(path)) as store:
             store.stream("pointlio_odometry", Odometry).append(Odometry(ts=2.0), ts=2.0)
         module.start()
+        assert module._publisher is None
         assert not received
-        module.on_system_modules_ready([])
+        viewer.publish("module_started")
+        assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
+        assert [msg.ts for msg in received] == [2.0]
+    finally:
+        viewer.close()
+        module.stop()
+
+
+def test_replay_with_async_main_can_retry_after_missing_recording(tmp_path: Path) -> None:
+    class WithMain(G1Replay):
+        async def main(self) -> AsyncIterator[None]:
+            yield
+
+    path = tmp_path / "g1.db"
+    module = WithMain(dataset=str(path))
+    received: list[Odometry] = []
+    module.pointlio_odometry.subscribe(received.append)
+    try:
+        with pytest.raises(FileNotFoundError):
+            module.start()
+        with SqliteStore(path=str(path)) as store:
+            store.stream("pointlio_odometry", Odometry).append(Odometry(ts=2.0), ts=2.0)
+        module.start()
         assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
         assert [msg.ts for msg in received] == [2.0]
     finally:
         module.stop()
+
+
+@pytest.fixture
+def recorded_replay(tmp_path: Path) -> Iterator[G1Replay]:
+    path = tmp_path / "g1.db"
+    with SqliteStore(path=str(path)) as store:
+        store.stream("pointlio_odometry", Odometry).append(Odometry(ts=2.0), ts=2.0)
+    module = G1Replay(dataset=str(path))
+    yield module
+    module.stop()
+
+
+def test_repeated_readiness_keeps_one_publisher(recorded_replay, mocker):
+    module = recorded_replay
+    register = mocker.spy(module, "when_modules_started")
+    module.start()
+    publisher = module._publisher
+    module.start()
+    (ready,) = register.call_args.args
+    ready()
+    assert register.call_count == 1
+    assert module._publisher is publisher
+    assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
+
+
+def test_stop_during_startup_prevents_playback(recorded_replay, mocker):
+    module = recorded_replay
+
+    def stop_before_ready(ready: Callable[[], None]) -> None:
+        module.stop()
+        ready()
+
+    mocker.patch.object(module, "when_modules_started", side_effect=stop_before_ready)
+    module.start()
+    assert module.rpc is None
+    assert module._publisher is None
 
 
 @pytest.mark.parametrize("stop_in_finalizer", [False, True])
@@ -169,7 +228,6 @@ def test_replay_logs_source_duration_and_completion(tmp_path, mocker):
             speed=1.0,
             loop=False,
         )
-        replay.on_system_modules_ready([])
         assert replay.replay_done.wait(HUNG_TEST_TIMEOUT)
         assert log.info.call_args_list[1:] == [mocker.call("Replay finished", source=str(path))]
 
@@ -200,8 +258,6 @@ def test_invalid_recording_fails_before_readiness(tmp_path, name, payload, error
 
 
 def test_start_reads_calibration_only_inside_the_window(tmp_path, mocker):
-    from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
-
     path = tmp_path / "g1.db"
     with SqliteStore(path=str(path)) as store:
         store.stream("pointlio_odometry", Odometry).append(Odometry(ts=1.0), ts=1.0)
@@ -216,7 +272,6 @@ def test_start_reads_calibration_only_inside_the_window(tmp_path, mocker):
     finally:
         module.stop()
     with G1Replay(dataset=str(path), seek=5.0) as replay:
-        replay.on_system_modules_ready([])
         assert replay.replay_done.wait(HUNG_TEST_TIMEOUT)
 
 

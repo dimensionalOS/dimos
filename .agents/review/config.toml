@@ -1,0 +1,26 @@
+# Settings of the review agents (bin/ci/review). The review job reads main's copy
+# of this directory, so a pull request cannot change what reviews it.
+
+# Model and reasoning effort for the reviewers that do not name their own (see
+# README.md). A model is an exact name or a family ("sol": its newest model).
+# Empty means Codex's defaults for the account the runners are signed in with.
+model = ""
+effort = ""
+
+# How long one reviewer may take. The others' reviews are posted without it.
+timeout_minutes = 20
+
+# The pull request's own command that makes its checkout testable. It runs in the
+# sandbox, before the reviewers start.
+setup = ["bin/ci/full-env", "--no-lfs"]
+
+# Device nodes that the reviewers' tests need: the GPU's. The job warns when the
+# sandbox of the runner it is on does not offer one of them.
+devices = ["/dev/nvidiactl", "/dev/nvidia0", "/dev/nvidia-uvm"]
+
+# Added to the environment of that command and of the reviewers' commands.
+[env]
+CI = "true"
+UV_NO_SYNC = "1"  # see bin/ci/full-env: nothing may sync the environment after it
+DISPLAY = ":0"  # the host's X server, on the GPU
+DIMSIM_RENDER = "gpu"  # DimSim renders on the CPU under CI otherwise

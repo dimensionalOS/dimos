@@ -38,9 +38,8 @@ INTROSPECT_CACHE_S = 600.0
 # subscribes to): a crash then ends the token, no timer needed
 STALE_RUN_CHECK_S = 5.0
 # modules: how often the running blueprint's module list is compared with the last one (a `modules` event per change);
-# the coordinator tells no outside process when one is deployed or removed
-# TODO(core): drop this poll once the coordinator publishes its module set on the bus when it changes (in
-# _send_on_system_modules, which runs after every load, unload and restart); events.watch_modules then just forwards it
+# TODO(core): drop this poll and follow the run's module events (dimos.core.module_events.ModuleEventWatcher), which
+# say when a module starts, stops or dies; events.watch_modules then just forwards them
 MODULES_CHECK_S = 1.0
 # watchers: file changes are grouped into one batch for at most this long (awatch's default)
 FILE_EVENT_DEBOUNCE_MS = 1_600
