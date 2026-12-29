@@ -35,6 +35,7 @@ def _scan_timing(
     start_ns: int,
     offsets: NDArray[np.int64],
     *,
+    duration_ns: int | None = None,
     use_sim_time: bool = False,
 ) -> tuple[float, NDArray[np.uint32]] | None:
     """Map firing times through the recorded acquisitions bracketing this sweep."""
@@ -42,7 +43,10 @@ def _scan_timing(
         if offsets.size and (offsets.min() < 0 or offsets.max() > np.iinfo(np.uint32).max):
             return None
         return start_ns / 1e9, offsets.astype(np.uint32)
-    end_ns = start_ns + (int(offsets.max()) if offsets.size else 0)
+    # Even an empty scan covers the entire scheduled period.
+    if duration_ns is None:
+        duration_ns = int(offsets.max()) if offsets.size else 0
+    end_ns = start_ns + duration_ns
     window: list[WorldState] = []
     for state in history:
         if state.header.time_ns <= start_ns:
@@ -53,7 +57,7 @@ def _scan_timing(
     if not window or window[0].header.time_ns > start_ns or window[-1].header.time_ns < end_ns:
         return None
     wall = [state.acquired_at_wall_ns for state in window]
-    if any(b < a for a, b in pairwise(wall)):
+    if any(later < earlier for earlier, later in pairwise(wall)):
         return None
     # Interpolate small differences. Epoch nanoseconds lose precision as floats.
     sim = [state.header.time_ns - start_ns for state in window]
@@ -107,6 +111,11 @@ class LidarSweep:
 
     def open(self, raycaster: Raycaster) -> None:
         """Cast on ``raycaster``, loaded with (at least) this lidar's excluded bodies."""
+        body_ids = getattr(raycaster, "body_ids", None)
+        if isinstance(body_ids, tuple) and self.sensor.frame_id not in body_ids:
+            raise ValueError(
+                f"lidar frame {self.sensor.frame_id!r} must be a rigid body in WorldState"
+            )
         self.raycaster = raycaster
 
     def close(self) -> None:
@@ -144,7 +153,13 @@ class LidarSweep:
     def timing(
         self, start: int, offsets: NDArray[np.int64]
     ) -> tuple[float, NDArray[np.uint32]] | None:
-        timing = _scan_timing(self._history, start, offsets, use_sim_time=self.use_sim_time)
+        timing = _scan_timing(
+            self._history,
+            start,
+            offsets,
+            duration_ns=self._sampling.period_ns,
+            use_sim_time=self.use_sim_time,
+        )
         if timing is None:
             self._count("gaps")
         return timing

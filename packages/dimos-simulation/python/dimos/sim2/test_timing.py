@@ -253,6 +253,14 @@ def test_empty_first_scan_remains_a_timed_scan():
     assert decoded.offset_times_u32().size == 0
 
 
+@pytest.mark.parametrize("hits", [[], [0, 19 * MS]])
+def test_clock_correction_after_the_last_hit_but_inside_the_sweep_drops_scan(hits):
+    window = scan_window(0, 10, 20, 5)
+    offsets = np.array(hits, dtype=np.int64)
+    assert _scan_timing(window, 0, offsets, duration_ns=30 * MS) is None
+    assert _scan_timing(window, 0, offsets, duration_ns=20 * MS) is not None
+
+
 def test_queued_later_clock_correction_does_not_invalidate_completed_firings():
     timing = _scan_timing(scan_window(0, 10, 20, 5), 0, np.array([0, 19 * MS]))
     assert timing is not None
