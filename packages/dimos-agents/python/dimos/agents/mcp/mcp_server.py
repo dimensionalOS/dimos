@@ -14,7 +14,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections import Counter
 from collections.abc import AsyncGenerator, Awaitable, Callable
 import concurrent.futures
 import errno
@@ -41,13 +40,13 @@ from dimos.agents.mcp.constants import DEFAULT_MCP_PORT, mcp_url
 from dimos.agents.skill_result import SkillResult
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
-from dimos.core.rpc_client import RpcCall, RPCClient
+from dimos.core.rpc_client import RpcCall
 from dimos.core.transport_factory import make_transport
 from dimos.utils.logging_config import setup_logger
-from dimos.utils.safe_thread_map import safe_thread_map
 
 if TYPE_CHECKING:
     from dimos.core.module import SkillInfo
+    from dimos.core.module_events import ModuleEvent
 
 logger = setup_logger()
 
@@ -156,7 +155,6 @@ def _reject_foreign_origin(request: Request) -> JSONResponse | None:
 
 
 app.state.skills = []
-app.state.module_skills = {}
 app.state.skills_by_name = {}
 app.state.rpc_calls = {}
 app.state.sse_queues = []
@@ -244,11 +242,6 @@ async def _dispatch_tool(
 
     rpc_call = rpc_calls.get(name)
     if rpc_call is None:
-        owners = [owner for owner, names in app.state.module_skills.items() if name in names]
-        if len(owners) > 1:
-            return _jsonrpc_tool_error(
-                req_id, f"Ambiguous tool '{name}' provided by modules: {', '.join(owners)}"
-            )
         logger.warning("MCP tool not found", tool=name)
         return _jsonrpc_tool_error(req_id, f"Tool not found: {name}")
 
@@ -501,11 +494,33 @@ class McpServerConfig(ModuleConfig):
 
 class McpServer(Module):
     config: McpServerConfig
+    # Ready once the tools of the whole deployment are listed, and again each time the
+    # list follows a module that started or went.
+    ready_when_started = False
     _uvicorn_server: uvicorn.Server | None = None
     _serve_future: concurrent.futures.Future[None] | None = None
     _socket: socket.socket | None = None
     _bound_port: int | None = None
     _tool_stream_cleanup: Callable[[], None] | None = None
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        # The skills of each running module that has any, by its RPC address.
+        self._module_skills: dict[str, list[SkillInfo]] = {}
+        # The skill names of every running module, by the name it was deployed under.
+        self._inventory: dict[str, list[str]] = {}
+        # The modules of the deployment that have yet to start. Until they have, the
+        # agent would get only some of the tools.
+        self._unstarted = set(self.config.deployed_modules)
+        self._ready_owed = False
+
+    @rpc
+    def build(self) -> None:
+        super().build()
+        # Before any module of the blueprint starts, so that their events come as they
+        # are published. A watcher that joins later has to fetch them, which takes longer
+        # than the first request of a client that was waiting for the blueprint.
+        self.watch_modules(self._on_module_event)
 
     @rpc
     def start(self) -> None:
@@ -545,56 +560,63 @@ class McpServer(Module):
         app.state.listen_host = ""
         super().stop()
 
-    @rpc
-    def on_system_modules(self, modules: list[RPCClient]) -> None:
-        # TODO: this is a bit hacky, also not thread-safe
-        assert self.rpc is not None
-        # One RPC per module, in parallel: a worker still warming up blocks
-        # its call on the langchain import.
-        per_module = safe_thread_map(modules, lambda module: module.get_skills() or [])
-        # Keep every deployment in the inventory, but only advertise and route
-        # skills that a bare tool name identifies unambiguously.
-        counts = Counter(skill.func_name for skills in per_module for skill in skills)
-        module_skills = {}
-        skills_by_name = {}
-        rpc_calls = {}
-        for module, skills in zip(modules, per_module, strict=True):
-            module_skills[module.instance_name] = [skill.func_name for skill in skills]
-            for skill_info in skills:
-                name = skill_info.func_name
-                # Keep main's lifecycle lookup for skills already holding a capability.
-                skills_by_name[name] = skill_info
-                if counts[name] > 1:
-                    continue
-                rpc_calls[name] = RpcCall(
-                    None, self.rpc, name, module.remote_name, [], instance_name=module.instance_name
-                )
-
-        app.state.module_skills = module_skills
-        app.state.skills = [skills_by_name[name] for name in rpc_calls]
-        app.state.skills_by_name = skills_by_name
-        app.state.rpc_calls = rpc_calls
+    def _on_module_event(self, event: ModuleEvent) -> None:
+        """Offer the skills of a module that started, and drop those of one that went."""
+        if event.event == "module_started":
+            skills = list(event.skills)
+            self._inventory = {**self._inventory, event.name: [s.func_name for s in skills]}
+        elif event.gone:
+            skills = []
+            self._inventory = {k: v for k, v in self._inventory.items() if k != event.name}
+        else:
+            return
+        # A module whose start failed is not waited for either.
+        self._unstarted.discard(event.name)
+        if skills != self._module_skills.get(event.rpc_name, []):
+            if skills:
+                self._module_skills[event.rpc_name] = skills
+            else:
+                del self._module_skills[event.rpc_name]
+            # TODO: this is a bit hacky, also not thread-safe
+            app.state.skills = [
+                skill_info
+                for module_skills in self._module_skills.values()
+                for skill_info in module_skills
+            ]
+            app.state.skills_by_name = {
+                skill_info.func_name: skill_info for skill_info in app.state.skills
+            }
+            app.state.rpc_calls = {
+                skill_info.func_name: RpcCall(None, self.rpc, skill_info.func_name, rpc_name, [])
+                for rpc_name, module_skills in self._module_skills.items()
+                for skill_info in module_skills
+            }
+            self._ready_owed = True
+        # This server has skills itself, so its own start makes the list change.
+        if self._ready_owed and not self._unstarted:
+            self._ready_owed = False
+            self.announce_ready()
 
     @skill
     def server_status(self) -> str:
         """Get MCP server status: main process PID, deployed modules, and skill count."""
         from dimos.core.run_registry import get_most_recent
 
-        modules: dict[str, list[str]] = app.state.module_skills
+        skills: list[SkillInfo] = app.state.skills
         entry = get_most_recent(domain_id=self.config.g.domain_id)
         pid = entry.pid if entry else os.getpid()
         return json.dumps(
             {
                 "pid": pid,
-                "modules": list(modules),
-                "skills": [name for names in modules.values() for name in names],
+                "modules": list(self._inventory),
+                "skills": [s.func_name for s in skills],
             }
         )
 
     @skill
     def list_modules(self) -> str:
         """List deployed modules and their skills."""
-        return json.dumps({"modules": app.state.module_skills})
+        return json.dumps({"modules": self._inventory})
 
     @skill
     def agent_send(self, message: str) -> str:

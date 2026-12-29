@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 import errno
 import json
 import socket
@@ -24,12 +25,15 @@ from unittest.mock import MagicMock
 
 from fastapi.testclient import TestClient
 import pytest
+from pytest_mock import MockerFixture
 from starlette.datastructures import State
 
 from dimos.agents.capabilities import CapabilityRegistry
 from dimos.agents.mcp.mcp_server import McpServer, app, handle_request, origin_allowed
 from dimos.agents.skill_result import SkillResult
 from dimos.core.module import SkillInfo
+from dimos.core.module_events import ModuleEvent
+from dimos.protocol.rpc.spec import RPCSpec
 
 
 def _make_rpc_calls(
@@ -137,69 +141,32 @@ def test_explicit_port_in_use_fails_without_fallback() -> None:
             server.stop()
 
 
-@pytest.fixture
-def discovered_server(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
-    monkeypatch.setattr(app, "state", State())
-    app.state.starting_tools = set()
-    app.state.cap_acquire_timeout = 0.0
-    app.state.cap_registry = MagicMock(spec=CapabilityRegistry)
-    app.state.cap_registry.acquire.return_value = None
-    server = MagicMock()
-    server.rpc.call_sync.return_value = ("ok", lambda: None)
-
-    def module(name: str, *skills: SkillInfo) -> MagicMock:
-        proxy = MagicMock(instance_name=name, remote_name=f"runs/test/modules/{name}")
-        proxy.get_skills.return_value = list(skills)
-        return proxy
-
-    capture = SkillInfo("Camera", "capture", "{}", uses=("imaging",), lifecycle="background")
-    clock = SkillInfo("Clock", "now", "{}")
-    modules = [
-        module("left", capture),
-        module("right", capture),
-        module("Logger"),
-        module("Clock", clock),
-    ]
-    McpServer.on_system_modules(server, modules)
-    return server
-
-
-def test_discovery_lists_deployed_instances_and_empty_modules(
-    discovered_server: MagicMock, monkeypatch: pytest.MonkeyPatch
+async def test_inventory_lists_running_modules_by_deployed_name(
+    mocker: MockerFixture, request: pytest.FixtureRequest
 ) -> None:
-    monkeypatch.setattr(
-        "dimos.core.run_registry.get_most_recent", lambda domain_id: MagicMock(pid=7)
-    )
-    expected = {"left": ["capture"], "right": ["capture"], "Logger": [], "Clock": ["now"]}
-    assert json.loads(McpServer.list_modules(discovered_server))["modules"] == expected
-    assert json.loads(McpServer.server_status(discovered_server))["modules"] == list(expected)
-    response = asyncio.run(
-        handle_request({"method": "tools/list", "id": 1}, app.state.skills, app.state.rpc_calls)
-    )
-    assert response is not None
-    assert [tool["name"] for tool in response["result"]["tools"]] == ["now"]
+    class LocalRPC(MagicMock, RPCSpec): ...
 
+    def _started(name: str, *skills: SkillInfo) -> ModuleEvent:
+        return ModuleEvent("module_started", name, f"runs/test/modules/{name}", 0, skills=skills)
 
-def test_ambiguous_skill_refused_before_acquire_or_dispatch(discovered_server: MagicMock) -> None:
-    def call(name: str) -> dict[str, Any]:
-        request = {"method": "tools/call", "id": 1, "params": {"name": name}}
-        response = asyncio.run(handle_request(request, app.state.skills, app.state.rpc_calls))
-        assert response is not None
-        return response
+    mocker.patch.object(app, "state", State({"sse_queues": []}))
+    mocker.patch("dimos.core.run_registry.get_most_recent", return_value=None)
+    server = McpServer(rpc_transport=LocalRPC)
+    request.addfinalizer(server.stop)
 
-    # The holder lookup still needs the lifecycle even when the bare name is ambiguous.
-    assert app.state.skills_by_name["capture"].lifecycle == "background"
-    result = call("capture")["result"]
-    discovered_server.rpc.call_sync.assert_not_called()
-    app.state.cap_registry.acquire.assert_not_called()
-    assert result["isError"] is True
-    text = result["content"][0]["text"]
-    assert "ambiguous" in text.lower() and "left" in text and "right" in text
+    grab = SkillInfo("Arm", "grab", "{}")
+    left = _started("left", grab)
+    server._on_module_event(left)
+    server._on_module_event(_started("right", grab))
+    server._on_module_event(_started("camera"))
 
-    assert call("now")["result"]["content"] == [{"type": "text", "text": "ok"}]
-    discovered_server.rpc.call_sync.assert_called_once_with(
-        "runs/test/modules/Clock/now", ((), {"_mcp_context": {"meta": {}}}), rpc_timeout=None
-    )
+    modules = {"left": ["grab"], "right": ["grab"], "camera": []}
+    assert json.loads(server.list_modules()) == {"modules": modules}
+    assert json.loads(server.server_status())["modules"] == list(modules)
+
+    server._on_module_event(replace(left, event="module_stopped"))
+    assert json.loads(server.list_modules()) == {"modules": {"right": ["grab"], "camera": []}}
+    assert json.loads(server.server_status())["modules"] == ["right", "camera"]
 
 
 def test_mcp_module_request_flow() -> None:
