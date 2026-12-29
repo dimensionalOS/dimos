@@ -1068,7 +1068,8 @@ impl GscPgo {
             &source,
             &target_cloud,
             &target_tree,
-            &mat3::rot_z(candidate.yaw),
+            // yaw_from_shift is the live body's heading to the premap's, so the live cloud turns by its negation
+            &mat3::rot_z(-candidate.yaw),
             &[0.0; 3],
             &IcpParams {
                 max_iterations: config.closure_icp_max_iterations as usize,

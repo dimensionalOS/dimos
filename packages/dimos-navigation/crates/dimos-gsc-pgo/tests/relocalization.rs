@@ -36,8 +36,8 @@ fn hall() -> Vec<Vec3> {
     }
     let mut pillars: Vec<(f64, f64, f64)> = Vec::new();
     for period in 0..3 {
-        let x0 = -25.0 + 10.0 * period as f64;
-        pillars.extend([(x0, 2.0, 0.5), (x0 + 3.0, -2.5, 0.3)]);
+        let base_x = -25.0 + 10.0 * period as f64;
+        pillars.extend([(base_x, 2.0, 0.5), (base_x + 3.0, -2.5, 0.3)]);
     }
     pillars.extend([
         (3.0, 1.5, 0.4),
@@ -130,8 +130,8 @@ fn premap(world: &[Vec3]) -> Premap {
     }
 }
 
-/// A cross-map candidate: the live keyframe at `query_time` looks like premap keyframe `target`.
-fn cross_map(query_time: f64, target: usize) -> ClosureCandidate {
+/// A cross-map candidate: the live keyframe at `query_time` looks like premap keyframe `target`, Scan Context's heading from the live body to the premap's at `guess_yaw`.
+fn cross_map(query_time: f64, target: usize, guess_yaw: f64) -> ClosureCandidate {
     ClosureCandidate {
         ts: query_time,
         source: "test".into(),
@@ -145,7 +145,7 @@ fn cross_map(query_time: f64, target: usize) -> ClosureCandidate {
         distinctiveness: f64::NAN,
         rank: -1,
         proposed: true,
-        guess_yaw: 0.0,
+        guess_yaw,
         walked: -1,
         inlier_probability: f64::NAN,
         match_map: "v1".into(),
@@ -154,6 +154,11 @@ fn cross_map(query_time: f64, target: usize) -> ClosureCandidate {
 
 /// Walk the hall west to east (exact odometry); at each live x in `candidates`, a cross-map candidate onto the premap keyframe at x + offset.
 fn walk(candidates: &[(f64, f64)], tf_mode: PremapTfMode) -> GscPgo {
+    walk_heading(candidates, tf_mode, 0.0)
+}
+
+/// `walk` with the live robot's body turned by `live_yaw` (the premap's keyframes face along x).
+fn walk_heading(candidates: &[(f64, f64)], tf_mode: PremapTfMode, live_yaw: f64) -> GscPgo {
     let world = hall();
     let config = Config {
         mode: Mode::Deterministic,
@@ -168,10 +173,10 @@ fn walk(candidates: &[(f64, f64)], tf_mode: PremapTfMode) -> GscPgo {
         let current_x = -28.0 + 0.1 * step_index as f64;
         let time = 0.1 * step_index as f64;
         let at = [current_x, 0.0, 0.5];
-        let mut pose = PoseWithTime::new(mat3::identity(), at);
+        let mut pose = PoseWithTime::new(mat3::rot_z(live_yaw), at);
         pose.set_time(time.floor() as i32, (time.fract() * 1e9).round() as u32);
         let scan = CloudWithPose {
-            cloud: Some(Arc::new(cloud(&world, 0.0, at))),
+            cloud: Some(Arc::new(cloud(&world, live_yaw, at))),
             pose,
         };
         if pgo.add_key_pose(&scan) {
@@ -180,7 +185,8 @@ fn walk(candidates: &[(f64, f64)], tf_mode: PremapTfMode) -> GscPgo {
                 if !sent[candidate_index] && current_x >= live_x {
                     sent[candidate_index] = true;
                     let target = ((current_x + offset + 28.0) / 0.5).round() as usize;
-                    pgo.add_closure_candidate(cross_map(kf_time, target));
+                    // premap heading minus live heading, as Scan Context's yaw_from_shift gives it
+                    pgo.add_closure_candidate(cross_map(kf_time, target, -live_yaw));
                 }
             }
             pgo.search_for_closure_pairs();
@@ -311,6 +317,25 @@ fn separated_agreeing_cross_map_fits_place_the_premap() {
         &tf[1].3,
     );
     assert!(mat3::norm(&mat3::sub(&premap_in_world, &tf[0].3)) < 1e-9);
+}
+
+/// A live robot turned 90 degrees from the premap's keyframes still places the premap: the cross-map fit starts at the matched heading, not opposite it.
+#[test]
+fn a_turned_live_robot_places_the_premap() {
+    let candidates = [(2.0, 0.0), (12.0, 0.0), (22.0, 0.0)];
+    let pgo = walk_heading(
+        &candidates,
+        PremapTfMode::PremapOnly,
+        std::f64::consts::FRAC_PI_2,
+    );
+    let placement = pgo.premap_placement().expect("placed");
+    let (rotation, translation) = truth();
+    let error = mat3::norm(&mat3::sub(&placement.translation, &translation));
+    let yaw_error = mat3::angular_distance(&placement.rotation, &rotation);
+    assert!(
+        error < 0.05 && yaw_error < 0.5f64.to_radians(),
+        "{error} m, {yaw_error} rad"
+    );
 }
 
 /// Tags fixed in the hall (id, world xy at 1 m height): far enough apart that each is its own place.

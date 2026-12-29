@@ -131,7 +131,12 @@ impl ClosureSearch {
             // the place the target is at is the hypothesis under test, not a look-alike of it
             .filter(|place| !self.same_place(sums, place.keyframe, self.target_idx))
             .map(|place| {
-                let rotation = mat3::rot_z(place.yaw);
+                let rotation = crate::closure_check::place_match_turn(
+                    &self.key_poses,
+                    source,
+                    place.keyframe,
+                    place.yaw,
+                );
                 let translation = mat3::sub(
                     &self.key_poses.position(place.keyframe),
                     &mat3::mat_vec(&rotation, &source_position),
