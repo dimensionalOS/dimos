@@ -371,10 +371,14 @@ class SimModule(Module):
             report_at, report_time_ns = deadline, self._time_ns
             physics_step_s = self.config.dt_ns / 1e9
             while not self._done.is_set():
+                previous_rate = self._playback_rate
                 self._process_operations()
+                if previous_rate != self._playback_rate:
+                    report_at, report_time_ns = time.monotonic(), self._time_ns
                 if self._paused:
                     self._done.wait(0.01)
                     deadline = time.monotonic()
+                    report_at, report_time_ns = deadline, self._time_ns
                     continue
                 if self.status()["status"] == "fault":
                     self._done.wait(0.01)
@@ -387,7 +391,11 @@ class SimModule(Module):
                     factor = (self._time_ns - report_time_ns) / 1e9 / (now - report_at)
                     self._set_status(real_time_factor=factor)
                     if factor < 0.9 * self._playback_rate:
-                        self._warn("Simulation is running below real time", real_time_factor=factor)
+                        self._warn(
+                            "Simulation is running below the requested playback rate",
+                            real_time_factor=factor,
+                            playback_rate=self._playback_rate,
+                        )
                     report_at, report_time_ns = now, self._time_ns
                 if self.config.pace_to_wall_time:
                     step_s = physics_step_s / self._playback_rate
@@ -427,7 +435,7 @@ class SimModule(Module):
                 return
             if operation == "pause":
                 self._paused = args[0]
-                self._set_status(paused=self._paused)
+                self._set_status(paused=self._paused, real_time_factor=0.0)
                 future.set_result(None)
                 return
             if operation == "place":

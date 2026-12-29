@@ -15,6 +15,7 @@
 import pytest
 
 from dimos.core.module import Module
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.sim2.publication import PublicationRate
 
 
@@ -123,3 +124,34 @@ def test_module_disposal_stops_periodic_warnings(owner, publication_clock, warni
     owner.dispose()
     publication_clock.advance_to(20)
     warning.assert_not_called()
+
+
+def test_deliberate_slow_playback_pause_and_reset_do_not_report_loss(
+    request, publication_clock, warning
+):
+    module = Module(instance_name="sensor", use_sim_time=True)
+    request.addfinalizer(module.stop)
+    rate = PublicationRate(module, "lidar", 10)
+
+    def advance(seconds, epoch=0):
+        assert module.clock.advance(
+            SampleHeader(clock_id="test", time_ns=seconds * 10**9, epoch=epoch)
+        )
+
+    advance(0)
+    rate.begin()
+    for _ in range(50):
+        rate.published()
+    advance(5)
+    publication_clock.advance_to(10)
+    publication_clock.advance_to(30)  # Paused.
+    warning.assert_not_called()
+    for _ in range(20):
+        rate.published()
+    advance(7)
+    publication_clock.advance_to(35)
+    advance(0, epoch=1)
+    advance(5, epoch=1)
+    publication_clock.advance_to(40)
+    warning.assert_called_once()
+    assert warning.call_args.kwargs["publication_shortfall"] == 50

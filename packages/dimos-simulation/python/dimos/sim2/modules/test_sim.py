@@ -41,6 +41,7 @@ def test_pause_holds_physics_until_resume(make_sim, command):
     sim.set_paused(True)
     frozen = sim.inspect().header
     assert sim.status()["paused"]
+    assert sim.status()["real_time_factor"] == 0
     sim.set_playback_rate(0.35)
     assert sim.status()["playback_rate"] == 0.35
     sim.submit(command(frozen, ttl=0.1))

@@ -90,7 +90,10 @@ A shared clock cannot guarantee CPU time for the policy.
 
 `set_playback_rate(0.35)` changes host pacing while preserving the fixed
 step size. `set_paused(True)` acknowledges between steps. Queued observations
-may still arrive. Call `set_paused(False)` to continue. To reset, restart the
+may still arrive. Sensor rate warnings count publications per simulated
+second. Compare `real_time_factor` with `playback_rate` in the simulator
+status to check host throughput.
+Call `set_paused(False)` to continue. To reset, restart the
 whole graph. New runs get a fresh clock ID and reject previous commands.
 Python clock consumers can register `on_reset` callbacks for epoch changes.
 Stateful native modules stop on an epoch change so that old estimates and
