@@ -1,17 +1,4 @@
-/**
- * DimSim's Rapier physics as a sim2 backend: one world, stepped only when asked.
- *
- * Reads one JSON request per line on stdin and writes one JSON reply per line on stdout:
- *   {op:"init", timestep, bodies:[scene_data.v1 body], robots:[{id, pos, yaw, halfExtents, center, mass, planar}]}
- *   {op:"velocity", commands:[{entity, linear:[x,y,z], angular:[x,y,z]}]}  (world axes, held)
- *   {op:"step", steps}  -> {time, entities:{name:{pos, quat, velocity, acceleration, yaw?}}}  (only the awake and
- *   those that fell asleep since the last reply: Rapier's sleeping bodies have not moved; init's reply has every one)
- * A velocity or acceleration is linear then angular, world axes, at the body's origin; an acceleration is
- * the change in velocity over the last timestep, including gravity in free fall. A robot's yaw is the turn it has
- * made, never wrapped, so its yaw servo reads as the turns add up.
- * Z is up. A robot is a kinematic box moved by DimSim's character controller, so it slides along
- * static geometry and pushes dynamic bodies; everything else is ordinary Rapier rigid bodies.
- */
+// DimSim's Rapier world as a sim2 backend: one JSON request per stdin line (init, velocity, place, step), one JSON reply per stdout line.
 
 import RAPIER from "npm:@dimforge/rapier3d-compat@0.14.0"
 
@@ -46,17 +33,21 @@ interface Robot {
     planar: boolean // its height is no servo's, so it keeps the one it starts at
 }
 
-// The character controller's settings, as DimSim's ServerPhysics has them.
-const CONTROLLER_OFFSET = 0.05
-const MAX_STEP_HEIGHT = 0.25
-const GROUND_SNAP = 0.5
-const MAX_SLOPE_DEG = 45
-const GRAVITY = -9.81
+// The character controller's settings, from the init request (DimSimControllerConfig).
+type Controller = {
+    offset_m: number
+    max_step_height_m: number
+    min_step_width_m: number
+    ground_snap_m: number
+    max_slope_deg: number
+    turn_check_deg: number
+}
+let settings: Controller
 // MuJoCo's cylinders and capsules run along z; Rapier's along y.
 const Y_TO_Z = { x: Math.SQRT1_2, y: 0, z: 0, w: Math.SQRT1_2 }
 
 await RAPIER.init()
-let world = new RAPIER.World({ x: 0, y: 0, z: GRAVITY })
+let world: any = null // made by the init request
 let time = 0
 const named = new Map<string, any>() // entity -> rigid body
 const robots = new Map<
@@ -84,19 +75,24 @@ const multiply = (a: any, b: any) => ({
 })
 
 function shape(geom: Geom, meshes: Record<string, Mesh>): any | null {
-    const [a, b, c] = geom.size
     switch (geom.type) {
         case "plane":
-            // A slab under the plane (MuJoCo's size 0 means infinite); this Rapier has no half-space shape.
-            return RAPIER.ColliderDesc.cuboid(a > 0 ? a : 1000, b > 0 ? b : 1000, 0.5)
-        case "box":
-            return RAPIER.ColliderDesc.cuboid(a, b, c)
+            // MuJoCo collides with a plane as infinite whatever its size, so the solid side is a half-space.
+            return new RAPIER.ColliderDesc(new RAPIER.HalfSpace({ x: 0, y: 0, z: 1 }))
+        case "box": {
+            const [halfX, halfY, halfZ] = geom.size
+            return RAPIER.ColliderDesc.cuboid(halfX, halfY, halfZ)
+        }
         case "sphere":
-            return RAPIER.ColliderDesc.ball(a)
-        case "capsule":
-            return RAPIER.ColliderDesc.capsule(b, a)
-        case "cylinder":
-            return RAPIER.ColliderDesc.cylinder(b, a)
+            return RAPIER.ColliderDesc.ball(geom.size[0])
+        case "capsule": {
+            const [radius, halfHeight] = geom.size
+            return RAPIER.ColliderDesc.capsule(halfHeight, radius)
+        }
+        case "cylinder": {
+            const [radius, halfHeight] = geom.size
+            return RAPIER.ColliderDesc.cylinder(halfHeight, radius)
+        }
         case "mesh": {
             const mesh = geom.mesh ? meshes[geom.mesh] : undefined
             return mesh ? RAPIER.ColliderDesc.trimesh(floats(mesh.vertices), uints(mesh.faces)) : null
@@ -119,7 +115,7 @@ function addBody(body: Body, meshes: Record<string, Mesh>): void {
             rotation = multiply(rotation, Y_TO_Z)
         }
         const [x, y, z] = geom.pos
-        desc.setTranslation(x, y, geom.type === "plane" ? z - 0.5 : z).setRotation(rotation)
+        desc.setTranslation(x, y, z).setRotation(rotation)
         if (dynamic) {
             desc.setMass(body.mass! / colliders.length)
         }
@@ -138,14 +134,14 @@ function addRobot(robot: Robot): void {
         RAPIER.ColliderDesc.cuboid(...robot.halfExtents).setTranslation(...robot.center),
         body,
     )
-    const controller = world.createCharacterController(CONTROLLER_OFFSET)
+    const controller = world.createCharacterController(settings.offset_m)
     controller.setUp({ x: 0, y: 0, z: 1 })
     if (!robot.planar) {
-        controller.enableAutostep(MAX_STEP_HEIGHT, 0.15, true)
-        controller.enableSnapToGround(GROUND_SNAP)
+        controller.enableAutostep(settings.max_step_height_m, settings.min_step_width_m, true)
+        controller.enableSnapToGround(settings.ground_snap_m)
     }
     controller.setSlideEnabled(true)
-    controller.setMaxSlopeClimbAngle((MAX_SLOPE_DEG * Math.PI) / 180)
+    controller.setMaxSlopeClimbAngle((settings.max_slope_deg * Math.PI) / 180)
     // Walking into a dynamic body pushes it, as hard as a body this heavy would.
     controller.setApplyImpulsesToDynamicBodies(true)
     controller.setCharacterMass(robot.mass)
@@ -162,7 +158,31 @@ function addRobot(robot: Robot): void {
     named.set(robot.id, body)
 }
 
+type Placed = { center: any; rotation: any }
+
+// Whether a robot's box at this pose overlaps another robot's box where that robot will be.
+function hitsRobot(robot: any, center: any, rotation: any, placed: Map<any, Placed>): boolean {
+    return [...placed].some(([other, at]) =>
+        other !== robot &&
+        robot.collider.shape.intersectsShape(center, rotation, other.collider.shape, at.center, at.rotation)
+    )
+}
+
+const yawRotation = (yaw: number) => ({ x: 0, y: 0, z: Math.sin(yaw / 2), w: Math.cos(yaw / 2) })
+const boxCenter = (robot: any, at: any, rotation: any) => {
+    const offset = rotate(rotation, { x: robot.center[0], y: robot.center[1], z: robot.center[2] })
+    return { x: at.x + offset.x, y: at.y + offset.y, z: at.z + offset.z }
+}
+
+// Robots move one at a time against where the others will be, as Rapier's queries see only pre-step poses.
 function moveRobots(dt: number): void {
+    const placed = new Map<any, Placed>()
+    for (const robot of robots.values()) {
+        const rotation = yawRotation(robot.yaw)
+        placed.set(robot, { center: boxCenter(robot, robot.body.translation(), rotation), rotation })
+    }
+    const robotColliders = new Set([...robots.values()].map((robot) => robot.collider.handle))
+    const notRobot = (collider: any) => !robotColliders.has(collider.handle)
     for (const robot of robots.values()) {
         const [vx, vy, vz] = robot.linear
         const desired = { x: vx * dt, y: vy * dt, z: robot.planar ? 0 : vz * dt + world.gravity.z * dt * dt * 0.5 }
@@ -170,35 +190,38 @@ function moveRobots(dt: number): void {
             robot.collider,
             desired,
             RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+            undefined,
+            notRobot,
         )
-        const moved = robot.controller.computedMovement()
+        const shift = robot.controller.computedMovement()
         const at = robot.body.translation()
-        const next = {
-            x: at.x + moved.x,
-            y: at.y + moved.y,
-            z: robot.planar ? at.z : at.z + moved.z,
+        let next = {
+            x: at.x + shift.x,
+            y: at.y + shift.y,
+            z: robot.planar ? at.z : at.z + shift.z,
+        }
+        if (hitsRobot(robot, boxCenter(robot, next, yawRotation(robot.yaw)), yawRotation(robot.yaw), placed)) {
+            next = { x: at.x, y: at.y, z: at.z }
         }
         robot.body.setNextKinematicTranslation(next)
-        // The character controller sweeps translation only. Check the box at
-        // its new location as it turns, including any offset from the root.
+        // The character controller sweeps translation only, so check the box at its new location as it turns.
         const turn = robot.angular[2] * dt
-        if (!turn) continue
-        const [x, y, z] = robot.center
         const arc = Math.min(Math.abs(turn), 2 * Math.PI) * Math.sign(turn)
-        const steps = Math.ceil(Math.abs(arc) / (Math.PI / 90))
+        const steps = Math.ceil(Math.abs(arc) / ((settings.turn_check_deg * Math.PI) / 180))
         const start = robot.yaw
         for (let step = 1; step <= steps; step++) {
             const yaw = start + arc * (step / steps)
-            const rotation = { x: 0, y: 0, z: Math.sin(yaw / 2), w: Math.cos(yaw / 2) }
-            const offset = rotate(rotation, { x, y, z })
-            const center = { x: next.x + offset.x, y: next.y + offset.y, z: next.z + offset.z }
+            const rotation = yawRotation(yaw)
+            const center = boxCenter(robot, next, rotation)
             if (world.intersectionWithShape(
                 center, rotation, robot.collider.shape, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
-                undefined, robot.collider,
-            )) break
+                undefined, robot.collider, undefined, notRobot,
+            ) || hitsRobot(robot, center, rotation, placed)) break
             robot.yaw = step === steps ? start + turn : yaw
-            robot.body.setNextKinematicRotation({ x: 0, y: 0, z: Math.sin(robot.yaw / 2), w: Math.cos(robot.yaw / 2) })
+            robot.body.setNextKinematicRotation(yawRotation(robot.yaw))
         }
+        const rotation = yawRotation(robot.yaw)
+        placed.set(robot, { center: boxCenter(robot, next, rotation), rotation })
     }
 }
 
@@ -267,7 +290,8 @@ function state(awakeOnly: boolean): unknown {
 function handle(request: any): unknown {
     switch (request.op) {
         case "init": {
-            world.free()
+            world?.free()
+            settings = request.controller
             const [x, y, z] = request.gravity
             world = new RAPIER.World({ x, y, z })
             world.timestep = request.timestep
@@ -310,12 +334,10 @@ function handle(request: any): unknown {
             return {}
         }
         case "step": {
-            for (let step = 0; step < (request.steps ?? 1); step++) {
-                moveRobots(world.timestep)
-                world.step()
-                measureMotions(world.timestep)
-                time += world.timestep
-            }
+            moveRobots(world.timestep)
+            world.step()
+            measureMotions(world.timestep)
+            time += world.timestep
             return state(true)
         }
         default:
@@ -340,6 +362,10 @@ for await (const chunk of Deno.stdin.readable.pipeThrough(new TextDecoderStream(
         } catch (error) {
             reply = { error: String(error) }
         }
-        await Deno.stdout.write(encoder.encode(JSON.stringify(reply) + "\n"))
+        // A pipe write can take only part of a large reply, so write until all of it is out.
+        const bytes = encoder.encode(JSON.stringify(reply) + "\n")
+        for (let written = 0; written < bytes.length;) {
+            written += await Deno.stdout.write(bytes.subarray(written))
+        }
     }
 }

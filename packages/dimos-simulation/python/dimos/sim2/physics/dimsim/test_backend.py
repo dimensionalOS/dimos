@@ -17,7 +17,11 @@
 from collections.abc import Iterator
 import math
 from pathlib import Path
+import subprocess
+import sys
+import threading
 
+import cbor2
 import numpy as np
 import pytest
 
@@ -173,11 +177,11 @@ def test_one_mounted_velocity_command_works_through_both_engines(kind, room: Usd
         engine.load(room, 2_000_000)
         reader = DeviceState()
 
-        def sample(i: int):
+        def sample(step: int):
             header = SampleHeader(
                 clock_id=hashed_id("test"),
-                time_ns=i * 2_000_000,
-                sequence=i,
+                time_ns=step * 2_000_000,
+                sequence=step,
                 source_id=hashed_id("sim"),
             )
             packet = capture(engine, header, hashed_id("fixture"))
@@ -218,3 +222,261 @@ def test_planar_mount_rejects_articulated_and_contact_requirements() -> None:
         engine.configure_mounts([SimulatedRobot(BOT, model)], {})
     with pytest.raises(ValueError, match="contact"):
         engine.configure_mounts([SimulatedRobot(BOT, model, free=False)], {"*": 10})
+
+
+BOT_B = "dimsim_room/spawns/go2b"
+SECOND_SPAWN = """    def Scope "spawns"
+    {
+        def Xform "go2b" (
+            prepend apiSchemas = ["DimosSpawnAPI"]
+        )
+        {
+            double3 xformOp:translate = (0, 1, 0.35)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            def Cube "volume"
+            {
+                uniform token purpose = "guide"
+                double size = 0.6
+            }
+        }
+"""
+
+
+def room_text(props: str = "", geometry: str = "", spawns: str = "") -> str:
+    text = (FIXTURES / "room.usda").read_text()
+    text = text.replace('def Scope "Props"\n    {\n', 'def Scope "Props"\n    {\n' + props)
+    text = text.replace(
+        'def Scope "Geometry"\n    {\n', 'def Scope "Geometry"\n    {\n' + geometry, 1
+    )
+    return text.replace(
+        '    def Scope "spawns"\n    {\n', spawns or '    def Scope "spawns"\n    {\n'
+    )
+
+
+def loaded(
+    room_usd: str, bot: str | None = None, robots: tuple[str, ...] = (BOT,)
+) -> DimSimBackend:
+    parts = [
+        (usd_under_namespace(bot or (FIXTURES / "planar_bot.usda").read_text(), r), r)
+        for r in robots
+    ]
+    backend = DimSimBackend(robots=robots)
+    backend.load(compose_usds([*parts, (room_usd, None)]), 20_000_000)
+    return backend
+
+
+def layout_of(backend: DimSimBackend) -> list[list]:
+    (row,) = [row for row in backend.read_cbor_observations(0) if row.key == LAYOUT]
+    assert row.entity_id == "world"
+    return cbor2.loads(row.value)
+
+
+def test_layout_lists_free_props_by_short_name_without_robots() -> None:
+    backend = DimSimBackend()
+    backend.load(UsdModel.from_file(FIXTURES / "room.usda"), 20_000_000)
+    try:
+        assert layout_of(backend) == [["crate", backend.body_ids.index(CRATE), [], False, None]]
+    finally:
+        backend.close()
+
+
+def test_interrupt_unblocks_a_call_waiting_on_a_stalled_worker() -> None:
+    backend = DimSimBackend()
+    # A worker that reads requests and never replies.
+    backend._world = subprocess.Popen(
+        [sys.executable, "-c", "import sys; sys.stdin.read()"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    failures: list[BaseException] = []
+
+    def call() -> None:
+        try:
+            backend.step()
+        except BaseException as error:
+            failures.append(error)
+
+    caller = threading.Thread(target=call)
+    caller.start()
+    backend.interrupt()
+    caller.join()
+    backend.close()
+    assert len(failures) == 1 and isinstance(failures[0], RuntimeError)
+
+
+def test_a_reply_larger_than_a_pipe_buffer_arrives_whole() -> None:
+    props = "".join(
+        f'def Cube "c{index}" (prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsRigidBodyAPI"])\n'
+        f"{{\n double size = 0.1\n double3 xformOp:translate = ({index % 50 * 0.1 - 2.5}, {index // 50 * 0.1 - 2.5}, 1)\n"
+        f' uniform token[] xformOpOrder = ["xformOp:translate"]\n}}\n'
+        for index in range(2000)
+    )
+    backend = DimSimBackend()
+    backend.load(UsdModel.from_layer(room_text(props=props)), 20_000_000)
+    try:
+        backend.step()
+        assert len(backend.root_ids) == 2001
+    finally:
+        backend.close()
+
+
+def test_visual_only_geometry_does_not_block_a_robot() -> None:
+    decor = """        def Cube "decor"
+        {
+            double size = 1
+            double3 xformOp:translate = (0, 1, 0.5)
+            float3 xformOp:scale = (2, 0.2, 1)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        }
+"""
+    backend = loaded(room_text(geometry=decor))
+    try:
+        drive(backend, 0, 1, 0)
+        for _ in range(100):
+            backend.step()
+        assert backend.read_joints(backend.joint_ids).position[1] > 1.5
+    finally:
+        backend.close()
+
+
+@pytest.mark.parametrize(
+    ("joint", "free"),
+    [
+        ("rel physics:body1 = </dimsim_room/Props/crate>", False),
+        ("rel physics:body0 = </dimsim_room/Props/crate>", False),
+        ("rel physics:body1 = </dimsim_room/Props/crate>\nbool physics:jointEnabled = 0", True),
+    ],
+)
+def test_fixed_joints_hold_props_to_the_world_from_either_end_when_enabled(
+    joint: str, free: bool
+) -> None:
+    backend = DimSimBackend()
+    backend.load(
+        UsdModel.from_layer(room_text(props=f'def PhysicsFixedJoint "pin"\n{{\n{joint}\n}}\n')),
+        20_000_000,
+    )
+    try:
+        assert (CRATE in backend.root_ids) is free
+    finally:
+        backend.close()
+
+
+def test_a_disabled_rigid_body_stays_static() -> None:
+    text = room_text().replace(
+        "float physics:mass = 2",
+        "float physics:mass = 2\n            bool physics:rigidBodyEnabled = 0",
+    )
+    backend = DimSimBackend()
+    backend.load(UsdModel.from_layer(text), 20_000_000)
+    try:
+        assert CRATE not in backend.root_ids
+    finally:
+        backend.close()
+
+
+def test_slides_whose_axis_is_turned_by_their_joint_frame_drive_along_x_and_y() -> None:
+    bot = (FIXTURES / "planar_bot.usda").read_text()
+    # Z turned onto X (about Y) and onto Y (about X): the same robot written the way pushers.usda writes it.
+    bot = bot.replace(
+        'uniform token physics:axis = "X"',
+        'uniform token physics:axis = "Z"\n                quatf physics:localRot0 = (0.70710677, 0, 0.70710677, 0)\n'
+        "                quatf physics:localRot1 = (0.70710677, 0, 0.70710677, 0)",
+    ).replace(
+        'uniform token physics:axis = "Y"',
+        'uniform token physics:axis = "Z"\n                quatf physics:localRot0 = (0.70710677, -0.70710677, 0, 0)\n'
+        "                quatf physics:localRot1 = (0.70710677, -0.70710677, 0, 0)",
+    )
+    backend = loaded(room_text(), bot)
+    try:
+        drive(backend, 0.5, -0.5, 0)
+        for _ in range(50):
+            backend.step()
+        x, y, _ = backend.read_joints(backend.joint_ids).position
+        base = backend.read_bodies()[backend.body_ids.index(BOT + "/bot/Geometry/base")]
+        assert x == pytest.approx(0.5, abs=0.02) and y == pytest.approx(-0.5, abs=0.02)
+        assert base[:2] == pytest.approx([0.5, -0.5], abs=0.02)
+    finally:
+        backend.close()
+
+
+@pytest.mark.parametrize(
+    ("extra", "match"),
+    [
+        (
+            '            def PhysicsRevoluteJoint "arm"\n            {\n                uniform token physics:axis = "X"\n'
+            "                rel physics:body0 = </bot/Geometry/base>\n            }\n",
+            "x/y",
+        ),
+        (
+            '            def PhysicsRevoluteJoint "spin"\n            {\n                uniform token physics:axis = "Z"\n'
+            "                rel physics:body0 = </bot/Geometry/base>\n            }\n",
+            "repeated",
+        ),
+        ("                float physics:upperLimit = 0.5\n", "travel limits"),
+    ],
+)
+def test_robots_dimsim_cannot_move_faithfully_are_refused(extra: str, match: str) -> None:
+    bot = (FIXTURES / "planar_bot.usda").read_text()
+    if "Limit" in extra:
+        bot = bot.replace(
+            'uniform token physics:axis = "X"\n', 'uniform token physics:axis = "X"\n' + extra
+        )
+    else:
+        bot = bot.replace(
+            '            def PhysicsRevoluteJoint "yaw"',
+            extra + '            def PhysicsRevoluteJoint "yaw"',
+        )
+    with pytest.raises(ValueError, match=match):
+        loaded(room_text(), bot).close()
+
+
+def test_a_turned_plane_is_a_wall_at_its_surface() -> None:
+    # A plane turned to face -y at y = 1: its slab must lie behind it, not straddle it.
+    wall = """        def Plane "wall" (
+            prepend apiSchemas = ["PhysicsCollisionAPI"]
+        )
+        {
+            uniform token axis = "Z"
+            double width = 4
+            double length = 4
+            double3 xformOp:translate = (0, 1, 0.5)
+            float3 xformOp:rotateXYZ = (90, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        }
+"""
+    backend = loaded(room_text(geometry=wall))
+    try:
+        drive(backend, 0, 1, 0)
+        for _ in range(100):
+            backend.step()
+        assert backend.read_joints(backend.joint_ids).position[1] == pytest.approx(0.75, abs=0.06)
+    finally:
+        backend.close()
+
+
+def test_robots_driving_into_each_other_never_overlap() -> None:
+    backend = loaded(room_text(spawns=SECOND_SPAWN), robots=(BOT, BOT_B))
+    try:
+        command = JointCommand(
+            joint_names_length=6,
+            joint_names=list(backend.joint_ids),
+            interface_name="velocity",
+            values_length=6,
+            values=[0, 5, 0, 0, -5, 0],
+        )
+        backend.apply_action([command], [])
+        bases = [backend.body_ids.index(f"{robot}/bot/Geometry/base") for robot in (BOT, BOT_B)]
+        for _ in range(20):
+            backend.step()
+            rows = backend.read_bodies()
+            assert rows[bases[1], 1] - rows[bases[0], 1] >= 0.4 - 1e-3
+    finally:
+        backend.close()
+
+
+def test_a_stage_not_in_meters_is_refused() -> None:
+    text = room_text().replace("metersPerUnit = 1", "metersPerUnit = 0.01")
+    with pytest.raises(ValueError, match="meters"):
+        DimSimBackend().load(UsdModel.from_layer(text), 20_000_000)

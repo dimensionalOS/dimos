@@ -212,6 +212,10 @@ class mjtTrn:
 
 class mjtWrap:
     mjWRAP_JOINT: int
+    mjWRAP_PULLEY: int
+    mjWRAP_SITE: int
+    mjWRAP_SPHERE: int
+    mjWRAP_CYLINDER: int
 
 class mjtIntegrator:
     mjINT_IMPLICITFAST: int
@@ -219,3 +223,6 @@ class mjtIntegrator:
 class mjtBias:
     mjBIAS_NONE: int
     mjBIAS_AFFINE: int
+
+mjNGAIN: int
+mjNBIAS: int
