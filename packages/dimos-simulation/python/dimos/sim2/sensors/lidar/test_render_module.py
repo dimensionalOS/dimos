@@ -254,3 +254,17 @@ def test_two_mounted_lidars_publish_their_own_sweeps_in_their_own_frames(lidars)
         assert lidars.get_instance(f"{side}/{side}").statistics()["acquisitions"] == 1
     stats = render.statistics()
     assert (stats["scene_loads"], stats["lidars"], stats["error"]) == (1, 2, "")
+
+
+def test_mounted_lidar_discovers_its_namespaced_renderer(mocker):
+    device = SimLidarDevice(instance_name="robot/top/lidar", sensor=LidarConfig("lidar"))
+    owner = mocker.Mock(instance_name="robot/LidarRenderModule", rpcs=["lidar_statistics"])
+    try:
+        device.on_system_modules([owner])
+        assert device.lidar_config(owner.instance_name).frame_id.startswith("robot/top/")
+        device.statistics()
+        owner.lidar_statistics.assert_called_once()
+        with pytest.raises(ValueError, match="belongs"):
+            device.lidar_config("other/LidarRenderModule")
+    finally:
+        device.dispose()

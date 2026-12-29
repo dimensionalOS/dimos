@@ -58,7 +58,7 @@ class Mounts:
         for name, body in self._roots.items():
             robot = self._robots.get(name)
             indices, _ = self._joints_of(name, body)
-            joints = [joint_ids.index(model.joint(j).name) for j in indices]
+            joints = [joint_ids.index(model.joint(index).name) for index in indices]
             layout.append(
                 [name, body - 1, joints, robot is not None, robot.odom_frame if robot else None]
             )

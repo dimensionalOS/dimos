@@ -72,7 +72,7 @@ class CameraRenderModule(_PoseSensorModule):
                 if requested.startswith("/")
                 else "/".join(filter(None, (self.namespace, requested)))
             )
-            matches = [m for m in modules if m.instance_name == device_name]
+            matches = [module for module in modules if module.instance_name == device_name]
             if len(matches) != 1 or "camera_config" not in matches[0].rpcs:
                 raise ValueError(f"no camera device named {device_name!r}")
             device = matches[0]
@@ -109,6 +109,8 @@ class CameraRenderModule(_PoseSensorModule):
 
     def open_sensor(self, scene: UsdModel) -> None:
         self.renderer = self.config.renderer()
+        if self._done.is_set():
+            return
         try:
             self.renderer.load(scene, tuple(self._cameras.values()))
         except Exception:

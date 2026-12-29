@@ -77,7 +77,11 @@ class SimJointEncoderModule(Module):
             list(range(len(names))) if c.joints is None else [joints.name.index(n) for n in names]
         )
         position = np.asarray(joints.position)[indices] + c.offset
-        rng = np.random.default_rng([c.seed, truth.header.epoch, truth.header.time_ns])
+        # Give encoders a distinct stream from the IMU at the same seed and tick.
+        seed = np.random.SeedSequence(
+            [c.seed, truth.header.epoch, truth.header.time_ns], spawn_key=(1,)
+        )
+        rng = np.random.default_rng(seed)
         position += rng.normal(0, c.noise_std, len(indices))
         if c.resolution:
             position = np.round(position / c.resolution) * c.resolution

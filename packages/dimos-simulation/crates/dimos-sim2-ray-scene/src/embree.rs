@@ -226,10 +226,15 @@ impl Mesh {
     /// cast() of each direction from one origin, in packets.
     pub fn cast_many(&self, origin: [f64; 3], directions: &[[f64; 3]]) -> Vec<(f64, [f64; 3])> {
         let mut out = Vec::with_capacity(directions.len());
+        // rtcIntersect16 requires both the packet and lane mask to be 64-byte aligned.
+        #[repr(C, align(64))]
+        struct LaneMask([i32; PACKET]);
+
         let mut packet: Box<RayHitPacket> = Box::new(unsafe { std::mem::zeroed() });
         for chunk in directions.chunks(PACKET) {
-            let valid: [i32; PACKET] =
-                std::array::from_fn(|i| if i < chunk.len() { -1 } else { 0 });
+            let valid = LaneMask(std::array::from_fn(
+                |lane| if lane < chunk.len() { -1 } else { 0 },
+            ));
             let ray = &mut packet.ray;
             for (lane, direction) in chunk.iter().enumerate() {
                 for axis in 0..3 {
@@ -244,7 +249,7 @@ impl Mesh {
                 packet.hit.geom_id[lane] = INVALID_GEOMETRY_ID;
                 packet.hit.inst_id[0][lane] = INVALID_GEOMETRY_ID;
             }
-            unsafe { rtcIntersect16(valid.as_ptr(), self.scene.0, &mut *packet, null_mut()) };
+            unsafe { rtcIntersect16(valid.0.as_ptr(), self.scene.0, &mut *packet, null_mut()) };
             for (lane, direction) in chunk.iter().enumerate() {
                 let hit = &packet.hit;
                 let normal = [hit.ng[0][lane], hit.ng[1][lane], hit.ng[2][lane]];
