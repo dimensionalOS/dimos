@@ -16,11 +16,10 @@ from dimos.core.coordination.blueprints import autoconnect
 from dimos.perception.object_map.modules.object_finder import ObjectFinder
 from dimos.perception.object_map.modules.object_placer import ObjectPlacer
 from dimos.robot.unitree.go2.blueprints.smart.unitree_go2 import unitree_go2
-from dimos.robot.unitree.go2.connection import GO2Connection
 
 unitree_go2_object_map = autoconnect(
     unitree_go2,
-    ObjectPlacer.blueprint(camera_info=GO2Connection.camera_info_static),
+    ObjectPlacer.blueprint(),
     ObjectFinder.blueprint(),
     McpServer.blueprint(),
 ).global_config(n_workers=12)

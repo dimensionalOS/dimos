@@ -73,6 +73,14 @@ def test_ignores_stray_points_before_object(camera_info, world_to_optical):
     np.testing.assert_allclose(np.median(points, axis=0), [3.0, 0.0, 1.0], atol=1e-5)
 
 
+def test_one_stray_point_is_not_a_surface(camera_info, world_to_optical):
+    scene = cloud(patch(1.5)[12:13], patch(3.0)[:8])
+
+    points = place_box(BOX, scene, camera_info, world_to_optical)
+
+    np.testing.assert_allclose(np.unique(points[:, 0]), [3.0], atol=1e-5)
+
+
 def test_ignores_points_outside_box(camera_info, world_to_optical):
     scene = cloud(patch(2.0, y=1.0), patch(3.0))
 

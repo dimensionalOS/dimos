@@ -91,6 +91,13 @@ class MapObject:
         self.center = turn @ np.median((low + high) / 2, axis=0)
         self.size = np.median(high - low, axis=0)
 
+    def changed(self) -> bool:
+        return any(sighting.changed for sighting in self.sightings)
+
+    def photos(self) -> int:
+        """How many photos show this object."""
+        return len({sighting.ts for sighting in self.sightings})
+
     def absorb(self, sightings: Iterable[Sighting]) -> None:
         self.sightings.extend(sightings)
         self.refresh()
@@ -138,9 +145,10 @@ class ObjectMap:
 
     def refresh(self) -> None:
         """Use moved sightings, and join objects that met."""
-        strays = []
-        for found in [o for o in self.objects if any(s.changed for s in o.sightings)]:
-            strays += found.drop_strays()
+        moved = [found for found in self.objects if found.changed()]
+        # Update every center before comparing any.
+        strays = [stray for found in moved for stray in found.drop_strays()]
+        for found in moved:
             self.objects.remove(found)
             if not found.sightings:
                 continue
@@ -158,22 +166,25 @@ def _closest(
 ) -> MapObject | None:
     """Nearest object these sightings could belong to."""
     distances = [_distance(found.center, center) for found in objects]
-    for distance, i in sorted(zip(distances, range(len(objects)), strict=True)):
-        if distance < SAME_OBJECT and objects[i].could_be(sightings):
-            return objects[i]
+    for index in sorted(range(len(objects)), key=distances.__getitem__):
+        if distances[index] < SAME_OBJECT and objects[index].could_be(sightings):
+            return objects[index]
     return None
 
 
-def _distance(a: NDArray[np.float64], b: NDArray[np.float64]) -> float:
+def _distance(first: NDArray[np.float64], second: NDArray[np.float64]) -> float:
     """Distance on the ground."""
-    return float(np.linalg.norm((a - b)[:2]))
+    return float(np.linalg.norm((first - second)[:2]))
 
 
-def _overlap(a: BoundingBox, b: BoundingBox) -> float:
+def _overlap(first: BoundingBox, second: BoundingBox) -> float:
     """How much of the smaller box is shared."""
-    width = min(a[2], b[2]) - max(a[0], b[0])
-    height = min(a[3], b[3]) - max(a[1], b[1])
+    width = min(first[2], second[2]) - max(first[0], second[0])
+    height = min(first[3], second[3]) - max(first[1], second[1])
     if width <= 0 or height <= 0:
         return 0.0
-    smaller = min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
-    return width * height / smaller
+    return width * height / min(_area(first), _area(second))
+
+
+def _area(box: BoundingBox) -> float:
+    return (box[2] - box[0]) * (box[3] - box[1])

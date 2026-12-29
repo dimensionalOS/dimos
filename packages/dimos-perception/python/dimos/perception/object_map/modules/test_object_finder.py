@@ -108,16 +108,49 @@ def test_unknown_object_moves_nothing(ready, navigation):
     ready.stop_tool.assert_called_once_with("go_to_object")
 
 
-@pytest.mark.parametrize(
-    ("reached", "update"),
-    [(True, "Arrived at chair 12."), (False, "Could not reach chair 12.")],
-)
-def test_reports_when_the_robot_stops(ready, reached, update):
+def test_unknown_object_keeps_the_current_walk(ready, navigation):
     ready.go_to_object("chair")
 
-    asyncio.run(ready.handle_goal_reached(Bool(data=reached)))
+    answer = ready.go_to_object("sofa")
 
-    ready.tool_update.assert_called_once_with("go_to_object", update)
+    assert answer.endswith("Still walking to chair 12.")
+    ready.stop_tool.assert_not_called()
+
+
+def test_failed_goal_ends_the_walk(ready, navigation):
+    navigation.set_goal.side_effect = TimeoutError
+
+    with pytest.raises(TimeoutError):
+        ready.go_to_object("chair")
+
+    ready.stop_tool.assert_called_once_with("go_to_object")
+    assert ready._going_to is None
+
+
+def test_reports_an_object_it_cannot_reach(ready):
+    ready.go_to_object("chair")
+
+    asyncio.run(ready.handle_goal_reached(Bool(data=False)))
+
+    ready.tool_update.assert_called_once_with("go_to_object", "Could not reach chair 12.")
+    ready.stop_tool.assert_called_once_with("go_to_object")
+
+
+def test_turns_to_the_object_then_reports_the_distance(ready, navigation):
+    ready.go_to_object("chair")
+    stopped = PoseStamped(position=Vector3(1.0, 5.0, 0.3), frame_id="world")
+    asyncio.run(ready.handle_odom(stopped))
+
+    asyncio.run(ready.handle_goal_reached(Bool(data=True)))
+
+    turn = navigation.set_goal.call_args.args[0]
+    assert (turn.x, turn.y) == (1.0, 5.0)
+    assert turn.yaw == pytest.approx(-1.5708, abs=1e-3)
+    ready.stop_tool.assert_not_called()
+
+    asyncio.run(ready.handle_goal_reached(Bool(data=True)))
+
+    ready.tool_update.assert_called_once_with("go_to_object", "Stopped 3.0 m from chair 12.")
     ready.stop_tool.assert_called_once_with("go_to_object")
 
 
@@ -128,3 +161,9 @@ def test_stop_cancels_the_walk(ready, navigation):
 
     navigation.cancel_goal.assert_called_once()
     ready.stop_tool.assert_called_once_with("go_to_object")
+
+
+def test_stop_leaves_other_walks_alone(ready, navigation):
+    ready.stop_going()
+
+    navigation.cancel_goal.assert_not_called()

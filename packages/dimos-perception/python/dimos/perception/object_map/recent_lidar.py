@@ -42,10 +42,13 @@ class RecentLidar:
             self._seen = np.append(np.full(len(points), scan.ts), self._seen)
         self._new_scans = []
 
-        kept = _first_per_voxel(self._points)
-        kept = kept[self._seen[kept] >= newest.ts - HISTORY]
-        self._points = self._points[kept]
-        self._seen = self._seen[kept]
+        recent = self._seen >= newest.ts - HISTORY
+        self._points = self._points[recent]
+        self._seen = self._seen[recent]
+        if len(self._points) > 0:
+            kept = _first_per_voxel(self._points)
+            self._points = self._points[kept]
+            self._seen = self._seen[kept]
         return PointCloud2.from_numpy(
             remove_floor(self._points), frame_id=newest.frame_id, timestamp=newest.ts
         )

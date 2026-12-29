@@ -28,11 +28,14 @@ FLOOR_HEIGHT = 0.175  # between two voxel layers
 BOX_FRACTION = 0.9
 MIN_POINTS = 8
 MIN_SHARE = 0.1
+MIN_SURFACE = 3  # points
 OBJECT_DEPTH = 0.5  # meters
 
 
 def remove_floor(points: NDArray[np.float64]) -> NDArray[np.float64]:
     """Keep points well above the floor near them."""
+    if len(points) == 0:
+        return points
     cells = np.floor(points[:, :2] / FLOOR_CELL).astype(int)
     cells -= cells.min(axis=0)
     column, row = cells.T
@@ -77,4 +80,5 @@ def _nearest_surface(distances: NDArray[np.float64]) -> float:
     ordered = np.sort(distances)
     ends = np.searchsorted(ordered, ordered + OBJECT_DEPTH)
     counts = ends - np.arange(len(ordered))
-    return float(ordered[np.argmax(counts >= MIN_SHARE * len(ordered))])
+    enough = max(MIN_SURFACE, MIN_SHARE * len(ordered))
+    return float(ordered[np.argmax(counts >= enough)])

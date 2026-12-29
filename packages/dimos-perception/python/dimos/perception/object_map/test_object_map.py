@@ -141,3 +141,22 @@ def test_box_turns_with_the_walls(object_map):
     assert found.yaw == pytest.approx(yaw)
     assert found.center == pytest.approx([3.0, 0.0, 0.5])
     assert found.size == pytest.approx([2.0, 0.4, 0.0])
+
+
+def test_neighbors_stay_apart_when_the_map_moves(object_map):
+    for ts, x in ((1.0, 3.0), (2.0, 4.0)):
+        object_map.add(sighting(ts, x))
+    correction = MapCorrection()
+    correction.update(PoseArray(Header(1.0, "world"), [Pose(0.0, 0.0, 0.0)]))
+    correction.update(PoseArray(Header(3.0, "world"), [Pose(1.0, 0.0, 0.0), Pose(5.0, 0.0, 0.0)]))
+
+    object_map.move(correction)
+
+    assert [found.center[0] for found in object_map.objects] == pytest.approx([4.0, 5.0])
+
+
+def test_two_labels_in_one_photo_count_as_one_photo(object_map):
+    object_map.add(sighting(1.0, 3.0, "couch"))
+    object_map.add(sighting(1.0, 3.0, "chair"))
+
+    assert object_map.objects[0].photos() == 1

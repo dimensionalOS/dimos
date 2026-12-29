@@ -50,3 +50,13 @@ def test_point_seen_again_stays():
     points = lidar.cloud().as_numpy()[0]
 
     assert sorted(points[:, 0]) == pytest.approx([1.0, 10.0])
+
+
+@pytest.mark.parametrize("earlier", [[], [1.0]])
+def test_empty_scan_gives_an_empty_cloud(earlier):
+    lidar = RecentLidar()
+    for ts in earlier:
+        lidar.add(scan(ts))
+    lidar.add(PointCloud2.from_numpy(np.empty((0, 3)), frame_id="world", timestamp=20.0))
+
+    assert len(lidar.cloud()) == 0

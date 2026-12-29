@@ -38,7 +38,8 @@ class ObjectFinder(Module):
     _navigation: NavigationInterfaceSpec
     _objects: list[Detection3D] = []
     _robot: PoseStamped | None = None
-    _going_to: str | None = None
+    _going_to: Detection3D | None = None
+    _turning: bool = False
 
     async def handle_placed_objects(self, objects: Detection3DArray) -> None:
         self._objects = objects.detections
@@ -47,12 +48,20 @@ class ObjectFinder(Module):
         self._robot = odom
 
     async def handle_goal_reached(self, reached: Bool) -> None:
-        if self._going_to is None:
+        target, robot = self._going_to, self._robot
+        if target is None or robot is None:
             return
-        outcome = "Arrived at" if reached.data else "Could not reach"
-        self.tool_update("go_to_object", f"{outcome} {self._going_to}.")
-        self._going_to = None
-        self.stop_tool("go_to_object")
+        if reached.data and not self._turning:
+            # It may have arrived from another side.
+            self._turning = True
+            self._set_goal(_facing(target, robot, robot.position))
+            return
+        if reached.data or self._turning:
+            outcome = f"Stopped {_distance(target, robot):.1f} m from {_name(target)}."
+        else:
+            outcome = f"Could not reach {_name(target)}."
+        self.tool_update("go_to_object", outcome)
+        self._finish()
 
     @skill
     async def find_object(self, name: str) -> str:
@@ -83,21 +92,36 @@ class ObjectFinder(Module):
         self.start_tool("go_to_object")
         matches = self._closest_first(name)
         if not matches or self._robot is None:
-            self._going_to = None
-            self.stop_tool("go_to_object")
-            return self._not_found(name)
-        self._going_to = _name(matches[0])
+            if self._going_to is None:
+                self._finish()
+                return self._not_found(name)
+            return f"{self._not_found(name)} Still walking to {_name(self._going_to)}."
+        self._going_to = matches[0]
+        self._turning = False
         # The planner stops at the nearest free spot.
-        self._navigation.set_goal(_facing(matches[0], self._robot))
+        self._set_goal(_facing(matches[0], self._robot, matches[0].bbox.center.position))
         return f"Walking to {_name(matches[0])}. Call stop_going to cancel."
 
     @skill
     async def stop_going(self) -> str:
         """Stop walking to an object."""
-        self._going_to = None
+        if self._going_to is None:
+            return "Not walking to an object."
+        self._finish()
         self._navigation.cancel_goal(reason="ObjectFinder: stop requested")
-        self.stop_tool("go_to_object")
         return "Stopped."
+
+    def _set_goal(self, goal: PoseStamped) -> None:
+        try:
+            self._navigation.set_goal(goal)
+        except Exception:
+            self._finish()
+            raise
+
+    def _finish(self) -> None:
+        self._going_to = None
+        self._turning = False
+        self.stop_tool("go_to_object")
 
     def _closest_first(self, name: str) -> list[Detection3D]:
         words = name.lower().split()
@@ -134,12 +158,12 @@ def _distance(found: Detection3D, robot: PoseStamped) -> float:
     return math.hypot(place.x - robot.x, place.y - robot.y)
 
 
-def _facing(found: Detection3D, robot: PoseStamped) -> PoseStamped:
-    """A goal at the object, looking at it."""
+def _facing(found: Detection3D, robot: PoseStamped, spot: Vector3) -> PoseStamped:
+    """A goal at this spot, looking at the object."""
     place = found.bbox.center.position
     yaw = math.atan2(place.y - robot.y, place.x - robot.x)
     return PoseStamped(
-        position=Vector3(place.x, place.y, 0.0),
+        position=Vector3(spot.x, spot.y, 0.0),
         orientation=Quaternion.from_euler(Vector3(0.0, 0.0, yaw)),
         frame_id=robot.frame_id,
     )

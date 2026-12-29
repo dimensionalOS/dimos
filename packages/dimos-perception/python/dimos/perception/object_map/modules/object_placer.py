@@ -63,7 +63,6 @@ def default_detector() -> Detector:
 
 
 class ObjectPlacerConfig(ModuleConfig):
-    camera_info: CameraInfo
     detector: Callable[[], Detector] = default_detector
 
 
@@ -73,20 +72,18 @@ class ObjectPlacer(Module):
     config: ObjectPlacerConfig
 
     color_image: In[Image]
+    camera_info: In[CameraInfo]
     lidar: In[PointCloud2]
     pgo_keyframes: In[PoseArray]
     tf: In[TFMessage]
     placed_objects: Out[Detection3DArray]
 
     _detector: Detector
+    _camera_info: CameraInfo | None = None
 
     @rpc
     def start(self) -> None:
-        self._lidar = RecentLidar()
-        self._cloud: PointCloud2 | None = None
-        self._map = ObjectMap()
-        self._correction = MapCorrection()
-        self._waiting: list[Sighting] = []
+        self._start_over()
         self._lock = Lock()
         self._detector = self.config.detector()
         super().start()
@@ -94,10 +91,20 @@ class ObjectPlacer(Module):
         self.register_disposable(Disposable(self.lidar.subscribe(self._on_lidar)))
         self.register_disposable(Disposable(self.pgo_keyframes.subscribe(self._on_keyframes)))
 
+    def _start_over(self) -> None:
+        self._lidar = RecentLidar()
+        self._cloud: PointCloud2 | None = None
+        self._map = ObjectMap()
+        self._correction = MapCorrection()
+        self._waiting: list[Sighting] = []
+
+    async def handle_camera_info(self, camera_info: CameraInfo) -> None:
+        self._camera_info = camera_info
+
     async def handle_color_image(self, image: Image) -> None:
         taken = image.ts - CAMERA_DELAY
         world_to_optical = self.tfbuffer.get("camera_optical", "world", taken, POSE_TOLERANCE)
-        if world_to_optical is None:
+        if world_to_optical is None or self._camera_info is None:
             return
         sightings = [
             Sighting(image.ts, found.name, found.confidence, found.bbox, world_to_optical)
@@ -105,23 +112,28 @@ class ObjectPlacer(Module):
             if found.name not in MOVING_LABELS
         ]
         with self._lock:
-            self._waiting += sightings
-            if self._cloud is not None:
-                self._place(sightings, self._cloud)
+            self._waiting = _recent(self._waiting, image.ts) + sightings
+            if self._cloud is not None and image.ts - self._cloud.ts < RETRY_FOR:
+                self._place(sightings, self._cloud, self._camera_info)
 
     def _on_lidar(self, scan: PointCloud2) -> None:
         with self._lock:
+            # A looped replay jumps back in time.
+            if self._cloud is not None and scan.ts < self._cloud.ts - RETRY_FOR:
+                self._start_over()
             self._lidar.add(scan)
             if self._cloud is not None and scan.ts - self._cloud.ts < RETRY_EVERY:
                 return
+            self._waiting = _recent(self._waiting, scan.ts)
             cloud = self._lidar.cloud()
             if len(cloud) == 0:
+                self._cloud = None
                 return
             self._cloud = cloud
             self._groups = PointGroups(cloud.points_f32())
             # More lidar gives a better position.
-            self._place(self._waiting, self._cloud)
-            self._waiting = [s for s in self._waiting if scan.ts - s.ts < RETRY_FOR]
+            if self._camera_info is not None:
+                self._place(self._waiting, self._cloud, self._camera_info)
 
     def _on_keyframes(self, keyframes: PoseArray) -> None:
         with self._lock:
@@ -130,12 +142,12 @@ class ObjectPlacer(Module):
             if self._cloud is not None:
                 self._publish(self._cloud)
 
-    def _place(self, sightings: list[Sighting], cloud: PointCloud2) -> None:
+    def _place(
+        self, sightings: list[Sighting], cloud: PointCloud2, camera_info: CameraInfo
+    ) -> None:
         """Place or re-place sightings, then publish the map."""
         for sighting in sightings:
-            points = place_box(
-                sighting.box, cloud, self.config.camera_info, sighting.world_to_optical
-            )
+            points = place_box(sighting.box, cloud, camera_info, sighting.world_to_optical)
             if points is None:
                 continue
             is_new = not sighting.placed
@@ -149,14 +161,18 @@ class ObjectPlacer(Module):
 
     def _publish(self, cloud: PointCloud2) -> None:
         header = Header(cloud.ts, cloud.frame_id)
-        # One sighting alone is often a mistake.
-        seen_twice = [found for found in self._map.objects if len(found.sightings) > 1]
+        # One photo alone is often a mistake.
+        seen_twice = [found for found in self._map.objects if found.photos() > 1]
         detections = [_to_detection(found, header) for found in seen_twice]
         self.placed_objects.publish(
             Detection3DArray(
                 detections_length=len(detections), header=header, detections=detections
             )
         )
+
+
+def _recent(sightings: list[Sighting], now: float) -> list[Sighting]:
+    return [sighting for sighting in sightings if now - sighting.ts < RETRY_FOR]
 
 
 def _to_detection(found: MapObject, header: Header) -> Detection3D:

@@ -52,11 +52,9 @@ class FakeDetector(Detector):
 
 @pytest.fixture
 def placer():
-    module = ObjectPlacer(
-        camera_info=CameraInfo(
-            width=640, height=480, K=[500.0, 0.0, 320.0, 0.0, 500.0, 240.0, 0.0, 0.0, 1.0]
-        ),
-        detector=FakeDetector,
+    module = ObjectPlacer(detector=FakeDetector)
+    module._camera_info = CameraInfo(
+        width=640, height=480, K=[500.0, 0.0, 320.0, 0.0, 500.0, 240.0, 0.0, 0.0, 1.0]
     )
     yield module
     module.stop()
@@ -65,12 +63,13 @@ def placer():
 @pytest.fixture
 def publish(placer, mocker):
     """Starts the placer with the camera 1 m up, facing x."""
-    for stream in (placer.lidar, placer.color_image, placer.pgo_keyframes):
+    streams = (placer.lidar, placer.color_image, placer.camera_info, placer.pgo_keyframes)
+    for stream in streams:
         mocker.patch.object(stream, "subscribe", return_value=lambda: None)
     poses = MultiTBuffer()
     mocker.patch.object(ObjectPlacer, "tfbuffer", poses)
     placer.start()
-    for ts in (9.9, 10.0, 10.1):
+    for ts in (9.9, 10.0, 10.1, 15.0):
         poses.receive_transform(
             Transform(
                 translation=Vector3(0.0, 0.0, 1.0),
@@ -144,3 +143,46 @@ async def test_chair_follows_loop_closure(placer, publish):
 
     [placed] = published(publish)
     assert placed["position"] == pytest.approx({"x": 3.0, "y": 0.5, "z": 1.0}, abs=0.05)
+
+
+async def test_uses_the_camera_that_is_running(placer, publish):
+    await placer.handle_camera_info(
+        CameraInfo(width=320, height=240, K=[250.0, 0.0, 160.0, 0.0, 250.0, 120.0, 0.0, 0.0, 1.0])
+    )
+    placer._on_lidar(chair_scan(10.0))
+
+    await placer.handle_color_image(photo(10.0))
+    await placer.handle_color_image(photo(10.1))
+
+    assert published(publish) == []
+
+
+def empty_scan(ts):
+    return PointCloud2.from_numpy(np.empty((0, 3)), frame_id="world", timestamp=ts)
+
+
+async def test_old_lidar_places_nothing(placer, publish):
+    placer._on_lidar(chair_scan(1.0))
+    placer._on_lidar(empty_scan(9.9))
+
+    await placer.handle_color_image(photo(10.0))
+    await placer.handle_color_image(photo(10.1))
+
+    assert published(publish) == []
+
+
+async def test_old_photos_are_dropped_without_lidar(placer, publish):
+    await placer.handle_color_image(photo(10.0))
+    await placer.handle_color_image(photo(15.0))
+
+    assert [sighting.ts for sighting in placer._waiting] == [15.0]
+
+
+async def test_looped_replay_starts_over(placer, publish):
+    placer._on_lidar(chair_scan(15.0, x=-5.0))
+    placer._on_lidar(chair_scan(10.0))
+
+    await placer.handle_color_image(photo(10.0))
+    await placer.handle_color_image(photo(10.1))
+
+    assert [placed["label"] for placed in published(publish)] == ["chair id=0"]
