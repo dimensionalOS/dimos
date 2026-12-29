@@ -177,11 +177,11 @@ def test_one_mounted_velocity_command_works_through_both_engines(kind, room: Usd
         engine.load(room, 2_000_000)
         reader = DeviceState()
 
-        def sample(i: int):
+        def sample(step: int):
             header = SampleHeader(
                 clock_id=hashed_id("test"),
-                time_ns=i * 2_000_000,
-                sequence=i,
+                time_ns=step * 2_000_000,
+                sequence=step,
                 source_id=hashed_id("sim"),
             )
             packet = capture(engine, header, hashed_id("fixture"))
@@ -308,10 +308,10 @@ def test_interrupt_unblocks_a_call_waiting_on_a_stalled_worker() -> None:
 
 def test_a_reply_larger_than_a_pipe_buffer_arrives_whole() -> None:
     props = "".join(
-        f'def Cube "c{i}" (prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsRigidBodyAPI"])\n'
-        f"{{\n double size = 0.1\n double3 xformOp:translate = ({i % 50 * 0.1 - 2.5}, {i // 50 * 0.1 - 2.5}, 1)\n"
+        f'def Cube "c{index}" (prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsRigidBodyAPI"])\n'
+        f"{{\n double size = 0.1\n double3 xformOp:translate = ({index % 50 * 0.1 - 2.5}, {index // 50 * 0.1 - 2.5}, 1)\n"
         f' uniform token[] xformOpOrder = ["xformOp:translate"]\n}}\n'
-        for i in range(2000)
+        for index in range(2000)
     )
     backend = DimSimBackend()
     backend.load(UsdModel.from_layer(room_text(props=props)), 20_000_000)

@@ -584,13 +584,13 @@ def test_scene_object_contacts_measure_support_independent_of_robot(
             *watched.body_ids,
             "world",
         }
-        z = (
+        crate_height = (
             watched.model.jnt_qposadr[
                 watched.model.body_jntadr[watched.model.body("/scene/Geometry/crate").id]
             ]
             + 2
         )
-        watched.data.qpos[z] += 1
+        watched.data.qpos[crate_height] += 1
         watched.advance(20)
         mirror.apply(watched.frame())
         crate = mirror.entity("crate")

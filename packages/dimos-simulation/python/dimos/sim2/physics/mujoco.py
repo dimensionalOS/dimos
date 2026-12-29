@@ -19,6 +19,7 @@ once. Fixed bodies remain addressable by USD prim paths, including
 massless sensor frames.
 """
 
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
 import mujoco
@@ -104,6 +105,9 @@ class MujocoBackend:
         gravity_world: tuple[float, float, float] = STANDARD_GRAVITY,
     ) -> None:
         self.usd = scene.usd
+        if scene.source_path is not None and not scene.source_path.is_absolute():
+            # Absolute, so a cached copy of the layer still finds the files beside the scene.
+            scene = UsdModel.from_layer(scene.usd, scene.source_path.absolute())
         body_frames: dict[str, str] = {}
         mounted = bool(self._devices or self._object_rates or self._offline)
         if mounted:
@@ -147,6 +151,14 @@ class MujocoBackend:
                 frames.get(path, path): drive for path, drive in usd_drives(scene.usd, root).items()
             }
         # An actuator name need not match its driven joint (in particular, mounted grippers).
+        driven = Counter(
+            int(self.model.actuator_trnid[i, 0])
+            for i in range(self.model.nu)
+            if self.model.actuator_trntype[i] == mujoco.mjtTrn.mjTRN_JOINT
+        )
+        self._shared = {
+            self.model.joint(joint).name for joint, count in driven.items() if count > 1
+        }
         self._drives = {
             self.model.joint(int(self.model.actuator_trnid[i, 0])).name: i
             for i in range(self.model.nu)
@@ -211,6 +223,10 @@ class MujocoBackend:
         ids = []
         for name, row in zip(names, values, strict=True):
             position, _velocity, kp, kd, effort = row
+            if name in self._shared:
+                raise ValueError(
+                    f"{name} is driven by several actuators, so no one target is its own"
+                )
             if name not in self._drives:
                 raise ValueError(f"not a driven joint: {name}")
             if (kp or kd) and self.model.actuator_biastype[
@@ -258,6 +274,10 @@ class MujocoBackend:
         names = list(next(iter(rows.values())))
         targets = {}
         for name in names:
+            if name in self._shared:
+                raise ValueError(
+                    f"{name} is driven by several actuators, so no one target is its own"
+                )
             if name not in self._drives:
                 raise ValueError(f"not a driven joint: {name}")
             aid = self._drives[name]

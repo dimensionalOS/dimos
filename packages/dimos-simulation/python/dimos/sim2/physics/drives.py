@@ -100,11 +100,11 @@ def _stage_drives(pxr: Pxr, stage: Stage, key: Callable[[Prim], str]) -> dict[st
             raise ValueError(f"ambiguous USD drive: {name}")
         position = float(drive.GetTargetPositionAttr().Get() or 0.0)
         velocity = float(drive.GetTargetVelocityAttr().Get() or 0.0)
+        kp, kd = float(stiffness.Get() or 0.0), float(damping.Get() or 0.0)
         if kind == "angular":
+            # Targets are in degrees; dimos robot assets author angular gains per radian, as their controllers use them.
             position, velocity = math.radians(position), math.radians(velocity)
-        drives[name] = UsdDrive(
-            float(stiffness.Get() or 0.0), float(damping.Get() or 0.0), position, velocity
-        )
+        drives[name] = UsdDrive(kp, kd, position, velocity)
     return drives
 
 
