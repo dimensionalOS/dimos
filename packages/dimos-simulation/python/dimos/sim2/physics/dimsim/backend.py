@@ -101,6 +101,7 @@ class DimSimBackend:
         bodies, meshes = stage_bodies(pxr, self._stage, exclude=paths.values())
         robots = {name: self._robot(name, path) for name, path in paths.items()}
         self._servos = {name: s for name, (s, _) in robots.items()}
+        self._mounts = self._mounted_frames()
         self.joint_ids = tuple(n for servo in self._servos.values() for n in servo.names)
         self.driven_joint_ids = self.joint_ids
         self.root_ids = tuple(b["name"] for b in bodies if "mass" in b)
@@ -146,6 +147,45 @@ class DimSimBackend:
         except BaseException:
             self.close()
             raise
+
+    def _mounted_frames(self) -> list[tuple[str, str, Rows, Rotation]]:
+        """Rigid attachments follow a servo link even without their own Rapier shape."""
+        parents = {}
+        for prim in self._stage.Traverse():
+            if not prim.IsA(self._pxr.UsdPhysics.FixedJoint):
+                continue
+            joint = self._pxr.UsdPhysics.FixedJoint(prim)
+            parent, child = joint.GetBody0Rel().GetTargets(), joint.GetBody1Rel().GetTargets()
+            if parent and child and joint.GetJointEnabledAttr().Get():
+                parents[self._name(self._stage.GetPrimAtPath(child[0]))] = self._name(
+                    self._stage.GetPrimAtPath(parent[0])
+                )
+        moving = {
+            link
+            for servo in self._servos.values()
+            for link in (servo.x_link, servo.y_link, servo.tip)
+        }
+        mounts = []
+        for frame in parents.keys() & self._initial.keys():
+            link = frame
+            seen = set()
+            while link in parents and link not in seen and link not in moving:
+                seen.add(link)
+                link = parents[link]
+            if link not in moving or frame == link:
+                continue
+            # Flatten a chain of fixed mounts into a single link-to-frame offset.
+            base, tip = self._initial[link], self._initial[frame]
+            inverse = Rotation.from_quat(base[3:]).inv()
+            mounts.append(
+                (
+                    link,
+                    frame,
+                    inverse.apply(np.subtract(tip[:3], base[:3])),
+                    inverse * Rotation.from_quat(tip[3:]),
+                )
+            )
+        return mounts
 
     def _name(self, prim: Any) -> str:
         path = str(prim.GetPath()).lstrip("/")
@@ -206,9 +246,20 @@ class DimSimBackend:
             elif name in self._bodies:
                 self._bodies[name] = values
 
+        for link, frame, offset, orientation in self._mounts:
+            base, mounted = self._bodies[link], self._bodies[frame]
+            rotation = Rotation.from_quat(base[3:7])
+            arm = rotation.apply(offset)
+            tangential = np.cross(base[10:13], arm)
+            mounted[:] = base
+            mounted[:3] += arm
+            mounted[3:7] = (rotation * orientation).as_quat()
+            mounted[7:10] += tangential
+            mounted[13:16] += np.cross(base[16:19], arm) + np.cross(base[10:13], tangential)
+
     def _observe_base(self, servo: PlanarServos, values: Rows, yaw: float) -> None:
-        c, s = math.cos(servo.mount_yaw), math.sin(servo.mount_yaw)
-        axes = np.asarray([[c, s], [-s, c]])
+        cosine, sine = math.cos(servo.mount_yaw), math.sin(servo.mount_yaw)
+        axes = np.asarray([[cosine, sine], [-sine, cosine]])
         xy = axes @ (values[:2] - servo.start[:2])
         velocity = axes @ values[7:9]
         acceleration = axes @ values[13:15]
@@ -280,11 +331,11 @@ class DimSimBackend:
             if wanted.keys().isdisjoint(servo.names):
                 continue
             vx, vy, wz = (proposed[n] for n in servo.names)
-            c, s = math.cos(servo.mount_yaw), math.sin(servo.mount_yaw)
+            cosine, sine = math.cos(servo.mount_yaw), math.sin(servo.mount_yaw)
             commands.append(
                 dict(
                     entity=robot,
-                    linear=[vx * c - vy * s, vx * s + vy * c, 0.0],
+                    linear=[vx * cosine - vy * sine, vx * sine + vy * cosine, 0.0],
                     angular=[0.0, 0.0, wz],
                 )
             )
