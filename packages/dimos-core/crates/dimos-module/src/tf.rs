@@ -32,7 +32,7 @@ use tokio::time::Instant;
 use tracing::{debug, warn};
 
 use crate::module::{Builder, ModuleTrait, Route, TraitRuntime};
-use crate::time::now_secs;
+use crate::time::Clock;
 
 /// How many seconds of history each edge keeps.
 pub(crate) const DEFAULT_TF_WINDOW_SECS: f64 = 10.0;
@@ -272,6 +272,7 @@ impl TBuffer {
 
 /// The transform graph: one [`TBuffer`] per `(parent, child)` edge.
 struct MultiTBuffer {
+    clock: Clock,
     window_secs: f64,
     buffers: HashMap<(String, String), TBuffer>,
 }
@@ -281,6 +282,7 @@ impl MultiTBuffer {
         Self {
             window_secs,
             buffers: HashMap::new(),
+            clock: Clock::default(),
         }
     }
 
@@ -316,7 +318,7 @@ impl MultiTBuffer {
             return Some(Transform {
                 parent: parent.to_string(),
                 child: child.to_string(),
-                ts: time.unwrap_or_else(now_secs),
+                ts: time.unwrap_or_else(|| self.clock.seconds()),
                 iso: Isometry3::identity(),
             });
         }
@@ -452,6 +454,10 @@ pub struct Tf {
 }
 
 impl Tf {
+    pub(crate) fn bind_clock(&self, clock: Clock) {
+        self.graph.update(|buf| buf.clock = clock);
+    }
+
     /// Start feeding [`Tf::recv`]. Idempotent, and independent of port order.
     pub(crate) fn enable_handler(&mut self) {
         if self.updates.is_some() {
@@ -593,7 +599,7 @@ impl Lookup<'_> {
         warn!(
             parent = %self.parent,
             child = %self.child,
-            at = self.time.unwrap_or_else(now_secs),
+            at = self.time.unwrap_or_else(|| self.tf.graph.buffer.read().unwrap().clock.seconds()),
             tolerance = self.tolerance.unwrap_or(f64::NAN),
             "No transform found between frames",
         );

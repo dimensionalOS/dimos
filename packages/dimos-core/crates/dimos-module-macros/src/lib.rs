@@ -47,7 +47,10 @@ pub fn stamp_offsets(input: TokenStream) -> TokenStream {
     }
 }
 
-#[proc_macro_derive(Module, attributes(input, output, io, config, tf, frames, rpc, module))]
+#[proc_macro_derive(
+    Module,
+    attributes(input, output, io, config, tf, frames, clock, rpc, module)
+)]
 pub fn derive_module(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     match expand(input) {
@@ -362,6 +365,7 @@ enum FieldKind {
         handler: Option<Ident>,
     },
     Frames,
+    Clock,
     Rpc,
     State,
 }
@@ -503,6 +507,7 @@ fn expand(input: DeriveInput) -> syn::Result<TokenStream2> {
                 Some(_) => quote!(#name: builder.tf_with_handler()),
                 None => quote!(#name: builder.tf()),
             },
+            FieldKind::Clock => quote!(#name: builder.clock()),
             FieldKind::Frames => quote!(#name: builder.frames()),
             FieldKind::Rpc => quote!(#name: builder.rpc_inbox()),
             FieldKind::State => quote!(#name: ::core::default::Default::default()),
@@ -720,6 +725,11 @@ fn classify_field(field: &Field, name: &Ident) -> syn::Result<FieldKind> {
                 })?;
             }
             found = Some(FieldKind::Tf { handler });
+        } else if path.is_ident("clock") {
+            if found.is_some() {
+                return Err(syn::Error::new_spanned(attr, ONE_ATTR_ONLY));
+            }
+            found = Some(FieldKind::Clock);
         } else if path.is_ident("frames") {
             if found.is_some() {
                 return Err(syn::Error::new_spanned(attr, ONE_ATTR_ONLY));
