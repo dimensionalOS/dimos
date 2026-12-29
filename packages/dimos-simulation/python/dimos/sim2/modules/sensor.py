@@ -40,7 +40,7 @@ class SimSensorConfig(HardwareModuleConfig):
 
 
 class SimSensor(HardwareModule):
-    """Stamps each reading with the world time it read, which is wall time when the world keeps up; a reading too far off it is not sent."""
+    """Stamp readings at acquisition and drop stale samples in the selected clock."""
 
     world: SimulatedWorldSpec
     observations: In[WorldState]

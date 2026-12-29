@@ -50,26 +50,51 @@ two timestamps, even when a change packet has no rows.
 
 * `header.time_ns` advances by one fixed step per solve. It drives acquisition
   rates, rolling scan geometry, policy ticks and `ActionCommand` deadlines.
-* `acquired_at_wall_ns` is the Unix time in nanoseconds when the physics owner
-  captured the state. Public IMU, encoder, camera and TF messages use that
-  stamp even if they leave different workers later. A camera checks image age
-  before and after rendering. Contacts measured on that step share the stamp.
+* `acquired_at_wall_ns` records Unix time at capture for latency analysis.
+  Both values travel with the sample even if the worker publishes it later.
 
-The host uses a monotonic timer to pace the loop. If the host wakes 160 ms late
-between the 40 ms and 42 ms steps, physics resumes at 42 ms. A target valid
-until 100 ms still has 58 ms of physics left. At 100 ms the simulator holds
-the measured joint position unless a new command has arrived. A slow policy
-can still miss its deadline while physics continues.
+Set `.global_config(use_sim_time=True)` on a blueprint to follow physics.
+The `sim2-basic` and `unitree-g1-sim2` examples enable it. The framework
+default is off. A module can override the graph with `use_sim_time=False`
+for live input or an external service. Keep one physics owner per transport
+domain and `clock_topic` (default `clock`). Each exported observation sends
+its small `common_msgs.SampleHeader` on this topic. A consumer can miss ticks
+and catch up at the next observation. Delivery across topics is asynchronous.
 
-For a controller that needs simulation time, set `publish_sim_time=True` on
-the IMU and encoder. The `sim_imu` and `sim_joint_state` streams carry the same
-readings as `imu` and `joint_state` with elapsed timestamps.
+| Operation | Simulation enabled | Host mode |
+| --- | --- | --- |
+| Python `self.time()` or Rust `clock.time()` | Latest physics stamp | Unix time |
+| Python `self.clock.now()` or Rust `clock.instant()` | Elapsed physics time | Monotonic host clock |
+| IMU, encoder, camera, contact and TF data | Physics time at acquisition | Unix time at acquisition |
+| Lidar scan start and point offsets | Original simulated firing times | Interpolated acquisition times |
+| Host pacing, transport timeouts and live operator watchdogs | Host monotonic | Host monotonic |
 
-A rolling scan uses the recorded wall time at its start. The public cloud's
-point offsets interpolate between acquisition stamps, so the scan and TF
-stay aligned when the simulator slows down. A backwards wall jump or an
-offset exceeding the uint32 limit drops that scan and increments `gaps`.
-The next complete window can publish normally.
+Stamp a derived measurement from the input that produced it. Use the module
+clock for deadlines and newly generated events. An IMU sample taken at 40 ms
+keeps that stamp even if its handler runs at 60 ms. In host mode a backwards
+wall adjustment can make a scan impossible to interpolate. Either mode drops
+a sweep whose point offsets cannot fit in unsigned 32-bit nanoseconds.
+
+Python modules can use `self.sleep(seconds)`, `await self.clock.sleep_async(seconds)`
+or `self.clock.ticks(period)`. A synchronous wait returns true on interruption.
+Rust modules declare `#[clock] clock: dimos_module::time::Clock` and use
+`clock.sleep(delay).await` or `clock.interval(period)`. Check `self.clock.ready`
+or Rust `clock.ready()` before acting on the first stamp. Zero is a valid
+acquisition. Timers skip missed periods and a pause freezes graph time.
+
+If the host wakes 160 ms late between the 40 ms and 42 ms steps, physics
+resumes at 42 ms. A target valid until 100 ms still has 58 ms of physics
+left. If only the policy stalls while physics keeps running, its old target
+expires at 100 ms and the simulator holds the measured joint position.
+A shared clock cannot guarantee CPU time for the policy.
+
+`set_playback_rate(0.35)` changes host pacing while preserving the fixed
+step size. `set_paused(True)` acknowledges between steps. Queued observations
+may still arrive. Call `set_paused(False)` to continue. To reset, restart the
+whole graph. New runs get a fresh clock ID and reject previous commands.
+Python clock consumers can register `on_reset` callbacks for epoch changes.
+Stateful native modules stop on an epoch change so that old estimates and
+control commands cannot cross into a new episode.
 
 ## Observations
 

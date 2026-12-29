@@ -57,7 +57,7 @@ T = TypeVar("T", bound=Timestamped)
 
 def sample_time_ns(sample: WorldState, use_sim_time: bool) -> int:
     """Select the stamp at acquisition, even if a worker processes the frame later."""
-    return sample.header.time_ns if use_sim_time else sample.acquired_at_wall_ns
+    return int(sample.header.time_ns if use_sim_time else sample.acquired_at_wall_ns)
 
 
 def public_measurement(sample: WorldState, measurement: T, *, use_sim_time: bool = False) -> T:

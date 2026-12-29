@@ -82,6 +82,7 @@ class SimModule(Module):
         self._threads: list[threading.Thread] = []
         self._ticks: PubSubTransport[SampleHeader] | None = None
         self._paused = False
+        self._playback_rate = self.config.playback_rate
         self._clock_id = uuid.uuid4().hex
         self._epoch = self._time_ns = 0
         self._observations: Queue[WorldState] = Queue(4)
@@ -106,6 +107,7 @@ class SimModule(Module):
             "expired_targets": 0,
             "dropped_observations": 0,
             "real_time_factor": 0.0,
+            "playback_rate": self.config.playback_rate,
         }
         self._sequences: dict[str, int] = {}
         self._expires: dict[str, int] = {}
@@ -126,6 +128,15 @@ class SimModule(Module):
         if self.clock.simulated:
             g = self.config.g
             self._ticks = self.register_disposable(make_transport(g.clock_topic, SampleHeader, g=g))
+
+    @rpc
+    def set_playback_rate(self, rate: float) -> None:
+        """Change the target rate of paced physics without changing its step size."""
+        if not self.config.pace_to_wall_time:
+            raise ValueError("playback_rate requires pace_to_wall_time")
+        if not math.isfinite(rate) or rate <= 0:
+            raise ValueError("playback_rate must be finite and positive")
+        self._request("rate", rate)
 
     @rpc
     def set_paused(self, paused: bool) -> None:
@@ -358,7 +369,7 @@ class SimModule(Module):
             self._load()
             deadline = time.monotonic()
             report_at, report_time_ns = deadline, self._time_ns
-            step_s = self.config.dt_ns / 1e9 / self.config.playback_rate
+            physics_step_s = self.config.dt_ns / 1e9
             while not self._done.is_set():
                 self._process_operations()
                 if self._paused:
@@ -375,10 +386,11 @@ class SimModule(Module):
                 if now - report_at >= 1.0:
                     factor = (self._time_ns - report_time_ns) / 1e9 / (now - report_at)
                     self._set_status(real_time_factor=factor)
-                    if factor < 0.9 * self.config.playback_rate:
+                    if factor < 0.9 * self._playback_rate:
                         self._warn("Simulation is running below real time", real_time_factor=factor)
                     report_at, report_time_ns = now, self._time_ns
                 if self.config.pace_to_wall_time:
+                    step_s = physics_step_s / self._playback_rate
                     deadline += step_s
                     delay = deadline - now
                     if delay < -step_s:
@@ -408,6 +420,11 @@ class SimModule(Module):
         except Empty:
             return
         try:
+            if operation == "rate":
+                self._playback_rate = args[0]
+                self._set_status(playback_rate=self._playback_rate)
+                future.set_result(None)
+                return
             if operation == "pause":
                 self._paused = args[0]
                 self._set_status(paused=self._paused)

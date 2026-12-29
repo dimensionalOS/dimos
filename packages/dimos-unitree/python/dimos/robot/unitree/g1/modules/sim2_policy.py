@@ -74,8 +74,8 @@ class G1PolicyModule(Module):
     _simulation: SimModule
     config: G1PolicyConfig
     # Only physics-time measurements can set the command validity window.
-    sim_imu: In[Imu]
-    sim_joint_state: In[JointState]
+    imu: In[Imu]
+    joint_state: In[JointState]
     cmd_vel: In[Twist]
     actions: Out[ActionCommand]
 
@@ -100,6 +100,10 @@ class G1PolicyModule(Module):
     def build(self) -> None:
         """Load the policy before any module starts advancing physics."""
         super().build()
+        if not self.clock.simulated:
+            raise ValueError(
+                "G1PolicyModule requires use_sim_time=True for sensor acquisition stamps"
+            )
         if self.config.period_ns <= 0 or self.config.command_ttl_ns < self.config.period_ns:
             raise ValueError("command TTL must cover a positive policy period")
         self._clock_id = self._simulation.simulation_config()["sim_clock_id"]
@@ -152,10 +156,10 @@ class G1PolicyModule(Module):
         with self._lock:
             self._arm_targets[index - 15] = position
 
-    async def handle_sim_joint_state(self, sample: JointState) -> None:
+    async def handle_joint_state(self, sample: JointState) -> None:
         self._receive(sample)
 
-    async def handle_sim_imu(self, sample: Imu) -> None:
+    async def handle_imu(self, sample: Imu) -> None:
         self._receive(sample)
 
     def _control_time(self, stamp: float) -> int | None:
@@ -294,6 +298,7 @@ class G1PolicyModule(Module):
     def status(self) -> dict[str, Any]:
         with self._lock:
             return {
+                "clock_s": self.time(),
                 "inferences": self.inferences,
                 "missed_samples": self._missed_samples,
                 **self._task.state_snapshot(),

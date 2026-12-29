@@ -145,7 +145,9 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
         g1_measurements["camera_mount/camera_info"][-1],
     )
     actions = list(g1_measurements["actions"])
+    policy_time = policy.status()["clock_s"]
     latest = sim.inspect()
+    assert 0 < policy_time <= latest.header.time_ns / 1e9
     acquired = latest.acquired_at_wall_ns / 1e9
     assert deployed_g1_start <= acquired <= time.time()
     sim_time = latest.header.time_ns / 1e9

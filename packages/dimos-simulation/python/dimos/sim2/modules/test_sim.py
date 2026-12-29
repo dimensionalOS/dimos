@@ -41,6 +41,8 @@ def test_pause_holds_physics_until_resume(make_sim, command):
     sim.set_paused(True)
     frozen = sim.inspect().header
     assert sim.status()["paused"]
+    sim.set_playback_rate(0.35)
+    assert sim.status()["playback_rate"] == 0.35
     sim.submit(command(frozen, ttl=0.1))
     # Each inspect is a round trip through the owner thread, including while paused.
     assert sim.inspect().header.time_ns == frozen.time_ns
@@ -123,11 +125,12 @@ def test_command_expiry_holds_motor_while_physics_continues(make_sim, command):
     assert sim.status()["status"] == "running"
 
 
-def test_new_run_rejects_previous_commands(make_sim, command):
-    first = make_sim()
+@pytest.mark.parametrize("use_sim_time", [False, True])
+def test_new_run_rejects_previous_commands(make_sim, command, use_sim_time):
+    first = make_sim(use_sim_time=use_sim_time)
     old = command(first.inspect().header)
     first.stop()
-    second = make_sim()
+    second = make_sim(use_sim_time=use_sim_time)
     assert second.inspect().header.clock_id != old.header.clock_id
     second.submit(old)
     wait_until(lambda: second.status()["rejected_commands"] == 1, timeout=3)
