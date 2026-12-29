@@ -29,45 +29,24 @@ from dimos.utils.usd_utils.pxr import load_pxr
 USD_SUFFIXES = frozenset({".usd", ".usda", ".usdc", ".usdz"})
 
 
-def _sliding_friction(layer: Path) -> dict[str, float]:
-    """Sliding friction per prim path from each collider's (or its nearest ancestor's) bound physics material, which MuJoCo's USD reader drops."""
-    if layer.suffix.lower() not in USD_SUFFIXES:
-        return {}
-
-    pxr = load_pxr()
-    opened = pxr.Sdf.Layer.FindOrOpen(str(layer))
-    if opened is None:
-        return {}
-    materials: dict[str, float] = {}
-    bound: dict[str, str] = {}
-    stack: list[tuple[Any, str | None]] = [(opened.pseudoRoot, None)]
-    while stack:
-        spec, inherited = stack.pop()
-        attribute = spec.properties.get("physics:dynamicFriction") if spec.properties else None
-        if attribute is not None and attribute.default is not None:
-            materials[str(spec.path)] = float(attribute.default)
-        binding = spec.relationships.get("material:binding:physics") if spec.relationships else None
-        targets = binding.targetPathList.explicitItems if binding is not None else []
-        here = str(targets[0]) if targets else inherited
-        if here is not None:
-            bound[str(spec.path)] = here
-        stack.extend((child, here) for child in spec.nameChildren)
-    return {path: materials[material] for path, material in bound.items() if material in materials}
-
-
-def _apply_sliding_friction(spec: mujoco.MjSpec, layer: Path) -> int:
-    """Give every geom the friction its layer declares. A geom MuJoCo named by prim path."""
-    friction = _sliding_friction(layer)
-    if not friction:
-        return 0
-    applied = 0
-    for geom in spec.geoms:
-        wanted = friction.get(geom.name)
-        if wanted is None or wanted == geom.friction[0]:
-            continue
-        geom.friction = (wanted, geom.friction[1], geom.friction[2])
-        applied += 1
-    return applied
+def _apply_sliding_friction(spec: mujoco.MjSpec, stage: Any) -> None:
+    """Give each geom (named by its prim path) the friction of its collider's, or nearest ancestor's, bound physics material, which MuJoCo's USD reader drops."""
+    geoms = {geom.name: geom for geom in spec.geoms}
+    bound: dict[str, float | None] = {}
+    # The composed stage, so bindings and materials from sublayers and references count too.
+    for prim in stage.Traverse():
+        path = str(prim.GetPath())
+        friction = bound.get(str(prim.GetParent().GetPath()))
+        binding = prim.GetRelationship("material:binding:physics")
+        targets = binding.GetTargets() if binding else []
+        if targets:
+            material = stage.GetPrimAtPath(targets[0])
+            attribute = material.GetAttribute("physics:dynamicFriction") if material else None
+            friction = float(attribute.Get()) if attribute and attribute.HasValue() else None
+        bound[path] = friction
+        geom = geoms.get(path)
+        if geom is not None and friction is not None:
+            geom.friction = (friction, geom.friction[1], geom.friction[2])
 
 
 def _drop_spawn_volumes(spec: mujoco.MjSpec, layer: Path) -> None:
@@ -95,18 +74,18 @@ def compile_world(
     owners = [robot.robot_id for robot in robots] if ids is None else list(ids)
 
     world = mujoco.MjSpec.from_file(str(scene))
-    _apply_sliding_friction(world, Path(scene))
     _drop_spawn_volumes(world, Path(scene))
     placements: dict[str, str] = {}
     frames: dict[str, str] = {}
     if scene.suffix.lower() in USD_SUFFIXES:
+        stage = load_pxr().Usd.Stage.Open(str(scene))
+        _apply_sliding_friction(world, stage)
         add_named_sites(world, Path(scene))
-        frames = world_frame_prims(load_pxr().Usd.Stage.Open(str(scene)))
+        frames = world_frame_prims(stage)
         placements = {owner: frames[owner] for owner in owners if owner in frames}
     renames = shorten(world, ids=owners, placements=placements)
     if body_frames is not None and frames:
-        # Keep native short names internal. Every sensor sees the frame IDs
-        # of the composed hardware USD, including aliases such as base_link.
+        # Native short names stay internal; sensors see the hardware USD's frame IDs (aliases such as base_link too).
         paths = {new: old for old, new in renames.items()}
         names = {path.lstrip("/"): name for name, path in frames.items()}
         for link in list(world.bodies)[1:]:
@@ -138,7 +117,7 @@ def _free_if_unjointed(spec: mujoco.MjSpec, robot_id: str) -> None:
         if not name.startswith(prefix) or (parent.name or "").startswith(prefix):
             continue
         holder = body
-        while holder.parent is not None and (holder.parent.name or "") != "world":
+        while holder.parent is not None and holder.parent.name != spec.worldbody.name:
             holder = holder.parent
         if not any(part.joints for part in _chain(body, holder)):
             holder.add_freejoint()

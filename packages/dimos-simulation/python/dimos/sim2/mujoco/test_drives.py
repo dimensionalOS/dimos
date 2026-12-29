@@ -59,8 +59,8 @@ def Xform "arm" {
 def test_each_driven_joint_reads_back_its_gains_by_the_kind_of_drive_it_has() -> None:
     # A linear drive lives under a different schema instance, so the kind has to be guessed right.
     assert usd_drives(_DRIVEN_USDA, key=frame_name) == {
-        "elbow": pytest.approx((40.0, 2.0, math.radians(0.25))),
-        "rail": pytest.approx((12.0, 0.5, 0.03)),
+        "elbow": pytest.approx((40.0, 2.0, math.radians(0.25), 0.0)),
+        "rail": pytest.approx((12.0, 0.5, 0.03, 0.0)),
     }
 
 
@@ -126,7 +126,10 @@ def test_composed_drives_do_not_leak_between_equal_joint_names() -> None:
         + "\n}"
     )
     drives = usd_drives(text)
-    assert drives == {"world/a/elbow": (3, 0, math.pi / 2), "world/b/elbow": (7, 0, math.pi / 2)}
+    assert drives == {
+        "world/a/elbow": (3, 0, math.pi / 2, 0),
+        "world/b/elbow": (7, 0, math.pi / 2, 0),
+    }
     with pytest.raises(ValueError, match="ambiguous"):
         usd_drives(text, key=frame_name)
     stage = pxr.Usd.Stage.Open(layer_from(pxr, usd_with_mjc_servos(text), "pair", None))
@@ -138,3 +141,38 @@ def test_composed_drives_do_not_leak_between_equal_joint_names() -> None:
         if prim.GetTypeName() == "MjcActuator"
     }
     assert actual == {"/world/a/elbow": 3.0, "/world/b/elbow": 7.0}
+
+
+def _servos(usd: str) -> dict[str, tuple[list[float], list[float]]]:
+    """Each converted actuator's (gainPrm, biasPrm) by the joint it drives."""
+    pxr = load_pxr()
+    stage = pxr.Usd.Stage.Open(layer_from(pxr, usd_with_mjc_servos(usd), "servos", None))
+    return {
+        str(prim.GetRelationship("mjc:target").GetTargets()[0]): (
+            list(prim.GetAttribute("mjc:gainPrm").Get()),
+            list(prim.GetAttribute("mjc:biasPrm").Get()),
+        )
+        for prim in stage.Traverse()
+        if prim.GetTypeName() == "MjcActuator"
+    }
+
+
+def test_a_damping_only_velocity_drive_keeps_its_target_velocity_and_becomes_a_servo() -> None:
+    description = _DRIVEN_USDA.replace(
+        "float drive:angular:physics:stiffness = 40\n                float drive:angular:physics:targetPosition = 0.25",
+        "float drive:angular:physics:targetVelocity = 90",
+    )
+    assert usd_drives(description, key=frame_name)["elbow"] == pytest.approx(
+        (0.0, 2.0, 0.0, math.pi / 2)
+    )
+    gain, bias = _servos(description)["/arm/base/hand/elbow"]
+    assert gain[:1] == pytest.approx([2.0])
+    assert bias[1:3] == pytest.approx([0.0, -2.0])
+
+
+def test_a_drive_allowed_no_force_gets_no_actuator() -> None:
+    description = _DRIVEN_USDA.replace(
+        "float drive:linear:physics:damping = 0.5",
+        "float drive:linear:physics:damping = 0.5\n                float drive:linear:physics:maxForce = 0",
+    )
+    assert set(_servos(description)) == {"/arm/base/hand/elbow"}

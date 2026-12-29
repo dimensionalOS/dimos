@@ -14,6 +14,8 @@
 
 """Coherent contact measurements carried on the existing world observation channel."""
 
+import math
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 CONTACT_STATE = "contact_state"
@@ -32,20 +34,13 @@ class ContactForce(BaseModel):
     @field_validator("normal_on_b")
     @classmethod
     def unit_normal(cls, value: tuple[float, float, float]) -> tuple[float, float, float]:
-        if abs(sum(v * v for v in value) - 1) > 1e-6:
+        if not math.isclose(math.fsum(axis * axis for axis in value), 1.0):
             raise ValueError("Contact normal must be a unit vector")
         return value
 
 
 class ContactSnapshot(BaseModel):
-    """One entity's measured contacts and root state at the same physics instant.
-
-    Positions, XYZW orientation and linear-then-angular velocity use world axes.
-    A complete empty contacts tuple means measured no contact; absence of this
-    metadata means the backend does not supply the capability. No inference of
-    ground support is made here, and forces are never fabricated for backends
-    without contact-force measurements.
-    """
+    """One entity's contacts and root state at one physics instant, in world axes; empty contacts means none measured."""
 
     model_config = ConfigDict(frozen=True, allow_inf_nan=False)
 

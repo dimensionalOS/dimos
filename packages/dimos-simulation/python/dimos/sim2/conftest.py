@@ -37,7 +37,7 @@ from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.modules.sim import SimConfig, SimModule
-from dimos.sim2.physics.interface import capture as capture_state, entity_paths_of
+from dimos.sim2.physics.interface import capture as capture_state
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.state import entity_ids, hashed_id, naming
 
@@ -170,7 +170,7 @@ def command(world):
             if not unmounted:
                 backend = MujocoBackend()
                 backend.load(world, 2_000_000)
-                unmounted.update(naming(entity_paths_of(backend))[0])
+                unmounted.update(naming((*backend.body_ids, *backend.joint_ids))[0])
                 backend.close()
             ids = unmounted
         return [ids[name] for name in names]
@@ -180,7 +180,7 @@ def command(world):
         names=("world/world/left_mount/cartesian_pusher/joints/slide_x",),
         positions=(0.2,),
         # The longest validity the sim accepts, so no delivery delay a test can see outlasts it.
-        ttl=SimConfig.model_fields["command_horizon_s"].default,
+        ttl=SimConfig.model_fields["max_command_horizon_ns"].default / 1e9,
         kp=200.0,
         kd=20.0,
         effort=0.0,

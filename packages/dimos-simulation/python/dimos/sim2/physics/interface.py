@@ -31,6 +31,7 @@ from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
+from dimos.sim2.constants import STANDARD_GRAVITY
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.state import JOINT_WIDTH, Rows, named_world_state, validate_state
 
@@ -42,7 +43,10 @@ class PhysicsBackend(Protocol):
     root_ids: tuple[str, ...]
 
     def load(
-        self, scene: UsdModel, dt_ns: int, gravity_world: tuple[float, float, float] = (0, 0, -9.81)
+        self,
+        scene: UsdModel,
+        dt_ns: int,
+        gravity_world: tuple[float, float, float] = STANDARD_GRAVITY,
     ) -> None: ...
     def read_bodies(self) -> Rows:
         """Detached (len(body_ids), 19) rows in WorldState order."""
@@ -61,6 +65,9 @@ class PhysicsBackend(Protocol):
     def reset(self) -> None: ...
     def place(self, body_id: str, pose: tuple[float, ...]) -> None: ...
     def close(self) -> None: ...
+    def interrupt(self) -> None:
+        """Unblock a call stuck in the engine; any thread may call it, and the owner then closes."""
+        ...
 
 
 @runtime_checkable
@@ -70,11 +77,6 @@ class MountedBackend(Protocol):
     def configure_mounts(
         self, devices: list[SimulatedRobot], object_contact_rates: Mapping[str, float]
     ) -> None: ...
-
-
-def entity_paths_of(backend: PhysicsBackend) -> tuple[str, ...]:
-    """Every entity ``backend`` names, in the order their ids are given: its bodies, then its joints."""
-    return (*backend.body_ids, *backend.joint_ids)
 
 
 def capture(
@@ -99,7 +101,7 @@ def capture(
         joint_names,
         np.column_stack((joints.position, joints.velocity, joints.effort)).reshape(-1, JOINT_WIDTH),
         backend.read_cbor_observations(acquired_at_wall_ns),
-        entities=entity_paths_of(backend),
+        entities=(*backend.body_ids, *backend.joint_ids),
     )
     validate_state(sample)
     return sample
