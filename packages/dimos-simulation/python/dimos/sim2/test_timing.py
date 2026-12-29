@@ -59,10 +59,11 @@ def run_with_pause(sim, command, mocker):
         clock.time_ns.return_value += elapsed
         clock.monotonic.return_value += elapsed / 1e9
 
-    mocker.patch.object(sim._done, "wait", side_effect=wait)
-    # Every wait goes through the stop event, not macOS's kqueue timer, so the virtual clock sees it.
-    mocker.patch.object(Waker, "wait", lambda waker, seconds: waker._stop.wait(max(0.0, seconds)))
-    sim.submit(command(sim._header("test"), ttl=0.1))
+    # Every pacing wait advances the virtual clock instead of sleeping.
+    mocker.patch.object(Waker, "wait", lambda waker, seconds: wait(max(0.0, seconds)))
+    sim._waker = Waker()
+    # A header at the run's start, on its clock: the command applies at once.
+    sim.submit(command(SampleHeader(clock_id=sim._clock_id), ttl=0.1))
     sim._run()
     status = sim.status()
     assert status["error"] == ""
