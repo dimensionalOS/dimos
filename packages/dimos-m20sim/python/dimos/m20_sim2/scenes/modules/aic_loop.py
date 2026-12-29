@@ -56,7 +56,7 @@ ROBOT_OPEN = Spawn(
     high=(0.6, 0.45, 1.3),
 )
 AIC_LOOP = Simplification(
-    center=(51.4, -29.7),
+    center=(ROBOT_OPEN.translate[0], ROBOT_OPEN.translate[1]),
     # the patrol's stops within one Airy range of robot_open, and the buildings a further Airy range out that the lidars and relocalization see from them
     half_size_m=2 * AIRY_DIM_RANGE_M,
     # visual meshes merged per material in squares an Airy range across, so its rays and the renderer test few meshes
