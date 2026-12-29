@@ -14,7 +14,6 @@
 
 """Hardware described by its own USD, publishing its tf and files; other hardware mounts onto its frames by name."""
 
-import asyncio
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future
@@ -22,7 +21,6 @@ from dataclasses import dataclass
 from functools import cache, cached_property
 import re
 import threading
-import time
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, cast, get_type_hints
 
 from pydantic import model_validator
@@ -480,15 +478,15 @@ class HardwareModule(TfModule):
         """Publish the edges that never move once on tf_static, then on tf at static_tf_rate_hz; start() does this."""
         if not self._static_edges:
             return
-        self.tf_static.publish(TFMessage(*self.static_transforms(ts=time.time())))
+        self.tf_static.publish(TFMessage(*self.static_transforms(ts=self.time())))
         if self.config.static_tf_rate_hz > 0:
             republishing = self.spawn(self._republish_static_tf())
             self.register_disposable(Disposable(republishing.cancel))
 
     async def _republish_static_tf(self) -> None:
         while True:
-            self.tfbuffer.publish(*self.static_transforms(ts=time.time()))
-            await asyncio.sleep(1 / self.config.static_tf_rate_hz)
+            self.tfbuffer.publish(*self.static_transforms(ts=self.time()))
+            await self.clock.sleep_async(1 / self.config.static_tf_rate_hz)
 
     def provide_hardware_files(self) -> None:
         """Answer hardware_file_request and announce root.usda once its USD passes the skeleton check, which runs in the background; start() does this once its streams are wired."""

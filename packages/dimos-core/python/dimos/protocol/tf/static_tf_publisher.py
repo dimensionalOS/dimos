@@ -24,9 +24,6 @@ rig's mount frames (see the go2 / realsense recording blueprints).
 
 from __future__ import annotations
 
-import asyncio
-import time
-
 from pydantic import Field
 
 from dimos.core.core import rpc
@@ -104,11 +101,11 @@ class StaticTfPublisher(Module):
     async def _publish_loop(self) -> None:
         period = 1.0 / self.config.publish_hz
         while self._running:
-            now = time.time()
+            now = self.time()
             for transform in self._transforms:
                 transform.ts = now
             self.tf.publish(TFMessage(*self._transforms))
-            await asyncio.sleep(period)
+            await self.clock.sleep_async(period)
 
     @rpc
     def stop(self) -> None:

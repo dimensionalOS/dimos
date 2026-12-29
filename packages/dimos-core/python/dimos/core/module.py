@@ -37,6 +37,7 @@ from reactivex import operators as ops
 from reactivex.disposable import CompositeDisposable, Disposable
 from reactivex.scheduler import TimeoutScheduler
 
+from dimos.core.clock import Clock
 from dimos.core.core import T, rpc
 from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.introspection.module.info import (
@@ -49,7 +50,8 @@ from dimos.core.introspection.module.render import render_module_io
 from dimos.core.resource import CompositeResource
 from dimos.core.stream import IO, In, Out, RemoteOut, Transport, TransportSpec
 from dimos.core.transport import PubSubTransport
-from dimos.core.transport_factory import rpc_backend
+from dimos.core.transport_factory import make_transport, rpc_backend
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.protocol.rpc.spec import DEFAULT_RPC_TIMEOUT, DEFAULT_RPC_TIMEOUTS, RPCSpec
 from dimos.protocol.service.spec import BaseConfig, Configurable
 from dimos.protocol.tf.tf import TF
@@ -137,6 +139,7 @@ class ModuleConfig(BaseConfig):
     # wire address to the module, independently of its instance and stream names.
     rpc_name: str | None = None
     g: GlobalConfig = global_config
+    use_sim_time: bool | None = None
 
 
 ModuleConfigT = TypeVar("ModuleConfigT", bound=ModuleConfig, default=ModuleConfig)
@@ -185,6 +188,8 @@ class ModuleBase(Configurable, CompositeResource):
 
     def __init__(self, config_args: dict[str, Any]) -> None:
         super().__init__(**config_args)
+        enabled = self.config.use_sim_time
+        self.clock = Clock(self.config.g.use_sim_time if enabled is None else enabled)
         self._module_closed_lock = threading.Lock()
         self._loop_lock = threading.Lock()
         self._tools = {}
@@ -244,13 +249,30 @@ class ModuleBase(Configurable, CompositeResource):
         must resolve any missing config defaults and must not create runtime resources.
         """
 
+    def time(self) -> float:
+        """Timestamp in this module's graph, in seconds."""
+        return self.clock.time()
+
+    def sleep(self, seconds: float) -> bool:
+        """Sleep on this module's clock. True means shutdown or a clock reset."""
+        return self.clock.sleep(seconds)
+
+    def _start_clock(self) -> None:
+        if self.clock.simulated:
+            ticks = make_transport(self.config.g.clock_topic, SampleHeader, g=self.config.g)
+            unsubscribe = ticks.subscribe(self.clock.advance)
+            self.register_disposable(Disposable(unsubscribe))
+            self.register_disposable(ticks)
+
     @rpc
     def start(self) -> None:
+        self._start_clock()
         self._start_main()
         self._auto_bind_handlers()
 
     @rpc
     def stop(self) -> None:
+        self.clock.close()
         self._stop_main()
         super().stop()
         self._close_module()
@@ -347,6 +369,7 @@ class ModuleBase(Configurable, CompositeResource):
                     "deploy via a blueprint or call set_transport('tf', ...) first"
                 )
             self._tf = self._create_tfbuffer(port)
+            self._tf.bind_clock(self.clock)
         return self._tf
 
     def _create_tfbuffer(self, port: Any) -> TF:

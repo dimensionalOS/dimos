@@ -69,6 +69,8 @@ class GlobalConfig(BaseSettings):
     robot_ip: str | None = None
     robot_ips: str | None = None
     simulation: str = ""
+    use_sim_time: bool = False
+    clock_topic: str = "clock"
     replay: bool = False
     replay_db: str = "8a19846a0adf5755815fd039492c0255/go2_short"
     record: Literal["", "sqlite", "mcap"] = ""

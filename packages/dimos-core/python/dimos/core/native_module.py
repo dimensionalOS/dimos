@@ -32,7 +32,9 @@ Example usage::
         cmd_vel: In[Twist]
 
     # Works with autoconnect, remappings, etc.
-    from dimos.core.coordination.module_coordinator import ModuleCoordinator
+    from dimos.core.transport_factory import make_transport
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.core.coordination.module_coordinator import ModuleCoordinator
     ModuleCoordinator.build(autoconnect(
         MyCppModule.blueprint(),
         SomeConsumer.blueprint(),
@@ -462,6 +464,10 @@ class NativeModule(Module):
             "rpc": self._rpc_section(),
             **sections,
         }
+        if self.clock.simulated:
+            blob["clock"] = make_transport(
+                self.config.g.clock_topic, SampleHeader, g=self.config.g
+            ).channel
         qos = self._collect_output_qos()
         if qos:
             blob["qos"] = qos
