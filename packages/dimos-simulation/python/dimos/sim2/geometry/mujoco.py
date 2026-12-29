@@ -99,7 +99,7 @@ def build_scene(
     spec = mujoco.MjSpec.from_file(str(local.source_path))
     if kinematic:
         add_named_sites(spec, Path(str(local.source_path)))
-    _bind_names(spec, local)
+    bind_names(spec, local)
     if dt_ns is not None:
         spec.option.timestep = dt_ns / 1e9
     spec.option.gravity = gravity_world
@@ -157,7 +157,7 @@ def add_named_sites(spec: mujoco.MjSpec, layer: Path) -> None:
         )
 
 
-def _bind_names(spec: mujoco.MjSpec, scene: UsdModel) -> None:
+def bind_names(spec: mujoco.MjSpec, scene: UsdModel) -> None:
     """Bind native paths to the same mounted frame IDs as HardwareModule."""
     prims = world_frame_prims(open_stage(scene.usd, root=scene.asset_root))
     frames = {path: name for name, path in prims.items()}

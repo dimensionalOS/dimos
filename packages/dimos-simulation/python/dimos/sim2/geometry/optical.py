@@ -1,0 +1,76 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The geometry-only MuJoCo scene that cameras and ray casts look at: every body is posed from observations."""
+
+from pathlib import Path
+
+import mujoco
+
+from dimos.robot.assets.model import UsdModel
+from dimos.sim2.description import materialize_scene
+from dimos.sim2.geometry.mujoco import add_named_sites, bind_names, register_usd_reader
+from dimos.sim2.scene import is_spawn_point
+from dimos.utils.usd_utils.assets import resolve_usd_assets
+from dimos.utils.usd_utils.pxr import layer_from, load_pxr
+
+# What only dynamics needs; a posed scene has no use for it.
+_DYNAMICS = ("actuators", "sensors", "tendons", "equalities", "excludes", "pairs", "keys", "joints")
+
+
+def build_optical_scene(scene: UsdModel) -> mujoco.MjSpec:
+    """The scene's visible geometry and named frames, each body a mocap body to be posed from observations."""
+    register_usd_reader()
+    root = str(scene.source_path.absolute().parent) if scene.source_path else ""
+    pxr = load_pxr()
+    stage = pxr.Usd.Stage.Open(
+        layer_from(pxr, resolve_usd_assets(scene.usd, root), "sensor geometry", root or None)
+    )
+    visible_groups = {group for group, shown in enumerate(mujoco.MjvOption().geomgroup) if shown}
+    remove = []
+    for prim in list(stage.Traverse()):
+        if not prim:
+            continue
+        if prim.IsA(pxr.UsdPhysics.Joint) or str(prim.GetTypeName()).startswith(
+            ("MjcActuator", "MjcSensor", "MjcTendon", "MjcKeyframe")
+        ):
+            remove.append(prim.GetPath())
+        elif prim.IsA(pxr.UsdGeom.Gprim):
+            imageable = pxr.UsdGeom.Imageable(prim)
+            if imageable.ComputePurpose() == pxr.UsdGeom.Tokens.guide and is_spawn_point(
+                prim.GetParent()
+            ):
+                remove.append(prim.GetPath())
+                continue
+            group = prim.GetAttribute("mjc:group").Get()
+            # Hidden collision hulls (invisible, or in a group MuJoCo's viewer hides) need no render or raycast.
+            if imageable.ComputeVisibility() == pxr.UsdGeom.Tokens.invisible or (
+                group is not None and group not in visible_groups
+            ):
+                remove.append(prim.GetPath())
+    # Deactivate, not delete: deleting the local spec would expose a referenced layer's geometry again.
+    with pxr.Sdf.ChangeBlock():
+        for path in remove:
+            pxr.Sdf.CreatePrimInLayer(stage.GetRootLayer(), path).active = False
+    local = materialize_scene(UsdModel.from_layer(str(stage.GetRootLayer().ExportToString())))
+    spec = mujoco.MjSpec.from_file(str(local.source_path))
+    add_named_sites(spec, Path(str(local.source_path)))
+    bind_names(spec, local)
+    spec.compiler.fusestatic = False
+    for kind in _DYNAMICS:
+        for element in list(getattr(spec, kind)):
+            spec.delete(element)
+    for body in list(spec.bodies)[1:]:
+        body.mocap = True
+    return spec
