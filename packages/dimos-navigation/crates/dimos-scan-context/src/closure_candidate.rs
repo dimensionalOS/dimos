@@ -26,7 +26,7 @@ pub struct ClosureCandidate {
     pub query_time: f64,
     /// NaN: the source searched the query and found nothing.
     pub match_time: f64,
-    /// The query keyframe's pose in the match keyframe's frame (xyz, quaternion xyzw); identity = no guess.
+    /// The match keyframe's pose in the query keyframe's frame (xyz, quaternion xyzw; it places match points in the query's frame); identity = no guess.
     pub guess_position: [f64; 3],
     pub guess_orientation_xyzw: [f64; 4],
     /// 6x6 (rot, pos) row-major; 0 = unknown.
@@ -264,9 +264,7 @@ fn candidates_at(
     }
     sent.into_iter()
         .map(|(found, proposed)| {
-            // the message's guess places query points in the match's frame: the negation of yaw_from_shift's yaw
-            let guess_yaw = -found.yaw;
-            let half_yaw = guess_yaw / 2.0;
+            let half_yaw = found.yaw / 2.0;
             ClosureCandidate {
                 match_time: match_times(found.keyframe),
                 guess_orientation_xyzw: [0.0, 0.0, half_yaw.sin(), half_yaw.cos()],
@@ -274,7 +272,7 @@ fn candidates_at(
                 score: score_of_distance(found.distance),
                 rank: found.rank.map_or(-1, |rank| rank as i32),
                 proposed,
-                guess_yaw,
+                guess_yaw: found.yaw,
                 ..base.clone()
             }
         })
