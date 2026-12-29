@@ -60,6 +60,8 @@ fn config() -> SolveConfig {
         covariance_tip: None,
         gnc_inlier_probability: 0.95,
         gnc_mu_growth: 1.4,
+        gnc_max_rounds: 100,
+        gnc_relative_cost_tolerance: 1e-5,
         gnc_bent_state: GncBentState::Rc4,
         evidence_core: false,
         learned_evidence: true,

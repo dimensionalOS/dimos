@@ -35,8 +35,9 @@ Field meanings:
   recorded tf at ``ts``; the PGO currently enforces ``frame_id == body_frame``.
 - ``pose``: the relative transform ``frame_id -> location``.
 - ``covariance``: 6x6 measurement covariance in GTSAM Pose3 tangent order
-  ``[rot(3), trans(3)]`` (row-major, 36 values). Degenerate DOFs (e.g. a
-  position-only fix) get a huge variance on the rotation block.
+  ``[rot(3), trans(3)]`` (row-major, 36 values). A DOF the source does not
+  measure (e.g. a position-only fix's rotation) gets a variance of -1 (the ROS
+  convention; 0 or inf also work): consumers give it no weight.
 - ``constraint_instance_id``: identifies this specific external instance. A
   later constraint reusing the same instance id REPLACES the earlier one
   (rolling revision, e.g. a perceiver refining a tag lock); a fresh id per

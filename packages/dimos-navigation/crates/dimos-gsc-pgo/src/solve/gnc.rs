@@ -38,10 +38,8 @@ pub enum GncBentState {
 
 /// A closure GNC kept: its weight settles to 0 (rejected) or 1 (kept), so above half is kept.
 pub const KEPT_WEIGHT: f64 = 0.5;
-/// GTSAM GncParams defaults: least starting μ, relative cost change that stops GNC, and its round cap.
+/// GTSAM GncParams' default least starting μ.
 const GTSAM_LEAST_START_MU: f64 = 1e-6;
-const GTSAM_RELATIVE_COST_TOL: f64 = 1e-5;
-const GTSAM_MAX_ITERATIONS: usize = 100;
 /// GTSAM GncOptimizer's floor on the previous cost in its relative-change stop.
 const GTSAM_LEAST_PREVIOUS_COST: f64 = 1e-7;
 
@@ -51,6 +49,10 @@ pub struct SolveConfig {
     pub gnc_inlier_probability: f64,
     /// GNC's μ growth per round (`Config::closure_gnc_mu_growth`).
     pub gnc_mu_growth: f64,
+    /// GNC's round cap (`Config::closure_gnc_max_rounds`).
+    pub gnc_max_rounds: usize,
+    /// GNC stops when a round changes the weighted cost by less than this fraction (`Config::closure_gnc_relative_cost_tolerance`).
+    pub gnc_relative_cost_tolerance: f64,
     /// How GNC's rounds and the final solve treat the state GNC's looser rounds bent (`gnc_bent_state_handling`).
     pub gnc_bent_state: GncBentState,
     /// The noise evidence reads only the kept closures' PCM core (`odometry_error_estimate_evidence_core`).
@@ -392,7 +394,7 @@ pub(crate) fn solve_core(
         };
         let mut previous_cost = weighted_cost(&state, &weights, &unary_weights, &sighting_weights);
         gnc_stop = "max_iterations";
-        while gnc_iterations < GTSAM_MAX_ITERATIONS {
+        while gnc_iterations < config.gnc_max_rounds {
             gnc_iterations += 1;
             gnc_mu = mu;
             for (weight, &residual) in weights.iter_mut().zip(&r2) {
@@ -432,7 +434,7 @@ pub(crate) fn solve_core(
             // (GTSAM floors the previous cost at 1e-7)
             if settled
                 || (round_cost - previous_cost).abs() / previous_cost.max(GTSAM_LEAST_PREVIOUS_COST)
-                    < GTSAM_RELATIVE_COST_TOL
+                    < config.gnc_relative_cost_tolerance
             {
                 gnc_stop = if settled {
                     "converged"

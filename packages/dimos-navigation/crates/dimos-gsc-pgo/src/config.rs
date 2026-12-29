@@ -166,30 +166,27 @@ pub struct DeterministicConfig {
 
 impl Default for DeterministicConfig {
     fn default() -> DeterministicConfig {
-        // R1 Jetson fit (gsc_stable_0.0.3 fast mode, MLS + raytracer load), max over nine maps; solve powers from the Mac fit
+        // R1 Jetson refit (fit_timing.py), the same values as gsc_pgo/benchmark/jetson.json
         DeterministicConfig {
-            fast_match_scans_fixed_overhead: 1.3885433563125162,
-            fast_match_scans_per_point: 7.970467536600849e-05,
-            fast_match_scans_per_source_point: 0.00019838511484150277,
-            // not measured on the Jetson (Mac-only refit): fits charged one after another, as the Jetson fit measured them
+            fast_match_scans_fixed_overhead: 0.9675902334355795,
+            fast_match_scans_per_point: 5.554127286893711e-05,
+            fast_match_scans_per_source_point: 0.00013824235210731938,
             parallel_fit_width: 1.0,
-            // not measured on the Jetson (Mac-only refit): no charge, the hold the fast match had before
-            look_alike_count_scans_per_place_check: 0.0,
-            verification_scans_fixed_overhead: 5.036066465159226,
-            verification_scans_per_round: 0.7489339387672495,
-            verification_scans_per_round_point: 6.563647896724165e-05,
-            solve_scans_scale: 9.097483642429608e-05,
-            solve_keyframe_power: 2.017,
-            solve_closure_power: -0.215,
-            solve_rejected_power: 0.558,
-            solve_rounds_power: 1.0,
-            // Mac zero-closure fit (3.585e-5 n^1.651) times the closure model's 18.4x margin; the closure model overstates closure-free solves (105 s vs 1.4 s)
-            solve_closure_free_scans_scale: 6.606e-4,
+            look_alike_count_scans_per_place_check: 0.0001666085373024862,
+            verification_scans_fixed_overhead: 0.9801505595784497,
+            verification_scans_per_round: 0.14576217852732465,
+            verification_scans_per_round_point: 1.2774579532176012e-05,
+            solve_scans_scale: 3.9597884012089527e-07,
+            solve_keyframe_power: 2.471512096956348,
+            solve_closure_power: -0.25915501988008,
+            solve_rejected_power: -0.04156703891958257,
+            solve_rounds_power: 0.21584833329179853,
+            solve_closure_free_scans_scale: 0.0009178009363494926,
             solve_closure_free_keyframe_power: 1.651,
-            merge_scans_per_keyframe: 3.0032671115943386e-07,
-            pressure_scans_fixed_overhead: 0.0007777038336858567,
-            pressure_scans_per_keyframe: 8.708997476399469e-06,
-            pressure_scans_per_closure: 1.2578234731596874e-05,
+            merge_scans_per_keyframe: 5.309745677026321e-08,
+            pressure_scans_fixed_overhead: 0.0013843437022098568,
+            pressure_scans_per_keyframe: 1.5502361293341783e-05,
+            pressure_scans_per_closure: 2.2389757233261902e-05,
             commonality_scans_fixed_overhead: COMMONALITY_JETSON_SCANS[0],
             commonality_scans_per_buffer_loop: COMMONALITY_JETSON_SCANS[1],
             zip_scans_fixed_overhead: ZIP_JETSON_SCANS[0],
@@ -296,6 +293,10 @@ pub struct Config {
     pub closure_gnc_inlier_probability: f64,
     /// GNC's μ growth per round (GTSAM's lambdaStep); larger rounds finish sooner but can keep a wrong closure (2 kept one on huge_l1).
     pub closure_gnc_mu_growth: f64,
+    /// GNC's round cap (GTSAM's maxIterations); raise it if solve logs stop at "max_iterations" with weights still unsettled.
+    pub closure_gnc_max_rounds: usize,
+    /// GNC stops when a round changes the weighted cost by less than this fraction (GTSAM's relativeCostTol); lower it to keep rounding when GNC stops early.
+    pub closure_gnc_relative_cost_tolerance: f64,
     /// Prior chance a landmark sighting is real, for one whose sender leaves `inlier_probability` unset (GNC cutoff, consistency check).
     pub landmark_inlier_probability: f64,
     /// Graph change heat (`schedule::heat`): a solve moving the pose by jump m publishes only while jump x heat < this (m^2); hand-picked on huge_l1.
@@ -375,7 +376,7 @@ pub struct Config {
     pub fit_structure_diagnostics: bool,
     /// Inliers the diagnostics' residual correlogram subsamples (evenly by index; all pairs among them, so compute grows with its square).
     pub fit_structure_correlogram_sample: usize,
-    /// A loop_closure_event goes out once a keyframe moved past this (m) or `event_min_turn_rad`; 4 cm = the ray tracer's reform min_shift_m.
+    /// A loop_closure_event goes out once a keyframe moved past this (m) or `event_min_turn_rad`; 4 cm = half the ray tracer's 8 cm voxel, so a smaller move rarely changes which voxel a point falls in.
     pub event_min_shift_m: f64,
     pub event_min_turn_rad: f64,
 }
@@ -404,6 +405,15 @@ impl Config {
             return Err(format!(
                 "closure_gnc_mu_growth must be > 1 (got {})",
                 self.closure_gnc_mu_growth
+            ));
+        }
+        if self.closure_gnc_max_rounds == 0 {
+            return Err("closure_gnc_max_rounds must be > 0".to_string());
+        }
+        if !(self.closure_gnc_relative_cost_tolerance >= 0.0) {
+            return Err(format!(
+                "closure_gnc_relative_cost_tolerance must be >= 0 (got {})",
+                self.closure_gnc_relative_cost_tolerance
             ));
         }
         if !(self.relocalization_separation_m >= 0.0) {
@@ -600,6 +610,8 @@ impl Default for Config {
             closure_icp_max_iterations: 50,
             closure_gnc_inlier_probability: 0.95,
             closure_gnc_mu_growth: 1.4,
+            closure_gnc_max_rounds: 100,
+            closure_gnc_relative_cost_tolerance: 1e-5,
             landmark_inlier_probability: 0.9999,
             graph_change_heat_limit_m2: 100.0,
             graph_change_heat_decay_per_scan: 0.99,

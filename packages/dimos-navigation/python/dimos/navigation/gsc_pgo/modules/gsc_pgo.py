@@ -194,6 +194,10 @@ class PGOConfig(NativeModuleConfig):
     closure_gnc_inlier_probability: float = 0.95
     # GNC's growth per round; larger finishes sooner but can keep a wrong closure (2 kept one on huge_l1)
     closure_gnc_mu_growth: float = 1.4
+    # GNC's round cap (GTSAM's default); raise it if solve logs stop at "max_iterations" with weights still unsettled
+    closure_gnc_max_rounds: int = 100
+    # GNC stops when a round changes the weighted cost by less than this fraction (GTSAM's default); lower it if GNC stops early
+    closure_gnc_relative_cost_tolerance: float = 1e-5
     # the prior chance a landmark sighting is real, for one whose sender leaves inlier_probability unset
     landmark_inlier_probability: float = 0.9999
     # graph change heat: a solve reaches the map only while (published-pose jump m) x heat < limit; heat decays per scan
@@ -211,7 +215,7 @@ class PGOConfig(NativeModuleConfig):
     # loops' worth of evidence the stated estimate counts as in the learner (0 = closures alone, inf = never learn)
     learned_odometry_error_estimate_stiffness: float = 10.0
 
-    # loop_closure_event only once a keyframe moved this far (m; default = the ray tracer's reform min_shift_m) or turned this much (rad) since last sent
+    # loop_closure_event only once a keyframe moved this far (m; default = half the ray tracer's 8 cm voxel, below which a point rarely changes voxel) or turned this much (rad) since last sent
     event_min_shift_m: float = 0.04
     event_min_turn_rad: float = 0.004
 

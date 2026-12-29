@@ -352,6 +352,8 @@ impl GscPgo {
             covariance_tip: (premap_nodes > 0).then_some(node_count - 1),
             gnc_inlier_probability: config.closure_gnc_inlier_probability,
             gnc_mu_growth: config.closure_gnc_mu_growth,
+            gnc_max_rounds: config.closure_gnc_max_rounds,
+            gnc_relative_cost_tolerance: config.closure_gnc_relative_cost_tolerance,
             gnc_bent_state: config.gnc_bent_state_handling,
             evidence_core: config.odometry_error_estimate_evidence_core,
             // the learned estimate's evidence only in `finish`'s last solve
