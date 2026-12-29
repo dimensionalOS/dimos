@@ -507,3 +507,20 @@ def test_office_ceiling_panels_and_recessed_lights_share_one_renderer(poses, wor
     sample.model_revision = scene_revision(scene)
     rgb, _ = renderer.render(sample, (frame,))[frame]
     assert rgb.std() > 1.0
+
+
+def test_cancellation_while_launching_reaps_the_child(world, mocker):
+    renderer = MujocoRenderer()
+    process = mocker.Mock()
+    process.poll.return_value = None
+
+    def launch(*args, **kwargs):
+        renderer.cancel()
+        return process
+
+    mocker.patch("dimos.sim2.sensors.camera.renderers.mujoco.subprocess.Popen", side_effect=launch)
+    with pytest.raises(RuntimeError, match="cancelled"):
+        renderer.load(world, (CameraConfig("camera"),))
+    process.terminate.assert_called_once()
+    process.wait.assert_called_once()
+    assert renderer.pid is None

@@ -26,12 +26,12 @@ from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.description import compose_usds
+from dimos.sim2.description import compose_usds, sensor_model
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.physics.dimsim.backend import DimSimBackend
 from dimos.sim2.physics.interface import PhysicsBackend, capture
 from dimos.sim2.physics.mujoco import MujocoBackend
-from dimos.sim2.projection import DeviceState, JointTargets
+from dimos.sim2.projection import LAYOUT, DeviceState, JointTargets
 from dimos.utils.usd_utils.layers import usd_under_namespace
 
 FIXTURES = Path(__file__).with_name("fixtures")
@@ -65,6 +65,25 @@ def drive(backend: PhysicsBackend, *values: float) -> None:
         values=list(values),
     )
     backend.apply_action([command], [])
+
+
+def test_geometry_free_imu_tracks_turning_base(room: UsdModel) -> None:
+    mount = BOT + "/bot/Geometry/base"
+    imu = usd_under_namespace(sensor_model("imu", "sensor").usd, mount)
+    scene = compose_usds([(room.usd, None), (imu, mount)])
+    backend = DimSimBackend(robots=(BOT,))
+    backend.load(scene, 20_000_000)
+    try:
+        drive(backend, 0.3, 0, 1.0)
+        for _ in range(10):
+            backend.step()
+        rows = backend.read_bodies()
+        base = rows[backend.body_ids.index(mount)]
+        sensor = rows[backend.body_ids.index(mount + "/imu/sensor")]
+        assert base[12] > 0.5
+        assert sensor == pytest.approx(base)
+    finally:
+        backend.close()
 
 
 def test_push_hold_and_restore(backend: PhysicsBackend) -> None:
@@ -103,11 +122,30 @@ def test_unwrapped_yaw_and_wall(backend: PhysicsBackend) -> None:
     assert backend.read_joints(backend.joint_ids).position[1] == pytest.approx(2.75, abs=0.06)
 
 
+def test_turning_at_a_wall_keeps_the_box_outside_it(backend: PhysicsBackend) -> None:
+    drive(backend, 0, 1, 0)
+    for _ in range(160):
+        backend.step()
+    drive(backend, 0, 0, math.pi / 4)
+    for _ in range(50):
+        backend.step()
+        _, y, yaw = backend.read_joints(backend.joint_ids).position
+        assert y + 0.2 * (abs(math.cos(yaw)) + abs(math.sin(yaw))) <= 3.0
+    assert yaw > 0
+
+
 def test_invalid_action_is_atomic(backend: PhysicsBackend) -> None:
     with pytest.raises(ValueError, match="nonfinite"):
         drive(backend, 1, float("nan"), 0)
     backend.step()
     assert backend.read_joints(backend.joint_ids).velocity == pytest.approx([0, 0, 0], abs=0.001)
+
+
+def test_first_step_after_placement_sees_the_new_collider(backend: PhysicsBackend) -> None:
+    backend.place(CRATE, (0.41, 0, 0.2, 0, 0, 0, 1))
+    drive(backend, 1, 0, 0)
+    backend.step()
+    assert backend.read_joints(backend.joint_ids).position[0] < 0.011
 
 
 def test_place_and_configured_gravity() -> None:
@@ -140,6 +178,8 @@ def test_one_mounted_velocity_command_works_through_both_engines(kind, room: Usd
             )
             packet = capture(engine, header, "fixture")
             reader.apply(WorldState.lcm_decode(packet.lcm_encode()))
+            assert reader.ts == packet.acquired_at_wall_ns > 0
+            assert [row.key for row in packet.cbor_observations] == [LAYOUT]
             return reader.joints(BOT)
 
         names, before = sample(0)

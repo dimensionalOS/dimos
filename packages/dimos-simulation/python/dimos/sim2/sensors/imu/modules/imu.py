@@ -14,12 +14,13 @@
 
 """Mounted IMU measurement from physical motion, independent of the physics engine."""
 
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import NDArray
-from pydantic import model_validator
+from pydantic import ConfigDict, TypeAdapter, model_validator
+from pydantic.dataclasses import dataclass
 from scipy.spatial.transform import Rotation
 
 from dimos.core.core import rpc
@@ -32,12 +33,13 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.sim2.description import sensor_model
 from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.sim2.modules.sim import SimModule
+from dimos.sim2.projection import public_measurement
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.sampling import Acquisition, same_acquisition
 from dimos.sim2.state import ANGULAR_VELOCITY, BODY_WIDTH, LINEAR_ACCELERATION, ORIENTATION
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, config=ConfigDict(extra="forbid"))
 class ImuConfig:
     frame_id: str
     hz: float = 200
@@ -51,14 +53,13 @@ class ImuConfig:
 
 class ImuModuleConfig(SimHardwareConfig):
     sensor: ImuConfig
+    publish_sim_time: bool = False
 
     @model_validator(mode="before")
     @classmethod
     def describe_imu(cls, data: Any) -> Any:
         if isinstance(data, dict) and data.get("usd") is None:
-            sensor = data["sensor"]
-            if isinstance(sensor, dict):
-                sensor = ImuConfig(**sensor)
+            sensor = TypeAdapter(ImuConfig).validate_python(data.get("sensor"))
             model = sensor_model("imu", sensor.frame_id)
             return {**data, "usd": model, "sensor": replace(sensor, frame_id=model.root_link)}
         return data
@@ -69,6 +70,7 @@ class SimImuModule(SimHardwareModule):
     config: ImuModuleConfig
     observations: In[WorldState]
     imu: Out[Imu]
+    sim_imu: Out[Imu]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -130,5 +132,7 @@ class SimImuModule(SimHardwareModule):
         self._publication_rate.begin()
         sample = self.measure(truth)
         if sample is not None:
-            self.imu.publish(sample)
+            if self.config.publish_sim_time:
+                self.sim_imu.publish(sample)
+            self.imu.publish(public_measurement(truth, sample))
             self._publication_rate.published()

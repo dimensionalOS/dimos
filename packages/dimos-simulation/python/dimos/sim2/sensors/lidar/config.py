@@ -66,6 +66,7 @@ class UniformScan:
 
 @dataclass(frozen=True)
 class LidarConfig:
+    # A rigid body with a pose in WorldState. A TF-only site has no pose row.
     frame_id: str
     pattern: Callable[[], ScanPattern] = UniformScan
     scan_hz: float = 10

@@ -18,6 +18,7 @@ import pytest
 from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
+from dimos.sim2.sensors.lidar.sweep import LidarSweep
 from dimos.sim2.state import BODY_WIDTH
 
 pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.
@@ -35,6 +36,12 @@ def lidar(world):
     yield module
     module.close_sensor()
     module.dispose()
+
+
+def test_site_only_frame_is_rejected_at_open(lidar):
+    sweep = LidarSweep(LidarConfig("site_only"), lambda _: None)
+    with pytest.raises(ValueError, match="site_only.*rigid body"):
+        sweep.open(lidar.raycaster)
 
 
 def test_scan_uses_timed_geometry_history_and_rejects_gap(poses, lidar):

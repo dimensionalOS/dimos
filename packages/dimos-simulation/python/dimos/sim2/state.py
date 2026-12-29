@@ -80,7 +80,7 @@ def validate_state(state: WorldState) -> None:
         not h.clock_id
         or not h.source_id
         or not state.model_revision
-        or min(h.epoch, h.sequence, h.time_ns) < 0
+        or min(h.epoch, h.sequence, h.time_ns, state.acquired_at_wall_ns) < 0
     ):
         raise ValueError("invalid acquisition identity")
     if state.incremental and not 0 <= state.base_sequence < h.sequence:
@@ -128,6 +128,7 @@ def _packet(
 ) -> WorldState:
     return WorldState(
         header=latest.header,
+        acquired_at_wall_ns=latest.acquired_at_wall_ns,
         model_revision=latest.model_revision,
         incremental=base is not None,
         base_sequence=base if base is not None else 0,
@@ -209,19 +210,34 @@ class WorldMirror:
         self._snapshot = snapshot
         self.current: WorldState | None = None
         self.recoveries = 0
-        self._latest: tuple[str, int, int] | None = None
+        self._latest: tuple[str, int, str, int] | None = None
+        self._latest_time_ns = -1
 
     def apply(self, packet: WorldState) -> WorldState | None:
         current = self.current
         h = packet.header
         # Keep the newest sequence even while a gap has invalidated the rows.
         # A late keyframe must not resurrect state from before the gap.
-        stamp = h.clock_id, h.epoch, h.sequence
+        stamp = h.clock_id, h.epoch, h.source_id, h.sequence
         if self._latest is not None and h.clock_id == self._latest[0]:
-            if stamp < self._latest or (stamp == self._latest and current is not None):
+            # Epoch orders the run. Sequence numbers belong to their own producer.
+            if h.epoch < self._latest[1]:
+                return None
+            # Sequence numbers restart on a handoff. Simulation time remains
+            # ordered across sources on this clock within the same epoch.
+            if (
+                h.epoch == self._latest[1]
+                and h.source_id != self._latest[2]
+                and h.time_ns <= self._latest_time_ns
+            ):
+                return None
+            if stamp[:3] == self._latest[:3] and (
+                h.sequence < self._latest[3] or (stamp == self._latest and current is not None)
+            ):
                 return None
         validate_state(packet)
         self._latest = stamp
+        self._latest_time_ns = h.time_ns
         if not packet.incremental:
             self.current = packet
             return packet
@@ -239,7 +255,8 @@ class WorldMirror:
                 return None
             if current.header.sequence >= h.sequence:
                 self.current = current
-                self._latest = h.clock_id, h.epoch, current.header.sequence
+                self._latest = h.clock_id, h.epoch, h.source_id, current.header.sequence
+                self._latest_time_ns = current.header.time_ns
                 self.recoveries += 1
                 return current
             if current.header.sequence != packet.base_sequence:

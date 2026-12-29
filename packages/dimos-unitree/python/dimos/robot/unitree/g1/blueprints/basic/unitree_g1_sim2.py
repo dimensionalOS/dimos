@@ -33,7 +33,6 @@ from dimos.sim2.sensors.imu.modules.imu import ImuConfig, SimImuModule
 from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.mid360 import Mid360Returns, Mid360Scan
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
-from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.utils.data import LfsPath
 
 IMU = ImuConfig("imu", orientation="ideal")
@@ -60,15 +59,15 @@ LIDAR = LidarConfig(
 )
 
 
-_imu = SimImuModule.attach(G1Desk.mounts.imu_mount, instance_name="imu", sensor=IMU).remappings(
-    [(SimImuModule, "imu", "imu")]
-)
+_imu = SimImuModule.attach(
+    G1Desk.mounts.imu_mount, instance_name="imu", sensor=IMU, publish_sim_time=True
+).remappings([(SimImuModule, "imu", "imu"), (SimImuModule, "sim_imu", "sim_imu")])
 _camera = SimCameraModule.attach(G1Desk.mounts.camera_mount, instance_name="camera", sensor=CAMERA)
 _lidar = SimLidarModule.attach(
     G1Desk.mounts.lidar_mount,
     instance_name="lidar",
     sensor=LIDAR,
-    raycaster=MujocoRaycaster,
+    lidar_backend="auto",
     usd=LIDAR_MODEL,
 ).remappings([(SimLidarModule, "lidar", "lidar_raw"), (SimLidarModule, "pointcloud", "pointcloud")])
 _scene = G1Desk.blueprint(instance_name="scene")
@@ -84,8 +83,10 @@ unitree_g1_sim2 = autoconnect(
     SimModule.blueprint(
         backend=MujocoBackend,
         observation_hz=200,
+        # GR00T joins its readings on 20 ms boundaries of the sim's own clock.
+        wall_time=False,
     ),
-    SimJointEncoderModule.blueprint(sensor=ENCODERS),
+    SimJointEncoderModule.blueprint(sensor=ENCODERS, publish_sim_time=True),
     VoxelGridMapper.blueprint(
         device="CPU:0", carve_columns=False, block_count=100_000, emit_every=5
     ).remappings([(VoxelGridMapper, "lidar", "pointcloud")]),

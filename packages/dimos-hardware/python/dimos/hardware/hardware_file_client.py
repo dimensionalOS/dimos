@@ -15,10 +15,14 @@
 """Fetches a HardwareModule's files: each one its USD declares a sha256 for is kept at ``<sha256 hex>/<name>`` and asked for only when not kept, linked in as the module lays them out."""
 
 from collections.abc import Callable, Iterable
+from contextlib import ExitStack
+import json
 import os
 from pathlib import Path
 import posixpath
+import tempfile
 import threading
+from typing import Any
 import uuid
 
 from dimos.constants import CACHE_DIR
@@ -85,39 +89,60 @@ def fetch_hardware_files(namespace: str, cache: Path = HARDWARE_FILES_CACHE) -> 
     request_topic, response_topic = hardware_file_topics(namespace)
     requests = make_transport(request_topic, String)
     responses = make_transport(response_topic, File)
-    requests.start()
-    responses.start()
-    try:
+    with ExitStack() as cleanup:
+        for transport in (requests, responses):
+            cleanup.callback(transport.stop)
+            transport.start()
         # Absolute, since each link in the tree points at its kept file by this path.
-        fetching = _Fetching(namespace, cache.resolve(), requests.publish)
-        unsubscribe = responses.subscribe(fetching.on_reply)
-        try:
-            fetching.advance()
-            if not fetching.done.wait(timeout=30):
-                raise TimeoutError(
-                    f"Hardware files for {namespace!r} timed out. Check the serving module's USD verification and file streams."
-                )
-        finally:
-            unsubscribe()
+        cache = cache.resolve()
+        cache.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=cache) as temp:
+            return _fetch_tree(namespace, cache, Path(temp) / "tree", requests, responses)
+
+
+def _fetch_tree(namespace: str, cache: Path, staging: Path, requests: Any, responses: Any) -> Path:
+    fetching = _Fetching(namespace, cache, staging, requests.publish)
+    unsubscribe = responses.subscribe(fetching.on_reply)
+    try:
+        fetching.advance()
+        if not fetching.done.wait(timeout=30):
+            raise TimeoutError(
+                f"Hardware files for {namespace!r} timed out. Check the serving module's USD verification and file streams."
+            )
     finally:
-        requests.stop()
-        responses.stop()
+        unsubscribe()
     if fetching.failure is not None:
         raise fetching.failure
-    return fetching.tree / HARDWARE_USD
+    # Publish only complete trees. Unversioned dependencies can change even
+    # when the root USD is byte-identical. All symlinks target hashed files.
+    manifest = {
+        str(path.relative_to(staging)): asset_hash(path.read_bytes()) for path in fetching._received
+    }
+    manifest[HARDWARE_USD] = asset_hash((staging / HARDWARE_USD).read_bytes())
+    tree = cache / "trees" / _hex(asset_hash(json.dumps(manifest, sort_keys=True).encode()))
+    tree.parent.mkdir(exist_ok=True)
+    try:
+        staging.rename(tree)
+    except OSError:
+        # Another fetch can have installed exactly this tree first.
+        if not (tree / HARDWARE_USD).is_file():
+            raise
+    return tree / HARDWARE_USD
 
 
 class _Fetching:
     """Fire-and-forget requests for whatever the tree still lacks, re-walked on every reply until nothing is outstanding."""
 
-    def __init__(self, namespace: str, cache: Path, publish: Callable[[String], None]) -> None:
+    def __init__(
+        self, namespace: str, cache: Path, staging: Path, publish: Callable[[String], None]
+    ) -> None:
         self.namespace = namespace
         self.cache = cache
         self.done = threading.Event()
         self.failure: Exception | None = None
         # root.usda as this fetch received it, and the folder its files are laid out in.
         self.usd: Path | None = None
-        self.tree = cache
+        self.tree = staging
         self._publish = publish
         self._lock = threading.Lock()
         self._asked: set[str] = set()
@@ -151,8 +176,9 @@ class _Fetching:
             raise RuntimeError(f"the HardwareModule in {self.namespace!r} cannot provide {uri!r}")
         if uri == HARDWARE_USD:
             # Announced whole when the module can answer, so what was asked before then is asked again.
-            self.usd = _write(self.cache / _hex(asset_hash(data)) / HARDWARE_USD, data)
-            self.tree = self.usd.parent
+            if self.usd is not None and self.usd.read_bytes() != data:
+                raise RuntimeError("hardware description changed during fetch")
+            self.usd = _write(self.tree / HARDWARE_USD, data)
             self._asked.clear()
         elif declared is None:
             self._received.add(_write(self.tree / uri, data))

@@ -20,6 +20,7 @@ from typing import Any, cast
 from pydantic import Field, model_validator
 
 from dimos.core.core import rpc
+from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import Out
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
@@ -27,6 +28,7 @@ from dimos.msgs.sensor_msgs.Image import Image
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.sim2.sensors.camera.config import USD_CAMERA, CameraConfig, camera_frames, camera_usd
+from dimos.sim2.sensors.poses import renderer_names, watch_renderer
 
 
 class CameraModuleConfig(SimHardwareConfig):
@@ -67,7 +69,7 @@ class _SimCameraDevice(SimHardwareModule):
     @rpc
     def camera_config(self, renderer_name: str) -> CameraConfig:
         """Return the configuration, with its optical and USD Camera frames' tf ids, to this device's selected renderer."""
-        if renderer_name != self.config.renderer_name:
+        if renderer_name not in renderer_names(self.namespace, self.config.renderer_name):
             raise ValueError(f"camera belongs to renderer {self.config.renderer_name!r}")
         return replace(
             self.config.sensor,
@@ -75,25 +77,32 @@ class _SimCameraDevice(SimHardwareModule):
             usd_frame_id=self.tf_frames[USD_CAMERA],
         )
 
-    @rpc
-    def on_system_modules(self, modules: list[Any]) -> None:
-        matches = [m for m in modules if m.instance_name == self.config.renderer_name]
-        if len(matches) != 1 or "camera_statistics" not in matches[0].rpcs:
-            raise ValueError(f"no camera renderer named {self.config.renderer_name!r}")
-        self._renderer = matches[0]
+    _renderer: RPCClient | None = None
 
     @rpc
-    def on_system_modules_ready(self, modules: list[Any]) -> None:
-        # All renderers have configured their devices by this discovery phase.
-        self._renderer.camera_statistics(self.camera_config(self.config.renderer_name).frame_id)
+    def start(self) -> None:
+        super().start()
+        for port, enabled in (
+            ("color_image", self.config.sensor.color),
+            ("depth_image", self.config.sensor.depth),
+        ):
+            if enabled != (port in self.outputs):
+                raise ValueError(
+                    f"camera {self.config.instance_name}: a device publishes {port} exactly when its sensor has that image"
+                )
+        watch_renderer(self, self.config.renderer_name, "camera", self._bind_renderer)
+
+    def _bind_renderer(self, renderer: RPCClient | None) -> None:
+        self._renderer = renderer
 
     @rpc
     def statistics(self) -> dict[str, Any]:
+        renderer = self._renderer
+        if renderer is None:
+            return {"acquisitions": 0, "error": "camera renderer unavailable"}
         return cast(
             "dict[str, Any]",
-            self._renderer.camera_statistics(
-                self.camera_config(self.config.renderer_name).frame_id
-            ),
+            renderer.camera_statistics(self.camera_config(renderer.instance_name).frame_id),
         )
 
 

@@ -30,7 +30,9 @@ class MujocoGeometry:
         self.body_ids = tuple(model.body(i).name for i in range(1, model.nbody))
         self._layout: tuple[str, ...] | None = None
         self._order: list[int] = []
-        self.mocap_ids = np.asarray([model.body(n).mocapid[0] for n in self.body_ids], dtype=int)
+        self.mocap_ids = np.asarray(
+            [model.body(name).mocapid[0] for name in self.body_ids], dtype=int
+        )
         if model.nq or model.nv or model.nu or np.any(self.mocap_ids < 0):
             raise ValueError("query geometry must not contain dynamics coordinates")
 

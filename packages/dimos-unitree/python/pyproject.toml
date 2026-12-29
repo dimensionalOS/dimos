@@ -38,7 +38,6 @@ dependencies = [
     "av>=16.1", # also the H264 video of the Go2 over DDS (go2/dds/video.py)
     "bleak>=3.0.2", # the Wi-Fi setup of a Go2 over Bluetooth (go2/cli/ble.py)
     "cryptography>=46.0.5", # go2/cli/ble.py
-    "lcm",
     "numpy",
     # The markers of dimos-core.
     "open3d-unofficial-arm; platform_system == 'Linux' and platform_machine == 'aarch64' and python_version < '3.13'",
@@ -90,6 +89,7 @@ include = [
     "dimos/**/*.py",
     "dimos/**/blueprints/**/*.toml",
     "dimos/**/*.urdf",
+    "dimos/**/*.usda",
     "dimos/**/*.xml",
     "dimos/**/*.yaml",
 ]

@@ -18,6 +18,7 @@ SimModule calls every operation on its physics thread, between native steps.
 """
 
 from collections.abc import Mapping
+import time
 from typing import Protocol, runtime_checkable
 
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
@@ -47,7 +48,7 @@ class PhysicsBackend(Protocol):
         ...
 
     def read_joints(self, joint_ids: tuple[str, ...]) -> JointState: ...
-    def read_cbor_observations(self) -> list[CborObservation]: ...
+    def read_cbor_observations(self, acquired_at_wall_ns: int) -> list[CborObservation]: ...
     def apply_action(
         self, joint_commands: list[JointCommand], cbor_commands: list[CborCommand]
     ) -> None:
@@ -71,16 +72,25 @@ class MountedBackend(Protocol):
 
 
 def capture(
-    backend: PhysicsBackend, header: SampleHeader, revision: str, joint_ids: tuple[str, ...] = ()
+    backend: PhysicsBackend,
+    header: SampleHeader,
+    revision: str,
+    joint_ids: tuple[str, ...] = (),
+    *,
+    acquired_at_wall_ns: int | None = None,
 ) -> WorldState:
     """Live and stepped evaluators sample the same detached full state."""
+    # Take one stamp for the state and any contacts measured on this step.
+    if acquired_at_wall_ns is None:
+        acquired_at_wall_ns = time.time_ns()
     bodies = backend.read_bodies()
     joints = backend.read_joints(joint_ids or backend.joint_ids)
-    cbor_observations = backend.read_cbor_observations()
+    cbor_observations = backend.read_cbor_observations(acquired_at_wall_ns)
     sec, nsec = divmod(header.time_ns, 1_000_000_000)
     joints.header = Header(stamp=Time(sec=sec, nsec=nsec))
     sample = WorldState(
         header=header,
+        acquired_at_wall_ns=acquired_at_wall_ns,
         model_revision=revision,
         body_ids_length=len(bodies),
         body_ids=list(backend.body_ids),

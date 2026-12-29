@@ -30,7 +30,7 @@ from dimos.sim2.contacts import CONTACT_STATE
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.mujoco.names import resolve, resolved, short_names
 from dimos.sim2.physics.drives import usd_drives
-from dimos.sim2.projection import ACQUIRED, LAYOUT, property_row
+from dimos.sim2.projection import LAYOUT, property_row
 from dimos.utils.usd_utils.pxr import frame_name
 
 _SINGLE_DOF = (int(mujoco.mjtJoint.mjJNT_HINGE), int(mujoco.mjtJoint.mjJNT_SLIDE))
@@ -58,7 +58,7 @@ class Mounts:
         for name, body in self._roots.items():
             robot = self._robots.get(name)
             indices, _ = self._joints_of(name, body)
-            joints = [joint_ids.index(model.joint(j).name) for j in indices]
+            joints = [joint_ids.index(model.joint(index).name) for index in indices]
             layout.append(
                 [name, body - 1, joints, robot is not None, robot.odom_frame if robot else None]
             )
@@ -141,7 +141,7 @@ class Mounts:
             mujoco.mj_copyData(self._contact_data, self.model, data)
             mujoco.mj_forward(self.model, self._contact_data)
             self._publish_contacts(due, stamp_ns / 1e9)
-        return [self.layout, property_row("world", ACQUIRED, stamp_ns), *self._contacts.values()]
+        return [self.layout, *self._contacts.values()]
 
     def _entity_roots(self) -> dict[str, int]:
         model = self.model

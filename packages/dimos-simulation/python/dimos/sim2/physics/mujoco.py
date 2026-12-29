@@ -20,7 +20,6 @@ massless sensor frames.
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-import time
 import uuid
 
 import mujoco
@@ -227,10 +226,9 @@ class MujocoBackend:
             position, _velocity, kp, kd, effort = row
             if name not in self._drives:
                 raise ValueError(f"not a driven joint: {name}")
-            if (
-                self._mounted is not None
-                and self.model.actuator_biastype[self._drives[name]] != mujoco.mjtBias.mjBIAS_AFFINE
-            ):
+            if (kp or kd) and self.model.actuator_biastype[
+                self._drives[name]
+            ] != mujoco.mjtBias.mjBIAS_AFFINE:
                 raise ValueError(f"{name} has no position servo")
             joint = self.model.joint(name)
             if kp and self.model.jnt_limited[joint.id]:
@@ -320,13 +318,17 @@ class MujocoBackend:
     def read_bodies(self) -> Rows:
         """One detached dense buffer, including fixed sensor frames, at this same step."""
         model, data = self.model, self.data
-        mujoco.mj_rnePostConstraint(model, data)
         # World-welded bodies have zero physical twist and acceleration, even
         # under gravity. Keep their poses and rows, skip two native calls per
         # fixed body. An offset sensor welded to a moving link still moves.
         values = np.zeros((len(self.body_ids), BODY_WIDTH))
         values[:, POSITION] = data.xpos[1:]
         values[:, ORIENTATION] = data.xquat[1:, (1, 2, 3, 0)]
+        if self._mounted is not None and self._mounted.held:
+            # step() freezes the whole model until the first accepted commands.
+            # Forward dynamics would instead report unsupported bodies in free fall.
+            return values
+        mujoco.mj_rnePostConstraint(model, data)
         moving = np.flatnonzero(model.body_weldid[1:])
         velocity, acceleration = np.empty(6), np.empty(6)
         for index in moving.tolist():
@@ -362,17 +364,10 @@ class MujocoBackend:
             effort=self.data.qfrc_actuator[v].tolist(),
         )
 
-    def read_cbor_observations(self) -> list[CborObservation]:
+    def read_cbor_observations(self, acquired_at_wall_ns: int) -> list[CborObservation]:
         if self._mounted is None:
             return []
-        # Wall stamps label sensor acquisition. Scheduling and expiry always use
-        # the simulation clock, which cannot jump after OS clock corrections.
-        stamp = (
-            time.time_ns()
-            if self.wall_origin_ns is None
-            else self.wall_origin_ns + round(self.data.time * 1e9)
-        )
-        return self._mounted.observations(self.data, stamp)
+        return self._mounted.observations(self.data, acquired_at_wall_ns)
 
     def frame(self) -> WorldState:
         """Capture a complete acquisition for a stepped evaluation."""
@@ -386,7 +381,9 @@ class MujocoBackend:
             sequence=self._sequence,
             frame_id="world",
         )
-        self._last_frame = capture(self, header, self._revision)
+        # A stepped evaluation may supply a deterministic wall clock.
+        stamp = None if self.wall_origin_ns is None else self.wall_origin_ns + header.time_ns
+        self._last_frame = capture(self, header, self._revision, acquired_at_wall_ns=stamp)
         return self._last_frame
 
     def snapshot(self) -> WorldState:

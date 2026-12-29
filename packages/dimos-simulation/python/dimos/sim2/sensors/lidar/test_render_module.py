@@ -35,6 +35,7 @@ from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarDevice, SimLidarModule
 from dimos.sim2.sensors.lidar.modules.render_module import LidarRenderModule
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
+from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
 from dimos.sim2.state import BODY_WIDTH
 
 pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.
@@ -67,10 +68,10 @@ def sensor(side):
     return LidarConfig(lidar_frame(side), range_std=0.01, seed=7)
 
 
-def assert_same_cloud(a, b):
-    assert (a.frame_id, a.ts) == (b.frame_id, b.ts)
-    np.testing.assert_array_equal(a.points_f32(), b.points_f32())
-    np.testing.assert_array_equal(a.offset_times_u32(), b.offset_times_u32())
+def assert_same_cloud(actual, expected):
+    assert (actual.frame_id, actual.ts) == (expected.frame_id, expected.ts)
+    np.testing.assert_array_equal(actual.points_f32(), expected.points_f32())
+    np.testing.assert_array_equal(actual.offset_times_u32(), expected.offset_times_u32())
 
 
 def test_one_renderer_casts_each_lidars_sweep_as_a_lidar_of_its_own_does(world, poses, request):
@@ -125,6 +126,34 @@ def test_a_sweep_due_behind_a_queue_waits_and_a_newer_one_replaces_it(world, pos
     render.acquire(moving(poses, 101), latest=True)
     assert render.statistics()["dropped_sweeps"] == 1
     assert [m.ts for m in lidar.messages] == [pytest.approx(0.1)]
+
+
+def test_queued_sweep_cannot_cross_a_world_reset(world, poses, request):
+    render = LidarRenderModule(raycaster=MujocoRaycaster, lidars=("left",))
+    request.addfinalizer(render.dispose)
+    lidar = Recorder()
+    render.add_lidar(sensor("left"), lidar, Recorder(), "left")
+    render.open_sensor(world)
+    request.addfinalizer(render.close_sensor)
+    for tick in range(51):
+        render.acquire(moving(poses, tick), latest=False)
+    reset = moving(poses, 0)
+    reset.header.epoch += 1
+    render.acquire(reset)
+    assert not lidar.messages
+
+
+def test_native_renderer_hides_only_the_casting_lidars_housing(world, request):
+    render = LidarRenderModule(raycaster=RaySceneRaycaster, lidars=("left", "right"))
+    request.addfinalizer(render.dispose)
+    request.addfinalizer(render.close_sensor)
+    body = "world/world/right_mount/cartesian_pusher/base_link/carriage"
+    other = lidar_frame("left")
+    for frame in (body, other):
+        render.add_lidar(LidarConfig(frame), Recorder(), Recorder(), frame)
+    render.open_sensor(world)
+    assert not render._sweeps[body].raycaster.sees(body)
+    assert render._sweeps[other].raycaster.sees(body)
 
 
 def test_lidars_leaving_out_different_bodies_get_a_scene_each(mujoco_usd, world, request):
@@ -218,6 +247,7 @@ def test_two_mounted_lidars_publish_their_own_sweeps_in_their_own_frames(lidars)
                         time_ns=1_000_000_000 + tick * 5_000_000,
                         frame_id="world",
                     ),
+                    acquired_at_wall_ns=3_000_000_000 + tick * 10_000_000,
                     model_revision=scene_revision(scene),
                     body_ids_length=len(bodies),
                     body_ids=list(backend.body_ids),
@@ -225,7 +255,7 @@ def test_two_mounted_lidars_publish_their_own_sweeps_in_their_own_frames(lidars)
                     body_values=bodies.ravel().tolist(),
                 )
             )
-        clouds = {side: queue.get() for side, queue in messages.items()}
+        clouds = {side: queue.get(timeout=30) for side, queue in messages.items()}
     frames = {
         side: lidars.get_instance(f"{side}/{side}").lidar_config("LidarRenderModule").frame_id
         for side in clouds
@@ -233,8 +263,22 @@ def test_two_mounted_lidars_publish_their_own_sweeps_in_their_own_frames(lidars)
     assert frames["left"] != frames["right"]
     for side, cloud in clouds.items():
         assert cloud.frame_id == frames[side]
-        assert cloud.ts == pytest.approx(1.0)
+        assert cloud.ts == pytest.approx(3.0)
         assert len(cloud) > 30
         assert lidars.get_instance(f"{side}/{side}").statistics()["acquisitions"] == 1
     stats = render.statistics()
     assert (stats["scene_loads"], stats["lidars"], stats["error"]) == (1, 2, "")
+
+
+def test_mounted_lidar_discovers_its_namespaced_renderer(mocker):
+    device = SimLidarDevice(instance_name="robot/top/lidar", sensor=LidarConfig("lidar"))
+    owner = mocker.Mock(instance_name="robot/LidarRenderModule", rpcs=["lidar_statistics"])
+    try:
+        device._bind_renderer(owner)
+        assert device.lidar_config(owner.instance_name).frame_id.startswith("robot/top/")
+        device.statistics()
+        owner.lidar_statistics.assert_called_once()
+        with pytest.raises(ValueError, match="belongs"):
+            device.lidar_config("other/LidarRenderModule")
+    finally:
+        device.dispose()
