@@ -210,6 +210,25 @@ def test_place_is_atomic_and_does_not_restart_time(make_sim):
     assert placed.header.time_ns >= before.header.time_ns
 
 
+def test_a_very_slow_world_answers_requests_without_waiting_for_a_step(make_sim):
+    # A step comes due every ~23 days, so every answer here comes from a wake, never from a step.
+    sim = make_sim(wall_time=True, speed=1e-9)
+    start = sim.snapshot()
+    placed = sim.place("world/world/box_mount/box/box", (0.2, 0.2, 0.4, 0, 0, 0, 1))
+    assert placed.header.time_ns == start.header.time_ns
+    assert sim.inspect().header.time_ns == start.header.time_ns
+    # The fixture's teardown stops it, which a sleeping wall-time loop must also wake for.
+
+
+def test_pacing_off_runs_its_own_clock_even_with_wall_time_on(make_sim, until):
+    sim = make_sim(wall_time=True, pace_to_wall_time=False)
+    until(lambda: sim.status()["sim_time_ns"] > 0)
+    status = sim.status()
+    # On its own clock a stamp is the sim time itself; on wall time it would be a wall-clock date.
+    assert status["time_ns"] == status["sim_time_ns"]
+    assert status["dropped_ns"] == 0
+
+
 def test_placement_reaches_observers_without_a_controller(make_sim) -> None:
     samples: Queue[WorldState] = Queue()
     sim = make_sim(on_observations=samples.put, observation_hz=50)

@@ -65,13 +65,14 @@ class SimConfig(SceneConfig):
     backend: Callable[[], PhysicsBackend]
     # The physics step; smaller is more accurate and stable but costs more per simulated second.
     dt_ns: PositiveInt = 2_000_000
-    # Stamps on wall time, stepping to catch up to it (times speed); off runs its own clock from 0.
+    # Stamps on wall time, stepping to catch up to it (times speed); off, or with pace_to_wall_time off, runs its own clock from 0.
     wall_time: bool = True
     # Sim seconds per wall second, on wall time: below 1 gives a slow machine headroom, above 1 runs a scenario faster.
+    # Stamps start at wall time and count sim time, so away from 1 they drift from the wall clock at that ratio.
     speed: PositiveFloat = 1.0
     # Most sim time one catch-up covers; past it the excess is dropped and stamps rebased, rather than spiralling.
     max_burst_seconds: NonNegativeFloat = 0.1
-    # On its own clock: off, physics runs as fast as it can instead of at the wall clock's pace.
+    # Off, physics runs as fast as it can on its own clock instead of at the wall clock's pace (wall_time is then ignored).
     pace_to_wall_time: bool = True
     # How often the whole world's state is published; lower it to save bandwidth.
     observation_hz: float = 500
@@ -133,6 +134,7 @@ class SimModule(Module):
         self._composed: Future[None] = Future()
         self._first_sample = threading.Event()
         self._physics: threading.Thread | None = None
+        self._waker: Waker | None = None
         self._publisher: threading.Thread | None = None
         self._clock_id = random_clock_id()
         # _sim_ns is sim time since start; the stamps (_time_ns) are a wall start plus it on wall time.
@@ -167,8 +169,12 @@ class SimModule(Module):
         self._expires: dict[str, int] = {}
         self._next_sample_ns = 0
         self._next_warning: dict[str, float] = {}
+        # On wall time, sim time runs at speed times the wall clock, and so does the expected publication rate.
         self._publication_rate = PublicationRate(
-            self, "observations", self.config.observation_hz, self.config.publication
+            self,
+            "observations",
+            self.config.observation_hz * (self.config.speed if self._on_wall_time else 1.0),
+            self.config.publication,
         )
 
     @rpc
@@ -237,8 +243,13 @@ class SimModule(Module):
             return self._scene.usd
         return resolve_usd_assets(self._scene.usd, str(source.resolve().parent))
 
+    @property
+    def _on_wall_time(self) -> bool:
+        return self.config.wall_time and self.config.pace_to_wall_time
+
     def _start_physics(self) -> None:
         self._composed.set_result(None)
+        self._waker = Waker()
         self._physics = threading.Thread(target=self._run, name="sim2-physics", daemon=True)
         try:
             self._physics.start()
@@ -301,6 +312,8 @@ class SimModule(Module):
         _settle(self._composed, stopped)
         _settle(self._ready, stopped)
         self._first_sample.set()
+        if self._waker is not None:
+            self._waker.wake()
         self._backend.interrupt()
         if self._physics is not None and self._physics.ident is not None:
             self._physics.join()
@@ -447,10 +460,10 @@ class SimModule(Module):
             self._next_warning[message] = now + self.config.warning_interval_s
 
     def _run(self) -> None:
-        waker = Waker(self._done)
+        waker = cast("Waker", self._waker)
         try:
             self._load()
-            if self.config.wall_time:
+            if self._on_wall_time:
                 self._run_on_wall_time(waker)
             else:
                 self._run_on_own_clock(waker)
@@ -477,22 +490,30 @@ class SimModule(Module):
         """Each pass catches the world up to wall time, at most a max burst of it, then sleeps to the next step."""
         self._wall.rebase(self._sim_ns)
         self._time_ns = self._wall.start_ns + self._sim_ns
+        # The start state is the first acquisition, so readiness never waits a (slow-speed) step for it.
+        self._sample_truth()
         report_at, report_sim_ns = time.monotonic(), self._sim_ns
         while not self._done.is_set():
             self._process_operations()
-            for _ in range(self._wall.steps_due(self._sim_ns)):
-                self._apply_commands()
-                self._sample_truth()
-                self._step()
-            if self._wall.stepped():
+            steps = self._wall.steps_due(self._sim_ns)
+            if self._wall.rebased():
+                # Before the burst, so commands that expired in the dropped time stay expired.
                 self._time_ns = self._wall.start_ns + self._sim_ns
                 with self._status_lock:
                     self._status["late_steps"] += 1
-                    self._status["dropped_ns"] = self._wall.dropped_ns
+                self._set_status(dropped_ns=self._wall.dropped_ns)
                 self._warn(
                     "Simulation fell behind wall time; dropped time and rebased its stamps",
                     dropped_ns=self._wall.dropped_ns,
                 )
+            for _ in range(steps):
+                if self._done.is_set():
+                    break
+                self._apply_commands()
+                self._sample_truth()
+                self._step()
+                # Requests are served between steps, not after a whole burst.
+                self._process_operations()
             report_at, report_sim_ns = self._report(report_at, report_sim_ns)
             waker.wait(self._wall.wait_s(self._sim_ns))
 
@@ -522,7 +543,7 @@ class SimModule(Module):
             return report_at, report_sim_ns
         factor = (self._sim_ns - report_sim_ns) / 1e9 / (now - report_at)
         self._set_status(real_time_factor=factor)
-        target = self.config.speed if self.config.wall_time else 1.0
+        target = self.config.speed if self._on_wall_time else 1.0
         if factor < self.config.min_real_time_factor * target:
             self._warn("Simulation is running below real time", real_time_factor=factor)
         return now, self._sim_ns
@@ -534,6 +555,8 @@ class SimModule(Module):
             if self._done.is_set():
                 raise RuntimeError("simulation stopped")
             self._operations.put_nowait((operation, args, future))
+        # Ends a pacing sleep, so a slow speed never holds a request back for a step.
+        cast("Waker", self._waker).wake()
         return future.result()
 
     def _process_operations(self) -> None:
@@ -575,5 +598,6 @@ class SimModule(Module):
             with self._status_lock:
                 self._status.update(status="fault", publication_error=repr(error))
             self._done.set()
+            cast("Waker", self._waker).wake()
         finally:
             self._first_sample.set()
