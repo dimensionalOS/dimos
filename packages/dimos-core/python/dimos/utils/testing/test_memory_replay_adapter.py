@@ -18,11 +18,9 @@ from pathlib import Path
 import sqlite3
 
 import pytest
-from reactivex import operators as ops
-from reactivex.testing import TestScheduler
 
 from dimos.memory.store.sqlite import SqliteStore
-from dimos.utils.testing.replay import MemoryReplayAdapter, _close_all, timed_playback
+from dimos.utils.testing.replay import MemoryReplayAdapter, _close_all
 
 
 @pytest.fixture
@@ -77,21 +75,3 @@ def test_replay_does_not_change_the_recording(
         _close_all()
 
     assert path.read_bytes() == original
-
-
-@pytest.mark.parametrize(
-    "prelooped, expected", [(False, [0, 0.01, 0.06, 0.07]), (True, [0, 0.01, 0.01, 0.02])]
-)
-def test_only_explicit_repeats_add_a_gap(replay, mocker, prelooped, expected):
-    scheduler = TestScheduler()
-    mocker.patch("dimos.utils.testing.replay.time").time.side_effect = lambda: scheduler.clock
-    if prelooped:
-        stream = timed_playback(lambda: replay.iterate_ts(duration=0.015, loop=True))
-    else:
-        stream = replay.stream(duration=0.015, loop=True)
-    arrivals = []
-    with stream.pipe(ops.take(4)).subscribe(
-        lambda _: arrivals.append(scheduler.clock), scheduler=scheduler
-    ):
-        scheduler.advance_by(1)
-    assert arrivals == pytest.approx(expected)

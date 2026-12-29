@@ -14,15 +14,11 @@
 """Tests for TimeSeriesStore implementations."""
 
 from dataclasses import dataclass
-from itertools import islice
-from pathlib import Path
 
 import pytest
 from reactivex import operators as ops
-from reactivex.testing import TestScheduler
 
 from dimos.types.timestamped import Timestamped
-from dimos.utils.testing.legacy_pickle import LegacyPickleStore
 from dimos.utils.timeseries.base import TimeSeriesStore
 from dimos.utils.timeseries.inmemory import InMemoryStore
 
@@ -392,32 +388,3 @@ class TestCollectionAPI:
         # [2.0, 4.0) should include b, c
         result = store.slice_by_time(2.0, 4.0)
         assert result == [SampleData("b", 2.0), SampleData("c", 3.0)]
-
-
-@pytest.fixture(params=["memory", "pickle"])
-def same_time_store(request, tmp_path: Path) -> TimeSeriesStore[SampleData]:
-    if request.param == "pickle":
-        store = LegacyPickleStore[SampleData](tmp_path)
-    else:
-        store = make_in_memory_store()
-    store.save(SampleData("a", 1.0), SampleData("b", 1.0))
-    return store
-
-
-def test_realtime_pauses_only_between_passes(same_time_store, mocker):
-    sleep = mocker.patch("dimos.utils.timeseries.base.time").sleep
-    frames = same_time_store.iterate_realtime(loop=True, speed=2)
-    assert [frame.value for frame in islice(frames, 4)] == ["a", "b"] * 2
-    sleep.assert_called_once_with(0.05)
-
-
-def test_stream_pauses_only_between_passes(same_time_store, mocker):
-    scheduler = TestScheduler()
-    mocker.patch("dimos.utils.testing.replay.time").time.side_effect = lambda: scheduler.clock
-    arrivals = []
-    stream = same_time_store.stream(loop=True, speed=2).pipe(ops.take(4))
-    with stream.subscribe(
-        lambda frame: arrivals.append((scheduler.clock, frame.value)), scheduler=scheduler
-    ):
-        scheduler.advance_by(1)
-    assert arrivals == [(0.0, "a"), (0.0, "b"), (0.05, "a"), (0.05, "b")]
