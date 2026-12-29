@@ -52,7 +52,9 @@ curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/in
 
 #### Notes
 
-For DDS dependencies, follow the [DDS setup guide](/packages/dimos-core/docs/usage/transports/dds.md). The installer does not provision every robot SDK. The SDK of Unitree is the extra `dds` of `dimos-unitree`: in a checkout, add it with `uv sync --package dimos-unitree --extra dds --inexact`. The G1 computer is Linux arm64, so the guide has you build CycloneDDS 11.1.0 and point `CYCLONEDDS_HOME` at it. The 0.10 build in `~/cyclonedds/install` that Unitree's own tools use doesn't work with dimos.
+The G1 computer runs Linux arm64. Follow the [DDS setup guide](/packages/dimos-core/docs/usage/transports/dds.md#linux-arm64) to build the matching CycloneDDS C library and set `CYCLONEDDS_HOME`. The 0.10 build in `~/cyclonedds/install` that Unitree's own tools use doesn't work with dimOS.
+
+For the guide's sync step, run `uv sync --package dimos-unitree --extra dds --inexact` to install the Unitree SDK as well.
 
 ## 3. Get the G1 in Sport Mode
 
@@ -72,6 +74,23 @@ Note: this button combination may vary based on the model of the G1
    - Press **L2 + Up** (should straighten out)
    - The robot will be super stiff now. Manually pick it up into a standing position and hold it there.
    - Press **R2 + A** (will attempt to self-balance)
+
+### Start it from dimOS instead
+
+`unitree-g1` drives the robot through `G1Connection`. Velocity reaches the robot only while
+its locomotion controller is walking. With the robot on a gantry, dimOS can make the
+gantry start itself. Start the blueprint with `--network-interface` set to the robot's
+interface, then run `uv run dimos shell` and call each step once the robot is ready for it:
+
+```python skip
+app.G1Connection.damp()   # the gantry holds the robot
+app.G1Connection.ready()  # the feet are on the floor
+app.G1Connection.walk()   # the gantry is slack
+```
+
+Each step returns `True` once the robot is in that mode. After `damp()`, velocity stays
+blocked until `walk()` succeeds. `uv run dimos run unitree-g1 --help` lists the
+connection's other settings.
 
 <a id="4-start-g1-teleoperation"></a>
 

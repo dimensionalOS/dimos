@@ -97,6 +97,7 @@ def test_move_to_before_planner_inputs_returns_failure(
     [
         (False, "error", 1, "Local planner error: replanning is disabled"),
         (True, "obstacle_found", 7, "Obstacle found: replan attempts exhausted"),
+        (True, "odometry_lost", 1, "GlobalPlanner: odometry stopped arriving"),
     ],
 )
 def test_move_to_reports_failed_turn_reason(
@@ -129,7 +130,7 @@ def test_move_to_reports_failed_turn_reason(
         set_goal(goal)
         # Exercise both immediate cancellation and exhaustion of real retries.
         for _ in range(attempts):
-            planner._handle_stop_message(stop_message)
+            planner._handle_stop_message(planner._plan_id, stop_message)
         return True
 
     mocker.patch.object(navigation, "set_goal", side_effect=fail_turn)

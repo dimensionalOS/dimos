@@ -19,12 +19,14 @@ import errno
 import json
 import socket
 import threading
+from typing import Any
 from unittest.mock import MagicMock
 
+from fastapi.testclient import TestClient
 import pytest
 
 from dimos.agents.capabilities import CapabilityRegistry
-from dimos.agents.mcp.mcp_server import McpServer, app, handle_request
+from dimos.agents.mcp.mcp_server import McpServer, app, handle_request, origin_allowed
 from dimos.agents.skill_result import SkillResult
 from dimos.core.module import SkillInfo
 
@@ -42,6 +44,84 @@ def _make_rpc_calls(
             mock_call.return_value = None
         rpc_calls[skill.func_name] = mock_call
     return rpc_calls
+
+
+def test_mcp_origin_allows_local_pages_and_clients_without_origin() -> None:
+    assert origin_allowed(None) is True
+    assert origin_allowed("http://127.0.0.1:9990") is True
+    assert origin_allowed("http://localhost:3000") is True
+    assert origin_allowed("https://example.com") is False
+
+
+def test_mcp_origin_rejects_hostname_pages_and_keeps_trusted_origins() -> None:
+    assert origin_allowed("http://robot.example:3000") is False
+    assert origin_allowed("http://192.168.1.20:9990") is False
+    assert origin_allowed("http://192.168.1.20:9990", request_host="192.168.1.20:9990") is False
+    assert origin_allowed("https://evil.example", request_host="evil.example") is False
+    assert origin_allowed("http://evil.com:9990", request_host="evil.com:9990") is False
+    previous_listen = str(getattr(app.state, "listen_host", "") or "")
+    app.state.listen_host = "192.168.1.20"
+    try:
+        assert origin_allowed("http://192.168.1.20:9990", request_host="192.168.1.20:9990") is True
+        assert origin_allowed("http://evil.com:9990", request_host="evil.com:9990") is False
+    finally:
+        app.state.listen_host = previous_listen
+    assert origin_allowed("https://example.com") is False
+    previous = list(getattr(app.state, "trusted_origins", []))
+    app.state.trusted_origins = ["https://cockpit.example"]
+    try:
+        assert origin_allowed("https://cockpit.example") is True
+        assert origin_allowed("https://other.example") is False
+    finally:
+        app.state.trusted_origins = previous
+
+
+def test_mcp_http_origin_guard_allows_loopback_and_rejects_foreign_pages() -> None:
+    client = TestClient(app)
+    init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
+    loopback = client.post(
+        "/mcp",
+        json=init,
+        headers={"Origin": "http://127.0.0.1:9990", "Host": "127.0.0.1:9990"},
+    )
+    assert loopback.status_code == 200
+    assert loopback.headers.get("access-control-allow-origin") == "http://127.0.0.1:9990"
+    foreign = client.post(
+        "/mcp",
+        json=init,
+        headers={"Origin": "https://evil.example", "Host": "127.0.0.1:9990"},
+    )
+    assert foreign.status_code == 403
+    preflight = client.options(
+        "/mcp",
+        headers={"Origin": "http://127.0.0.1:9990", "Host": "127.0.0.1:9990"},
+    )
+    assert preflight.status_code == 204
+    denied = client.options(
+        "/mcp",
+        headers={"Origin": "https://evil.example", "Host": "127.0.0.1:9990"},
+    )
+    assert denied.status_code == 403
+    rebound = client.post(
+        "/mcp",
+        json=init,
+        headers={"Origin": "http://evil.com:9990", "Host": "evil.com:9990"},
+    )
+    assert rebound.status_code == 403
+    rebound_preflight = client.options(
+        "/mcp",
+        headers={"Origin": "http://evil.com:9990", "Host": "evil.com:9990"},
+    )
+    assert rebound_preflight.status_code == 403
+
+
+def test_mcp_origin_check_does_not_resolve_hostnames(mocker: pytest.MockFixture) -> None:
+    resolve = mocker.patch("socket.getaddrinfo", side_effect=AssertionError("dns"))
+    hostname = mocker.patch("socket.gethostname", side_effect=AssertionError("hostname"))
+    assert origin_allowed("http://robot.local:3000") is False
+    assert origin_allowed("http://127.0.0.1:9990") is True
+    resolve.assert_not_called()
+    hostname.assert_not_called()
 
 
 def test_explicit_port_in_use_fails_without_fallback() -> None:
@@ -267,6 +347,48 @@ def test_mcp_module_injects_acquire_token_for_capability_skill() -> None:
     finally:
         app.state.skills_by_name = saved_skills
         app.state.cap_registry = saved_registry
+
+
+async def test_overlapping_starts_cannot_reverse_the_background_hold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    follow = SkillInfo("Follower", "follow_person", "{}", ("movement",), "background")
+    registry = CapabilityRegistry()
+    monkeypatch.setattr(app.state, "skills_by_name", {follow.func_name: follow})
+    monkeypatch.setattr(app.state, "cap_registry", registry)
+    entered, resume = threading.Event(), threading.Event()
+    tokens: list[str] = []
+
+    def start(_mcp_context: dict[str, Any]) -> str:
+        tokens.append(_mcp_context["acquire_token"])
+        if len(tokens) == 1:
+            entered.set()
+            assert resume.wait(timeout=10)
+        return "started"
+
+    async def call(req_id: int) -> dict[str, Any]:
+        response = await handle_request(
+            {"id": req_id, "method": "tools/call", "params": {"name": follow.func_name}},
+            [follow],
+            {follow.func_name: start},
+        )
+        assert response is not None
+        return response["result"]
+
+    first = asyncio.create_task(call(1))
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        second = await call(2)
+    finally:
+        resume.set()
+        await first
+    assert second.get("isError")
+    assert len(tokens) == 1
+    # A normal takeover after startup still works. Only the new stream can release it.
+    assert not (await call(3)).get("isError")
+    assert registry.release_by_token(tokens[0]) == []
+    assert registry.release_by_token(tokens[1]) == ["movement"]
+    assert registry.acquire(["movement"], "navigate_with_text", "next") is None
 
 
 def test_refusal_message_distinguishes_holder_lifecycle() -> None:

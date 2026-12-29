@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future, wait
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Event, RLock, Thread
@@ -46,6 +47,7 @@ from dimos.agents.utils import pretty_print_langchain_message
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.module import ModuleConfig
+from dimos.core.module_events import ModuleEvent
 from dimos.core.rpc_client import RPCClient
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.sequential_ids import SequentialIds
@@ -55,6 +57,8 @@ logger = setup_logger()
 _RESPONSES_REASONING_MODEL_PREFIXES = ("gpt-5", "o1", "o3", "o4")
 # How much of a failed turn's error message goes into the agent's history.
 _FAILED_TURN_ERROR_CHARS = 300
+# How long a turn waits for the agent to have the tools of its MCP server.
+_TOOLS_TIMEOUT_S = 10.0
 
 
 def _preload_agent_deps() -> None:
@@ -102,6 +106,9 @@ class AgentConfig(ModuleConfig):
 class Agent(BaseAgent[HumanMessage, AIMessage]):
     config: AgentConfig
 
+    # Ready each time it has the tools of its MCP server.
+    ready_when_started = False
+
     # Injected when the blueprint has an McpServer.
     _mcp_server: McpServerSpec | None = None
 
@@ -132,6 +139,8 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
             daemon=True,
         )
         self._stop_event = Event()
+        # Set once the agent has the tools of its MCP server. A turn waits for it.
+        self._tools_bound = Event()
         self._artifacts = []  # images the tools of the turn in progress returned
         self._http_client = requests.Session()
         # Reduce errors caused by POST requests failing as the server closes
@@ -202,6 +211,8 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
 
     def _fetch_tools(self, timeout: float = 60.0, interval: float = 1.0) -> list[StructuredTool]:
         result = self._try_fetch_tools(timeout=timeout, interval=interval)
+        if self._stop_event.is_set():
+            return []
         if result is None:
             raise RuntimeError(f"Failed to fetch tools from MCP server {self._server_url()}")
 
@@ -218,18 +229,35 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
         return tools
 
     def _try_fetch_tools(self, timeout: float, interval: float) -> dict[str, Any] | None:
-        deadline = time.monotonic() + timeout
+        # A remote tools/list can be slow. Let stop release the startup RPC
+        # while the outstanding HTTP request finishes on its own thread.
+        pending: Future[dict[str, Any] | None] = Future()
 
-        while True:
+        def discover() -> None:
+            try:
+                pending.set_result(self._discover_tools(timeout, interval))
+            except BaseException as error:
+                pending.set_exception(error)
+
+        Thread(target=discover, name="Agent-discovery", daemon=True).start()
+        while not self._stop_event.is_set():
+            if wait([pending], timeout=0.1).done:
+                return pending.result()
+        return None
+
+    def _discover_tools(self, timeout: float, interval: float) -> dict[str, Any] | None:
+        deadline = time.monotonic() + timeout
+        while not self._stop_event.is_set():
             try:
                 self._mcp_request("initialize")
-                break
-            except requests.ConnectionError:
-                if time.monotonic() >= deadline:
+                if self._stop_event.is_set():
                     return None
-                time.sleep(interval)
-
-        return self._mcp_request("tools/list")
+                return self._mcp_request("tools/list")
+            except (requests.ConnectionError, requests.Timeout):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or self._stop_event.wait(min(interval, remaining)):
+                    break
+        return None
 
     def _mcp_tool_to_langchain(self, mcp_tool: dict[str, Any]) -> StructuredTool:
         name = mcp_tool["name"]
@@ -250,7 +278,7 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
                 if item.get("type") != "text":
                     uuid_ = str(uuid.uuid4())
                     text += f"Tool call started with UUID: {uuid_}. You will be updated with the result soon."
-                    _append_image_to_history(self, name, uuid_, item)
+                    _append_image_to_history(self, name, uuid_, _image_block_for_model(item))
 
             return text
 
@@ -278,18 +306,42 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
         # /mcp, which the server fans out to from the same LCM topic.
         self._tool_stream_cleanup = tool_stream.subscribe(self._on_tool_stream_message)
 
-    @rpc
-    def on_system_modules_ready(self, _modules: list[RPCClient]) -> None:
-        # McpServer must finish collecting skills before we fetch and bind its tools.
+        server = self._mcp_server
+        address = server.remote_name if isinstance(server, RPCClient) else None
+        if address is None or self.config.mcp_server_url is not None:
+            # Nothing says when a configured server, or none, has its tools.
+            self._refresh_tools()
+        else:
+            # A model that cannot be built fails the start here. The tools follow.
+            self._rebuild_agent()
+        if address is not None:
+            # By its address, as the server may run under another coordinator.
+            self.watch_modules(self._on_mcp_server_event, address)
+
+    def _on_mcp_server_event(self, event: ModuleEvent) -> None:
+        # McpServer says module_ready each time its tool list changed.
+        if event.event == "module_ready":
+            self._refresh_tools()
+
+    def _refresh_tools(self) -> None:
+        """Fetch the MCP server's tools and bind them, then start taking messages."""
+        bound = self._tool_registry
         if self._server_url() is None:
             logger.info("No MCP server; the agent runs without tools.")
             self._agent_tools = []
         else:
             self._agent_tools = self._fetch_tools()
-        self._rebuild_agent()
+        if self._stop_event.is_set():
+            return
+        # The server says it is ready once for each module with skills. Building again
+        # with the same tools would only start the model over.
+        if self._state_graph is None or self._tool_registry != bound:
+            self._rebuild_agent()
         with self._lock:
-            if not self._thread.is_alive():
+            if not self._stop_event.is_set() and not self._thread.is_alive():
                 self._thread.start()
+        self._tools_bound.set()
+        self.announce_ready()
 
     def _rebuild_agent(self) -> None:
         # ~2s: pulls transformers+torch; deferred to keep module import light.
@@ -323,6 +375,8 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
             self._tool_stream_cleanup()
             self._tool_stream_cleanup = None
         self._stop_event.set()
+        # Wakes a turn that waits for the tools.
+        self._tools_bound.set()
         if self._thread.is_alive():
             self._thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
         self._http_client.close()
@@ -349,8 +403,11 @@ class Agent(BaseAgent[HumanMessage, AIMessage]):
     @rpc
     def infer(self, x: HumanMessage) -> AIMessage:
         """Run one turn on x, under the lock the message loop takes, and return its answer."""
+        # The tools come once the MCP server has listed the whole deployment, which
+        # can be a moment after the blueprint has started.
+        bound = self._state_graph is not None and self._tools_bound.wait(_TOOLS_TIMEOUT_S)
         with self._lock:
-            if self._state_graph is None or self._stop_event.is_set():
+            if self._state_graph is None or not bound or self._stop_event.is_set():
                 raise RuntimeError("Agent is not running; it starts with the blueprint")
             turn = self._process_message(self._state_graph, x)
             if self._stop_event.is_set():
@@ -496,6 +553,17 @@ def _unanswered_tool_calls(messages: list[BaseMessage]) -> Iterator[str]:
             call_id = call["id"]
             if call_id is not None and call_id not in answered:
                 yield call_id
+
+
+def _image_block_for_model(item: Any) -> Any:
+    """Turn a standard MCP image block into the image_url block models accept."""
+    if not isinstance(item, dict) or item.get("type") != "image":
+        return item
+    data = item.get("data")
+    mime = item.get("mimeType") or "image/jpeg"
+    if not data:
+        return item
+    return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}}
 
 
 def _append_image_to_history(agent: Agent, func_name: str, uuid_: str, result: Any) -> None:
