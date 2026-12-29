@@ -18,6 +18,7 @@ import mujoco
 import numpy as np
 
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.sim2.constants import UNIT_QUATERNION_TOLERANCE
 from dimos.sim2.state import ORIENTATION, body_names, body_rows
 
 
@@ -69,7 +70,7 @@ class MujocoGeometry:
             self._layout = layout
         values = body_rows(sample)[self._order, :7]
         if not np.isfinite(values).all() or not np.allclose(
-            np.linalg.norm(values[:, ORIENTATION], axis=1), 1, atol=1e-6
+            np.linalg.norm(values[:, ORIENTATION], axis=1), 1, atol=UNIT_QUATERNION_TOLERANCE
         ):
             raise ValueError("invalid body pose")
         self.data.mocap_pos[self.mocap_ids] = values[:, :3]

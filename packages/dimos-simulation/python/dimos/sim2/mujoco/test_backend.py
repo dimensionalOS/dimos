@@ -265,7 +265,8 @@ def test_the_sim_builds_its_world_from_the_blueprints_hardware() -> None:
             "scene/dog/toy/Geometry/base/head",
         } <= frames
         mirror = DeviceState()
-        mirror.apply(sim_module.snapshot())
+        # The physics thread's own state, answered on request: the first published one comes a moment after physics starts.
+        mirror.apply(sim_module.inspect())
         # A robot's id is its namespace, the tf frame of the mount it sits on (its name).
         assert mirror.entity("dog") is not None
     finally:

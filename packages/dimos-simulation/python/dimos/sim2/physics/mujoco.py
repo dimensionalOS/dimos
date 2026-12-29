@@ -52,6 +52,28 @@ from dimos.sim2.state import (
     hashed_id,
     random_clock_id,
 )
+from dimos.utils.usd_utils.frames import world_frame_prims
+from dimos.utils.usd_utils.pxr import layer_from, load_pxr, open_stage
+
+
+def usd_without_static_looks(usd: str) -> str:
+    """The layer with the looks of what never moves turned off (surfaces that don't collide, outside every rigid body): physics never touches them, and a scene's visual meshes are most of its memory."""
+    pxr = load_pxr()
+    layer = layer_from(pxr, usd, "a scene", None)
+    stage = pxr.Usd.Stage.Open(layer)
+    physics = pxr.UsdPhysics
+    looks = []
+    prims = iter(pxr.Usd.PrimRange(stage.GetPseudoRoot()))
+    for prim in prims:
+        if prim.HasAPI(physics.RigidBodyAPI) or prim.HasAPI(physics.ArticulationRootAPI):
+            prims.PruneChildren()
+        elif prim.IsA(pxr.UsdGeom.Gprim):
+            enabled = prim.GetAttribute("physics:collisionEnabled")
+            if not prim.HasAPI(physics.CollisionAPI) or (enabled and enabled.Get() is False):
+                looks.append(prim)
+    for prim in looks:
+        prim.SetActive(False)
+    return str(layer.ExportToString()) if looks else usd
 
 
 class MujocoBackend:
@@ -99,7 +121,9 @@ class MujocoBackend:
         body_frames: dict[str, str] = {}
         mounted = bool(self._devices or self._object_rates or self._offline)
         if mounted:
-            layer = usd_layer(scene, transform=usd_with_mjc_servos)
+            layer = usd_layer(
+                scene, transform=lambda usd: usd_without_static_looks(usd_with_mjc_servos(usd))
+            )
             self.model = compile_world(layer, self._devices, body_frames=body_frames).compile()
             if not self._offline:
                 self.model.opt.timestep = dt_ns / 1e9
@@ -124,7 +148,16 @@ class MujocoBackend:
             )
             self._initial = self._mounted.initial
         else:
-            self._initial = {n: values[2] for n, values in usd_drives(scene.usd, root).items()}
+            # MuJoCo names a joint by its tf frame (_bind_names), which differs from its prim path once it is mounted on a spawn point.
+            frames = {
+                path: name
+                for name, path in world_frame_prims(
+                    open_stage(scene.usd, root=scene.asset_root)
+                ).items()
+            }
+            self._initial = {
+                frames.get(n, n): values[2] for n, values in usd_drives(scene.usd, root).items()
+            }
         # An actuator name need not match its driven joint (in particular, mounted grippers).
         self._drives = {
             self.model.joint(int(self.model.actuator_trnid[i, 0])).name: i

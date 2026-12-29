@@ -1,0 +1,189 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The AIC loop (the city block of recording aic_loop1, rebuilt as a sim scene) as sim2 scene hardware. The scene is built once from the checkpoint ``.usdz`` with ``python -m dimos.m20_sim2.scenes.modules.aic_loop`` (see ``simplify.py`` for what is kept): MuJoCo's USD reader cannot load the whole block. The result lives in dimos's generated data folder, never in git."""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import replace
+import json
+from pathlib import Path
+
+import numpy as np
+from numpy.typing import NDArray
+from pydantic import Field
+
+from dimos.hardware.hardware_module import Mounts
+from dimos.m20_sim2.scenes.aic_locations import (
+    AIC_LOCATIONS,
+    AIC_LOCATIONS_FILE,
+    load_aic_locations,
+)
+from dimos.m20_sim2.scenes.colliders import ColliderPolicy
+from dimos.m20_sim2.scenes.simplify import SCENE, Simplification, simplify_scene
+from dimos.robot.assets.model import UsdModel
+from dimos.sim2.modules.scene import SimScene, SimSceneConfig
+from dimos.sim2.scene import scene_usd
+from dimos.simulation.sensors.airy.lidar import (
+    DIM_TARGET_RANGE_M as AIRY_DIM_RANGE_M,
+)
+from dimos.utils.data import get_generated_data_dir
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
+
+# The aic_loop1 recording's dataset folder, which the scene and its walk come from.
+AIC_LOOP_DATASET = Path("~/datasets/lite_recorder/aic_loop1")
+# The recording's sim scene checkpoint: the live scene (sim_live/live) at version 3831 (2026-12-29: the sidewalk crack fix, the moon light and 22 street lamps, each lamp pole with its collider), every layer and asset its scene.usda names copied as they were, with MANIFEST.json (each file's sha256, one sha256 over them: 5aa1ff8a61c3...). Same frame as the earlier v3189 and v3692 checkpoints.
+AIC_LOOP_SOURCE = AIC_LOOP_DATASET / "checkpoints" / "aic_loop1_v3831" / "scene.usda"
+AIC_LOOP_DIR = "m20_sim2/aic_loop1_v3831"
+# The recording's walk around the block (its camera's poses, in the scene's frame): the scene is kept along it, and mapped from it.
+AIC_WALK = AIC_LOOP_DATASET / "sim_live" / "traj.npz"
+
+# The spawn, from the scene's locations file (aic_loop_locations.toml); main() takes another with --locations.
+ROBOT_OPEN = AIC_LOCATIONS.spawn
+
+
+def m20_spawn_volume(
+    margin_m: float,
+) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """The M20 body's bounds (its frame, meshes resolved), ``margin_m`` wider on every side."""
+    from dimos.m20_sim2.modules.robot import M20BodyConfig
+    from dimos.utils.usd_utils.pxr import layer_from, load_pxr
+
+    pxr = load_pxr()
+    body = M20BodyConfig().usd
+    stage = pxr.Usd.Stage.Open(layer_from(pxr, body.usd, "the M20", body.asset_root))
+    cache = pxr.UsdGeom.BBoxCache(
+        pxr.Usd.TimeCode.Default(),
+        [pxr.UsdGeom.Tokens.default_, pxr.UsdGeom.Tokens.render, pxr.UsdGeom.Tokens.proxy],
+    )
+    box = pxr.Gf.Range3d()
+    for prim in stage.GetPseudoRoot().GetChildren():
+        box.UnionWith(cache.ComputeWorldBound(prim).ComputeAlignedRange())
+    lo, hi = box.GetMin(), box.GetMax()
+    return (
+        (lo[0] - margin_m, lo[1] - margin_m, lo[2] - margin_m),
+        (hi[0] + margin_m, hi[1] + margin_m, hi[2] + margin_m),
+    )
+
+
+AIC_LOOP = Simplification(
+    center=(ROBOT_OPEN.translate[0], ROBOT_OPEN.translate[1]),
+    # the patrol's stops within one Airy range of robot_open, and the buildings a further Airy range out that the lidars and relocalization see from them
+    half_size_m=2 * AIRY_DIM_RANGE_M,
+    # visual meshes merged per material in squares an Airy range across, so its rays and the renderer test few meshes
+    merge_cell_m=AIRY_DIM_RANGE_M,
+    spawns=(ROBOT_OPEN,),
+    spawns_root="/dimpi5_loop/spawns",
+    # Moving cars and people are a later scene's (they are parked props here); the far skyline is past the square.
+    drop=("/dimpi5_loop/far",),
+    # The street's and the lots' surfaces (2 m tiles and triangle slivers) become ground boxes that follow them; walls, docks and props become boxes or hulls.
+    colliders=ColliderPolicy(
+        rules=(
+            ("/dimpi5_loop/ground/street/collision/*", "support"),
+            ("/dimpi5_loop/ground/laid/collision/bayfill*", "support"),
+        ),
+    ),
+)
+
+
+def aic_loop_usd() -> UsdModel:
+    path = get_generated_data_dir(AIC_LOOP_DIR) / SCENE
+    if not path.exists():
+        raise FileNotFoundError(
+            f"{path} is not built: run `python -m dimos.m20_sim2.scenes.modules.aic_loop` "
+            f"(it reads {AIC_LOOP_SOURCE})"
+        )
+    return scene_usd(path).with_hashes()
+
+
+class AicLoopConfig(SimSceneConfig):
+    usd: UsdModel = Field(default_factory=aic_loop_usd)
+
+
+class AicLoop(SimScene):
+    """The AIC loop's square around robot_open: its streets, buildings, props and lamps, one spawn point (``robot_open``)."""
+
+    config: AicLoopConfig
+    # Named here, not read from the scene file, so a blueprint imports without the scene built.
+    mounts = Mounts(robot_open=ROBOT_OPEN.path.lstrip("/"))
+
+
+def walk_xy(trajectory: Path, spacing_m: float) -> NDArray[np.float64]:
+    """The walk's points (x, y), one every ``spacing_m`` along it."""
+    points = np.load(trajectory)["T_map_cam"][:, :2, 3]
+    kept = [points[0]]
+    for point in points[1:]:
+        if np.linalg.norm(point - kept[-1]) >= spacing_m:
+            kept.append(point)
+    return np.asarray(kept)
+
+
+def along_walk(how: Simplification, trajectory: Path) -> Simplification:
+    """``how`` kept along the walk in ``trajectory``: everything within one Airy range of it (what the lidars see from it), in the square holding that."""
+    walk = walk_xy(trajectory, how.merge_cell_m / 2)
+    low, high = walk.min(0) - AIRY_DIM_RANGE_M, walk.max(0) + AIRY_DIM_RANGE_M
+    return replace(
+        how,
+        center=tuple((low + high) / 2),
+        half_size_m=float((high - low).max() / 2),
+        corridor=tuple(map(tuple, walk)),
+        corridor_m=AIRY_DIM_RANGE_M,
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", type=Path, default=AIC_LOOP_SOURCE)
+    parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument(
+        "--walk", type=Path, default=AIC_WALK, help="keep the scene along this walk"
+    )
+    parser.add_argument(
+        "--locations",
+        type=Path,
+        default=AIC_LOCATIONS_FILE,
+        help="the scene's spawn (and named locations), as a TOML file",
+    )
+    parser.add_argument(
+        "--spawn-margin",
+        type=float,
+        default=0.1,
+        help="room (m) around the M20's own bounds in its spawn volume, so it fits as it settles and its legs swing",
+    )
+    args = parser.parse_args()
+    out = args.out or get_generated_data_dir(AIC_LOOP_DIR)
+    low, high = m20_spawn_volume(args.spawn_margin)
+    how = replace(
+        along_walk(AIC_LOOP, args.walk.expanduser()),
+        spawns=(replace(load_aic_locations(args.locations).spawn, low=low, high=high),),
+    )
+    source = args.source.expanduser()
+    # a pinned checkpoint names its version and content hash beside its root layer
+    manifest = source.parent / "MANIFEST.json"
+    pinned = json.loads(manifest.read_text()) if manifest.exists() else {}
+    logger.info(
+        "AIC loop scene built",
+        out=str(out),
+        source=str(source),
+        source_version=pinned.get("version"),
+        source_sha256=pinned.get("sha256"),
+        **simplify_scene(source, out, how),
+    )
+
+
+if __name__ == "__main__":
+    main()

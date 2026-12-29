@@ -89,7 +89,8 @@ async def test_host_pause_does_not_consume_a_scan_or_expire_a_target(
         imu._simulation = sim
         imu.build()
         transforms = TF()
-        mocker.patch.object(imu, "_tf", transforms)
+        # Hardware publishes its edges straight onto its tf port.
+        mocker.patch.object(imu.tf, "publish", side_effect=transforms.receive_tfmessage)
         encoder = SimJointEncoderModule(sensor=EncoderConfig(None, hz=50), publish_sim_time=True)
         cleanup.callback(encoder.dispose)
         lidar = SimLidarModule(

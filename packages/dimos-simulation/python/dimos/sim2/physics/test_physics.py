@@ -19,6 +19,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.physics.drives import usd_with_drives
+from dimos.sim2.physics.mujoco import usd_without_static_looks
 from dimos.utils.usd_utils.pxr import frame_path, layer_from, load_pxr
 
 
@@ -195,3 +196,40 @@ def test_authored_drive_target_reaches_native_joint_in_si_units(
     backend.close()
     backend.load(UsdModel.from_layer(usd), 2_000_000)
     assert backend.read_joints((joint_id,)).position == pytest.approx([0.25])
+
+
+def test_physics_leaves_out_only_the_looks_of_what_never_moves():
+    usd = """#usda 1.0
+(
+    defaultPrim = "w"
+)
+def Xform "w"
+{
+    def Mesh "look"
+    {
+    }
+    def Cube "shell" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+        bool physics:collisionEnabled = 0
+    }
+    def Cube "wall" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {
+    }
+    def Xform "box" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {
+        def Cube "paint"
+        {
+        }
+    }
+}
+"""
+    pxr = load_pxr()
+    stage = pxr.Usd.Stage.Open(layer_from(pxr, usd_without_static_looks(usd), "a scene", None))
+    active = {str(p.GetPath()) for p in stage.Traverse()}
+    assert active == {"/w", "/w/wall", "/w/box", "/w/box/paint"}

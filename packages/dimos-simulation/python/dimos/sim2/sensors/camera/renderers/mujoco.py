@@ -43,7 +43,11 @@ def normalize_legacy_lights(model: "mujoco.MjModel") -> float:
     values like 64 in RGB washes out the image. One shared scale preserves the
     relative strengths and hues. Authored photometric intensities are unchanged.
     """
-    if model.nlight == 0 or np.any(model.light_intensity > 0):
+    import mujoco
+
+    # An image-based light (a dome's) is photometric by nature; the other lights decide.
+    legacy = model.light_type != mujoco.mjtLightType.mjLIGHT_IMAGE  # type: ignore[attr-defined]  # MuJoCo 4.0
+    if not legacy.any() or np.any(model.light_intensity[legacy] > 0):
         return 1.0
     scale = 1.0 / max(1.0, float(np.max(model.light_diffuse)))
     for light in (model.light_diffuse, model.light_specular, model.light_ambient):
@@ -85,7 +89,9 @@ class MujocoRenderer:
     their existing workers and the camera module keeps its latest-pose mailbox.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, dome_lux: float = 0.0) -> None:
+        # The image-based light a USD dome of intensity 1 gives (0: its ambient light alone, which Filament ignores).
+        self._dome_lux = dome_lux
         self._process: subprocess.Popen[bytes] | None = None
         self._connection: Connection | None = None
         self._memory: mmap.mmap | None = None
@@ -140,7 +146,7 @@ class MujocoRenderer:
                 self.cancel()
                 raise RuntimeError("camera load cancelled")
             # Copy just the description fields, not cached USD objects.
-            self._connection.send((replace(scene), cameras))
+            self._connection.send((replace(scene), cameras, self._dome_lux))
             self._receive(60.0)
         except BaseException:
             child.close()

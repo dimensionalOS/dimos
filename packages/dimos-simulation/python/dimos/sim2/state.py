@@ -34,6 +34,7 @@ from numpy.typing import NDArray
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.cbor import NamedCbor, validate_cbor_entries
+from dimos.sim2.constants import UNIT_QUATERNION_TOLERANCE
 
 Rows: TypeAlias = NDArray[np.float64]
 BODY_WIDTH = 19
@@ -186,7 +187,9 @@ def validate_state(state: WorldState) -> None:
     bodies, joints = body_rows(state), joint_rows(state)
     if not np.isfinite(bodies).all() or not np.isfinite(joints).all():
         raise ValueError("nonfinite world state")
-    if not np.allclose(np.linalg.norm(bodies[:, ORIENTATION], axis=1), 1, atol=1e-6, rtol=0):
+    if not np.allclose(
+        np.linalg.norm(bodies[:, ORIENTATION], axis=1), 1, atol=UNIT_QUATERNION_TOLERANCE, rtol=0
+    ):
         raise ValueError("invalid body quaternion")
 
 

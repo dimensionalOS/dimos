@@ -269,14 +269,19 @@ def _openmp_runtime() -> ctypes.CDLL | None:
             return ctypes.CDLL(path)
         except OSError:
             continue
-    logger.warning("relocalize: no OpenMP runtime found, its thread count is left as is")
+    logger.info("relocalize: no OpenMP runtime found, Open3D's own thread limit applies")
     return None
 
 
 def _limit_openmp_threads(threads: int) -> None:
-    """Cap the OpenMP team the calling thread starts (the setting is per thread, so call it from the aligning thread)."""
+    """Cap the threads one align uses: the OpenMP team the calling thread starts (a per-thread setting, so call it from the aligning thread), and Open3D's own pool where it has one (its Linux wheels run on TBB, not OpenMP)."""
     if threads <= 0:
         return
+    import open3d as o3d
+
+    set_max_threads = getattr(o3d.utility, "set_max_threads", None)
+    if set_max_threads is not None:
+        set_max_threads(threads)
     runtime = _openmp_runtime()
     if runtime is not None:
         runtime.omp_set_num_threads(threads)

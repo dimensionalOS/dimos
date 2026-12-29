@@ -24,7 +24,7 @@ import mujoco
 
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import materialize_scene
-from dimos.sim2.scene import is_spawn_point
+from dimos.sim2.scene import spawn_volume_paths
 from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.frames import named_frame_paths, world_frame_prims
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr, open_stage
@@ -71,11 +71,6 @@ def build_scene(
             ):
                 remove.append(prim.GetPath())
             elif prim.IsA(pxr.UsdGeom.Gprim):
-                if pxr.UsdGeom.Imageable(
-                    prim
-                ).ComputePurpose() == pxr.UsdGeom.Tokens.guide and is_spawn_point(prim.GetParent()):
-                    remove.append(prim.GetPath())
-                    continue
                 group = prim.GetAttribute("mjc:group").Get()
                 if pxr.UsdGeom.Imageable(
                     prim
@@ -93,6 +88,10 @@ def build_scene(
         usd = str(stage.GetRootLayer().ExportToString())
     local = materialize_scene(UsdModel.from_layer(usd))
     spec = mujoco.MjSpec.from_file(str(local.source_path))
+    # Spawn points' guide volumes neither collide nor render, as compile_world leaves them out.
+    volumes = spawn_volume_paths(Path(str(local.source_path)))
+    for geom in [geom for geom in spec.geoms if geom.name in volumes]:
+        spec.delete(geom)
     if kinematic:
         add_named_sites(spec, Path(str(local.source_path)))
     _bind_names(spec, local)

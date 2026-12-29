@@ -21,6 +21,7 @@ from dimos.msgs.raw.geometry_msgs.Point import Point
 from dimos.msgs.raw.geometry_msgs.Pose import Pose
 from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.sim2.constants import UNIT_QUATERNION_TOLERANCE
 from dimos.sim2.state import ORIENTATION, POSITION, body_names, body_rows
 
 
@@ -34,7 +35,7 @@ def poses_by_id(sample: WorldState) -> dict[str, Pose]:
         raise ValueError("complete body poses require unique IDs and matching count")
     rows = body_rows(sample)
     if not np.isfinite(rows).all() or not np.allclose(
-        np.linalg.norm(rows[:, ORIENTATION], axis=1), 1, atol=1e-6
+        np.linalg.norm(rows[:, ORIENTATION], axis=1), 1, atol=UNIT_QUATERNION_TOLERANCE
     ):
         raise ValueError("invalid body pose")
     return {
