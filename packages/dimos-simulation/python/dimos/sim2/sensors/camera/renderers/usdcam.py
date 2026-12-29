@@ -24,9 +24,10 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
-from typing import Any
+from typing import Any, BinaryIO
 
 import numpy as np
 from numpy.typing import NDArray
@@ -105,6 +106,7 @@ class UsdcamRenderer:
 
     def __post_init__(self) -> None:
         self._process: subprocess.Popen[bytes] | None = None
+        self._answers: BinaryIO | None = None
         self._memory: mmap.mmap | None = None
         self._images: dict[str, NDArray[np.uint8]] = {}
         self._cameras: dict[str, int] = {}
@@ -173,13 +175,19 @@ class UsdcamRenderer:
                 environment = dict(os.environ)
                 if self.cache_max_gb is not None:
                     environment["USDCAM_CACHE_MAX_GB"] = str(self.cache_max_gb)
-                self._process = subprocess.Popen(
-                    [executable, str(pixels.fileno())],
-                    pass_fds=(pixels.fileno(),),
-                    env=environment,
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                )
+                # Answers come on their own pipe: the worker's stdout is a library's prints, sent to stderr.
+                answers, answers_out = os.pipe()
+                self._answers = os.fdopen(answers, "rb")
+                try:
+                    self._process = subprocess.Popen(
+                        [executable, str(pixels.fileno()), str(answers_out)],
+                        pass_fds=(pixels.fileno(), answers_out),
+                        env=environment,
+                        stdin=subprocess.PIPE,
+                        stdout=sys.stderr.fileno(),
+                    )
+                finally:
+                    os.close(answers_out)
             logger.info("usdcam loaded the scene", usd=str(usd), **self._ask(request))
         except BaseException:
             self.close()
@@ -346,15 +354,15 @@ class UsdcamRenderer:
 
     def _ask(self, request: dict[str, Any]) -> dict[str, Any]:
         """The worker's answer to ``request``, waiting until it answers or exits (``cancel`` ends it)."""
-        process = self._process
-        if process is None or process.stdin is None or process.stdout is None:
+        process, answers = self._process, self._answers
+        if process is None or process.stdin is None or answers is None:
             raise RuntimeError("usdcam renderer is closed")
         try:
             process.stdin.write(json.dumps(request).encode() + b"\n")
             process.stdin.flush()
         except BrokenPipeError as error:
             raise RuntimeError(f"usdcam renderer exited ({process.poll()})") from error
-        line = process.stdout.readline()
+        line = answers.readline()
         if not line:
             raise RuntimeError(f"usdcam renderer exited ({process.wait()})")
         answer = json.loads(line)
@@ -374,13 +382,15 @@ class UsdcamRenderer:
     def close(self) -> None:
         process, self._process = self._process, None
         if process is not None:
-            for pipe in (process.stdin, process.stdout):
-                if pipe is not None:
-                    pipe.close()
+            if process.stdin is not None:
+                process.stdin.close()
             # A draw in flight is dropped rather than waited for.
             if process.poll() is None:
                 process.terminate()
             process.wait()
+        if self._answers is not None:
+            self._answers.close()
+            self._answers = None
         self._images.clear()
         self._cameras.clear()
         self._layout = None

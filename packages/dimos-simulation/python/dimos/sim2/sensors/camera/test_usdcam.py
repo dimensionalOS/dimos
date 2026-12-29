@@ -39,12 +39,13 @@ COLOR = CameraConfig(LEFT, depth=False, usd_frame_id=f"{LEFT}/view")
 
 
 # A stand-in for the sim2_usdcam worker: it answers every request and writes each to the log, one JSON line apiece.
-_STUB = """import json, sys
+_STUB = """import json, os, sys
+answers = os.fdopen(int(sys.argv[2]), "w")
 with open(sys.argv[0] + ".log", "a") as log:
     for line in sys.stdin:
         log.write(line)
         log.flush()
-        print(json.dumps({"ok": True, "loaded": {}}), flush=True)
+        print(json.dumps({"ok": True, "loaded": {}}), file=answers, flush=True)
 """
 
 
