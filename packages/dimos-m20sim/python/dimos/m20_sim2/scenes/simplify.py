@@ -298,7 +298,7 @@ def _merge_visuals(stage: Usd.Stage, root: Sdf.Path, cell_m: float) -> int:
 
 def _objects_with_colliders(stage: Any, depth: int) -> set[str]:
     """The paths of the objects (each prim's ancestor ``depth`` path elements deep) that hold an authored collider."""
-    objects = set()
+    objects: set[str] = set()
     if depth <= 0:
         return objects
     for prim in stage.Traverse():
