@@ -44,7 +44,7 @@ from dimos.agents.harness.runtime.harness_runtime import HarnessRuntime
 from dimos.agents.harness.runtime.inventory import environment, relay_endpoint
 from dimos.agents.harness.runtime.load import mcp_server_blueprint
 from dimos.agents.skill_result import SkillResult
-from dimos.constants import STATE_DIR
+from dimos.constants import HUNG_TEST_TIMEOUT, STATE_DIR
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
@@ -96,7 +96,7 @@ def test_module_owner_remains_readable_during_record_updates(tmp_path, monkeypat
         writer = executor.submit(update_records)
         ready.wait(timeout=5)
         owners = [manager.owner("watcher") for _ in range(1000)]
-        writer.result(timeout=5)
+        writer.result(timeout=HUNG_TEST_TIMEOUT)
 
     assert owners == [42] * 1000
 

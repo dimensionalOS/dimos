@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from queue import Empty
 from threading import Event, RLock, Thread
@@ -26,6 +27,7 @@ from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.messages.base import BaseMessage
 import pytest
+from pytest_mock import MockerFixture
 import requests
 
 from dimos.agents.agent import Agent, _append_image_to_history
@@ -150,6 +152,60 @@ def mcp_client() -> Agent:
         client.stop()
 
 
+def test_stop_interrupts_mcp_discovery(mcp_client: Agent, mocker: MockerFixture) -> None:
+    retrying = Event()
+    wait = mcp_client._stop_event.wait
+
+    def retry(timeout: float) -> bool:
+        # Hold the first retry until stop signals, regardless of scheduler delay.
+        retrying.set()
+        assert wait(10)
+        return True
+
+    mocker.patch.object(mcp_client._stop_event, "wait", side_effect=retry)
+    request = mocker.patch.object(mcp_client, "_mcp_request", side_effect=requests.ConnectionError)
+    rebuild = mocker.patch.object(mcp_client, "_rebuild_agent")
+    start = mocker.patch.object(mcp_client._thread, "start")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        ready = pool.submit(mcp_client.on_system_modules_ready, [])
+        try:
+            assert retrying.wait(5)
+        finally:
+            mcp_client.stop()
+        ready.result(timeout=5)
+    request.assert_called_once_with("initialize")
+    rebuild.assert_not_called()
+    start.assert_not_called()
+
+
+def test_stop_releases_the_ready_handler_during_a_slow_tools_list(
+    mcp_client: Agent, mocker: MockerFixture
+) -> None:
+    listing, resume, finished = Event(), Event(), Event()
+    post = mcp_client._http_client.post
+
+    def slow_post(url: str, *, json: dict[str, Any], timeout: float) -> requests.Response:
+        if json["method"] == "tools/list":
+            listing.set()
+            assert resume.wait(10)
+            finished.set()
+        return post(url, json=json, timeout=timeout)
+
+    requests_sent = mocker.patch.object(mcp_client._http_client, "post", side_effect=slow_post)
+    rebuild = mocker.patch.object(mcp_client, "_rebuild_agent")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        ready = pool.submit(mcp_client.on_system_modules_ready, [])
+        try:
+            assert listing.wait(5)
+            mcp_client.stop()
+            ready.result(timeout=5)
+            assert requests_sent.call_args.kwargs["timeout"] == 120.0
+            rebuild.assert_not_called()
+        finally:
+            resume.set()
+        assert finished.wait(5)
+
+
 def test_fetch_tools_from_mcp_server(mcp_client: Agent) -> None:
     tools = mcp_client._fetch_tools()
 
@@ -218,6 +274,25 @@ def test_image_result_follows_as_a_tool_tagged_user_turn(mcp_client: Agent) -> N
         {"type": "text", "text": f"This is the artefact for the 'greet' tool with UUID:={uuid_}."},
         image,
     ]
+
+
+def test_mcp_image_block_becomes_an_image_url_for_the_model(mcp_client: Agent) -> None:
+    image = {"type": "image", "data": "AAAA", "mimeType": "image/jpeg"}
+
+    def image_payload(body: dict[str, object]) -> dict[str, object]:
+        if body["method"] != "tools/call":
+            return _mock_payload(body)
+        return {"jsonrpc": "2.0", "id": body["id"], "result": {"content": [image]}}
+
+    mcp_client._http_client = _mock_session(image_payload)
+    greet_tool = next(t for t in mcp_client._fetch_tools() if t.name == "greet")
+    greet_tool.func(name="Alice")
+    msg: BaseMessage = mcp_client._artifacts.pop()
+    assert isinstance(msg, HumanMessage)
+    assert msg.content[1] == {
+        "type": "image_url",
+        "image_url": {"url": "data:image/jpeg;base64,AAAA"},
+    }
 
 
 def test_mcp_request_error_propagation(mcp_client: Agent) -> None:
