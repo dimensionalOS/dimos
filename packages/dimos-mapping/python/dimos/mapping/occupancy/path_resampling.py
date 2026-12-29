@@ -187,9 +187,6 @@ def smooth_resample_path(
     xs = xs[valid_mask]
     ys = ys[valid_mask]
 
-    if len(xs) < 2:
-        return path
-
     # Calculate total path length
     dx = np.diff(xs)
     dy = np.diff(ys)
@@ -197,6 +194,7 @@ def smooth_resample_path(
     total_length = np.sum(segment_lengths)
 
     if total_length < spacing:
+        _add_orientations_to_path(path, goal_pose.orientation)
         return path
 
     # Upsample: create many points along the original path using linear interpolation

@@ -19,7 +19,11 @@ from dimos.mapping.occupancy.gradient import gradient
 from dimos.mapping.occupancy.path_resampling import simple_resample_path, smooth_resample_path
 from dimos.mapping.occupancy.visualize_path import visualize_path
 from dimos.msgs.geometry_msgs.Pose import Pose
+from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
+from dimos.msgs.nav_msgs.Path import Path
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.utils.data import get_data
 
@@ -53,3 +57,13 @@ def test_resample_path(costmap, planned_path, method, expected_image) -> None:
 
     actual = visualize_path(costmap, resampled, 0.2, 0.4)
     np.testing.assert_array_equal(actual.data, expected.data)
+
+
+@pytest.mark.parametrize("length", [0.0, 0.05, 0.25])
+def test_smooth_path_ends_at_the_goal_heading(length) -> None:
+    path = Path(poses=[PoseStamped(position=[x, 0.0, 0.0]) for x in (0.0, length)])
+    goal = Pose(Vector3(length, 0.0, 0.0), Quaternion.from_euler(Vector3(0.0, 0.0, 1.5)))
+
+    resampled = smooth_resample_path(path, goal, 0.1)
+
+    assert resampled.poses[-1].orientation.euler.z == pytest.approx(1.5)
