@@ -35,7 +35,7 @@ def _scan_timing(
 ) -> tuple[float, NDArray[np.uint32]] | None:
     """Map firing times through the recorded acquisitions bracketing this sweep."""
     end_ns = start_ns + (int(offsets.max()) if offsets.size else 0)
-    window = []
+    window: list[WorldState] = []
     for state in history:
         if state.header.time_ns <= start_ns:
             window.clear()
