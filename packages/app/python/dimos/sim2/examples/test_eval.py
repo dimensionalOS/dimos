@@ -1,0 +1,277 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The existing EvalRunner grades real physical outcomes on a private test world."""
+
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from time import monotonic
+from typing import TYPE_CHECKING, Any
+import uuid
+
+import numpy as np
+import pytest
+
+from dimos.core.coordination.module_coordinator import ModuleCoordinator
+from dimos.evals.agents.base import EvalSubject
+from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
+from dimos.evals.environments.base import Environment, EnvironmentConfig
+from dimos.evals.runner import EvalRunner
+from dimos.evals.types import EvalCase, Outcome, RunningEnvironment, Trajectory
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
+from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
+from dimos.robot.assets.model import UsdModel
+import dimos.sim2.description
+from dimos.sim2.geometry.poses import poses_by_id
+from dimos.sim2.modules.sim import SimModule
+from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.state import entity_ids, hashed_id
+from dimos.utils.testing.waiting import wait_until
+
+if TYPE_CHECKING:
+    from dimos.core.rpc_client import ModuleProxy
+
+pytestmark = pytest.mark.self_hosted
+
+
+# The two fixtures of the sim2 conftest.py, which a test of another package does not see.
+@pytest.fixture(scope="session")
+def mujoco_usd() -> None:
+    pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
+
+
+@pytest.fixture
+def world() -> UsdModel:
+    fixtures = Path(dimos.sim2.description.__file__).parent / "fixtures"
+    return UsdModel.from_file(fixtures / "pushers.usda")
+
+
+class PushEvalConfig(EnvironmentConfig):
+    oracle_path: Path
+
+
+def _remaining(deadline: float) -> float:
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        raise TimeoutError("simulation observation budget exhausted")
+    return remaining
+
+
+class PushEnvironment(Environment):
+    config: PushEvalConfig
+
+    def __init__(self, world: UsdModel, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._world = world
+        self._sim: ModuleProxy | None = None
+        self._rows: list[list[float]] = []
+
+    def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> RunningEnvironment:
+        if modules or requires_mcp:
+            raise ValueError("this evaluation uses a scripted subject and its simulation blueprint")
+        blueprint = SimModule.blueprint(
+            scene=self._world,
+            backend=MujocoBackend,
+        ).global_config(
+            viewer="none",
+            transport="zenoh",
+            n_workers=1,
+            zenoh_domain="sim2-eval-" + uuid.uuid4().hex,
+        )
+        deployment = ModuleCoordinator.build(blueprint)
+        self._resources.callback(deployment.stop)
+        self._sim = deployment.get_instance(SimModule)
+        self._rows.clear()
+        self._resources.callback(self._record)
+        return RunningEnvironment(
+            mcp_url="", streams=(), artifacts={"oracle": self.config.oracle_path}
+        )
+
+    def act(self, x: float) -> None:
+        """Public robot action, then advance 100 ms. Does not return private scene truth."""
+        if self._sim is None:
+            raise RuntimeError("environment not started")
+        sim = self._sim
+        state = sim.inspect()
+        sample = state.header
+        slide = entity_ids(state)["world/world/left_mount/cartesian_pusher/joints/slide_x"]
+        end_ns = sample.time_ns + 100_000_000
+        sim.submit(
+            ActionCommand(
+                header=SampleHeader(
+                    clock_id=sample.clock_id,
+                    epoch=sample.epoch,
+                    time_ns=sample.time_ns,
+                    source_id=hashed_id("eval"),
+                    sequence=sample.sequence,
+                ),
+                based_on_time_ns=sample.time_ns,
+                apply_at_ns=sample.time_ns,
+                valid_until_ns=end_ns + 100_000_000,
+                joint_commands_length=5,
+                joint_commands=[
+                    JointCommand(
+                        interface_name=interface,
+                        joint_ids_length=1,
+                        joint_ids=[slide],
+                        values_length=1,
+                        values=[value],
+                    )
+                    for interface, value in (
+                        ("position", x),
+                        ("velocity", 0),
+                        ("kp", 200),
+                        ("kd", 20),
+                        ("effort", 0),
+                    )
+                ],
+            )
+        )
+        self._observe_until(sim, end_ns, deadline=monotonic() + 5)
+
+    def _observe_until(self, sim: "ModuleProxy", end_ns: int, *, deadline: float) -> None:
+        def reached() -> bool:
+            status = sim.status.call_with_timeout(_remaining(deadline))
+            if status.get("status") == "fault":
+                reason = status.get("error") or status.get("publication_error")
+                raise RuntimeError(f"simulation failed during evaluation: {reason}")
+            return bool(status["time_ns"] >= end_ns)
+
+        wait_until(
+            reached,
+            timeout=_remaining(deadline),
+            interval=0.01,
+        )
+        snapshot = sim.inspect.call_with_timeout(_remaining(deadline))
+        pose = poses_by_id(snapshot)["world/world/box_mount/box/box"].position
+        self._rows.append([snapshot.header.time_ns / 1e9, pose.x, pose.y, pose.z])
+
+    def settle(self, budget_s: float) -> None:
+        if budget_s <= 0:
+            return
+        if self._sim is None:
+            raise RuntimeError("environment not started")
+        # Observe only. The subject's last target must expire on its own schedule.
+        sim = self._sim
+        # One wall deadline bounds the whole wait, even if physics stops advancing.
+        deadline = monotonic() + budget_s
+        duration = round(min(budget_s, 1.0) * 1e9)
+        try:
+            start = sim.inspect.call_with_timeout(_remaining(deadline)).header.time_ns
+            for elapsed in range(0, duration, 100_000_000):
+                end = start + min(elapsed + 100_000_000, duration)
+                self._observe_until(sim, end, deadline=deadline)
+        except TimeoutError:
+            if monotonic() < deadline:
+                raise
+
+    def _record(self) -> None:
+        self.config.oracle_path.parent.mkdir(parents=True, exist_ok=True)
+        np.savez(self.config.oracle_path, box=np.asarray(self._rows))
+        self._sim = None
+
+
+def box_in_goal(outcome: Outcome) -> float:
+    """Require the box to stay on the floor inside the target for the last .5 seconds."""
+    with np.load(outcome.artifacts["oracle"]) as data:
+        tail = data["box"][-5:]
+        if len(tail) < 5:
+            return 0.0
+        return float(
+            np.all(
+                (tail[:, 1] > 0.15)
+                & (tail[:, 1] < 0.8)
+                & (np.abs(tail[:, 2]) < 0.2)
+                & (tail[:, 3] > 0.03)
+                & (tail[:, 3] < 0.08)
+            )
+        )
+
+
+class ScriptedPusher(EvalSubject):
+    def __init__(self, action: Callable[[float], None], push: bool) -> None:
+        super().__init__()
+        self._action = action
+        self._push = push
+
+    def run(
+        self, inputs: str, env: RunningEnvironment, run_dir: Path, *, timeout_s: float
+    ) -> Trajectory:
+        for step in range(40):
+            self._action(min(0.65, step * 0.02) if self._push else 0.0)
+        trajectory = TrajectoryBuilder(inputs, name="scripted-pusher", model="none")
+        return trajectory.build("answer")
+
+
+def test_settling_never_renews_the_last_target(tmp_path, world, mocker):
+    environment = PushEnvironment(world, oracle_path=tmp_path / "oracle.npz")
+    sim = environment._sim = mocker.Mock()
+    sim.inspect.call_with_timeout.return_value.header.time_ns = 0
+    observe = mocker.patch.object(environment, "_observe_until")
+    environment.settle(0.25)
+    assert [call.args[1] for call in observe.call_args_list] == [
+        100_000_000,
+        200_000_000,
+        250_000_000,
+    ]
+    sim.submit.assert_not_called()
+
+
+def test_stalled_simulation_does_not_renew_the_settling_budget(tmp_path, world, mocker):
+    environment = PushEnvironment(world, oracle_path=tmp_path / "oracle.npz")
+    sim = environment._sim = mocker.Mock()
+    sim.inspect.call_with_timeout.return_value.header.time_ns = 0
+    sim.status.call_with_timeout.side_effect = TimeoutError
+    mocker.patch(f"{__name__}.monotonic", side_effect=[0, 0, 0.05, 0.125, 0.25])
+    environment.settle(0.25)
+    sim.inspect.call_with_timeout.assert_called_once_with(0.25)
+    sim.status.call_with_timeout.assert_called_once_with(0.125)
+    assert not environment._rows
+    sim.submit.assert_not_called()
+
+
+def test_settling_propagates_physics_failures(tmp_path, world, mocker):
+    environment = PushEnvironment(world, oracle_path=tmp_path / "oracle.npz")
+    sim = environment._sim = mocker.Mock()
+    sim.inspect.call_with_timeout.return_value.header.time_ns = 0
+    sim.status.call_with_timeout.return_value = {
+        "status": "fault",
+        "time_ns": 0,
+        "error": "solver failure",
+    }
+    with pytest.raises(RuntimeError, match="solver failure"):
+        environment.settle(1.0)
+    assert not environment._rows
+
+
+def test_actual_physical_outcome_grades_push_and_noop_differently(
+    mujoco_usd, tmp_path, world, monkeypatch
+):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    scores = []
+    for name, push in (("push", True), ("do_nothing", False)):
+        environment = PushEnvironment(world, oracle_path=tmp_path / name / "oracle.npz")
+        case = EvalCase(
+            id=name,
+            inputs="Push the orange box into the +X goal region.",
+            environment=environment,
+            grade=box_in_goal,
+        )
+        runner = EvalRunner(out_dir=tmp_path / name)
+        result = runner.run([case], ScriptedPusher(environment.act, push))[0]
+        assert not result.error
+        scores.append(result.score)
+    assert scores == [1.0, 0.0]
