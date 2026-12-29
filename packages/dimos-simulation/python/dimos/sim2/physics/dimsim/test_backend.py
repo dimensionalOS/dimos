@@ -103,6 +103,18 @@ def test_unwrapped_yaw_and_wall(backend: PhysicsBackend) -> None:
     assert backend.read_joints(backend.joint_ids).position[1] == pytest.approx(2.75, abs=0.06)
 
 
+def test_turning_at_a_wall_keeps_the_box_outside_it(backend: PhysicsBackend) -> None:
+    drive(backend, 0, 1, 0)
+    for _ in range(160):
+        backend.step()
+    drive(backend, 0, 0, math.pi / 4)
+    for _ in range(50):
+        backend.step()
+        _, y, yaw = backend.read_joints(backend.joint_ids).position
+        assert y + 0.2 * (abs(math.cos(yaw)) + abs(math.sin(yaw))) <= 3.0
+    assert yaw > 0
+
+
 def test_invalid_action_is_atomic(backend: PhysicsBackend) -> None:
     with pytest.raises(ValueError, match="nonfinite"):
         drive(backend, 1, float("nan"), 0)
