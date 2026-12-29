@@ -18,6 +18,8 @@ from pathlib import Path
 import time
 from typing import Any
 
+from reactivex.disposable import Disposable
+
 from dimos.core.coordination.blueprints import Blueprint
 from dimos.core.core import rpc
 from dimos.core.stream import In
@@ -87,7 +89,9 @@ class SimSensor(HardwareModule):
 
     def mirror_world(self) -> DeviceState:
         world = DeviceState()
-        world.subscribe(self.observations, self.world.snapshot)
+        self.register_disposable(
+            Disposable(world.subscribe(self.observations, self.world.snapshot))
+        )
         return world
 
     def world_layer(self) -> Path:
