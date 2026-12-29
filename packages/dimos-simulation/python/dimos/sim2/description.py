@@ -134,17 +134,3 @@ def joint_paths(scene: UsdModel) -> dict[str, str]:
         for prim in stage.Traverse()
         if prim.IsA(pxr.UsdPhysics.Joint)
     }
-
-
-def sensor_model(kind: str, frame: str) -> UsdModel:
-    """A single rigid sensor frame under its hardware root, before mounting."""
-    pxr = load_pxr()
-    stage = pxr.Usd.Stage.CreateInMemory()
-    pxr.UsdGeom.SetStageMetersPerUnit(stage, 1)
-    pxr.UsdGeom.SetStageUpAxis(stage, pxr.UsdGeom.Tokens.z)
-    top = pxr.UsdGeom.Xform.Define(stage, f"/{kind}").GetPrim()
-    stage.SetDefaultPrim(top)
-    path = top.GetPath().AppendChild(pxr.Tf.MakeValidIdentifier(frame))
-    body = pxr.UsdGeom.Xform.Define(stage, path).GetPrim()
-    pxr.UsdPhysics.RigidBodyAPI.Apply(body)
-    return UsdModel.from_layer(str(stage.GetRootLayer().ExportToString()))
