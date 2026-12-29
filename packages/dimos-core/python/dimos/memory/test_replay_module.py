@@ -414,7 +414,6 @@ def test_replay_a_recorded_clock_alongside_sensor_data(tmp_path: Path, dynamic: 
         module.outputs["clock"].subscribe(lambda msg: ticks.append(msg.time_ns))
         module.outputs["odom"].subscribe(lambda msg: poses.append(msg.ts))
         module.start()
-        module.on_system_modules_ready([])
         assert module.replay_done.wait(5)
         assert ticks == [0, 20_000_000]
         assert poses == [0, 0.02]
@@ -441,7 +440,6 @@ def test_replay_preserves_same_tick_commands_and_method_names(tmp_path: Path) ->
         module.outputs["sleep"].subscribe(lambda msg: poses.append(msg.ts))
         module.outputs["cmd_vel"].subscribe(lambda msg: speeds.append(msg.linear.x))
         module.start()
-        module.on_system_modules_ready([])
         assert module.replay_done.wait(3)
         assert consumer.time() == 0.015
         assert poses == [0.015]
@@ -491,7 +489,6 @@ def test_namespaced_clock_reaches_transport_subscriber(tmp_path: Path, suffix: s
             assert isinstance(topic, str)
             module.set_transport(port, make_transport(topic, SampleHeader, g=graph))
         module.start()
-        module.on_system_modules_ready([])
         assert module.replay_done.wait(3)
         wait_until(lambda: consumer.ready and consumer.time() == 0.04, timeout=3)
     finally:
@@ -524,7 +521,6 @@ def test_loop_can_exclude_clock_from_an_existing_replay_class(recording: str) ->
         module.outputs["clock"].subscribe(lambda msg: ticks.append(msg.time_ns))
         module.outputs["odom"].subscribe(lambda msg: calls.append(msg.ts))
         module.start()
-        module.on_system_modules_ready([])
         wait_until(lambda: len(calls) >= 4, timeout=3)
         assert calls[:4] == pytest.approx([1.0, 1.1, 1.2, 1.0])
         assert ticks == []

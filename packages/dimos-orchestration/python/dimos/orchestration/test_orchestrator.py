@@ -700,7 +700,6 @@ goto = "Waiting"
     try:
         orchestrator.start()
         orchestrator.clock.advance(SampleHeader(clock_id="test", time_ns=0))
-        orchestrator.on_system_modules([])
         assert waiting.wait(2)
         assert heard[-1]["active"] == ["Job", "Waiting"]
         waiting.clear()
