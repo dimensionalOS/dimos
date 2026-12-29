@@ -19,8 +19,9 @@ from typing import TypeVar
 
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.types.timestamped import Timestamped
 
-T = TypeVar("T")
+T = TypeVar("T", bound=Timestamped)
 
 
 def same_acquisition(sample: SampleHeader, previous: SampleHeader | None) -> bool:
