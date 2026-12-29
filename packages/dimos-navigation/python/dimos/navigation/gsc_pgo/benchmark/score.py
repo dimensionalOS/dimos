@@ -257,18 +257,18 @@ def fit(
     estimate: np.ndarray, target: np.ndarray, with_scale: bool
 ) -> tuple[Callable[[np.ndarray], np.ndarray], float]:
     """Rigid (with_scale: similarity) least-squares fit of estimate onto target: (map, scale)."""
-    a_mean, b_mean = estimate.mean(0), target.mean(0)
+    estimate_mean, target_mean = estimate.mean(0), target.mean(0)
     left_singular_vectors, singular_values, vt = np.linalg.svd(
-        (estimate - a_mean).T @ (target - b_mean)
+        (estimate - estimate_mean).T @ (target - target_mean)
     )
     sign = np.diag([1, 1, np.sign(np.linalg.det(left_singular_vectors @ vt))])
     rotation = (left_singular_vectors @ sign @ vt).T
     scale = (
-        (singular_values * np.diag(sign)).sum() / ((estimate - a_mean) ** 2).sum()
+        (singular_values * np.diag(sign)).sum() / ((estimate - estimate_mean) ** 2).sum()
         if with_scale
         else 1.0
     )
-    return (lambda points: scale * (rotation @ (points - a_mean).T).T + b_mean), scale
+    return (lambda points: scale * (rotation @ (points - estimate_mean).T).T + target_mean), scale
 
 
 def fit_yaw(
@@ -276,12 +276,18 @@ def fit_yaw(
 ) -> Callable[[np.ndarray], np.ndarray]:
     """Gravity-aligned fit (yaw + shift, with_scale: + scale) of estimate onto target."""
     estimate_mean, target_mean = estimate.mean(0), target.mean(0)
-    pa, pb = estimate[:, :2] - estimate_mean[:2], target[:, :2] - target_mean[:2]
-    yaw = np.arctan2((pa[:, 0] * pb[:, 1] - pa[:, 1] * pb[:, 0]).sum(), (pa * pb).sum())
+    estimate_xy, target_xy = estimate[:, :2] - estimate_mean[:2], target[:, :2] - target_mean[:2]
+    yaw = np.arctan2(
+        (estimate_xy[:, 0] * target_xy[:, 1] - estimate_xy[:, 1] * target_xy[:, 0]).sum(),
+        (estimate_xy * target_xy).sum(),
+    )
     cos_yaw, sin_yaw = np.cos(yaw), np.sin(yaw)
     rotation = np.array([[cos_yaw, -sin_yaw, 0], [sin_yaw, cos_yaw, 0], [0, 0, 1]])
     scale = (
-        float(((rotation @ (estimate - estimate_mean).T).T[:, :2] * pb).sum() / (pa**2).sum())
+        float(
+            ((rotation @ (estimate - estimate_mean).T).T[:, :2] * target_xy).sum()
+            / (estimate_xy**2).sum()
+        )
         if with_scale
         else 1.0
     )

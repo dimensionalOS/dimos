@@ -220,25 +220,32 @@ fn main() {
                 }
                 // closure i places its source at P(t_i) T_i; the odometry carries that to s_j; predict closure j there
                 let pose = |keyframe_index: usize| local[keyframe_index];
-                let (ti, si, tj, sj) = (
+                let (first_from_pose, first_to_pose, second_from_pose, second_to_pose) = (
                     pose(first_closure.from),
                     pose(first_closure.to),
                     pose(second_closure.from),
                     pose(second_closure.to),
                 );
                 let source_i = (
-                    mat3::mat_mul(&ti.0, &first_closure.rotation),
-                    mat3::add(&ti.1, &mat3::mat_vec(&ti.0, &first_closure.translation)),
+                    mat3::mat_mul(&first_from_pose.0, &first_closure.rotation),
+                    mat3::add(
+                        &first_from_pose.1,
+                        &mat3::mat_vec(&first_from_pose.0, &first_closure.translation),
+                    ),
                 );
-                let step_r = mat3::mat_mul(&mat3::transpose(&si.0), &sj.0);
-                let step_t = mat3::mat_vec(&mat3::transpose(&si.0), &mat3::sub(&sj.1, &si.1));
+                let step_rotation =
+                    mat3::mat_mul(&mat3::transpose(&first_to_pose.0), &second_to_pose.0);
+                let step_translation = mat3::mat_vec(
+                    &mat3::transpose(&first_to_pose.0),
+                    &mat3::sub(&second_to_pose.1, &first_to_pose.1),
+                );
                 let source_j = (
-                    mat3::mat_mul(&source_i.0, &step_r),
-                    mat3::add(&source_i.1, &mat3::mat_vec(&source_i.0, &step_t)),
+                    mat3::mat_mul(&source_i.0, &step_rotation),
+                    mat3::add(&source_i.1, &mat3::mat_vec(&source_i.0, &step_translation)),
                 );
                 let residual = dimos_gsc_pgo::solve::residuals::edge_residual(
                     second_closure,
-                    (&tj.0, &tj.1),
+                    (&second_from_pose.0, &second_from_pose.1),
                     (&source_j.0, &source_j.1),
                 );
                 let (covariance_a, covariance_b) =

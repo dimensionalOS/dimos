@@ -240,16 +240,22 @@ pub fn in_pass_group_of(ends: (usize, usize), others: &[(usize, usize)], span: u
 /// Correlation of two closures' errors from their shared scans, |A ∩ B| / sqrt(|A| |B|), for per-scan-mean errors.
 pub fn shared_scans(first_ends: (usize, usize), second_ends: (usize, usize), half: usize) -> f64 {
     let window = |scan: usize| (scan.saturating_sub(half), scan + half);
-    let inside = |scan: usize, (lo, hi): (usize, usize)| lo <= scan && scan <= hi;
-    let (wa, wb) = (window(first_ends.0), window(second_ends.0));
-    let overlap = (wa.1.min(wb.1) + 1).saturating_sub(wa.0.max(wb.0));
-    let (a_alone, b_alone) = (!inside(first_ends.1, wa), !inside(second_ends.1, wb));
+    let inside = |scan: usize, (start, end): (usize, usize)| start <= scan && scan <= end;
+    let (first_window, second_window) = (window(first_ends.0), window(second_ends.0));
+    let overlap = (first_window.1.min(second_window.1) + 1)
+        .saturating_sub(first_window.0.max(second_window.0));
+    let (first_end_alone, second_end_alone) = (
+        !inside(first_ends.1, first_window),
+        !inside(second_ends.1, second_window),
+    );
     let both = overlap
-        + (a_alone && inside(first_ends.1, wb)) as usize
-        + (b_alone && inside(second_ends.1, wa)) as usize
-        + (first_ends.1 == second_ends.1 && a_alone && b_alone) as usize;
-    let size = |(lo, hi): (usize, usize), alone: bool| (hi - lo + 1 + alone as usize) as f64;
-    both as f64 / (size(wa, a_alone) * size(wb, b_alone)).sqrt()
+        + (first_end_alone && inside(first_ends.1, second_window)) as usize
+        + (second_end_alone && inside(second_ends.1, first_window)) as usize
+        + (first_ends.1 == second_ends.1 && first_end_alone && second_end_alone) as usize;
+    let size =
+        |(start, end): (usize, usize), alone: bool| (end - start + 1 + alone as usize) as f64;
+    both as f64
+        / (size(first_window, first_end_alone) * size(second_window, second_end_alone)).sqrt()
 }
 
 /// Each closure's covariance times 1 + Σ correlations with the others, so closures sharing scans count about once together.
