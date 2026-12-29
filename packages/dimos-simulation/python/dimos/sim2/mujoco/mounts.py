@@ -20,20 +20,20 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from fnmatch import fnmatchcase
 import math
-from typing import Any
 
 import mujoco
 import numpy as np
 
 from dimos.sim2.cbor import NamedCbor
-from dimos.sim2.contacts import CONTACT_STATE
+from dimos.sim2.contacts import CONTACT_STATE, ContactForce, ContactSnapshot
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.mujoco.names import resolve, resolved, short_names
-from dimos.sim2.physics.drives import usd_drives
+from dimos.sim2.physics.drives import UsdDrive, usd_drives
 from dimos.sim2.projection import LAYOUT, property_row
+from dimos.sim2.state import WORLD_PATH
 from dimos.utils.usd_utils.pxr import frame_name
 
-_SINGLE_DOF = (int(mujoco.mjtJoint.mjJNT_HINGE), int(mujoco.mjtJoint.mjJNT_SLIDE))
+SCALAR_JOINTS = (int(mujoco.mjtJoint.mjJNT_HINGE), int(mujoco.mjtJoint.mjJNT_SLIDE))
 
 
 class Mounts:
@@ -66,20 +66,19 @@ class Mounts:
             owners = [robot for robot in self._robots if joint.startswith(robot + "/")]
             if owners:
                 self._joint_owners[joint] = max(owners, key=len)
-        self.layout = property_row("world", LAYOUT, layout)
-        self.initial = {}
+        self.layout = property_row(WORLD_PATH, LAYOUT, layout)
+        self.initial: dict[str, UsdDrive] = {}
         for robot in simulated:
-            for joint, (_, _, target) in usd_drives(
+            for joint, drive in usd_drives(
                 robot.model.usd, robot.model.asset_root, key=frame_name
             ).items():
                 found = resolved(list(joint_ids), f"{robot.robot_id}/{joint}")
                 if found is not None:
-                    self.initial[found] = target
+                    self.initial[found] = drive
         self._contact_rates = {
             r.robot_id: r.contact_rate_hz for r in simulated if r.contact_rate_hz > 0
         }
-        # Resolve scene groups once. A change of layout may change the
-        # population. A typo or an ambiguous rate must still fail at startup.
+        # Selectors resolve once at load, so a typo or an overlap fails at startup.
         objects = self._roots.keys() - self._robots.keys()
         for pattern, rate in (object_contact_rates or {}).items():
             names = sorted(name for name in objects if fnmatchcase(name, pattern))
@@ -93,11 +92,8 @@ class Mounts:
                 if name in self._contact_rates:
                     raise ValueError(f"Overlapping contact rate selectors for {name!r}")
                 self._contact_rates[name] = rate
-        self._contact_next = dict.fromkeys(self._contact_rates, 0.0)
+        self._contact_next = dict.fromkeys(self._contact_rates, 0)
         self._contact_data = mujoco.MjData(self.model) if self._contact_next else None
-        self._body_names = (
-            [self.model.body(i).name for i in range(self.model.nbody)] if self._contact_next else []
-        )
         # Ownership is compiled once, not rediscovered for every contact/tick.
         self._contact_owner = (
             {
@@ -112,8 +108,7 @@ class Mounts:
             else {}
         )
 
-        # Select requested contacts in bulk. A kitchen can contain hundreds
-        # of solver contacts unrelated to the requested hands and props.
+        # Filter in bulk: a kitchen has hundreds of solver contacts nobody asked for.
         self._watched_geom = np.array(
             [bool(self._contact_owner.get(int(body))) for body in model.geom_bodyid],
             dtype=bool,
@@ -125,7 +120,7 @@ class Mounts:
         self.held = {
             robot.robot_id for robot in self._robots.values() if robot.held_until_commanded
         }
-        self._contact_next = dict.fromkeys(self._contact_rates, 0.0)
+        self._contact_next = dict.fromkeys(self._contact_rates, 0)
         self._contacts.clear()
 
     def commanded(self, names: list[str]) -> None:
@@ -134,13 +129,15 @@ class Mounts:
                 self.held.discard(self._joint_owners[name])
 
     def observations(self, data: mujoco.MjData, stamp_ns: int) -> list[NamedCbor]:
-        due = {name for name, when in self._contact_next.items() if data.time + 1e-9 >= when}
+        # Integer nanoseconds, so a deadline never misses its step to float rounding.
+        now_ns = round(data.time * 1e9)
+        due = {name for name, when in self._contact_next.items() if now_ns >= when}
         if due:
             # Refresh derived contacts on a scratch copy. Never disturb solver warm starts.
             assert self._contact_data is not None
             mujoco.mj_copyData(self._contact_data, self.model, data)
             mujoco.mj_forward(self.model, self._contact_data)
-            self._publish_contacts(due, stamp_ns / 1e9)
+            self._publish_contacts(due, stamp_ns / 1e9, now_ns)
         return [self.layout, *self._contacts.values()]
 
     def _entity_roots(self) -> dict[str, int]:
@@ -171,52 +168,61 @@ class Mounts:
                 roots[short[name]] = body
         return roots
 
-    def _publish_contacts(self, due: set[str], stamp: float) -> None:
+    def _publish_contacts(self, due: set[str], stamp: float, now_ns: int) -> None:
         """Only requested entity contacts, over the existing typed world frame."""
         model, data = self.model, self._contact_data
         assert data is not None
-        found: dict[str, list[dict[str, Any]]] = {name: [] for name in due}
-        force = np.zeros(6)
+        found: dict[str, list[ContactForce]] = {name: [] for name in due}
+        force = np.zeros_like(data.cfrc_ext[0])
         contacts = data.contact
         valid = (contacts.efc_address >= 0) & (contacts.geom >= 0).all(axis=1)
         active = np.flatnonzero(valid)
         watched = self._watched_geom[contacts.geom[active]].any(axis=1)
         for index in active[watched].tolist():
             contact = contacts[index]
-            a, b = (int(model.geom_bodyid[g]) for g in (contact.geom1, contact.geom2))
+            body_a, body_b = (int(model.geom_bodyid[g]) for g in (contact.geom1, contact.geom2))
             owners = {
-                owner for body in (a, b) for owner in self._contact_owner[body] if owner in due
+                owner
+                for body in (body_a, body_b)
+                for owner in self._contact_owner[body]
+                if owner in due
             }
             if not owners:
                 continue
             mujoco.mj_contactForce(model, data, index, force)
-            sample = {
-                "body_a": self._body_names[a],
-                "body_b": self._body_names[b],
-                "point": contact.pos.tolist(),
-                "normal_on_b": contact.frame[:3].tolist(),
-                "normal_force_n": max(0.0, float(force[0])),
-            }
+            sample = ContactForce(
+                body_a=self._body_id(body_a),
+                body_b=self._body_id(body_b),
+                point=tuple(contact.pos.tolist()),
+                normal_on_b=tuple(contact.frame[:3].tolist()),
+                normal_force_n=max(0.0, float(force[0])),
+            )
             for owner in owners:
                 found[owner].append(sample)
         for name in due:
             body = self._roots[name]
-            twist = np.empty(6)
+            twist = np.empty_like(data.cvel[0])
             mujoco.mj_objectVelocity(model, data, mujoco.mjtObj.mjOBJ_XBODY, body, twist, 0)
             velocity = twist[[3, 4, 5, 0, 1, 2]]
-            self._contacts[name] = property_row(
-                self._body_ids[body - 1],
-                CONTACT_STATE,
-                {
-                    "ts": stamp,
-                    "entity": name,
-                    "backend": "mujoco",
-                    "pose": [*data.xpos[body].tolist(), *data.xquat[body, [1, 2, 3, 0]].tolist()],
-                    "velocity": velocity.tolist(),
-                    "contacts": found[name],
-                },
+            snapshot = ContactSnapshot(
+                ts=stamp,
+                entity=name,
+                backend="mujoco",
+                pose=(*data.xpos[body].tolist(), *data.xquat[body, [1, 2, 3, 0]].tolist()),
+                velocity=tuple(velocity.tolist()),
+                contacts=tuple(found[name]),
             )
-            self._contact_next[name] = float(data.time) + 1 / self._contact_rates[name]
+            self._contacts[name] = property_row(
+                self._body_ids[body - 1], CONTACT_STATE, snapshot.model_dump(mode="json")
+            )
+            # From the previous deadline, so a period that is not a whole number of steps does not drift.
+            period_ns = round(1e9 / self._contact_rates[name])
+            due_next = self._contact_next[name] + period_ns
+            self._contact_next[name] = due_next if due_next > now_ns else now_ns + period_ns
+
+    def _body_id(self, body: int) -> str:
+        """The id a WorldState gives ``body``, or the world's own path for the world body."""
+        return self._body_ids[body - 1] if body else WORLD_PATH
 
     def _joints_of(self, name: str, body: int) -> tuple[list[int], list[str]]:
         """The single-dof joints in this body's subtree, not its kinematic tree, whose root is the scene frame the robot hangs off."""
@@ -225,7 +231,7 @@ class Mounts:
             j
             for j in range(model.njnt)
             if self._descends(int(model.jnt_bodyid[j]), body)
-            and int(model.jnt_type[j]) in _SINGLE_DOF
+            and int(model.jnt_type[j]) in SCALAR_JOINTS
         ]
         prefix = f"{name}/" if name in self._robots else ""
         return joints, [model.joint(j).name.removeprefix(prefix) for j in joints]

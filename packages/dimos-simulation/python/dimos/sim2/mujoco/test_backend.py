@@ -15,7 +15,6 @@
 import contextlib
 from pathlib import Path
 import threading
-import time
 from typing import Any
 import uuid
 
@@ -141,6 +140,18 @@ def test_offline_advance_applies_actions_and_refreshes_exact_physics_steps(
         with pytest.raises(ValueError, match="nonnegative"):
             backend.advance(-1)
         assert backend.data.time == pytest.approx(10 * backend.model.opt.timestep)
+
+
+def test_offline_advance_keeps_a_held_robot_still_until_its_first_command(
+    world: UsdModel, robot_model: UsdModel
+) -> None:
+    held = [SimulatedRobot("dog", robot_model, held_until_commanded=True)]
+    with contextlib.closing(MujocoBackend(world, held)) as backend:
+        initial = backend.data.qpos.copy()
+        backend.advance(50)
+        np.testing.assert_array_equal(initial, backend.data.qpos)
+        backend.advance(50, [JointTargets("dog", ("neck",), effort=(0.5,))])
+        assert not np.array_equal(initial, backend.data.qpos)
 
 
 def test_offline_substeps_observe_each_solve_without_altering_motion(
@@ -296,15 +307,15 @@ def test_the_world_usd_is_served_while_physics_is_still_compiling(
     class _StillCompiling(MujocoBackend):
         def load(self, scene, dt_ns, gravity_world=(0.0, 0.0, -9.81)):
             compiling.set()
-            assert compiled.wait(timeout=10)
+            compiled.wait()
             super().load(scene, dt_ns, gravity_world)
 
-    monkeypatch.setattr(sim_protocol, "compose_scene", lambda _hardware: world)
+    monkeypatch.setattr(sim_protocol, "compose_scene", lambda *_: world)
     sim_module = SimModule(backend=_StillCompiling)
     building = threading.Thread(target=sim_module._begin_scene, args=([],))
     building.start()
     try:
-        assert compiling.wait(timeout=10)
+        compiling.wait()
         assert sim_module.get_world_usd() == world.usd
     finally:
         compiled.set()
@@ -403,6 +414,7 @@ def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to
     world: UsdModel, robot_model: UsdModel
 ) -> None:
     backend = MujocoBackend(world, [SimulatedRobot("dog", robot_model, odom_frame="world")])
+    backend.wall_origin_ns = 7_000_000_000
     seen = DeviceState()
     seen.apply(WorldState.lcm_decode(backend.frame().lcm_encode()))
     dog = _seen(seen, "dog")
@@ -410,7 +422,7 @@ def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to
     assert dog.cbor[ODOM_FRAME] == "world"
     assert seen.joints("dog")[0] == ["neck"]
     assert _pose(seen, "crate")[:3] == pytest.approx([0, 2, 0.5])
-    assert seen.time == pytest.approx(time.time(), abs=5.0)
+    assert seen.time == pytest.approx(7.0)
 
     # Velocity and acceleration come from MuJoCo, linear then angular in world axes, without gravity.
     model, data = backend.model, backend.data
@@ -438,7 +450,7 @@ def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to
     target = JointTargets("dog", ("neck",), effort=(0.5,))
     packet = ActionCommand.lcm_decode(seen.action(target, valid_for_ns=1).lcm_encode())
     assert packet.based_on_time_ns == round(data.time * 1e9)
-    joint_commands, cbor_commands = named_action(packet, entity_paths(backend.snapshot()))
+    joint_commands, cbor_commands = named_action(packet, entity_paths(backend.frame()))
     assert list(joint_commands[0].joint_names) == ["dog/neck"]
     backend.apply_action(joint_commands, cbor_commands)
     assert backend.data.ctrl[backend.model.actuator("dog/neck").id] == 0.5
@@ -491,8 +503,7 @@ def test_contact_sampling_preserves_trajectory_and_measures_current_capture(worl
         stamps = set()
         contact_samples = []
         for _ in range(500):
-            # Exercise the actual mj_step -> frame order, without advance()'s
-            # extra forward pass hiding changes to the integration state.
+            # Plain mj_step, so advance()'s extra forward pass cannot hide a change to the integration.
             mujoco.mj_step(baseline.model, baseline.data)
             mujoco.mj_step(observed.model, observed.data)
             baseline.frame()
@@ -511,13 +522,14 @@ def test_contact_sampling_preserves_trajectory_and_measures_current_capture(worl
             assert sample.ts == pytest.approx(mirror.time, abs=1e-9)
             assert sample.pose[:3] == pytest.approx(observed.data.qpos[:3], abs=1e-9)
             contact_samples.extend(sample.contacts)
-        assert len(stamps) == 50
+        # 50 Hz over a second of steps, deadlines on the 20 ms grid from 0 s to 1 s inclusive.
+        assert len(stamps) == 51
         assert contact_samples
         ground = [c for c in contact_samples if c.body_a == "world"]
         assert ground
         assert all(c.normal_on_b == pytest.approx((0, 0, 1)) for c in ground)
         assert max(c.normal_force_n for c in ground) > 10
-        assert all(prop.key != CONTACT_STATE for prop in baseline.snapshot().cbor_observations)
+        assert all(prop.key != CONTACT_STATE for prop in baseline.frame().cbor_observations)
         # A new sample must explicitly clear contacts after lifting the robot.
         observed.data.qpos[2] += 10
         observed.advance(10)
@@ -553,8 +565,8 @@ def test_scene_object_contacts_measure_support_independent_of_robot(
                 snapshot = ContactSnapshot.model_validate(entity.cbor[CONTACT_STATE])
                 assert snapshot.entity == name
                 samples[name].add(snapshot.ts)
-        assert [len(stamps) for stamps in samples.values()] == [50, 25]
-        state = plain.snapshot()
+        assert [len(stamps) for stamps in samples.values()] == [51, 26]
+        state = plain.frame()
         contacts = [
             entity_paths(state)[prop.entity_id]
             for prop in state.cbor_observations
@@ -567,13 +579,18 @@ def test_scene_object_contacts_measure_support_independent_of_robot(
             sum(c.normal_force_n for c in snapshot.contacts if "world" in (c.body_a, c.body_b)) > 1
         )
         assert all("dog" not in c.body_a + c.body_b for c in snapshot.contacts)
-        z = (
+        # Contacts name bodies as the WorldState does, so a reader can match them to its rows.
+        assert {name for c in snapshot.contacts for name in (c.body_a, c.body_b)} <= {
+            *watched.body_ids,
+            "world",
+        }
+        crate_height = (
             watched.model.jnt_qposadr[
                 watched.model.body_jntadr[watched.model.body("/scene/Geometry/crate").id]
             ]
             + 2
         )
-        watched.data.qpos[z] += 1
+        watched.data.qpos[crate_height] += 1
         watched.advance(20)
         mirror.apply(watched.frame())
         crate = mirror.entity("crate")

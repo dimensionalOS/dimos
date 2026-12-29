@@ -47,14 +47,15 @@ class SceneConfig(ModuleConfig):
     hardware_reask_interval: float = Field(default=1.0, gt=0)
 
 
-def when_scene_modules_started(module: Module, compose: Callable[[list[Any]], None]) -> None:
-    """Collect one deployment's providers before composing its immutable scene.
-
-    Hardware starts its file service in start(). Keep the coordinator's order
-    independent of the order in which the module events reach each worker.
-    """
+def when_scene_modules_started(
+    module: Module,
+    compose: Callable[[list[Any]], None],
+    fail: Callable[[Exception], None],
+) -> None:
+    """Call ``compose`` once every deployed provider has started (in deployment order), or ``fail`` if one crashes first."""
     names = module.config.deployed_modules
     if not names:
+        compose([])
         return
     clients: dict[str, RPCClient] = {}
     complete = False
@@ -63,7 +64,10 @@ def when_scene_modules_started(module: Module, compose: Callable[[list[Any]], No
         nonlocal complete
         if complete or event.name not in names:
             return
-        if event.gone:
+        if event.event == "module_crashed":
+            complete = True
+            fail(RuntimeError(f"scene provider {event.name} crashed: {event.error}"))
+        elif event.gone:
             clients.pop(event.name, None)
         elif event.event == "module_started":
             clients[event.name] = module.module_client(event)

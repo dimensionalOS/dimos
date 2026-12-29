@@ -15,6 +15,7 @@
 
 """Load the composed USD directly with MuJoCo's native USD importer."""
 
+from collections import Counter
 from importlib import import_module
 from importlib.util import find_spec
 from pathlib import Path
@@ -23,7 +24,9 @@ import sys
 import mujoco
 
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.constants import STANDARD_GRAVITY
 from dimos.sim2.description import materialize_scene
+from dimos.sim2.mujoco.names import follow, tendon_paths
 from dimos.sim2.scene import is_spawn_point
 from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.frames import named_frame_paths, world_frame_prims
@@ -32,8 +35,7 @@ from dimos.utils.usd_utils.pxr import layer_from, load_pxr, open_stage
 
 def register_usd_reader() -> None:
     """Load the optional native importer before asking MuJoCo to read a USD layer."""
-    # On Linux MuJoCo's USD plugin exports symbols that can crash a
-    # subsequently loaded Drake parser. Use the same order as test collection.
+    # On Linux, MuJoCo's USD plugin crashes a Drake parser loaded after it, so load Drake first.
     if sys.platform == "linux" and find_spec("pydrake") is not None:
         import_module("pydrake.multibody.parsing")
     try:
@@ -47,21 +49,25 @@ def register_usd_reader() -> None:
 
 def build_scene(
     scene: UsdModel,
-    dt_ns: int = 2_000_000,
+    dt_ns: int | None = None,
     *,
     kinematic: bool = False,
-    gravity_world: tuple[float, float, float] = (0, 0, -9.81),
+    gravity_world: tuple[float, float, float] = STANDARD_GRAVITY,
 ) -> mujoco.MjSpec:
-    if not 0 < dt_ns <= 20_000_000:
-        raise ValueError("dt must be in (0, .02] seconds")
+    """The scene's MjSpec, stepping every ``dt_ns`` (default: the scene's own timestep)."""
+    if dt_ns is not None and dt_ns <= 0:
+        raise ValueError("dt must be positive")
     register_usd_reader()
-    root = str(scene.source_path.parent) if scene.source_path else ""
+    # Absolute, so the cached copy still finds assets next to a scene opened by a relative path.
+    root = str(scene.source_path.absolute().parent) if scene.source_path else ""
     usd = resolve_usd_assets(scene.usd, root)
     if kinematic:
         pxr = load_pxr()
+        visible_groups = {
+            group for group, shown in enumerate(mujoco.MjvOption().geomgroup) if shown
+        }
         stage = pxr.Usd.Stage.Open(layer_from(pxr, usd, "sensor geometry", root or None))
-        # Removing joints makes the importer produce independent bodies. Keep
-        # the exact geometry and body IDs; observations provide their poses.
+        # Without joints every body is independent; observations give their poses.
         remove = []
         for prim in list(stage.Traverse()):
             if not prim:
@@ -77,16 +83,14 @@ def build_scene(
                     remove.append(prim.GetPath())
                     continue
                 group = prim.GetAttribute("mjc:group").Get()
+                # Hidden collision hulls (invisible, or in a group MuJoCo's viewer hides) need no render or raycast.
                 if pxr.UsdGeom.Imageable(
                     prim
                 ).ComputeVisibility() == pxr.UsdGeom.Tokens.invisible or (
-                    group is not None and group >= 3
+                    group is not None and group not in visible_groups
                 ):
-                    # Query scenes contain optical surfaces. Hidden collision
-                    # hulls remain in physics, but need no render/raycast resources.
                     remove.append(prim.GetPath())
-        # Deactivation also hides geometry contributed by referenced layers;
-        # deleting only the local spec would expose that weaker geometry again.
+        # Deactivate, not delete: deleting the local spec would expose a referenced layer's geometry again.
         with pxr.Sdf.ChangeBlock():
             for path in remove:
                 pxr.Sdf.CreatePrimInLayer(stage.GetRootLayer(), path).active = False
@@ -96,7 +100,8 @@ def build_scene(
     if kinematic:
         add_named_sites(spec, Path(str(local.source_path)))
     _bind_names(spec, local)
-    spec.option.timestep = dt_ns / 1e9
+    if dt_ns is not None:
+        spec.option.timestep = dt_ns / 1e9
     spec.option.gravity = gravity_world
     spec.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
     spec.compiler.fusestatic = False
@@ -146,7 +151,6 @@ def add_named_sites(spec: mujoco.MjSpec, layer: Path) -> None:
         quat = placed.GetRotation().GetQuat()
         body.add_site(
             name=str(path),
-            size=(0.001, 0.001, 0.001),
             rgba=(0, 0, 0, 0),
             pos=list(placed.GetTranslation()),
             quat=[quat.GetReal(), *quat.GetImaginary()],
@@ -157,6 +161,7 @@ def _bind_names(spec: mujoco.MjSpec, scene: UsdModel) -> None:
     """Bind native paths to the same mounted frame IDs as HardwareModule."""
     prims = world_frame_prims(open_stage(scene.usd, root=scene.asset_root))
     frames = {path: name for name, path in prims.items()}
+    wraps = tendon_paths(spec)
     names = {}
     for kind in ("bodies", "joints", "sites", "cameras"):
         used: set[str] = set()
@@ -171,26 +176,15 @@ def _bind_names(spec: mujoco.MjSpec, scene: UsdModel) -> None:
             used.add(name)
             names[old] = name
             element.name = name
-    # Follow references when replacing importer-generated paths, as in Jeff's loader.
-    for kind, fields in {
-        "actuators": ("target", "refsite", "slidersite"),
-        "sensors": ("objname", "refname"),
-        "equalities": ("name1", "name2"),
-        "excludes": ("bodyname1", "bodyname2"),
-    }.items():
-        for element in getattr(spec, kind):
-            for field in fields:
-                value = getattr(element, field)
-                if value in names:
-                    setattr(element, field, names[value])
+    follow(spec, names, wraps)
+    # An actuator takes its target's name when it is the only one driving it.
+    targets = Counter(actuator.target for actuator in spec.actuators)
+    taken = {actuator.name for actuator in spec.actuators}
+    actuators = {}
     for actuator in spec.actuators:
-        actuator.name = actuator.target
-
-
-def compile_scene(
-    scene: UsdModel,
-    dt_ns: int = 2_000_000,
-    *,
-    gravity_world: tuple[float, float, float] = (0, 0, -9.81),
-) -> mujoco.MjModel:
-    return build_scene(scene, dt_ns, gravity_world=gravity_world).compile()
+        if targets[actuator.target] == 1 and actuator.target not in taken:
+            taken.discard(actuator.name)
+            taken.add(actuator.target)
+            actuators[actuator.name] = actuator.target
+            actuator.name = actuator.target
+    follow(spec, actuators)

@@ -19,6 +19,7 @@ from threading import Lock
 from time import monotonic
 from typing import TYPE_CHECKING
 
+from pydantic import BaseModel, PositiveFloat, PositiveInt
 from reactivex import interval
 
 from dimos.utils.logging_config import setup_logger
@@ -27,26 +28,37 @@ if TYPE_CHECKING:
     from dimos.core.module import Module
 
 logger = setup_logger()
-WARNING_INTERVAL_S = 5.0
-MIN_WINDOW_SAMPLES = 10
-MIN_RATE_FRACTION = 0.9
+
+
+class PublicationRateConfig(BaseModel):
+    # The shortest window a rate is judged over; longer ignores longer stalls.
+    window_s: PositiveFloat = 5.0
+    # A window also spans this many expected outputs, so slow outputs are not judged on one or two.
+    min_window_samples: PositiveInt = 10
+    # Warn below this fraction of the requested rate.
+    min_rate_fraction: PositiveFloat = 0.9
 
 
 class PublicationRate:
     """Count completed publications and warn on sustained throughput below the requested Hz.
 
-    Call begin when ready to process the first input, then published after each
-    successful output. The module owns the periodic check, including when no
-    further output arrives. A camera counts one complete RGB/depth/info batch.
+    Call begin when ready for the first input, then published after each output (a camera counts one RGB/depth/info batch).
     """
 
-    def __init__(self, module: "Module", output: str, hz: float) -> None:
+    def __init__(
+        self,
+        module: "Module",
+        output: str,
+        hz: float,
+        config: PublicationRateConfig | None = None,
+    ) -> None:
         if not math.isfinite(hz) or hz <= 0:
             raise ValueError("publication rate must be finite and positive")
         self._module = module
         self._output = output
         self._hz = hz
-        self._window_s = max(WARNING_INTERVAL_S, MIN_WINDOW_SAMPLES / hz)
+        self._config = config or PublicationRateConfig()
+        self._window_s = max(self._config.window_s, self._config.min_window_samples / hz)
         self._lock = Lock()
         self._since: float | None = None
         self._published = 0
@@ -75,7 +87,7 @@ class PublicationRate:
             self._since, self._published = now, 0
         actual_hz = count / elapsed
         expected = self._hz * elapsed
-        if count < expected * MIN_RATE_FRACTION:
+        if count < expected * self._config.min_rate_fraction:
             logger.warning(
                 "Sim2 output is below its requested publication rate",
                 module=self._module.config.instance_name or type(self._module).__name__,

@@ -25,6 +25,7 @@ from dimos.sim2.state import ORIENTATION, POSITION, body_names, body_rows
 
 
 def pose_array(pose: Pose) -> NDArray[np.float64]:
+    """A pose as [x, y, z, qx, qy, qz, qw], the layout the lidar raycasters take."""
     p, q = pose.position, pose.orientation
     return np.asarray([p.x, p.y, p.z, q.x, q.y, q.z, q.w])
 
@@ -34,7 +35,7 @@ def poses_by_id(sample: WorldState) -> dict[str, Pose]:
         raise ValueError("complete body poses require unique IDs and matching count")
     rows = body_rows(sample)
     if not np.isfinite(rows).all() or not np.allclose(
-        np.linalg.norm(rows[:, ORIENTATION], axis=1), 1, atol=1e-6
+        np.linalg.norm(rows[:, ORIENTATION], axis=1), 1
     ):
         raise ValueError("invalid body pose")
     return {
