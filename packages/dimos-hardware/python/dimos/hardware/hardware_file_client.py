@@ -113,7 +113,9 @@ def _fetch_tree(
     unsubscribe = responses.subscribe(fetching.on_reply)
     try:
         fetching.advance()
-        while not fetching.done.wait(timeout=reask_interval):
+        while not fetching.done.wait(
+            timeout=max(0.0, min(reask_interval, give_up_at - time.monotonic()))
+        ):
             if time.monotonic() >= give_up_at:
                 raise TimeoutError(
                     f"Hardware files for {fetching.namespace!r} timed out. Check the serving module's USD verification and file streams."
