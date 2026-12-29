@@ -27,7 +27,7 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.description import joint_paths
 from dimos.sim2.sensors.sampling import Acquisition
-from dimos.sim2.state import ORIENTATION, POSITION, body_rows
+from dimos.sim2.state import ORIENTATION, POSITION, body_names, body_rows, joint_names, joint_rows
 
 if TYPE_CHECKING:
     from dimos.core.coordination.blueprints import Blueprint
@@ -63,12 +63,12 @@ class SimHardwareModule(HardwareModule):
         if not self._tf_acquisition.due(sample.header):
             return
         stamp = sample.acquired_at_wall_ns / 1e9
-        q = dict(zip(sample.joint_truth.name, sample.joint_truth.position, strict=True))
+        q = dict(zip(joint_names(sample), joint_rows(sample)[:, 0], strict=True))
         positions = {name: q[path] for name, path in self._joint_paths.items() if path in q}
         edges = self.static_transforms(stamp) + self.moving_transforms(positions, stamp)
         poses = {"world": np.eye(4)}
         needed = {frame for edge in edges for frame in (edge.frame_id, edge.child_frame_id)}
-        for name, row in zip(sample.body_ids, body_rows(sample), strict=True):
+        for name, row in zip(body_names(sample), body_rows(sample), strict=True):
             if name not in needed:
                 continue
             matrix = np.eye(4)

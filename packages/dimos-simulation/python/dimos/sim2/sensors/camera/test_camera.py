@@ -26,6 +26,7 @@ from dimos.sim2.description import scene_revision
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer, normalize_legacy_lights
+from dimos.sim2.state import named_world_state
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 # Requires an offscreen OpenGL context on the graphics-capable runner.
@@ -293,13 +294,10 @@ def test_depth_is_optical_axis_metres_and_matches_color_silhouette(mujoco_usd, d
     try:
         backend.load(scene, 2_000_000)
         bodies = backend.read_bodies()
-        sample = WorldState(
-            header=SampleHeader(),
-            model_revision=scene_revision(scene),
-            body_ids_length=len(bodies),
-            body_ids=list(backend.body_ids),
-            body_values_length=bodies.size,
-            body_values=bodies.ravel().tolist(),
+        sample = named_world_state(
+            WorldState(header=SampleHeader(), model_revision=scene_revision(scene)),
+            list(backend.body_ids),
+            bodies,
         )
         camera = CameraConfig(
             "world/camera",
@@ -360,13 +358,10 @@ def test_a_camera_on_a_usd_camera_prim_looks_down_its_minus_z(mujoco_usd):
     try:
         backend.load(scene, 2_000_000)
         rows = backend.read_bodies()
-        sample = WorldState(
-            header=SampleHeader(),
-            model_revision=scene_revision(scene),
-            body_ids_length=len(rows),
-            body_ids=list(backend.body_ids),
-            body_values_length=rows.size,
-            body_values=rows.ravel().tolist(),
+        sample = named_world_state(
+            WorldState(header=SampleHeader(), model_revision=scene_revision(scene)),
+            list(backend.body_ids),
+            rows,
         )
         camera = CameraConfig(
             "optical",
@@ -452,13 +447,10 @@ def test_optical_frame_offset_under_an_articulated_housing_is_preserved(mujoco_u
     try:
         backend.load(scene, 2_000_000)
         rows = backend.read_bodies()
-        sample = WorldState(
-            header=SampleHeader(),
-            model_revision=scene_revision(scene),
-            body_ids_length=len(rows),
-            body_ids=list(backend.body_ids),
-            body_values_length=rows.size,
-            body_values=rows.ravel().tolist(),
+        sample = named_world_state(
+            WorldState(header=SampleHeader(), model_revision=scene_revision(scene)),
+            list(backend.body_ids),
+            rows,
         )
         config = CameraConfig(
             "optical",

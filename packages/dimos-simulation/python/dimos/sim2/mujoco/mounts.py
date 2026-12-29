@@ -25,7 +25,7 @@ from typing import Any
 import mujoco
 import numpy as np
 
-from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
+from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.contacts import CONTACT_STATE
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.mujoco.names import resolve, resolved, short_names
@@ -51,7 +51,7 @@ class Mounts:
         self._body_ids = body_ids
         self._robots = {robot.robot_id: robot for robot in simulated}
         self._roots = self._entity_roots()
-        self._contacts: dict[str, CborObservation] = {}
+        self._contacts: dict[str, NamedCbor] = {}
         self._joint_owners: dict[str, str] = {}
         self.held: set[str] = set()
         layout = []
@@ -133,7 +133,7 @@ class Mounts:
             if name in self._joint_owners:
                 self.held.discard(self._joint_owners[name])
 
-    def observations(self, data: mujoco.MjData, stamp_ns: int) -> list[CborObservation]:
+    def observations(self, data: mujoco.MjData, stamp_ns: int) -> list[NamedCbor]:
         due = {name for name, when in self._contact_next.items() if data.time + 1e-9 >= when}
         if due:
             # Refresh derived contacts on a scratch copy. Never disturb solver warm starts.

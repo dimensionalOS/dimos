@@ -18,11 +18,11 @@ import mujoco
 import numpy as np
 
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
-from dimos.sim2.state import ORIENTATION, body_rows
+from dimos.sim2.state import ORIENTATION, body_names, body_rows
 
 
 class MujocoGeometry:
-    def __init__(self, model: mujoco.MjModel, revision: str) -> None:
+    def __init__(self, model: mujoco.MjModel, revision: int) -> None:
         self.model = model
         self.data = mujoco.MjData(model)
         self.revision = revision
@@ -60,7 +60,7 @@ class MujocoGeometry:
     def set_poses(self, sample: WorldState) -> None:
         if sample.incremental or sample.model_revision != self.revision:
             raise ValueError("body pose sample does not match the resolved scene")
-        layout = tuple(sample.body_ids)
+        layout = tuple(body_names(sample))
         if self._layout != layout:
             index = {name: i for i, name in enumerate(layout)}
             if len(layout) != len(self.body_ids) or index.keys() != set(self.body_ids):

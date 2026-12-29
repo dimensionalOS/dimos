@@ -22,7 +22,6 @@ from queue import Empty, Full, Queue
 import threading
 import time
 from typing import Any, ClassVar, cast
-import uuid
 
 from pydantic import PositiveInt
 from reactivex.disposable import Disposable
@@ -43,10 +42,16 @@ from dimos.sim2.description import (
 )
 from dimos.sim2.devices import meeting
 from dimos.sim2.pacing import Waker, WallClock
-from dimos.sim2.physics.interface import MountedBackend, PhysicsBackend, capture
+from dimos.sim2.physics.interface import (
+    MountedBackend,
+    PhysicsBackend,
+    capture,
+    entity_paths_of,
+    named_action,
+)
 from dimos.sim2.protocols.devices import SimulatedRobotSpec
 from dimos.sim2.publication import PublicationRate
-from dimos.sim2.state import changes_from
+from dimos.sim2.state import WORLD_ID, WORLD_PATH, changes_from, hashed_id, naming, random_clock_id
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -104,7 +109,7 @@ class SimModule(Module):
         self._composed: Future[None] = Future()
         self._first_sample = threading.Event()
         self._threads: list[threading.Thread] = []
-        self._clock_id = uuid.uuid4().hex
+        self._clock_id = random_clock_id()
         # _sim_ns is sim time since start; the stamps (_time_ns) are a wall start plus it on wall time.
         self._epoch = self._time_ns = self._sim_ns = 0
         self._observations: Queue[WorldState] = Queue(4)
@@ -272,7 +277,9 @@ class SimModule(Module):
         self._backend.load(self._scene, c.dt_ns, c.gravity_world)
         if not set(c.joint_ids) <= set(self._backend.joint_ids):
             raise ValueError("unknown exported joint")
-        self._entities = {"world", *self._backend.body_ids, *self._backend.joint_ids}
+        ids, _ = naming(entity_paths_of(self._backend))
+        self._paths = {WORLD_ID: WORLD_PATH, **{entity: path for path, entity in ids.items()}}
+        self._joint_paths = {ids[path]: path for path in self._backend.joint_ids}
         self._set_status(status="running")
         self._ready.set_result(None)
 
@@ -281,7 +288,7 @@ class SimModule(Module):
             clock_id=self._clock_id,
             epoch=self._epoch,
             time_ns=self._time_ns,
-            source_id=source,
+            source_id=hashed_id(source),
             sequence=self._time_ns // self.config.dt_ns,
             frame_id=frame,
         )
@@ -337,13 +344,13 @@ class SimModule(Module):
                     raise ValueError("invalid CBOR command count")
                 if not command.joint_commands and not command.cbor_commands:
                     raise ValueError("empty action")
-                validate_cbor_entries(
-                    command.cbor_commands,
-                    self._entities,
+                validate_cbor_entries(command.cbor_commands, set(self._paths))
+                joint_commands, cbor_commands = named_action(
+                    command, self._paths, self._joint_paths
                 )
-                names = {name for row in command.joint_commands for name in row.joint_names}
+                names = {name for row in joint_commands for name in row.joint_names}
                 # Backend validates the whole action before changing any native state.
-                self._backend.apply_action(command.joint_commands, command.cbor_commands)
+                self._backend.apply_action(joint_commands, cbor_commands)
                 self._expires.update((n, command.valid_until_ns) for n in names)
                 self._sequences[h.source_id] = h.sequence
                 with self._status_lock:

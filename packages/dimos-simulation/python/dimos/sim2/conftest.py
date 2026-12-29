@@ -31,14 +31,15 @@ from reactivex.testing import TestScheduler
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
-from dimos.msgs.raw.std_msgs.Header import Header
-from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
+from dimos.msgs.raw.world_msgs.JointCommand import JointCommand as WorldJointCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.modules.sim import SimConfig, SimModule
+from dimos.sim2.physics.interface import capture as capture_state, entity_paths_of
 from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.state import entity_ids, hashed_id, naming
 
 
 @pytest.fixture
@@ -76,27 +77,14 @@ def backend(mujoco_usd, world):
 @pytest.fixture
 def poses(backend, world):
     def capture(time_ns=0, epoch=0):
-        bodies = backend.read_bodies()
         header = SampleHeader(
-            clock_id="test",
+            clock_id=hashed_id("test"),
             epoch=epoch,
             time_ns=time_ns,
-            source_id="sim/observations",
+            source_id=hashed_id("sim/observations"),
             frame_id="world",
         )
-        joints = backend.read_joints(backend.joint_ids)
-        sec, nsec = divmod(time_ns, 1_000_000_000)
-        joints.header = Header(stamp=Time(sec=sec, nsec=nsec))
-        return WorldState(
-            header=header,
-            acquired_at_wall_ns=time_ns,
-            model_revision=scene_revision(world),
-            body_ids_length=len(bodies),
-            body_ids=list(backend.body_ids),
-            body_values_length=bodies.size,
-            body_values=bodies.ravel().tolist(),
-            joint_truth=joints,
-        )
+        return capture_state(backend, header, scene_revision(world), acquired_at_wall_ns=time_ns)
 
     return capture
 
@@ -171,9 +159,24 @@ def motor_commands():
 
 
 @pytest.fixture
-def command(motor_commands):
+def command(world):
+    """An ActionCommand stamped as a sample (or its header), addressing joints by path; a bare header resolves them on the pushers world unmounted."""
+    unmounted: dict[str, int] = {}
+
+    def joint_ids(names, state):
+        if state is not None:
+            ids = entity_ids(state)
+        else:
+            if not unmounted:
+                backend = MujocoBackend()
+                backend.load(world, 2_000_000)
+                unmounted.update(naming(entity_paths_of(backend))[0])
+                backend.close()
+            ids = unmounted
+        return [ids[name] for name in names]
+
     def make(
-        header,
+        sample,
         names=("world/world/left_mount/cartesian_pusher/joints/slide_x",),
         positions=(0.2,),
         # The longest validity the sim accepts, so no delivery delay a test can see outlasts it.
@@ -182,19 +185,37 @@ def command(motor_commands):
         kd=20.0,
         effort=0.0,
     ):
+        state = sample if isinstance(sample, WorldState) else None
+        header = sample.header if state is not None else sample
+        ids = joint_ids(names, state)
         return ActionCommand(
             header=SampleHeader(
                 clock_id=header.clock_id,
                 epoch=header.epoch,
                 time_ns=header.time_ns,
-                source_id="test",
+                source_id=hashed_id("test"),
                 sequence=header.sequence,
             ),
             based_on_time_ns=header.time_ns,
             apply_at_ns=header.time_ns,
             valid_until_ns=header.time_ns + round(ttl * 1e9),
             joint_commands_length=5,
-            joint_commands=motor_commands(names, positions, kp=kp, kd=kd, effort=effort),
+            joint_commands=[
+                WorldJointCommand(
+                    interface_name=interface,
+                    joint_ids_length=len(ids),
+                    joint_ids=ids,
+                    values_length=len(values),
+                    values=list(values),
+                )
+                for interface, values in (
+                    ("position", positions),
+                    ("velocity", [0.0] * len(ids)),
+                    ("kp", [kp] * len(ids)),
+                    ("kd", [kd] * len(ids)),
+                    ("effort", [effort] * len(ids)),
+                )
+            ],
         )
 
     return make
