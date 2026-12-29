@@ -139,8 +139,15 @@ class PushEnvironment(Environment):
         self._observe_until(sim, end_ns, deadline=monotonic() + 5)
 
     def _observe_until(self, sim: "ModuleProxy", end_ns: int, *, deadline: float) -> None:
+        def reached() -> bool:
+            status = sim.status.call_with_timeout(_remaining(deadline))
+            if status.get("status") == "fault":
+                reason = status.get("error") or status.get("publication_error")
+                raise RuntimeError(f"simulation failed during evaluation: {reason}")
+            return bool(status["time_ns"] >= end_ns)
+
         wait_until(
-            lambda: sim.status.call_with_timeout(_remaining(deadline))["time_ns"] >= end_ns,
+            reached,
             timeout=_remaining(deadline),
             interval=0.01,
         )
@@ -230,6 +237,20 @@ def test_stalled_simulation_does_not_renew_the_settling_budget(tmp_path, world, 
     sim.status.call_with_timeout.assert_called_once_with(0.125)
     assert not environment._rows
     sim.submit.assert_not_called()
+
+
+def test_settling_propagates_physics_failures(tmp_path, world, mocker):
+    environment = PushEnvironment(world, oracle_path=tmp_path / "oracle.npz")
+    sim = environment._sim = mocker.Mock()
+    sim.inspect.call_with_timeout.return_value.header.time_ns = 0
+    sim.status.call_with_timeout.return_value = {
+        "status": "fault",
+        "time_ns": 0,
+        "error": "solver failure",
+    }
+    with pytest.raises(RuntimeError, match="solver failure"):
+        environment.settle(1.0)
+    assert not environment._rows
 
 
 def test_actual_physical_outcome_grades_push_and_noop_differently(

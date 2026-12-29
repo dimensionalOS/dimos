@@ -28,6 +28,7 @@ from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import GpuLidarSweep
 from dimos.sim2.sensors.lidar.raycasters.lidar_render import RaycastConfig
+from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
 from dimos.sim2.sensors.poses import _PoseSensorModule
 
@@ -68,7 +69,7 @@ class LidarRenderModule(_PoseSensorModule):
                 if requested.startswith("/")
                 else "/".join(filter(None, (self.namespace, requested)))
             )
-            matches = [m for m in modules if m.instance_name == device_name]
+            matches = [module for module in modules if module.instance_name == device_name]
             if len(matches) != 1 or "lidar_config" not in matches[0].rpcs:
                 raise ValueError(f"no lidar device named {device_name!r}")
             device = matches[0]
@@ -116,15 +117,34 @@ class LidarRenderModule(_PoseSensorModule):
         groups: dict[tuple[str, ...], list[LidarSweep]] = {}
         for sweep in self._sweeps.values():
             groups.setdefault(tuple(sorted(sweep.sensor.excluded_bodies)), []).append(sweep)
+
+        loads = 0
+
+        def load(excluded: tuple[str, ...]) -> Raycaster:
+            nonlocal loads
+            caster = factory()
+            self._raycasters.append(caster)
+            caster.load(scene, excluded)
+            loads += 1
+            return caster
+
         for excluded, sweeps in groups.items():
-            raycaster = factory()
-            self._raycasters.append(raycaster)
-            raycaster.load(scene, excluded)
+            raycaster = load(excluded)
+            shared = False
             for sweep in sweeps:
-                sweep.open(raycaster)
+                frame = sweep.sensor.frame_id
+                if isinstance(raycaster, RaySceneRaycaster) and raycaster.sees(frame):
+                    # Hide only this lidar's housing. The other lidars still see it.
+                    sweep.open(load((*excluded, frame)))
+                else:
+                    sweep.open(raycaster)
+                    shared = True
+            if not shared:
+                self._raycasters.remove(raycaster)
+                raycaster.close()
         with self._stats_lock:
             self._stats["lidars"] = len(self._sweeps)
-            self._stats["scene_loads"] = self._stats.get("scene_loads", 0) + len(groups)
+            self._stats["scene_loads"] = self._stats.get("scene_loads", 0) + loads
 
     def acquire(self, sample: WorldState, *, latest: bool = True) -> None:
         # Every sample goes into every lidar's pose history; a sweep is cast once the queue is drained, and a lidar whose next sweep came due before then drops the older one.
