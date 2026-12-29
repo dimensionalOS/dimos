@@ -22,6 +22,7 @@ import mujoco
 
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import materialize_scene
+from dimos.sim2.scene import is_spawn_point
 from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.frames import named_frame_paths, world_frame_prims
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr, open_stage
@@ -64,6 +65,11 @@ def build_scene(
             ):
                 remove.append(prim.GetPath())
             elif prim.IsA(pxr.UsdGeom.Gprim):
+                if pxr.UsdGeom.Imageable(
+                    prim
+                ).ComputePurpose() == pxr.UsdGeom.Tokens.guide and is_spawn_point(prim.GetParent()):
+                    remove.append(prim.GetPath())
+                    continue
                 group = prim.GetAttribute("mjc:group").Get()
                 if pxr.UsdGeom.Imageable(
                     prim
