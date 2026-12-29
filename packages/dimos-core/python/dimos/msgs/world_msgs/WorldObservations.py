@@ -16,6 +16,8 @@
 
 from __future__ import annotations
 
+from typing import BinaryIO
+
 from dimos.constants import NS_PER_SECOND
 from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.raw.world_msgs.BodyState import BodyState
@@ -46,12 +48,45 @@ class WorldObservations(LCMWorldObservations):  # type: ignore[misc]
         super().__init__(
             timestamp=Time(*divmod(ts_ns, NS_PER_SECOND)),
             frame=frame,
-            cbor_key_values_length=len(cbor_key_values),
             cbor_key_values=cbor_key_values,
-            body_states_length=len(body_states),
             body_states=body_states,
-            joint_states_length=len(joint_states),
             joint_states=joint_states,
+        )
+
+    # The LCM wire counts, always derived from the lists; the base decoder assigns them.
+    @property
+    def cbor_key_values_length(self) -> int:
+        return len(self.cbor_key_values)
+
+    @cbor_key_values_length.setter
+    def cbor_key_values_length(self, _: int) -> None:
+        pass
+
+    @property
+    def body_states_length(self) -> int:
+        return len(self.body_states)
+
+    @body_states_length.setter
+    def body_states_length(self, _: int) -> None:
+        pass
+
+    @property
+    def joint_states_length(self) -> int:
+        return len(self.joint_states)
+
+    @joint_states_length.setter
+    def joint_states_length(self, _: int) -> None:
+        pass
+
+    @classmethod
+    def lcm_decode(cls, data: bytes | BinaryIO) -> WorldObservations:
+        msg = LCMWorldObservations.lcm_decode(data)
+        return cls(
+            msg.timestamp.sec * NS_PER_SECOND + msg.timestamp.nsec,
+            msg.frame,
+            list(msg.cbor_key_values),
+            list(msg.body_states),
+            list(msg.joint_states),
         )
 
     @property

@@ -91,3 +91,13 @@ def test_wire_matches_the_generated_type() -> None:
     sent = action()
     assert LCMWorldAction.lcm_decode(sent.lcm_encode()).lcm_encode() == sent.lcm_encode()
     assert resolve_msg_type("world_msgs.WorldAction") is WorldAction
+
+
+def test_lists_edited_after_construction_encode_what_they_hold() -> None:
+    message = WorldAction(ts_ns=TS_NS, frame=1)
+    extra = action()
+    message.joint_commands.extend(extra.joint_commands)
+    received = WorldAction.lcm_decode(message.lcm_encode())
+    assert len(received.joint_commands) == len(extra.joint_commands)
+    message.joint_commands.clear()
+    assert WorldAction.lcm_decode(message.lcm_encode()).joint_commands == []

@@ -16,6 +16,8 @@
 
 from __future__ import annotations
 
+from typing import BinaryIO
+
 from dimos.constants import NS_PER_SECOND
 from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.raw.world_msgs.CborKeyValue import CborKeyValue
@@ -41,10 +43,35 @@ class WorldAction(LCMWorldAction):  # type: ignore[misc]
         super().__init__(
             timestamp=Time(*divmod(ts_ns, NS_PER_SECOND)),
             frame=frame,
-            joint_commands_length=len(joint_commands),
             joint_commands=joint_commands,
-            cbor_key_value_commands_length=len(cbor_key_value_commands),
             cbor_key_value_commands=cbor_key_value_commands,
+        )
+
+    # The LCM wire counts, always derived from the lists; the base decoder assigns them.
+    @property
+    def joint_commands_length(self) -> int:
+        return len(self.joint_commands)
+
+    @joint_commands_length.setter
+    def joint_commands_length(self, _: int) -> None:
+        pass
+
+    @property
+    def cbor_key_value_commands_length(self) -> int:
+        return len(self.cbor_key_value_commands)
+
+    @cbor_key_value_commands_length.setter
+    def cbor_key_value_commands_length(self, _: int) -> None:
+        pass
+
+    @classmethod
+    def lcm_decode(cls, data: bytes | BinaryIO) -> WorldAction:
+        msg = LCMWorldAction.lcm_decode(data)
+        return cls(
+            msg.timestamp.sec * NS_PER_SECOND + msg.timestamp.nsec,
+            msg.frame,
+            list(msg.joint_commands),
+            list(msg.cbor_key_value_commands),
         )
 
     @property

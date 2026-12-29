@@ -103,3 +103,13 @@ def test_ts_is_seconds_and_ts_ns_is_exact() -> None:
     observations = WorldObservations(ts_ns=TS_NS)
     assert (observations.timestamp.sec, observations.timestamp.nsec) == (1_800_000_000, 123_456_789)
     assert observations.ts == TS_NS / 1e9
+
+
+def test_lists_edited_after_construction_encode_what_they_hold() -> None:
+    message = WorldObservations(ts_ns=TS_NS, frame=1)
+    extra = full_update()
+    message.cbor_key_values.extend(extra.cbor_key_values)
+    received = WorldObservations.lcm_decode(message.lcm_encode())
+    assert len(received.cbor_key_values) == len(extra.cbor_key_values)
+    message.cbor_key_values.clear()
+    assert WorldObservations.lcm_decode(message.lcm_encode()).cbor_key_values == []
