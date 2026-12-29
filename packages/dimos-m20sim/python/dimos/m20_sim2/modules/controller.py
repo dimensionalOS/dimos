@@ -150,6 +150,10 @@ class M20ControllerSim(M20Body):
         # The body's last true position in the world (x, y) and its stamp, which the battery drains by.
         self._where: tuple[float, float] | None = None
         self._where_ns: int | None = None
+        # The world's clock minus wall time at its last sample: commands are scheduled on the world's clock, which starts at 0 off wall time and drifts from it at a speed other than 1.
+        self._world_offset_ns = 0
+        # While lying (liedown() until standup()) it drops cmd_vel, as the real robot does not walk lying.
+        self._lying = False
         self._stopping = threading.Event()
         self._walker: threading.Thread | None = None
         self.steps = self.holds = self.ticks = 0
@@ -199,13 +203,16 @@ class M20ControllerSim(M20Body):
 
     @rpc
     def move(self, twist: Twist) -> None:
-        """Follow ``twist`` (vx, vy, wz) for command_timeout_s, clamped as the real controller clamps it."""
+        """Follow ``twist`` (vx, vy, wz) for command_timeout_s, clamped as the real controller clamps it; dropped while docked or lying, as the real controller drops it."""
         values = np.array([twist.linear.x, twist.linear.y, twist.angular.z])
         # as the real controller (operator.rs velocity): a non-finite twist is zero
         if not np.isfinite(values).all():
             values = np.zeros(len(values))
         limits = np.asarray(self.config.cmd_vel_limits)
         with self._lock:
+            if self._battery.docked or self._lying:
+                self._command = np.zeros(len(values))
+                return
             self._command = np.clip(values, -limits, limits)
             self._command_until = time.time() + self.config.command_timeout_s
 
@@ -220,6 +227,7 @@ class M20ControllerSim(M20Body):
             return
         with self._lock:
             self._joints = joints
+            self._world_offset_ns = sample.header.time_ns - sample.acquired_at_wall_ns
         if self._joint_sampling.due(sample.header):
             self.joint_state.publish(joints)
         self._update_battery(sample)
@@ -235,7 +243,7 @@ class M20ControllerSim(M20Body):
             if self._where is not None and self._where_ns is not None:
                 walked = math.dist((x, y), self._where)
                 dt = max(0, sample.header.time_ns - self._where_ns) / 1e9
-                self._battery.update(walked, dt)
+                self._battery.update(walked, dt, (x, y))
             self._where, self._where_ns = (x, y), sample.header.time_ns
             if not self._battery_sampling.due(sample.header):
                 return
@@ -266,12 +274,17 @@ class M20ControllerSim(M20Body):
 
     @rpc
     def standup(self) -> bool:
-        """The twin stands whenever its policy runs."""
+        """The twin stands whenever its policy runs; it follows cmd_vel again."""
+        with self._lock:
+            self._lying = False
         return True
 
     @rpc
     def liedown(self) -> bool:
-        """The twin does not lie down; its policy keeps it standing."""
+        """Stop where it is: its policy keeps it standing (the twin has no lying pose), but it drops cmd_vel until standup()."""
+        with self._lock:
+            self._lying = True
+            self._command = np.zeros_like(self._command)
         return True
 
     @rpc
@@ -436,12 +449,14 @@ class M20ControllerSim(M20Body):
         targets: tuple[NDArray[np.float64], ...],
         now_ns: int,
     ) -> ActionCommand:
-        """The targets as the world's motor action: applied now (their readings' stamp has passed), valid for command_ttl_s."""
+        """The targets as the world's motor action on the world's clock: applied now (their readings' stamp has passed), valid for command_ttl_s."""
         assert self._clock_id is not None and self._world_ids is not None
         position, velocity, kp, kd = targets
         period_ns = round(1e9 / self.config.rate_hz)
         tick = now_ns // period_ns
         self._sequence = tick if self._sequence is None else max(self._sequence + 1, tick)
+        based_on_ns = self._based_on_ns + self._world_offset_ns
+        world_now_ns = now_ns + self._world_offset_ns
         joints = list(self._world_ids)
         rows = (
             ("position", position),
@@ -454,13 +469,13 @@ class M20ControllerSim(M20Body):
             header=SampleHeader(
                 clock_id=self._clock_id,
                 epoch=0,
-                time_ns=now_ns,
+                time_ns=world_now_ns,
                 source_id=hashed_id(self.config.instance_name or "m20/controller"),
                 sequence=self._sequence,
             ),
-            based_on_time_ns=self._based_on_ns,
-            apply_at_ns=self._based_on_ns,
-            valid_until_ns=max(now_ns, self._based_on_ns) + round(self.config.command_ttl_s * 1e9),
+            based_on_time_ns=based_on_ns,
+            apply_at_ns=based_on_ns,
+            valid_until_ns=max(world_now_ns, based_on_ns) + round(self.config.command_ttl_s * 1e9),
             joint_commands_length=len(rows),
             joint_commands=[
                 JointCommand(
@@ -485,4 +500,5 @@ class M20ControllerSim(M20Body):
                 "command": self._command.tolist(),
                 "battery": self._battery.percentage,
                 "docked": self._battery.docked,
+                "lying": self._lying,
             }

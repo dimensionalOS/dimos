@@ -30,12 +30,12 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.Imu import Imu
-from dimos.sim2.description import sensor_model
 from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.sim2.modules.sim import SimModule
-from dimos.sim2.projection import public_measurement
 from dimos.sim2.publication import PublicationRate
-from dimos.sim2.sensors.sampling import Acquisition, same_acquisition
+from dimos.sim2.sensors.measurement import public_measurement, same_acquisition
+from dimos.sim2.sensors.model import sensor_model
+from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import (
     ANGULAR_VELOCITY,
     BODY_WIDTH,

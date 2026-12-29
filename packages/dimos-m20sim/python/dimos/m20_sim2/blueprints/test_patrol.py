@@ -28,6 +28,8 @@ else:
 
 SIM = Path(__file__).parent / "m20_sim2_patrol.toml"
 REAL = Path(real.__file__).parent / "m20_patrol.toml"
+# Somewhere off the charger.
+AWAY = (0.0, 0.0)
 
 
 def test_it_is_the_real_workflow_but_for_its_goals():
@@ -53,10 +55,21 @@ def test_the_battery_reaches_the_low_mark_after_one_lap_of_the_stops():
 
     constants = tomllib.loads(SIM.read_text())["constants"]
     battery = SimBattery(AicBatteryConfig())
-    battery.update(walked_m=0.9 * patrol_loop_m(), dt_s=0.0)
+    battery.update(walked_m=0.9 * patrol_loop_m(), dt_s=0.0, xy=AWAY)
     assert battery.percentage > constants["low_battery"]
-    battery.update(walked_m=0.1 * patrol_loop_m(), dt_s=0.0)
+    battery.update(walked_m=0.1 * patrol_loop_m(), dt_s=0.0, xy=AWAY)
     assert battery.percentage <= constants["low_battery"] + 1e-9
+
+
+def test_a_battery_started_at_or_under_the_low_mark_drops_below_it_on_the_first_steps():
+    from dimos.m20_sim2.battery import SimBattery
+    from dimos.m20_sim2.blueprints.m20_sim2 import AicBatteryConfig
+
+    low = tomllib.loads(SIM.read_text())["constants"]["low_battery"]
+    for initial in (low, low - 0.1):
+        battery = SimBattery(AicBatteryConfig(initial=initial))
+        battery.update(walked_m=1.0, dt_s=0.0, xy=AWAY)
+        assert 0.0 < battery.percentage < low
 
 
 def test_the_stops_go_around_the_whole_block():

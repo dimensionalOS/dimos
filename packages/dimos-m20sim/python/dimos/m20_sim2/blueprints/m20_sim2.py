@@ -60,7 +60,7 @@ from dimos.navigation.trajectory_follower.native import TrajectoryFollowerNative
 from dimos.orchestration.orchestrator import Orchestrator
 from dimos.robot.deeprobotics.m20 import constants
 from dimos.robot.deeprobotics.m20.blueprints import m20 as real
-from dimos.sim2.devices import on_mount
+from dimos.sim2.devices import SIM_STREAMS, on_mount
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
@@ -90,6 +90,8 @@ ROBOT_STREAMS = WALK_STREAMS | {
 # The patrol workflow the orchestrator runs (the real m20_patrol.toml but for its goals).
 PATROL_TOML = Path(__file__).parent / "m20_sim2_patrol.toml"
 LIDAR_MOUNTS = (M20_MOUNTS.front_lidar, M20_MOUNTS.rear_lidar)
+# The body's pose is held for each of the controller's policy steps (it moves by them): the Airys cast each sweep's rays in batches at this rate, and SimSlam deskews with the same poses.
+AIRY_MOTION_HZ = M20ControllerSimConfig.model_fields["rate_hz"].default
 # Each camera's topic (the real one's) and the camera frame (x forward, z up) it is mounted on.
 CAMERA_MOUNTS = {"front_camera": M20_MOUNTS.front_camera, "rear_camera": M20_MOUNTS.rear_camera}
 
@@ -180,8 +182,9 @@ def m20_cameras(
         )
     )
     return autoconnect(
+        # solid (it has no choices), so on_mount() namespaces it now rather than leaving a deferred call a blueprint can't be saved with
         on_mount(
-            cameras,
+            cameras.solidify(),
             spawn,
             shared={*raws.values(), *(f"{name}_info" for name in raws)},
         ),
@@ -221,9 +224,10 @@ def _slam(spawn: Mount) -> ChoiceAtom:
         name="M20Slam",
         default="dimslam",
         choices={
-            "simslam": SimSlam.blueprint(map_prim=f"{spawn.frame}/{M20_TOP}").remappings(
-                [(SimSlam, "odometry", "slam_odom")]
-            ),
+            # deskewed with the poses the Airys cast their sweeps from (their motion_hz)
+            "simslam": SimSlam.blueprint(
+                map_prim=f"{spawn.frame}/{M20_TOP}", motion_hz=AIRY_MOTION_HZ
+            ).remappings([(SimSlam, "odometry", "slam_odom")]),
             # the real blueprint's dimSLAM and its tuning (the rear Airy's IMU, as on the robot), on the sim's body frame, unpinned, with no body to cut (the Airy twins cast none on it)
             "dimslam": _configured(
                 real.m20_dim_slam(lidar_frames, lidar_frames[1:], cpus=()),
@@ -248,6 +252,8 @@ def m20_twins(
     controller = M20ControllerSim.blueprint(
         attached_to=spawn.name,
         textured=textured,
+        # with no SLAM to say where the body is (walk_only), the controller puts its true pose on tf
+        body_pose_on_tf=walk_only,
         **({"battery": battery} if battery is not None else {}),
     ).remappings([(M20ControllerSim, "joint_state", "coordinator_joint_state")])
     yesense = on_mount(
@@ -259,15 +265,15 @@ def m20_twins(
         shared={"imu", "imu_rpy"},
     )
     if walk_only:
-        return on_mount(autoconnect(controller, yesense), spawn, shared=WALK_STREAMS)
+        # solid (it has no choices), so on_mount() namespaces it now rather than leaving a deferred call a blueprint can't be saved with
+        return on_mount(autoconnect(controller, yesense).solidify(), spawn, shared=WALK_STREAMS)
     links = _m20_links(spawn)
     airys = (
         on_mount(
             M20AirySim.blueprint(
                 attached_to=mount.name,
                 excluded_links=links,
-                # the body's pose held for each of the controller's 50 Hz steps (it moves by policy steps): 5 ray batches a sweep, not 20
-                motion_hz=M20ControllerSimConfig.model_fields["rate_hz"].default,
+                motion_hz=AIRY_MOTION_HZ,
             ).remappings(
                 [
                     (M20AirySim, "imu", "lidar_imu"),
@@ -281,8 +287,9 @@ def m20_twins(
         for mount in LIDAR_MOUNTS
     )
     return autoconnect(
-        on_mount(
-            autoconnect(controller, yesense, *airys, _slam(spawn)), spawn, shared=ROBOT_STREAMS
+        # namespaced as on_mount() would, its shared streams named, as the SLAM choice leaves on_mount() a deferred call a blueprint can't be saved with
+        autoconnect(controller, yesense, *airys, _slam(spawn)).namespace(
+            spawn.name, shared=ROBOT_STREAMS | SIM_STREAMS
         ),
         # One renderer casts both Airys' sweeps on one copy of the scene, publishing on each twin's own lidar stream.
         M20LidarRenderModule.blueprint(
@@ -392,12 +399,13 @@ class AicBatteryConfig(SimBatteryConfig):
     @model_validator(mode="before")
     @classmethod
     def drain_over_one_lap(cls, data: Any) -> Any:
-        """Left out, drain_per_m is what takes one lap of the patrol's stops (straight between them; the walked path is longer) from initial to the patrol's low mark, so it charges late in its first lap."""
+        """Left out, drain_per_m is what takes one lap of the patrol's stops (straight between them; the walked path is longer) from initial to the patrol's low mark, so it charges late in its first lap; started at or under the mark, a lap empties it, so it goes to charge at once."""
         if not isinstance(data, dict) or "drain_per_m" in data:
             return data
         initial = data.get("initial", cls.model_fields["initial"].default)
         low = patrol_constants()["low_battery"]
-        return {**data, "drain_per_m": (initial - low) / patrol_loop_m()}
+        lap_use = initial - low if initial > low else initial
+        return {**data, "drain_per_m": lap_use / patrol_loop_m()}
 
 
 # The M20 in the AIC loop on robot_open, relocalizing against the AIC premap (``python -m dimos.m20_sim2.scenes.aic_premap`` builds it) and patrolling its named locations.

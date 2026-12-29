@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""SimSlam: DimSlam's outputs from the simulated body's true pose, for a sim that saves dimSLAM's compute. It publishes what DimSlam publishes on the M20 (``odometry``, map -> body on tf, ``deskewed_cloud``) from the world's truth: the body's pose in the robot's map frame (the spawn point, where the M20 started), and each lidar sweep deskewed as dimSLAM deskews it: a simulated sweep is cast over its whole period, each point from the lidar's true pose at its own firing time (its offset_time), so each point is moved into the lidar's pose at the sweep's stamp before the cloud is sent. DimSlam's camera ``depth_cloud`` is never sent."""
+"""SimSlam: DimSlam's outputs from the simulated body's true pose, for a sim that saves dimSLAM's compute. It publishes what DimSlam publishes on the M20 (``odometry``, map -> body on tf, ``deskewed_cloud``) from the world's truth: the body's pose in the robot's map frame (the spawn point, where the M20 started), and each lidar sweep deskewed as dimSLAM deskews it: a simulated sweep is cast over its whole period, each point from the lidar's true pose held at the start of its motion_hz step, as the sweep was cast, so each point is moved into the lidar's pose at the sweep's stamp before the cloud is sent. DimSlam's camera ``depth_cloud`` is never sent."""
 
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.core.stream import In, Out
 from dimos.core.tf_module import TfModule, TfModuleConfig
+from dimos.m20_sim2.modules.controller import M20ControllerSimConfig
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -58,19 +59,25 @@ def deskew(
     offsets_ns: NDArray[np.uint32],
     stamp_ns: int,
     times_ns: NDArray[np.int64],
+    sim_times_ns: NDArray[np.int64],
     positions: NDArray[np.float64],
     quats: NDArray[np.float64],
-    stamp_slack_ns: int = 0,
+    motion_period_ns: int,
+    rounding_slack_ns: int = 0,
 ) -> NDArray[np.float32]:
-    """A sweep's points (the lidar's axes at each point's firing time, ``stamp_ns + offsets_ns``) in the lidar's axes at ``stamp_ns``, from the lidar's world poses sampled at ``times_ns`` (ascending), each held until the next as the sweep was cast."""
-    # A pose up to stamp_slack_ns past the stamp (its rounding) still counts as at or before it.
-    held = (
-        np.searchsorted(
-            times_ns, stamp_ns + stamp_slack_ns + offsets_ns.astype(np.int64), side="right"
-        )
-        - 1
+    """A sweep's points (the lidar's axes at each point's firing time, ``stamp_ns + offsets_ns``) in the lidar's axes at ``stamp_ns``, from the lidar's poses sampled at wall ``times_ns`` and sim ``sim_times_ns`` (ascending): as LidarSweep casts a sweep, each point is cast from the pose held at the start of its ``motion_period_ns`` of sim time since the sweep's start."""
+    wall_origin, sim_origin = int(times_ns[0]), int(sim_times_ns[0])
+    wall_elapsed, sim_elapsed = times_ns - wall_origin, sim_times_ns - sim_origin
+    start_sim = float(np.interp(stamp_ns - wall_origin, wall_elapsed, sim_elapsed))
+    fired_sim = np.interp(
+        stamp_ns - wall_origin + offsets_ns.astype(np.int64), wall_elapsed, sim_elapsed
     )
-    first = int(np.searchsorted(times_ns, stamp_ns + stamp_slack_ns, side="right") - 1)
+    # The firing times were rounded to ns on the way to wall time: a point that fired on a bucket's start may sit just before it.
+    bucket_start = start_sim + motion_period_ns * np.floor(
+        (fired_sim - start_sim + rounding_slack_ns) / motion_period_ns
+    )
+    held = np.searchsorted(sim_elapsed, bucket_start + rounding_slack_ns, side="right") - 1
+    first = int(np.searchsorted(sim_elapsed, start_sim + rounding_slack_ns, side="right") - 1)
     if first < 0 or held.min() < 0:
         raise ValueError("the pose history does not reach back to the sweep's start")
     world = np.empty((len(points), 3))
@@ -96,6 +103,10 @@ class SimSlamConfig(TfModuleConfig):
     map_prim: str
     # How many Airy sweeps back the lidar pose history reaches; a slower machine, whose sweeps arrive later, needs more.
     history_sweeps: int = Field(default=2, ge=1)
+    # The Airys' motion_hz (each sweep holds the body's pose this often), so the deskew holds the same poses; the M20 blueprint casts at the controller's rate.
+    motion_hz: float = Field(default=M20ControllerSimConfig.model_fields["rate_hz"].default, gt=0)
+    # How far (ns) a sweep's firing times may be off the sim's after rounding to wall ns; a sim far faster than real time stretches the rounding.
+    rounding_slack_ns: int = Field(default=10, ge=0)
 
 
 class SimSlam(TfModule):
@@ -113,8 +124,8 @@ class SimSlam(TfModule):
         self._sampling = Acquisition(self.config.rate_hz)
         self._history_ns = round(self.config.history_sweeps * constants.AIRY_SWEEP_S * 1e9)
         self._map_from_world: np.ndarray | None = None
-        # Every sample's body poses (time ns, ids, rows), for deskewing the sweeps cast from them.
-        self._poses: deque[tuple[int, list[str], NDArray[np.float64]]] = deque()
+        # Every sample's body poses (wall ns, sim ns, ids, rows), for deskewing the sweeps cast from them.
+        self._poses: deque[tuple[int, int, list[str], NDArray[np.float64]]] = deque()
         self._epoch = -1
         # Sweeps waiting for the samples that cover them.
         self._pending: deque[PointCloud2] = deque()
@@ -182,7 +193,7 @@ class SimSlam(TfModule):
             self._poses.clear()
         if self._poses and time_ns <= self._poses[-1][0]:
             return
-        self._poses.append((time_ns, body_names(sample), body_rows(sample)))
+        self._poses.append((time_ns, sample.header.time_ns, body_names(sample), body_rows(sample)))
         while len(self._poses) > 2 and self._poses[1][0] < time_ns - self._history_ns:
             self._poses.popleft()
 
@@ -200,8 +211,12 @@ class SimSlam(TfModule):
                 return
             self._pending.popleft()
             frame = cloud.frame_id
-            history = [(t, rows[ids.index(frame)]) for t, ids, rows in self._poses if frame in ids]
-            times = np.array([t for t, _ in history], dtype=np.int64)
+            history = [
+                (wall_ns, sim_ns, rows[ids.index(frame)])
+                for wall_ns, sim_ns, ids, rows in self._poses
+                if frame in ids
+            ]
+            times = np.array([wall_ns for wall_ns, _, _ in history], dtype=np.int64)
             if len(times) == 0 or times[0] > stamp_ns:
                 logger.warning(
                     "A lidar sweep is older than the pose history; sent without deskewing",
@@ -209,14 +224,17 @@ class SimSlam(TfModule):
                 )
                 self.deskewed_cloud.publish(cloud)
                 continue
-            rows = np.array([row for _, row in history])
+            rows = np.array([row for _, _, row in history])
             points = deskew(
                 cloud.points_f32(),
                 offsets,
                 stamp_ns,
                 times,
+                np.array([sim_ns for _, sim_ns, _ in history], dtype=np.int64),
                 rows[:, POSITION],
                 rows[:, ORIENTATION],
+                round(1e9 / self.config.motion_hz),
+                self.config.rounding_slack_ns,
             )
             self.deskewed_cloud.publish(
                 PointCloud2.from_numpy(points, frame_id=frame, timestamp=cloud.ts)

@@ -19,7 +19,7 @@ import argparse
 from functools import partial
 import json
 import math
-import pickle
+from pathlib import Path
 import subprocess
 import sys
 import time
@@ -31,6 +31,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.core.global_config import global_config
 from dimos.core.transport_factory import make_transport
+from dimos.m20_sim2.video.record import load_recording
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.robot.assets.model import UsdModel
@@ -233,8 +234,8 @@ def timed(run: Any, sweeps: int) -> dict[str, Any]:
     stages = Stages()
     wall, cpu = time.perf_counter(), time.process_time()
     for sweep in range(sweeps):
-        r, p, b = run(sweep=sweep, stages=stages)
-        rays, points, size = rays + r, points + p, size + b
+        sweep_rays, sweep_points, sweep_bytes = run(sweep=sweep, stages=stages)
+        rays, points, size = rays + sweep_rays, points + sweep_points, size + sweep_bytes
     wall, cpu = time.perf_counter() - wall, time.process_time() - cpu
     return {
         "ms_per_sweep": round(wall / sweeps * 1e3, 2),
@@ -273,7 +274,7 @@ def main() -> None:
         "--subscriber", action="store_true", help="publish to a subscriber in another process"
     )
     parser.add_argument(
-        "recording", help="a pickle of the scene's USD layer ('usd') and LCM WorldStates ('states')"
+        "recording", help="a record.py recording (the scene's USD layer and its LCM WorldStates)"
     )
     for name, value in defaults:
         if isinstance(value, list):
@@ -282,7 +283,7 @@ def main() -> None:
             parser.add_argument(f"--{name.replace('_', '-')}", type=type(value), default=value)
     parser.add_argument("--json", help="write the results here too")
     args = parser.parse_args()
-    recording = pickle.load(open(args.recording, "rb"))
+    recording = load_recording(Path(args.recording))
     scene = UsdModel.from_layer(recording["usd"])
     states = [WorldState.lcm_decode(s) for s in recording["states"]]
     picks = [states[i] for i in np.linspace(0, len(states) - 1, args.parity_states).astype(int)]

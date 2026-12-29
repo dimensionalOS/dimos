@@ -22,6 +22,7 @@ import math
 import numpy as np
 import pytest
 
+from dimos.m20_sim2.battery import SimBatteryConfig
 from dimos.m20_sim2.modules import controller
 from dimos.m20_sim2.modules.controller import JOINT_NAMES, M20ControllerSim
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -32,6 +33,8 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.simulation.m20_policy_sim import config as real, runner as runner_module
 
 NOW = 1_700_000_000_000_000_000
+# The test world's charger (x, y).
+CHARGER = (5.0, 0.0)
 # The wheels' (robot order) and the legs' indices as basic_stair's network orders them: hipx x4, hipy x4, knee x4.
 WHEELS = [3, 7, 11, 15]
 LEGS_BY_TYPE = [0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14]
@@ -62,7 +65,7 @@ class FakeSession:
 def twin(tmp_path, monkeypatch):
     monkeypatch.setattr(runner_module.ort, "InferenceSession", FakeSession)
     (tmp_path / "policy_m20_5.onnx").write_bytes(b"")
-    module = M20ControllerSim(policy_dir=tmp_path)
+    module = M20ControllerSim(policy_dir=tmp_path, battery=SimBatteryConfig(charger_xy=CHARGER))
     module._clock_id = "sim"
     module._policy = module._runner()
     module._world_names = tuple(f"robot_open/{name}" for name in JOINT_NAMES)
@@ -255,6 +258,40 @@ def test_a_cmd_vel_is_clamped_and_a_non_finite_one_is_zero(twin, monkeypatch):
     assert twin._command.tolist() == [twin.config.cmd_vel_limits[0], 0.0, 0.5]
     drive(twin, monkeypatch, math.nan)
     assert twin._command.tolist() == [0.0, 0.0, 0.0]
+
+
+def test_on_a_world_with_its_own_clock_commands_are_scheduled_on_that_clock(twin):
+    # the world started at 0 on its own clock and is 5 s in, while the readings and now are wall time
+    world_now = 5_000_000_000
+    twin._world_offset_ns = world_now - NOW
+    readings(twin, NOW - 10_000_000)
+    action = twin.act(NOW)
+    assert abs(action.apply_at_ns - (world_now - 10_000_000)) < 1_000
+    assert action.based_on_time_ns == action.apply_at_ns
+    assert action.valid_until_ns == world_now + round(twin.config.command_ttl_s * 1e9)
+    assert action.header.time_ns == world_now
+
+
+def test_docked_it_drops_cmd_vel_as_the_real_controller_does(twin, monkeypatch):
+    twin._where = CHARGER
+    twin.dock()
+    drive(twin, monkeypatch, 0.6)
+    assert not twin._command.any()
+    twin.undock()
+    drive(twin, monkeypatch, 0.6)
+    assert twin._command[0] == pytest.approx(0.6)
+
+
+def test_lying_it_stops_and_drops_cmd_vel_until_it_stands(twin, monkeypatch):
+    drive(twin, monkeypatch, 0.6)
+    assert twin.liedown()
+    assert not twin._command.any()
+    drive(twin, monkeypatch, 0.6)
+    assert not twin._command.any()
+    assert twin.status()["lying"]
+    assert twin.standup()
+    drive(twin, monkeypatch, 0.6)
+    assert twin._command[0] == pytest.approx(0.6)
 
 
 @pytest.mark.skipif(

@@ -137,12 +137,14 @@ class M20BodyConfig(SimHardwareConfig):
             return {**data, "usd": m20_sim_usd(visuals if textured else None, settle_m)}
         return data
 
+    # Put the world's true pose of the body (its top prim -> base_link) on tf: on in a blueprint with no SLAM, which otherwise says where the body is.
+    body_pose_on_tf: bool = False
     # On tf (under the robot's namespace) the body link is base_link, as the controller calls it on the robot.
     tf_frames_local: dict[str, str] = {constants.BASE_FRAME: M20_BODY}
 
 
 class M20Body(SimHardwareModule):
-    """The M20's body on a scene's spawn point: a free body the world moves, held standing until its policy first commands it. It publishes what the real controller does: its links on its body link, at their joint angles. Where the body is (map -> base_link) is SLAM's to publish, as on the robot, so its top prim -> body link edge (the world's true pose of it) is left off tf."""
+    """The M20's body on a scene's spawn point: a free body the world moves, held standing until its policy first commands it. It publishes what the real controller does: its links on its body link, at their joint angles. Where the body is (map -> base_link) is SLAM's to publish, as on the robot, so its top prim -> body link edge (the world's true pose of it) is left off tf unless body_pose_on_tf."""
 
     config: M20BodyConfig
     mounts = M20_MOUNTS
@@ -155,10 +157,15 @@ class M20Body(SimHardwareModule):
     def hardware_edge_ids(
         cls, config: HardwareModuleConfig, frames: Mapping[str, str], namespace: str
     ) -> set[tuple[str, str]]:
-        return super().hardware_edge_ids(config, frames, namespace) - {cls._body_edge(frames)}
+        edges = super().hardware_edge_ids(config, frames, namespace)
+        if isinstance(config, M20BodyConfig) and config.body_pose_on_tf:
+            return edges
+        return edges - {cls._body_edge(frames)}
 
     @cached_property
     def tf_dropped_edge_ids(self) -> frozenset[tuple[str, str]]:
+        if self.config.body_pose_on_tf:
+            return super().tf_dropped_edge_ids
         return super().tf_dropped_edge_ids | {self._body_edge(self.tf_frames)}
 
     @rpc

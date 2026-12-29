@@ -38,13 +38,17 @@ class Waker:
         if sys.platform == "darwin":
             # A byte on this pipe ends a kqueue wait, which a threading.Event cannot.
             self._pipe = os.pipe()
-            for end in self._pipe:
-                os.set_blocking(end, False)
-            self._kqueue = select.kqueue()
-            readable = select.kevent(
-                self._pipe[0], filter=select.KQ_FILTER_READ, flags=select.KQ_EV_ADD
-            )
-            self._kqueue.control([readable], 0, 0)
+            try:
+                for end in self._pipe:
+                    os.set_blocking(end, False)
+                self._kqueue = select.kqueue()
+                readable = select.kevent(
+                    self._pipe[0], filter=select.KQ_FILTER_READ, flags=select.KQ_EV_ADD
+                )
+                self._kqueue.control([readable], 0, 0)
+            except BaseException:
+                self.close()
+                raise
 
     def wake(self) -> None:
         """End the current or next wait at once (a request is waiting, or the loop is stopping)."""

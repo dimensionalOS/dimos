@@ -81,6 +81,15 @@ def test_where_the_body_is_is_left_to_slam():
     assert ids["base_link"] == "robot_open/base_link"
 
 
+def test_with_no_slam_the_body_s_true_pose_goes_on_tf():
+    config = M20BodyConfig(body_pose_on_tf=True)
+    ids = hardware_frame_ids(config.usd, config.tf_frames_local, "robot_open", M20Body.mounts)
+    edges = M20Body.hardware_edge_ids(
+        config.model_copy(update={"attached_to": "robot_open"}), ids, "robot_open"
+    )
+    assert (ids["M20"], ids["base_link"]) in edges
+
+
 def test_only_its_collision_shapes_touch_the_world():
     mujoco = pytest.importorskip("mujoco")
     from importlib import import_module
