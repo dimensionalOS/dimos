@@ -237,12 +237,10 @@ pub(crate) fn stated_odometry_error_estimate(odom_child_frame: &str) -> Option<[
             ])
         }
         // calibrated Go2 L1 drift (Go2 leg odometry, clouds in l1_link)
-        "l1_link" => Some([
-            [2.948197514740707e-4, 4.787993406292453e-3],
-            [2.3613682139832578e-4, 1.419763443298345e-3],
-            [1.1336520957451434e-6, 9.817427149152942e-3],
-            [3.837937416144e-4, 1.8328789396925035e-3],
-        ]),
+        "l1_link" => Some(
+            dimos_gsc_pgo::odometry_error_estimate::lidar_range::LidarRangeConfig::default()
+                .l1_odometry_error_estimate,
+        ),
         _ => None,
     }
 }

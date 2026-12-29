@@ -95,6 +95,8 @@ config! {
     closure_icp_max_iterations: u64,
     closure_gnc_inlier_probability: f64,
     closure_gnc_mu_growth: f64,
+    closure_gnc_max_rounds: usize,
+    closure_gnc_relative_cost_tolerance: f64,
     landmark_inlier_probability: f64,
     graph_change_heat_limit_m2: f64,
     graph_change_heat_decay_per_scan: f64,
