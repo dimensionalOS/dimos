@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 import json
 from pathlib import Path
 import threading
@@ -34,9 +35,12 @@ from dimos.msgs.std_msgs.Bool import Bool
 from dimos.msgs.std_msgs.String import String
 from dimos.orchestration import engine
 from dimos.orchestration.binding import Deployed, bind, resolve
-from dimos.orchestration.engine import Call, ReturnItem, SendCancel, SendStart, StreamItem
+from dimos.orchestration.engine import Call, SendCancel, SendStart, StreamItem
 from dimos.orchestration.loader import load_and_check
 from dimos.orchestration.orchestrator import Orchestrator
+from dimos.protocol.rpc.pubsubrpc import LCMRPC
+from dimos.protocol.rpc.zenohrpc import ZenohRPC
+from dimos.protocol.service.call_pool import CallPool
 from dimos.utils.testing.waiting import wait_until
 
 JOB = """\
@@ -340,10 +344,11 @@ def test_a_request_to_the_orchestrator_reaches_the_file(tmp_path: Path, build: B
 
     def arrived_on_request() -> bool:
         base.request("arrive")
-        return "mark" in base.calls()
+        return {"mark", "halt"} <= set(base.calls())
 
     wait_until(arrived_on_request, timeout=10.0, interval=0.1, message="the request never arrived")
-    assert base.calls()[0] == "go_to lobby"
+    # The unrelated mark may run first. Only halt must follow go_to.
+    assert [call for call in base.calls() if call != "mark"] == ["go_to lobby", "halt"]
 
 
 def test_a_fault_cancels_every_activity_once(tmp_path: Path, build: Build) -> None:
@@ -363,7 +368,12 @@ def test_stopping_the_orchestrator_cancels_the_activity_under_way(
     )
     assert _calls_with(coordinator, {"go_to lobby"}) == ["go_to lobby"]
     coordinator.get_instance(Orchestrator).stop()
-    assert _calls_with(coordinator, {"halt"}) == ["go_to lobby", "halt"]
+    # Seeing the handler run does not guarantee its reply arrived before stop.
+    # Only an outstanding start warrants a second halt. Test both orders below.
+    assert _calls_with(coordinator, {"halt"}) in (
+        ["go_to lobby", "halt"],
+        ["go_to lobby", "halt", "halt"],
+    )
 
 
 def test_a_file_that_does_not_fit_the_blueprint_fails_the_build(
@@ -388,6 +398,30 @@ def bound(tmp_path: Path) -> Iterator[tuple[Orchestrator, Mock]]:
     orchestrator._close_module()
 
 
+def test_an_unrelated_start_can_run_while_a_cancel_waits_for_its_start(
+    bound: tuple[Orchestrator, Mock], tmp_path: Path
+) -> None:
+    orchestrator, sent = bound
+    job = JOB.replace('if = "status == SUCCEEDED && reached == job.goal"', 'if = "true"')
+    checked = bind(load_and_check(_written(tmp_path, job)), _deployed())
+    runtime, effects = engine.start(checked, 0.0)
+    orchestrator._perform(effects)
+    assert [call.args[0] for call in sent.call.call_args_list] == [
+        "FakeBase/go_to",
+        "FakeBase/mark",
+    ]
+
+    sent.call.call_args_list[0].args[2]("lobby")
+    runtime, effects = engine.step(checked, runtime, orchestrator._queue.popleft(), 0.1)
+    orchestrator._perform(effects)
+    assert [call.args[0] for call in sent.call.call_args_list] == [
+        "FakeBase/go_to",
+        "FakeBase/mark",
+        "FakeBase/halt",
+    ]
+    assert "job.goal" not in runtime.blackboard
+
+
 def test_no_start_is_sent_once_the_orchestrator_has_stopped(
     bound: tuple[Orchestrator, Mock],
 ) -> None:
@@ -409,6 +443,493 @@ def test_an_engine_error_cancels_every_activity(
     orchestrator._run(orchestrator._checked)
     assert [call.args[0] for call in sent.call.call_args_list] == ["FakeBase/go_to"]
     assert [call.args[0] for call in sent.call_nowait.call_args_list] == ["FakeBase/halt"]
+
+    # The first halt may have reached the base before go_to. Its reply must trigger another.
+    sent.call.call_args.args[2]("lobby")
+    assert [call.args[0] for call in sent.call_nowait.call_args_list] == [
+        "FakeBase/halt",
+        "FakeBase/halt",
+    ]
+    assert not orchestrator._queue
+
+
+@pytest.fixture
+def starting(
+    bound: tuple[Orchestrator, Mock], mocker: MockerFixture
+) -> tuple[Orchestrator, Mock, Mock]:
+    """Leave go_to unanswered. The bound fixture owns the real client's cleanup."""
+    orchestrator, sent = bound
+    assert orchestrator._checked is not None
+    close = mocker.patch.object(Module, "stop")
+    _, effects = engine.start(orchestrator._checked, 0.0)
+    orchestrator._perform(effects)
+    return orchestrator, sent, close
+
+
+def test_stop_cancels_once_if_the_start_already_returned(
+    starting: tuple[Orchestrator, Mock, Mock],
+) -> None:
+    orchestrator, sent, _ = starting
+    sent.call.call_args.args[2]("lobby")
+    orchestrator.stop()
+    sent.call_nowait.assert_called_once_with("FakeBase/halt", ((), {}))
+
+
+def test_worker_shutdown_after_an_explicit_stop_does_not_cancel_again(
+    starting: tuple[Orchestrator, Mock, Mock],
+) -> None:
+    orchestrator, sent, close = starting
+    sent.call.call_args.args[2]("lobby")
+    orchestrator.stop()
+    # The worker also calls stop during teardown, after Module has closed its RPC client.
+    orchestrator.stop()
+    sent.call_nowait.assert_called_once_with("FakeBase/halt", ((), {}))
+    close.assert_called_once_with()
+
+
+def test_stop_cancels_a_blocked_start_then_cancels_again_when_it_returns(
+    starting: tuple[Orchestrator, Mock, Mock],
+) -> None:
+    orchestrator, sent, _ = starting
+
+    def unblock(name: str, args: object) -> None:
+        sent.call_nowait.side_effect = None
+        sent.call.call_args.args[2]("lobby")
+
+    sent.call_nowait.side_effect = unblock
+    orchestrator.stop()
+    assert [call.args[0] for call in sent.call_nowait.call_args_list] == [
+        "FakeBase/halt",
+        "FakeBase/halt",
+    ]
+
+
+def test_stop_repeats_a_cancel_that_preceded_publication(
+    bound: tuple[Orchestrator, Mock], mocker: MockerFixture
+) -> None:
+    orchestrator, sent = bound
+    # As in starting, let bound close the real client after restoring it.
+    mocker.patch.object(Module, "stop")
+    orchestrator.config.cancel_deadline_s = 0.0
+    publishing, cancelled = threading.Event(), threading.Event()
+    trace: list[str] = []
+
+    def publish(name: str, args: object, returned: object) -> None:
+        publishing.set()
+        assert cancelled.wait(2.0)
+        trace.append(name)
+
+    def cancel(name: str, args: object) -> None:
+        trace.append(name)
+        cancelled.set()
+
+    sent.call.side_effect = publish
+    sent.call_nowait.side_effect = cancel
+    assert orchestrator._checked is not None
+    _, effects = engine.start(orchestrator._checked, 0.0)
+    thread = threading.Thread(target=orchestrator._perform, args=(effects,))
+    orchestrator._thread = thread
+    thread.start()
+    try:
+        assert publishing.wait(2.0)
+        orchestrator.stop()
+    finally:
+        cancelled.set()
+        thread.join(timeout=2.0)
+    assert not thread.is_alive()
+    assert trace == ["FakeBase/halt", "FakeBase/go_to", "FakeBase/halt"]
+
+
+@pytest.mark.parametrize("already_sending", [False, True])
+def test_stop_orders_the_last_cancel_after_a_zenoh_retry(
+    bound: tuple[Orchestrator, Mock], mocker: MockerFixture, already_sending: bool
+) -> None:
+    orchestrator, _ = bound
+    mocker.patch.object(Module, "stop")
+    session = mocker.patch.object(ZenohRPC, "session", new_callable=mocker.PropertyMock)
+    callback = mocker.patch("dimos.protocol.rpc.zenohrpc.zenoh.handlers.Callback")
+    orchestrator.rpc = ZenohRPC()
+    orchestrator.config.cancel_deadline_s = 0.0
+    retrying, cancelled = threading.Event(), threading.Event()
+    trace: list[str] = []
+
+    def publish(key: str, *args: object, **kwargs: object) -> None:
+        name = key.rsplit("/", 1)[-1]
+        if name == "go_to" and trace:
+            retrying.set()
+            assert cancelled.wait(2.0)
+        trace.append(name)
+        if name == "halt":
+            cancelled.set()
+
+    session.return_value.get.side_effect = publish
+    assert orchestrator._checked is not None
+    _, effects = engine.start(orchestrator._checked, 0.0)
+    orchestrator._perform(effects)
+    no_reply = callback.call_args.kwargs["drop"]
+    if not already_sending:
+        orchestrator._unsubscribes.append(no_reply)
+        orchestrator.stop()
+        assert trace == ["go_to", "halt"]
+        return
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        retry = pool.submit(no_reply)
+        try:
+            assert retrying.wait(2.0)
+            orchestrator.stop()
+        finally:
+            cancelled.set()
+        retry.result(timeout=2.0)
+    assert trace == ["go_to", "halt", "go_to", "halt"]
+
+
+def test_stop_handles_a_late_start_reply_during_stream_cleanup(
+    starting: tuple[Orchestrator, Mock, Mock],
+) -> None:
+    orchestrator, sent, close = starting
+    orchestrator.config.cancel_deadline_s = 0.0
+    returned = sent.call.call_args.args[2]
+    orchestrator._unsubscribes.append(lambda: returned("lobby"))
+    orchestrator.stop()
+    assert [call.args[0] for call in sent.call_nowait.call_args_list] == ["FakeBase/halt"] * 2
+    close.assert_called_once_with()
+
+
+def test_stop_keeps_the_start_until_stream_cleanup_can_be_retried(
+    starting: tuple[Orchestrator, Mock, Mock],
+) -> None:
+    orchestrator, sent, close = starting
+    orchestrator.config.cancel_deadline_s = 0.0
+    unsubscribe = Mock(side_effect=[OSError("stream failed"), None])
+    orchestrator._unsubscribes.append(unsubscribe)
+    with pytest.raises(OSError, match="stream failed"):
+        orchestrator.stop()
+    sent.stop.assert_not_called()
+    sent.call.call_args.args[2]("lobby")
+    orchestrator.stop()
+    assert [call.args[0] for call in sent.call_nowait.call_args_list] == ["FakeBase/halt"] * 2
+    assert unsubscribe.call_count == 2
+    close.assert_called_once_with()
+
+
+@pytest.fixture(params=[ZenohRPC, LCMRPC])
+def stop_during_drain(
+    request: pytest.FixtureRequest, tmp_path: Path, mocker: MockerFixture
+) -> Iterator[tuple[Orchestrator, Future[None]]]:
+    backend = request.param
+    pool = CallPool(max_workers=1)
+    mocker.patch(f"{backend.__module__}.CallPool", return_value=pool)
+    mocker.patch("dimos.protocol.service.lcmservice.lcm_mod.LCM")
+    mocker.patch.object(backend, "start")
+    serve = mocker.patch.object(backend, "serve_rpc")
+    module = Orchestrator(file=tmp_path / "job.toml", rpc_transport=backend, rpc_name="run/job")
+    draining = threading.Event()
+    shutdown = pool.shutdown
+
+    def drain(*, wait: bool = True) -> None:
+        draining.set()
+        shutdown(wait=wait)
+
+    def request_stop() -> None:
+        assert draining.wait(2.0)
+        (handler,) = (
+            item.args[0] for item in serve.call_args_list if item.args[1] == "run/job/stop"
+        )
+        handler()
+
+    mocker.patch.object(pool, "shutdown", side_effect=drain)
+    try:
+        yield module, pool.get().submit(request_stop)
+    finally:
+        draining.set()
+        shutdown()
+        Module.stop(module)
+
+
+def test_stop_rpc_reports_pending_while_undeploy_drains_its_pool(
+    stop_during_drain: tuple[Orchestrator, Future[None]],
+) -> None:
+    module, request = stop_during_drain
+    module.stop()
+    with pytest.raises(RuntimeError, match="shutdown is still in progress"):
+        request.result(timeout=2.0)
+    assert module.rpc is None
+
+
+def test_stop_rpc_cannot_confirm_a_close_that_later_fails(
+    stop_during_drain: tuple[Orchestrator, Future[None]], mocker: MockerFixture
+) -> None:
+    module, request = stop_during_drain
+    close = mocker.patch.object(module.rpc, "stop", side_effect=OSError("RPC close failed"))
+    try:
+        with pytest.raises(OSError, match="RPC close failed"):
+            module.stop()
+    finally:
+        mocker.stop(close)
+    with pytest.raises(RuntimeError, match="shutdown is still in progress"):
+        request.result(timeout=2.0)
+    assert module.rpc is not None
+    module.stop()
+    assert module.rpc is None
+
+
+def test_concurrent_stop_waits_for_the_start_reply_and_local_cleanup(
+    starting: tuple[Orchestrator, Mock, Mock],
+) -> None:
+    orchestrator, sent, close = starting
+    cancelled = threading.Event()
+    unloading = threading.Event()
+    closing = threading.Event()
+    release = threading.Event()
+
+    def unload() -> None:
+        unloading.set()
+        orchestrator.stop()
+
+    def cleanup() -> None:
+        closing.set()
+        assert release.wait(2.0)
+
+    sent.call_nowait.side_effect = lambda *_: cancelled.set()
+    close.side_effect = cleanup
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        explicit = pool.submit(orchestrator.stop)
+        assert cancelled.wait(2.0)
+        worker = pool.submit(unload)
+        assert unloading.wait(2.0)
+        returned_before_reply = wait([worker], timeout=0.1).done
+        sent.call.call_args.args[2]("lobby")
+        assert closing.wait(2.0)
+        returned_before_close = wait([worker], timeout=0.1).done
+        release.set()
+        explicit.result(timeout=2.0)
+        worker.result(timeout=2.0)
+
+    assert not returned_before_reply
+    assert not returned_before_close
+    assert sent.call_nowait.call_count == 2
+    close.assert_called_once_with()
+
+
+def test_a_failed_local_stop_can_be_retried_without_resending_cancels(
+    starting: tuple[Orchestrator, Mock, Mock],
+) -> None:
+    orchestrator, sent, close = starting
+    sent.call.call_args.args[2]("lobby")
+    close.side_effect = [OSError("close failed"), None]
+    with pytest.raises(OSError, match="close failed"):
+        orchestrator.stop()
+    orchestrator.stop()
+    orchestrator.stop()
+    assert close.call_count == 2
+    sent.call_nowait.assert_called_once_with("FakeBase/halt", ((), {}))
+
+
+def test_an_rpc_close_failure_is_retried_before_unload(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    module = Orchestrator(file=_written(tmp_path, JOB))
+    failure = mocker.patch.object(module.rpc, "stop", side_effect=OSError("RPC close failed"))
+    try:
+        with pytest.raises(OSError, match="RPC close failed"):
+            module.stop()
+        assert module.rpc is not None
+    finally:
+        mocker.stop(failure)
+        module.stop()
+    assert module.rpc is None
+
+
+def test_a_blocked_engine_prevents_local_close_until_a_retry(
+    starting: tuple[Orchestrator, Mock, Mock], mocker: MockerFixture
+) -> None:
+    orchestrator, sent, close = starting
+    mocker.patch("dimos.orchestration.orchestrator.DEFAULT_THREAD_JOIN_TIMEOUT", 0.05)
+    release = threading.Event()
+    engine_thread = threading.Thread(target=release.wait)
+    orchestrator._thread = engine_thread
+    engine_thread.start()
+    try:
+        with pytest.raises(TimeoutError, match="engine"):
+            orchestrator.stop()
+        close.assert_not_called()
+        sent.stop.assert_not_called()
+        sent.call_nowait.assert_called_once_with("FakeBase/halt", ((), {}))
+        sent.call.call_args.args[2]("lobby")
+    finally:
+        release.set()
+        engine_thread.join(timeout=2.0)
+    orchestrator.stop()
+    close.assert_called_once_with()
+    assert sent.call_nowait.call_count == 2
+
+
+def test_local_close_waits_for_an_in_flight_cancel_resend(
+    starting: tuple[Orchestrator, Mock, Mock],
+) -> None:
+    orchestrator, sent, close = starting
+    orchestrator.config.cancel_deadline_s = 0.05
+    first, resending, release = threading.Event(), threading.Event(), threading.Event()
+
+    def cancel(name: str, args: object) -> None:
+        if not first.is_set():
+            first.set()
+            assert resending.wait(2.0)
+            return
+        resending.set()
+        assert release.wait(2.0)
+
+    def reply() -> None:
+        assert first.wait(2.0)
+        sent.call.call_args.args[2]("lobby")
+
+    sent.call_nowait.side_effect = cancel
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        replying = pool.submit(reply)
+        try:
+            with pytest.raises(TimeoutError, match="resend"):
+                orchestrator.stop()
+            close.assert_not_called()
+            sent.stop.assert_not_called()
+        finally:
+            release.set()
+        replying.result(timeout=2.0)
+    orchestrator.stop()
+    close.assert_called_once_with()
+    assert sent.call_nowait.call_count == 2
+
+
+def test_unsubscribe_failure_does_not_skip_other_cleanup_or_cancellation(
+    starting: tuple[Orchestrator, Mock, Mock],
+) -> None:
+    orchestrator, sent, close = starting
+    sent.call.call_args.args[2]("lobby")
+    failing = Mock(side_effect=[OSError("unsubscribe failed"), None])
+    other = Mock()
+    orchestrator._unsubscribes.extend([failing, other])
+    with pytest.raises(OSError, match="unsubscribe failed"):
+        orchestrator.stop()
+    other.assert_called_once_with()
+    sent.call_nowait.assert_called_once_with("FakeBase/halt", ((), {}))
+    close.assert_not_called()
+    orchestrator.stop()
+    assert failing.call_count == 2
+    other.assert_called_once_with()
+    sent.call_nowait.assert_called_once_with("FakeBase/halt", ((), {}))
+    close.assert_called_once_with()
+
+
+@pytest.fixture
+def stop_log(mocker: MockerFixture) -> Mock:
+    return mocker.patch("dimos.orchestration.orchestrator.logger")
+
+
+def test_stop_reports_a_start_still_out_at_the_deadline(
+    starting: tuple[Orchestrator, Mock, Mock], stop_log: Mock
+) -> None:
+    orchestrator, sent, close = starting
+    orchestrator.config.cancel_deadline_s = 0.0
+    orchestrator.stop()
+    stop_log.error.assert_called_once_with(
+        "Orchestrator cannot confirm remote cancellation",
+        pending_starts=["FakeBase.halt"],
+        unconfirmed_sends=[],
+    )
+    close.assert_called_once_with()
+    sent.call.call_args.args[2]("too late")
+    sent.call_nowait.assert_called_once_with("FakeBase/halt", ((), {}))
+
+
+def test_stop_reports_failure_to_resend_a_cancel_from_the_reply_thread(
+    starting: tuple[Orchestrator, Mock, Mock], stop_log: Mock
+) -> None:
+    orchestrator, sent, close = starting
+    cancelled = threading.Event()
+    retried = threading.Event()
+
+    def first_cancel(name: str, args: object) -> None:
+        sent.call_nowait.side_effect = OSError("disconnected")
+        cancelled.set()
+        # A successful earlier send cannot clear the post-reply failure.
+        assert retried.wait(2.0)
+
+    def reply() -> None:
+        assert cancelled.wait(2.0)
+        sent.call.call_args.args[2]("lobby")
+        retried.set()
+
+    sent.call_nowait.side_effect = first_cancel
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        replied = pool.submit(reply)
+        orchestrator.stop()
+        replied.result(timeout=2.0)
+    stop_log.error.assert_called_once_with(
+        "Orchestrator cannot confirm remote cancellation",
+        pending_starts=[],
+        unconfirmed_sends=["FakeBase.halt"],
+    )
+    assert sent.call_nowait.call_count == 2
+    close.assert_called_once_with()
+
+
+def test_stop_does_not_report_a_recovered_fault_cancel(
+    starting: tuple[Orchestrator, Mock, Mock], stop_log: Mock
+) -> None:
+    orchestrator, sent, close = starting
+    sent.call_nowait.side_effect = [OSError("temporary"), None, None]
+    orchestrator._cancel_all()
+    sent.call.call_args.args[2]("lobby")
+    orchestrator.stop()
+    assert [call.args[0] for call in sent.call_nowait.call_args_list] == ["FakeBase/halt"] * 3
+    stop_log.exception.assert_called_once_with(
+        "Orchestrator could not send a cancel", rpc="FakeBase.halt"
+    )
+    stop_log.error.assert_not_called()
+    close.assert_called_once_with()
+
+
+def test_an_earlier_cancel_failing_late_does_not_undo_a_successful_resend(
+    starting: tuple[Orchestrator, Mock, Mock], stop_log: Mock
+) -> None:
+    orchestrator, sent, _ = starting
+
+    def first_cancel(name: str, args: object) -> None:
+        sent.call_nowait.side_effect = None
+        sent.call.call_args.args[2]("lobby")
+        raise OSError("late failure")
+
+    sent.call_nowait.side_effect = first_cancel
+    orchestrator.stop()
+    assert sent.call_nowait.call_count == 2
+    stop_log.error.assert_not_called()
+
+
+def test_stop_attempts_every_cancel_even_when_one_send_fails(
+    bound: tuple[Orchestrator, Mock], mocker: MockerFixture, tmp_path: Path, stop_log: Mock
+) -> None:
+    orchestrator, sent = bound
+    mocker.patch.object(Module, "stop")
+    job = JOB.replace('name = "mark"', 'name = "mark"\ncancel = "FakeBase.mark"')
+    orchestrator._checked = bind(load_and_check(_written(tmp_path, job)), _deployed())
+    sent.call_nowait.side_effect = [
+        OSError("offline"),
+        OSError("temporary"),
+        OSError("offline"),
+        None,
+    ]
+
+    orchestrator._cancel_all()
+    orchestrator.stop()
+    assert [call.args[0] for call in sent.call_nowait.call_args_list] == [
+        "FakeBase/halt",
+        "FakeBase/mark",
+    ] * 2
+    stop_log.error.assert_called_once_with(
+        "Orchestrator cannot confirm remote cancellation",
+        pending_starts=[],
+        unconfirmed_sends=["FakeBase.halt"],
+    )
 
 
 ARRIVED = {
@@ -495,9 +1016,14 @@ def test_the_state_stream_has_each_step_that_changed_more_than_a_stream_value(
     orchestrator, sent = bound
     assert orchestrator._checked is not None
     heard = _heard(orchestrator)
+
+    def reply() -> object:
+        sent.call.call_args_list[0].args[2]("lobby")
+        return orchestrator._queue.popleft()
+
     steps: list[Callable[[], object]] = [
         lambda: StreamItem("FakeBase.status", {"status": 1, "reached": "lobby"}),
-        lambda: ReturnItem(sent.call.call_args_list[0].args[2].args[0], "lobby"),
+        reply,
         lambda: StreamItem("FakeBase.status", {"status": 3, "reached": "lobby"}),
         lambda: None,
     ]

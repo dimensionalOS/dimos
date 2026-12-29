@@ -14,9 +14,12 @@
 
 import asyncio
 from collections.abc import Callable, Collection, Sequence
+from dataclasses import dataclass
 import threading
 from types import MappingProxyType
 from typing import Any, Protocol, overload
+
+from dimos.protocol.service.call_pool import CallPool
 
 
 class Empty: ...
@@ -129,7 +132,29 @@ class RPCServer(Protocol):
             self.serve_rpc(override_f, topic)
 
 
+@dataclass(frozen=True)
+class GuardedReply:
+    """Allow a caller to order transport retries against cancellation of this call."""
+
+    receive: Callable[[object], None]
+    retry: Callable[[Callable[[], None]], None]
+
+    def __call__(self, value: object) -> None:
+        self.receive(value)
+
+
 class RPCSpec(RPCServer, RPCClient):
+    def in_handler_thread(self) -> bool:
+        """Whether this endpoint would have to drain the caller on shutdown."""
+        pool = getattr(self, "_call_pool", None)
+        return isinstance(pool, CallPool) and pool.is_worker()
+
+    def drain_handlers(self) -> None:
+        """Stop accepting handlers and join them before closing the reply channel."""
+        pool = getattr(self, "_call_pool", None)
+        if isinstance(pool, CallPool):
+            pool.shutdown()
+
     def start(self) -> None:
         if hasattr(super(), "start"):
             super().start()  # type: ignore[misc]
