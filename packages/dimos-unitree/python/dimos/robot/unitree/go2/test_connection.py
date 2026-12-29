@@ -19,6 +19,7 @@ dimos/robot/unitree/test_connection.py; this pins the go2-local routing.
 """
 
 from collections.abc import Callable, Iterator
+from copy import copy
 import json
 import math
 from pathlib import Path
@@ -582,7 +583,22 @@ def test_odom_to_tf_prefixed() -> None:
     )
 
 
-def test_go2_replay_reads_legacy_dds_odom_as_pose(tmp_path: Path) -> None:
+def _replay_odom(module: Go2Replay) -> tuple[list[PoseStamped], list[TFMessage]]:
+    odom: list[PoseStamped] = []
+    tf: list[TFMessage] = []
+    with (
+        Disposable(module.stop),
+        # Keep the published pose before Go2's own odom subscriber rewrites its frame_id.
+        Disposable(module.odom.subscribe(lambda msg: odom.append(copy(msg)))),
+        Disposable(module.tf.subscribe(tf.append)),
+    ):
+        module.start()
+        assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
+    return odom, tf
+
+
+@pytest.mark.parametrize("dataset_kind", ["mcap", "sqlite"])
+def test_go2_replay_publishes_legacy_dds_odom_as_pose(tmp_path: Path, dataset_kind: str) -> None:
     path = tmp_path / "go2.mcap"
     # Little-endian CDR Odometry with zero covariance and twist.
     header = struct.pack("<iII4sI10s2x", 12, 500_000_000, 4, b"map", 10, b"base_link")
@@ -597,16 +613,21 @@ def test_go2_replay_reads_legacy_dds_odom_as_pose(tmp_path: Path) -> None:
         )
         writer.finish()
 
-    with Go2Replay._open_store(path) as store:
-        stream = store.streams.odom
-        assert stream.data_type is PoseStamped
-        row = stream.first()
-        assert isinstance(row.data, PoseStamped)
-        assert (row.ts, row.data.ts, row.data.frame_id) == (20.0, 12.5, "map")
-        assert row.data.position.to_tuple() == (1.25, -2.5, 0.3)
-        assert row.data.orientation.to_tuple() == (0.0, 0.0, 0.6, 0.8)
-    with open_store(path) as store:
-        assert isinstance(store.streams.odom.first().data, Odometry)
+    if dataset_kind == "sqlite":
+        db = path.with_suffix(".db")
+        with open_store(path) as source, SqliteStore(path=str(db)) as target:
+            row = source.streams.odom.first()
+            assert isinstance(row.data, Odometry)
+            target.stream("odom", Odometry).append(row.data, ts=row.ts)
+        path = db
+
+    odom, tf = _replay_odom(Go2Replay(g=GlobalConfig(replay=True), dataset=str(path)))
+    assert len(odom) == 1
+    assert isinstance(odom[0], PoseStamped)
+    assert (odom[0].ts, odom[0].frame_id) == (12.5, "map")
+    assert odom[0].position.to_tuple() == (1.25, -2.5, 0.3)
+    assert odom[0].orientation.to_tuple() == (0.0, 0.0, 0.6, 0.8)
+    assert len(tf) == 1
 
 
 @pytest.mark.parametrize("dataset_kind", ["sqlite", "named-sqlite", "mcap"])
@@ -652,17 +673,7 @@ def test_go2_replay_publishes_the_window_and_derives_tf(
         monkeypatch.chdir(tmp_path)
         dataset = "recording"
     module = Go2Replay(g=GlobalConfig(replay=True), dataset=dataset, seek=1.0, duration=0.25)
-    odom: list[PoseStamped] = []
-    tf: list[TFMessage] = []
-    try:
-        with (
-            Disposable(module.odom.subscribe(odom.append)),
-            Disposable(module.tf.subscribe(tf.append)),
-        ):
-            module.start()
-            assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
-    finally:
-        module.stop()
+    odom, tf = _replay_odom(module)
     assert [value.lcm_encode() for value in odom] == [values[1].lcm_encode()]
     assert len(tf) == 1
 

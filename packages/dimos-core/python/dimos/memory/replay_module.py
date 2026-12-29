@@ -23,6 +23,7 @@ class still ends up with the same ports.
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable, Mapping
 from functools import partial
 import heapq
 from math import inf
@@ -42,6 +43,7 @@ from dimos.core.stream import Out
 from dimos.memory.cli.dataset import open_dataset, open_store, resolve_dataset, stream_payload_types
 from dimos.memory.store.base import Store
 from dimos.memory.tap import check_topics, matching
+from dimos.memory.type.observation import Observation
 from dimos.memory.utils.time_window import RecordingWindow
 from dimos.utils.generic import classproperty
 from dimos.utils.logging_config import setup_logger
@@ -124,6 +126,8 @@ class ReplayModule(Module):
     # Sensor adapters require at least one recorded frame before applying the playback window.
     _require_sensor_data = False
     _startup_calibration: tuple[str, ...] = ()
+    # (port, recorded type it also accepts) -> function converting each value to the port's type.
+    _conversions: Mapping[tuple[str, type], Callable[[Any], Any]] = {}
     _static: list[tuple[Out[Any], Any]] = []
 
     @classproperty
@@ -194,7 +198,7 @@ class ReplayModule(Module):
         if not self.config.dataset:
             raise ValueError("no recording: pass --replay-db <memory.db>")
         path = recording_path(self.config.dataset)
-        store = self._open_store(path)
+        store = open_store(path)
         self._store = store
         store.start()
         window = RecordingWindow.from_store(store, self.config.seek or 0.0, self.config.duration)
@@ -220,6 +224,8 @@ class ReplayModule(Module):
             for name, stream in streams.items():
                 expected = self.outputs[name].type
                 recorded = stream.data_type
+                if (name, recorded) in self._conversions:
+                    continue
                 if recorded is None or not issubclass(recorded, expected):
                     raise TypeError(
                         f"Stream {sources[name]!r} in {path} needs {expected.__name__} "
@@ -240,6 +246,9 @@ class ReplayModule(Module):
         # 1 Hz instead of replayed, and does not start the timeline: otherwise the
         # replay would spend that lead time emitting nothing.
         static = {n for n, (first, last) in bounds.items() if first == last and rows[n].count() > 1}
+        for (name, recorded_type), convert in self._conversions.items():
+            if name in rows and rows[name].data_type is recorded_type:
+                rows[name] = _convert_rows(rows[name], convert)
         self._static = [(self.outputs[n], rows[n].first().data) for n in static]
         # Static values were decoded above. Check the first windowed calibration
         # sample for adapters that also require readable timed calibration at startup.
@@ -262,10 +271,6 @@ class ReplayModule(Module):
         self._reader = Thread(target=self._read, name="replay-reader", daemon=True)
         self._reader.start()
         self._buffer.wait_full(self._read_done)
-
-    @staticmethod
-    def _open_store(path: Path) -> Store:
-        return open_store(path)
 
     def _stream_name(self, port: str, available: set[str]) -> str | None:
         """The recorded stream that feeds *port* (the one of the same name), or None to not replay it."""
@@ -474,6 +479,19 @@ def recording_path(dataset: str) -> Path:
     if not recordings:
         raise FileNotFoundError(f"No .db or .mcap recordings in {path}")
     return max(recordings, key=lambda p: p.stat().st_mtime)
+
+
+def _convert_rows(rows: Stream[Any], convert: Callable[[Any], Any]) -> Stream[Any]:
+    # Convert on access, so a row that cannot be read fails where an unconverted one does.
+    return rows.map(
+        lambda obs: Observation(
+            obs.id,
+            obs.ts,
+            pose_tuple=obs.pose_tuple,
+            tags=obs.tags,
+            _loader=lambda: convert(obs.load()),
+        )
+    )
 
 
 def _republish(port: Out[Any], msg: Any, _tick: int) -> None:
