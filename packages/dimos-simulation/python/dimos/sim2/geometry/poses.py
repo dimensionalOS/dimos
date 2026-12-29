@@ -21,7 +21,7 @@ from dimos.msgs.raw.geometry_msgs.Point import Point
 from dimos.msgs.raw.geometry_msgs.Pose import Pose
 from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
-from dimos.sim2.state import ORIENTATION, POSITION, body_rows
+from dimos.sim2.state import ORIENTATION, POSITION, body_names, body_rows
 
 
 def pose_array(pose: Pose) -> NDArray[np.float64]:
@@ -39,5 +39,5 @@ def poses_by_id(sample: WorldState) -> dict[str, Pose]:
         raise ValueError("invalid body pose")
     return {
         name: Pose(position=Point(*row[POSITION]), orientation=Quaternion(*row[ORIENTATION]))
-        for name, row in zip(sample.body_ids, rows, strict=True)
+        for name, row in zip(body_names(sample), rows, strict=True)
     }

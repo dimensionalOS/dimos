@@ -20,7 +20,6 @@ massless sensor frames.
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-import uuid
 
 import mujoco
 import numpy as np
@@ -29,10 +28,9 @@ from scipy.spatial.transform import Rotation
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.sensor_msgs.JointState import JointState
-from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
-from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.description import scene_revision
 from dimos.sim2.devices import SimulatedRobot, validate
 from dimos.sim2.geometry.mujoco import compile_scene
@@ -40,7 +38,7 @@ from dimos.sim2.mujoco.mounts import Mounts
 from dimos.sim2.mujoco.world import compile_world
 from dimos.sim2.physics.drives import usd_drives, usd_with_mjc_servos
 from dimos.sim2.physics.interface import capture
-from dimos.sim2.projection import JointTargets, interfaces
+from dimos.sim2.projection import JointTargets, named_interfaces
 from dimos.sim2.scene import usd_layer
 from dimos.sim2.state import (
     ANGULAR_ACCELERATION,
@@ -51,6 +49,8 @@ from dimos.sim2.state import (
     ORIENTATION,
     POSITION,
     Rows,
+    hashed_id,
+    random_clock_id,
 )
 
 
@@ -76,7 +76,7 @@ class MujocoBackend:
         self._last_frame: WorldState | None = None
         if scene is not None:
             self._revision = scene_revision(scene)
-            self._clock = uuid.uuid4().hex
+            self._clock = random_clock_id()
             self._sequence = 0
             self.configure_mounts(list(simulated), object_contact_rates or {})
             self.load(scene, 2_000_000)
@@ -143,7 +143,7 @@ class MujocoBackend:
         self.reset()
 
     def apply_action(
-        self, joint_commands: list[JointCommand], cbor_commands: list[CborCommand]
+        self, joint_commands: list[JointCommand], cbor_commands: list[NamedCbor]
     ) -> None:
         """Validate before mutation. This backend implements joint targets only."""
         if cbor_commands:
@@ -331,7 +331,7 @@ class MujocoBackend:
             effort=self.data.qfrc_actuator[v].tolist(),
         )
 
-    def read_cbor_observations(self, acquired_at_wall_ns: int) -> list[CborObservation]:
+    def read_cbor_observations(self, acquired_at_wall_ns: int) -> list[NamedCbor]:
         if self._mounted is None:
             return []
         return self._mounted.observations(self.data, acquired_at_wall_ns)
@@ -344,7 +344,7 @@ class MujocoBackend:
         header = SampleHeader(
             clock_id=self._clock,
             time_ns=round(self.data.time * 1e9),
-            source_id="eval",
+            source_id=hashed_id("eval"),
             sequence=self._sequence,
             frame_id="world",
         )
@@ -371,7 +371,7 @@ class MujocoBackend:
                 f"{target.entity}/{name}" if f"{target.entity}/{name}" in self._drives else name
                 for name in target.names
             ]
-            self.apply_action(interfaces(target, names), [])
+            self.apply_action(named_interfaces(target, names), [])
         for _ in range(steps):
             start = float(self.data.time)
             mujoco.mj_step(self.model, self.data)

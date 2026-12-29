@@ -32,9 +32,8 @@ from scipy.spatial.transform import Rotation
 
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.sensor_msgs.JointState import JointState
-from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
-from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.devices import SimulatedRobot, validate
 from dimos.sim2.physics.dimsim.scene import PURPOSES, is_guide, stage_bodies
 from dimos.sim2.projection import LAYOUT, property_row
@@ -63,7 +62,7 @@ class DimSimBackend:
     def __init__(self, robots: tuple[str, ...] = ()) -> None:
         self._robots = robots
         self._devices: dict[str, SimulatedRobot] = {}
-        self._layout: CborObservation | None = None
+        self._layout: NamedCbor | None = None
         self._world: subprocess.Popen[str] | None = None
 
     def configure_mounts(
@@ -293,7 +292,7 @@ class DimSimBackend:
             effort=[0.0] * count,
         )
 
-    def read_cbor_observations(self, acquired_at_wall_ns: int) -> list[CborObservation]:
+    def read_cbor_observations(self, acquired_at_wall_ns: int) -> list[NamedCbor]:
         if self._layout is None:
             return []
         return [self._layout]
@@ -302,7 +301,7 @@ class DimSimBackend:
         self._drive(dict.fromkeys(joint_ids, 0.0))
 
     def apply_action(
-        self, joint_commands: list[JointCommand], cbor_commands: list[CborCommand]
+        self, joint_commands: list[JointCommand], cbor_commands: list[NamedCbor]
     ) -> None:
         if cbor_commands:
             raise ValueError("DimSim does not implement CBOR operations")

@@ -19,12 +19,20 @@ import asyncio
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+import numpy as np
+
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.sensor_msgs.JointState import JointState
 from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.projection import LAYOUT, DeviceState, JointTargets, property_row
-from dimos.sim2.state import changes_from
+from dimos.sim2.state import (
+    BODY_WIDTH,
+    JOINT_WIDTH,
+    changes_from,
+    entity_ids,
+    hashed_id,
+    named_world_state,
+)
 
 
 def acquisition(
@@ -49,33 +57,30 @@ def acquisition(
         rows.extend([*pose, *([0.0] * (19 - len(pose)))])
     cbor = [property_row("world", LAYOUT, layout)]
     cbor.extend(property_row(owner, k, v) for (owner, k), v in (properties or {}).items())
-    sample = WorldState(
+    template = WorldState(
         header=SampleHeader(
-            clock_id="test", source_id="fixture", sequence=stamp_ns, time_ns=stamp_ns
+            clock_id=hashed_id("test"),
+            source_id=hashed_id("fixture"),
+            sequence=stamp_ns,
+            time_ns=stamp_ns,
         ),
         acquired_at_wall_ns=stamp_ns,
-        model_revision="model",
-        body_ids_length=len(bodies),
-        body_ids=list(bodies),
-        body_values=rows,
-        body_values_length=len(rows),
-        joint_truth=JointState(
-            name_length=count,
-            name=names,
-            position_length=count,
-            velocity_length=count,
-            effort_length=count,
-            position=list((joints or {}).values()),
-            velocity=[0.0] * count,
-            effort=[0.0] * count,
+        model_revision=hashed_id("model"),
+    )
+    sample = named_world_state(
+        template,
+        list(bodies),
+        np.asarray(rows, dtype=float).reshape(-1, BODY_WIDTH),
+        names,
+        np.column_stack((list((joints or {}).values()), np.zeros(count), np.zeros(count))).reshape(
+            -1, JOINT_WIDTH
         ),
-        cbor_observations_length=len(cbor),
-        cbor_observations=cbor,
+        cbor,
     )
     return WorldState.lcm_decode(sample.lcm_encode())
 
 
-def test_mounted_device_keeps_sim_clock_and_commands_named_rows() -> None:
+def test_mounted_device_keeps_sim_clock_and_commands_its_joints_by_id() -> None:
     name = "main/right"
     hand = f"{name}/finger"
 
@@ -100,7 +105,7 @@ def test_mounted_device_keeps_sim_clock_and_commands_named_rows() -> None:
     assert message.header.clock_id == last.header.clock_id
     assert message.apply_at_ns == last.header.time_ns
     assert message.valid_until_ns > message.apply_at_ns
-    assert list(message.joint_commands[0].joint_names) == [hand]
+    assert list(message.joint_commands[0].joint_ids) == [entity_ids(last)[hand]]
 
 
 async def test_device_waits_for_first_sample_without_requesting_an_unavailable_snapshot() -> None:

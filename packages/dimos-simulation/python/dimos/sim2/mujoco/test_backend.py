@@ -43,10 +43,11 @@ from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.modules import sim as sim_protocol
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.mujoco.world import compile_world
+from dimos.sim2.physics.interface import named_action
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import ODOM_FRAME, ROBOT, DeviceState, Entity, JointTargets
 from dimos.sim2.scene import LOGISTICS, TOY, layer_file, scene_usd, usd_layer
-from dimos.sim2.state import LINEAR_ACCELERATION, body_rows
+from dimos.sim2.state import LINEAR_ACCELERATION, body_rows, entity_paths
 from dimos.utils.usd_utils.frames import usd_frame_names, usd_with_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace
 from dimos.utils.usd_utils.pxr import load_pxr
@@ -345,7 +346,9 @@ def test_held_free_base_needs_an_accepted_action_before_stepping(world, robot_mo
         reader.apply(sample)
         ambiguous = JointTargets("dog", ("neck",), velocity=(0.2,), effort=(0.5,))
         with pytest.raises(ValueError, match="one interface"):
-            backend.apply_action(reader.action(ambiguous).joint_commands, [])
+            backend.apply_action(
+                named_action(reader.action(ambiguous), entity_paths(sample))[0], []
+            )
         assert backend.data.ctrl[backend.model.actuator("dog/neck").id] == 0.0
         target = JointTargets("dog", ("neck",), effort=(0.5,))
         packet = reader.action(target)
@@ -431,8 +434,9 @@ def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to
     target = JointTargets("dog", ("neck",), effort=(0.5,))
     packet = ActionCommand.lcm_decode(seen.action(target).lcm_encode())
     assert packet.based_on_time_ns == round(data.time * 1e9)
-    assert list(packet.joint_commands[0].joint_names) == ["dog/neck"]
-    backend.apply_action(packet.joint_commands, packet.cbor_commands)
+    joint_commands, cbor_commands = named_action(packet, entity_paths(backend.snapshot()))
+    assert list(joint_commands[0].joint_names) == ["dog/neck"]
+    backend.apply_action(joint_commands, cbor_commands)
     assert backend.data.ctrl[backend.model.actuator("dog/neck").id] == 0.5
 
 
@@ -546,9 +550,10 @@ def test_scene_object_contacts_measure_support_independent_of_robot(
                 assert snapshot.entity == name
                 samples[name].add(snapshot.ts)
         assert [len(stamps) for stamps in samples.values()] == [50, 25]
+        state = plain.snapshot()
         contacts = [
-            prop.entity_id
-            for prop in plain.snapshot().cbor_observations
+            entity_paths(state)[prop.entity_id]
+            for prop in state.cbor_observations
             if prop.key == CONTACT_STATE
         ]
         assert contacts == ["scene/dog/toy/Geometry/base"]

@@ -17,7 +17,7 @@
 
 Only WorldMirror handles packet ordering, keyframes and recovery. The layout
 names a robot's root row and its scalar joint rows in the complete packet.
-Those row indices stay local to the observation; actions use canonical names.
+Those row indices stay local to the observation; actions address the packet's joint ids.
 """
 
 import asyncio
@@ -33,12 +33,21 @@ import numpy as np
 from numpy.typing import NDArray
 
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
+from dimos.msgs.raw.control_msgs.JointCommand import JointCommand as NamedJointCommand
 from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
-from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
+from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.sensors.sampling import Acquisition
-from dimos.sim2.state import WorldMirror, body_rows
+from dimos.sim2.state import (
+    PATH,
+    WORLD_ID,
+    WorldMirror,
+    body_rows,
+    entity_paths,
+    hashed_id,
+    joint_rows,
+)
 from dimos.types.timestamped import Timestamped
 
 WORLD = 0
@@ -47,9 +56,9 @@ ODOM_FRAME = "odom_frame"
 LAYOUT = "hardware_layout"
 
 
-def property_row(entity: str, key: str, value: Any) -> CborObservation:
-    raw = cbor2.dumps(value)
-    return CborObservation(entity_id=entity, key=key, value=raw, value_length=len(raw))
+def property_row(entity: str, key: str, value: Any) -> NamedCbor:
+    """A backend's property of the entity at path ``entity`` ("world" for the world)."""
+    return NamedCbor(entity, key, cbor2.dumps(value))
 
 
 T = TypeVar("T", bound=Timestamped)
@@ -95,10 +104,11 @@ class DeviceState:
         self._body_indices: dict[int, int] = {}
         self._joint_indices: dict[int, int] = {}
         self._members: dict[str, list[int]] = {}
-        self._paths: dict[str, str] = {}
-        self._owners: dict[str, int] = {}
+        self._joint_ids: dict[str, int] = {}
+        self._owners: dict[int, int] = {}
         self._layout: bytes | None = None
-        self._last: dict[tuple[str, str], bytes] = {}
+        self._names: dict[tuple[int, str], bytes] = {}
+        self._last: dict[tuple[int, str], bytes] = {}
         self._sequence = 0
         self._source = uuid.uuid4().hex
 
@@ -116,9 +126,10 @@ class DeviceState:
         self._body_indices.clear()
         self._joint_indices.clear()
         self._members.clear()
-        self._owners = {"world": WORLD}
-        self._paths.clear()
+        self._owners = {WORLD_ID: WORLD}
+        self._joint_ids.clear()
         self._last.clear()
+        paths = entity_paths(packet)
         for name, body, joint_ids, robot, odom in cbor2.loads(layout):
             i = len(self.entities)
             entry = Entity(name)
@@ -131,7 +142,7 @@ class DeviceState:
             self._body_indices[i] = body
             self._members[name] = []
             for joint in joint_ids:
-                canonical = packet.joint_truth.name[joint]
+                canonical = paths[packet.joint_ids[joint]]
                 path = (
                     canonical
                     if robot and canonical.startswith(f"{name}/")
@@ -143,7 +154,7 @@ class DeviceState:
                 j = len(self.entities)
                 self.entities[j] = Entity(path)
                 self.ids[path] = j
-                self._paths[path] = canonical
+                self._joint_ids[path] = packet.joint_ids[joint]
                 self._joint_indices[j] = joint
                 self._members[name].append(j)
         self._layout = layout
@@ -155,15 +166,18 @@ class DeviceState:
             if packet is None:
                 return
             props = {(it.entity_id, it.key): bytes(it.value) for it in packet.cbor_observations}
-            layout = props.pop(("world", LAYOUT))
+            layout = props.pop((WORLD_ID, LAYOUT))
+            names = {key: props.pop(key) for key in [key for key in props if key[1] == PATH]}
             if (
                 previous is None
                 or layout != self._layout
+                or names != self._names
                 or previous.model_revision != packet.model_revision
-                or previous.body_ids != packet.body_ids
-                or previous.joint_truth.name != packet.joint_truth.name
+                or list(previous.body_ids) != list(packet.body_ids)
+                or list(previous.joint_ids) != list(packet.joint_ids)
             ):
                 self._index(packet, layout)
+                self._names = names
             stamp = packet.acquired_at_wall_ns
             self.time = stamp / 1e9
             self.ts = stamp
@@ -178,8 +192,7 @@ class DeviceState:
                     row[13:],
                     stamp,
                 )
-            joints = packet.joint_truth
-            values = np.column_stack((joints.position, joints.velocity, joints.effort))
+            values = joint_rows(packet)
             for i, index in self._joint_indices.items():
                 self.entities[i].joint = values[index]
             self.received = []
@@ -259,14 +272,14 @@ class DeviceState:
                 raise RuntimeError("joint commands need a complete acquisition")
             h = state.header
             self._sequence += 1
-            names = [self._paths[f"{target.entity}/{name}"] for name in target.names]
-            rows = interfaces(target, names)
+            joints = [self._joint_ids[f"{target.entity}/{name}"] for name in target.names]
+            rows = interfaces(target, joints)
             return ActionCommand(
                 header=SampleHeader(
                     clock_id=h.clock_id,
                     epoch=h.epoch,
                     time_ns=h.time_ns,
-                    source_id=f"{target.entity}/{self._source}",
+                    source_id=hashed_id(f"{target.entity}/{self._source}"),
                     sequence=self._sequence,
                     frame_id=target.entity,
                 ),
@@ -291,20 +304,40 @@ class JointTargets:
     kd: tuple[float, ...] | None = None
 
 
-def interfaces(target: JointTargets, names: list[str]) -> list[JointCommand]:
+def _interface_values(target: JointTargets, count: int) -> list[tuple[str, list[float]]]:
     rows = []
     for field_name in ("position", "velocity", "effort", "kp", "kd"):
         values = getattr(target, field_name)
         if values is not None:
-            if len(values) != len(names) or not np.isfinite(values).all():
+            if len(values) != count or not np.isfinite(values).all():
                 raise ValueError(f"{field_name} requires one finite value per joint")
-            rows.append(
-                JointCommand(
-                    interface_name=field_name,
-                    joint_names_length=len(names),
-                    joint_names=names,
-                    values_length=len(names),
-                    values=list(values),
-                )
-            )
+            rows.append((field_name, list(values)))
     return rows
+
+
+def interfaces(target: JointTargets, joint_ids: list[int]) -> list[JointCommand]:
+    """One JointCommand per interface ``target`` sets, addressed to ``joint_ids``."""
+    return [
+        JointCommand(
+            interface_name=name,
+            joint_ids_length=len(joint_ids),
+            joint_ids=list(joint_ids),
+            values_length=len(values),
+            values=values,
+        )
+        for name, values in _interface_values(target, len(joint_ids))
+    ]
+
+
+def named_interfaces(target: JointTargets, names: list[str]) -> list[NamedJointCommand]:
+    """One backend JointCommand per interface ``target`` sets, addressed to the joints at ``names``."""
+    return [
+        NamedJointCommand(
+            interface_name=name,
+            joint_names_length=len(names),
+            joint_names=list(names),
+            values_length=len(values),
+            values=values,
+        )
+        for name, values in _interface_values(target, len(names))
+    ]

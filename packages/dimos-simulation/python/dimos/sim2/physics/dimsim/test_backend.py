@@ -29,9 +29,10 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import compose_usds, sensor_model
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.physics.dimsim.backend import DimSimBackend
-from dimos.sim2.physics.interface import PhysicsBackend, capture
+from dimos.sim2.physics.interface import PhysicsBackend, capture, named_action
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import LAYOUT, DeviceState, JointTargets
+from dimos.sim2.state import PATH, entity_paths, hashed_id
 from dimos.utils.usd_utils.layers import usd_under_namespace
 
 FIXTURES = Path(__file__).with_name("fixtures")
@@ -174,13 +175,19 @@ def test_one_mounted_velocity_command_works_through_both_engines(kind, room: Usd
 
         def sample(i: int):
             header = SampleHeader(
-                clock_id="test", time_ns=i * 2_000_000, sequence=i, source_id="sim"
+                clock_id=hashed_id("test"),
+                time_ns=i * 2_000_000,
+                sequence=i,
+                source_id=hashed_id("sim"),
             )
-            packet = capture(engine, header, "fixture")
+            packet = capture(engine, header, hashed_id("fixture"))
             reader.apply(WorldState.lcm_decode(packet.lcm_encode()))
             assert reader.ts == packet.acquired_at_wall_ns > 0
-            assert [row.key for row in packet.cbor_observations] == [LAYOUT]
+            assert [row.key for row in packet.cbor_observations if row.key != PATH] == [LAYOUT]
+            paths.update(entity_paths(packet))
             return reader.joints(BOT)
+
+        paths: dict[int, str] = {}
 
         names, before = sample(0)
         assert names == ["x", "y", "yaw"]
@@ -188,8 +195,9 @@ def test_one_mounted_velocity_command_works_through_both_engines(kind, room: Usd
         action = ActionCommand.lcm_decode(
             reader.action(target, valid_for_ns=500_000_000).lcm_encode()
         )
-        assert action.joint_commands[0].joint_names == [f"{BOT}/{n}" for n in names]
-        engine.apply_action(action.joint_commands, action.cbor_commands)
+        joint_commands, cbor_commands = named_action(action, paths)
+        assert joint_commands[0].joint_names == [f"{BOT}/{n}" for n in names]
+        engine.apply_action(joint_commands, cbor_commands)
         for _ in range(200):
             engine.step()
         _, moved = sample(200)
