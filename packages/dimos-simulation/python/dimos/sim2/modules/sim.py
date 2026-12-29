@@ -42,6 +42,7 @@ from dimos.sim2.description import (
     when_scene_modules_started,
 )
 from dimos.sim2.devices import meeting
+from dimos.sim2.pacing import Waker, WallClock
 from dimos.sim2.physics.interface import MountedBackend, PhysicsBackend, capture
 from dimos.sim2.protocols.devices import SimulatedRobotSpec
 from dimos.sim2.publication import PublicationRate
@@ -56,7 +57,19 @@ class SimConfig(SceneConfig):
     gravity_world: tuple[float, float, float] = (0.0, 0.0, -9.81)
     backend: Callable[[], PhysicsBackend]
     dt_ns: int = 2_000_000
+    # Stamps on wall time, stepping to catch up to it (times speed); off runs its own clock from 0, as before.
+    wall_time: bool = True
+    # Sim seconds per wall second, on wall time: below 1 gives a slow machine headroom, above 1 runs a scenario faster.
+    speed: float = 1.0
+    # Most sim time one catch-up covers; past it the excess is dropped and stamps rebased, rather than spiralling.
+    max_burst_seconds: float = 0.1
+    # Wall seconds each real-time-factor measurement spans; longer smooths it, shorter reacts sooner.
+    report_window_s: float = 1.0
+    # Below this share of the target speed it warns; lower it on a machine known to run a little slow.
+    slow_warning_factor: float = 0.9
     pace_to_wall_time: bool = True
+    # How far ahead (sim seconds) a command may be scheduled or stay valid; raise it for a controller that plans further ahead.
+    command_horizon_s: float = 10.0
     observation_hz: float = 500
     # The local observations stream stays complete, even for LATEST mailboxes.
     # This additional stream is opt-in for remote subscribers with WorldMirror.
@@ -70,6 +83,9 @@ class SimConfig(SceneConfig):
 
 class SimModule(Module):
     """Advance fixed physics steps independently of command and sensor arrival.
+
+    On wall time (the default) its stamps are wall time: a step's stamp is when it happened, and a world too slow
+    to keep up drops time rather than falling behind.
 
     Due, unexpired actions apply before the next step. Joint targets persist
     until replaced or expired; expiry holds the current joint position.
@@ -89,7 +105,8 @@ class SimModule(Module):
         self._first_sample = threading.Event()
         self._threads: list[threading.Thread] = []
         self._clock_id = uuid.uuid4().hex
-        self._epoch = self._time_ns = 0
+        # _sim_ns is sim time since start; the stamps (_time_ns) are a wall start plus it on wall time.
+        self._epoch = self._time_ns = self._sim_ns = 0
         self._observations: Queue[WorldState] = Queue(4)
         self._published: WorldState | None = None
         self._ready: Future[None] = Future()
@@ -97,6 +114,8 @@ class SimModule(Module):
         self._pending: list[ActionCommand] = []
         self._operations: Queue[tuple[str, tuple[Any, ...], Future[Any]]] = Queue(32)
         self._done = threading.Event()
+        # Set by each operation and by stop(), so a faulted world sleeps until one arrives.
+        self._wake = threading.Event()
         self._status_lock = threading.Lock()
         self._status: dict[str, Any] = {
             "status": "starting",
@@ -105,6 +124,8 @@ class SimModule(Module):
             "rejected_commands": 0,
             "late_steps": 0,
             "time_ns": 0,
+            "sim_time_ns": 0,
+            "dropped_ns": 0,
             "epoch": 0,
             "accepted_commands": 0,
             "late_commands": 0,
@@ -227,6 +248,7 @@ class SimModule(Module):
 
     def _stop_physics(self) -> None:
         self._done.set()
+        self._wake.set()
         for thread in self._threads:
             if thread.ident is None:
                 continue
@@ -242,6 +264,10 @@ class SimModule(Module):
             raise ValueError("physics dt must be in (0, 20 ms]")
         if not math.isfinite(c.observation_hz) or not 0 < c.observation_hz <= 1e9 / c.dt_ns:
             raise ValueError("truth rate must be positive and no faster than physics")
+        if not math.isfinite(c.max_burst_seconds) or c.max_burst_seconds < 0:
+            raise ValueError("max burst must be finite and not negative")
+        self._horizon_ns = round(c.command_horizon_s * 1e9)
+        self._wall = WallClock(c.dt_ns, round(c.max_burst_seconds * 1e9), c.speed)
         self._model_revision = scene_revision(self._scene)
         self._backend.load(self._scene, c.dt_ns, c.gravity_world)
         if not set(c.joint_ids) <= set(self._backend.joint_ids):
@@ -299,12 +325,12 @@ class SimModule(Module):
                 if h.sequence <= self._sequences.get(h.source_id, -1):
                     raise ValueError("duplicate or out-of-order command")
                 if command.apply_at_ns > self._time_ns:
-                    if command.apply_at_ns - self._time_ns > 10_000_000_000:
+                    if command.apply_at_ns - self._time_ns > self._horizon_ns:
                         raise ValueError("command scheduled too far ahead")
                     self._pending.append(command)
                     continue
-                if not self._time_ns < command.valid_until_ns <= self._time_ns + 10_000_000_000:
-                    raise ValueError("command validity must be in (0, 10] simulation seconds")
+                if not self._time_ns < command.valid_until_ns <= self._time_ns + self._horizon_ns:
+                    raise ValueError("command validity must be within the command horizon")
                 if command.joint_commands_length != len(command.joint_commands):
                     raise ValueError("invalid joint target count")
                 if command.cbor_commands_length != len(command.cbor_commands):
@@ -341,13 +367,16 @@ class SimModule(Module):
                 "Simulation joint targets expired; holding current positions", joints=expired
             )
         self._backend.step()
+        self._sim_ns += self.config.dt_ns
         self._time_ns += self.config.dt_ns
         with self._status_lock:
-            self._status.update(time_ns=self._time_ns, epoch=self._epoch)
+            self._status.update(time_ns=self._time_ns, sim_time_ns=self._sim_ns, epoch=self._epoch)
 
     def _set_status(self, **fields: Any) -> None:
         with self._status_lock:
-            self._status.update(fields, time_ns=self._time_ns, epoch=self._epoch)
+            self._status.update(
+                fields, time_ns=self._time_ns, sim_time_ns=self._sim_ns, epoch=self._epoch
+            )
 
     def _sample_truth(self) -> None:
         if self._time_ns >= self._next_sample_ns:
@@ -374,34 +403,13 @@ class SimModule(Module):
             self._next_warning = now + WARNING_INTERVAL_S
 
     def _run(self) -> None:
+        waker = Waker(self._done)
         try:
             self._load()
-            deadline = time.monotonic()
-            report_at, report_time_ns = deadline, self._time_ns
-            step_s = self.config.dt_ns / 1e9
-            while not self._done.is_set():
-                self._process_operations()
-                if self.status()["status"] == "fault":
-                    self._done.wait(0.01)
-                    continue
-                self._apply_commands()
-                self._sample_truth()
-                self._step()
-                now = time.monotonic()
-                if now - report_at >= 1.0:
-                    factor = (self._time_ns - report_time_ns) / 1e9 / (now - report_at)
-                    self._set_status(real_time_factor=factor)
-                    if factor < 0.9:
-                        self._warn("Simulation is running below real time", real_time_factor=factor)
-                    report_at, report_time_ns = now, self._time_ns
-                if self.config.pace_to_wall_time:
-                    deadline += step_s
-                    delay = deadline - now
-                    if delay < -step_s:
-                        with self._status_lock:
-                            self._status["late_steps"] += 1
-                        deadline = now
-                    self._done.wait(max(0, delay))
+            if self.config.wall_time:
+                self._run_on_wall_time(waker)
+            else:
+                self._run_on_own_clock(waker)
         except Exception as error:
             # Thread boundary: preserve the error for RPC/status and unblock startup.
             self._set_status(status="fault", error=repr(error))
@@ -409,7 +417,78 @@ class SimModule(Module):
                 self._ready.set_exception(error)
         finally:
             self._done.set()
+            waker.close()
             self._backend.close()
+
+    def _rebase(self) -> None:
+        self._wall.rebase(self._sim_ns)
+        self._time_ns = self._wall.start_ns + self._sim_ns
+
+    def _run_on_wall_time(self, waker: Waker) -> None:
+        """Each pass catches the world up to wall time, at most a max burst of it, then sleeps to the next step."""
+        self._rebase()
+        report_at, report_sim_ns = time.monotonic(), self._sim_ns
+        paused = False
+        while not self._done.is_set():
+            self._process_operations()
+            if self.status()["status"] == "fault":
+                paused = True
+                self._wait_for_operation()
+                continue
+            if paused:
+                # A world that waited stamps its frames on wall time again, counting no sim time for the wait.
+                paused = False
+                self._rebase()
+            for _ in range(self._wall.steps_due(self._sim_ns)):
+                self._apply_commands()
+                self._sample_truth()
+                self._step()
+            if self._wall.stepped():
+                self._time_ns = self._wall.start_ns + self._sim_ns
+                with self._status_lock:
+                    self._status["late_steps"] += 1
+                    self._status["dropped_ns"] = self._wall.dropped_ns
+                self._warn(
+                    "Simulation fell behind wall time; dropped time and rebased its stamps",
+                    dropped_ns=self._wall.dropped_ns,
+                )
+            report_at, report_sim_ns = self._report(report_at, report_sim_ns)
+            waker.wait(self._wall.wait_s(self._sim_ns))
+
+    def _run_on_own_clock(self, waker: Waker) -> None:
+        """Fixed steps on a clock from 0, never dropping time; paced to wall time when pace_to_wall_time is set."""
+        deadline = time.monotonic()
+        report_at, report_sim_ns = deadline, self._sim_ns
+        step_s = self.config.dt_ns / 1e9
+        while not self._done.is_set():
+            self._process_operations()
+            if self.status()["status"] == "fault":
+                self._wait_for_operation()
+                continue
+            self._apply_commands()
+            self._sample_truth()
+            self._step()
+            report_at, report_sim_ns = self._report(report_at, report_sim_ns)
+            if self.config.pace_to_wall_time:
+                deadline += step_s
+                delay = deadline - time.monotonic()
+                if delay < -step_s:
+                    with self._status_lock:
+                        self._status["late_steps"] += 1
+                    deadline = time.monotonic()
+                waker.wait(delay)
+
+    def _report(self, report_at: float, report_sim_ns: int) -> tuple[float, int]:
+        now = time.monotonic()
+        if now - report_at < self.config.report_window_s:
+            return report_at, report_sim_ns
+        factor = (self._sim_ns - report_sim_ns) / 1e9 / (now - report_at)
+        self._set_status(real_time_factor=factor)
+        if factor < self.config.slow_warning_factor * (
+            self.config.speed if self.config.wall_time else 1.0
+        ):
+            self._warn("Simulation is running below real time", real_time_factor=factor)
+        return now, self._sim_ns
 
     def _request(self, operation: str, *args: Any) -> Any:
         self._ready.result(timeout=120)
@@ -417,7 +496,13 @@ class SimModule(Module):
             raise RuntimeError("simulation stopped")
         future: Future[Any] = Future()
         self._operations.put_nowait((operation, args, future))
+        self._wake.set()
         return future.result(timeout=5)
+
+    def _wait_for_operation(self) -> None:
+        # An operation that came after the last _process_operations set the event, so none is missed.
+        self._wake.wait()
+        self._wake.clear()
 
     def _process_operations(self) -> None:
         try:
@@ -460,3 +545,4 @@ class SimModule(Module):
         with self._status_lock:
             self._status.update(status="fault", publication_error=repr(error))
         self._done.set()
+        self._wake.set()

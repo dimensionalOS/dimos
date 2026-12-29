@@ -37,7 +37,7 @@ from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
-from dimos.sim2.modules.sim import SimModule
+from dimos.sim2.modules.sim import SimConfig, SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 
 
@@ -176,7 +176,8 @@ def command(motor_commands):
         header,
         names=("world/world/left_mount/cartesian_pusher/joints/slide_x",),
         positions=(0.2,),
-        ttl=2.0,
+        # The longest validity the sim accepts, so no delivery delay a test can see outlasts it.
+        ttl=SimConfig.model_fields["command_horizon_s"].default,
         kp=200.0,
         kd=20.0,
         effort=0.0,
