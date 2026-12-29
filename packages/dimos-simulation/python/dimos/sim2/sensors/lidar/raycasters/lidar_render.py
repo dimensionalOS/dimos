@@ -27,6 +27,7 @@ from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import (
     gpu_ray_scene_native,
 )
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
+from dimos.sim2.sensors.lidar.raycasters.native import ray_scene_native
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
 from dimos.sim2.sensors.poses import PoseSensorConfig
 from dimos.utils.logging_config import setup_logger
@@ -34,25 +35,30 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 
+_UNAVAILABLE = (ImportError, OSError, RuntimeError, subprocess.CalledProcessError)
+
+
 def lidar_raycaster(backend: Literal["auto", "embree", "gpu"], gpu: GpuLidarConfig) -> Raycaster:
-    """The ray scene on ``backend``: with auto, the GPU's where this machine has one with ray queries, else Embree's; one log line says which and why."""
+    """Prefer a hardware ray-query adapter, then Embree, then the built-in MuJoCo caster."""
     if backend == "embree":
-        logger.info("lidar backend: embree (lidar_backend=embree)")
         return RaySceneRaycaster()
-    if backend == "auto":
+    if backend == "gpu":
+        return GpuRaySceneRaycaster(gpu)
+    try:
+        adapter = gpu_ray_scene_native().adapter(
+            workgroup_size=gpu.workgroup_size, high_performance=gpu.high_performance
+        )
+    except _UNAVAILABLE as gpu_error:
         try:
-            adapter = gpu_ray_scene_native().adapter(
-                workgroup_size=gpu.workgroup_size, high_performance=gpu.high_performance
-            )
-        # No GPU extension (it did not build here), no GPU adapter, or a GPU without ray queries.
-        except (ImportError, OSError, RuntimeError, subprocess.CalledProcessError) as error:
+            ray_scene_native()
+        except _UNAVAILABLE as cpu_error:
             logger.warning(
-                f"lidar backend: embree, on the CPU (lidar_backend=auto, no usable GPU: {error})"
+                f"Using MuJoCo for lidar. GPU unavailable ({gpu_error}). Embree unavailable ({cpu_error})."
             )
-            return RaySceneRaycaster()
-        logger.info(f"lidar backend: gpu on {adapter} (lidar_backend=auto)")
-    else:
-        logger.info("lidar backend: gpu (lidar_backend=gpu)")
+            return MujocoRaycaster()
+        logger.info(f"Using Embree for lidar. GPU unavailable ({gpu_error}).")
+        return RaySceneRaycaster()
+    logger.info(f"Using GPU lidar on {adapter}")
     return GpuRaySceneRaycaster(gpu)
 
 

@@ -27,7 +27,7 @@ import threading
 from types import ModuleType
 import urllib.request
 
-from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.constants import DIMOS_PROJECT_ROOT, IS_CHECKOUT
 from dimos.utils.data import get_generated_data_dir, get_project_root
 
 CRATE = DIMOS_PROJECT_ROOT / "packages/dimos-simulation/crates/dimos-sim2-ray-scene"
@@ -50,8 +50,13 @@ def load_extension(
     """Extension ``name`` as installed in this package, else built in a checkout: by cargo on Linux (where a nix glibc newer than the system's cannot load into the venv's Python), by nix elsewhere."""
     try:
         return importlib.import_module(f"{__package__}.{name}")
-    except ModuleNotFoundError:
-        pass
+    except ModuleNotFoundError as exc:
+        if exc.name != f"{__package__}.{name}":
+            raise
+        if not IS_CHECKOUT:
+            raise ImportError(
+                f"{name} is not installed. Build the extension from a DimOS checkout."
+            ) from exc
     library = cargo_built() if sys.platform == "linux" else nix_built()
     loader = importlib.machinery.ExtensionFileLoader(name, str(library))
     spec = importlib.util.spec_from_file_location(name, library, loader=loader)
