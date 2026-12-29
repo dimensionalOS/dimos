@@ -52,6 +52,7 @@ in a standalone LiDAR attachment.
 ```python
 from functools import partial
 
+from dimos.sim2.examples.modules.scene import BasicScene
 from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
 from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
