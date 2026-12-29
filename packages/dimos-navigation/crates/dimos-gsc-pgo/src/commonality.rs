@@ -60,7 +60,7 @@ pub struct Commonality {
 /// Running sums of a set of strings, so a fit to "all but one" is a subtraction: O(1), not O(set).
 #[derive(Clone, Copy, Default)]
 struct Sums {
-    n: f64,
+    count: f64,
     starts: Vec3,
     ends: Vec3,
     cross: Mat3,
@@ -86,7 +86,7 @@ impl Sums {
     }
     fn with(self, start: &Vec3, end: &Vec3, sign: f64) -> Sums {
         Sums {
-            n: self.n + sign,
+            count: self.count + sign,
             starts: mat3::add(&self.starts, &mat3::scale(start, sign)),
             ends: mat3::add(&self.ends, &mat3::scale(end, sign)),
             cross: mat3::add_mat(&self.cross, &outer(start, &mat3::scale(end, sign))),
@@ -95,19 +95,22 @@ impl Sums {
     }
     fn centroids(&self) -> (Vec3, Vec3) {
         (
-            mat3::scale(&self.starts, 1.0 / self.n),
-            mat3::scale(&self.ends, 1.0 / self.n),
+            mat3::scale(&self.starts, 1.0 / self.count),
+            mat3::scale(&self.ends, 1.0 / self.count),
         )
     }
     /// The ends' covariance about their mean.
     fn end_spread(&self) -> Mat3 {
         let (_, ec) = self.centroids();
-        mat3::sub_mat(&scale_mat(&self.end_square, 1.0 / self.n), &outer(&ec, &ec))
+        mat3::sub_mat(
+            &scale_mat(&self.end_square, 1.0 / self.count),
+            &outer(&ec, &ec),
+        )
     }
     /// Least-squares rotation and translation taking the starts onto the ends (Horn 1987, closed-form unit quaternion).
     fn rigid_fit(&self) -> (Mat3, Vec3) {
         let (sc, ec) = self.centroids();
-        let cross_covariance = mat3::sub_mat(&self.cross, &scale_mat(&outer(&sc, &ec), self.n));
+        let cross_covariance = mat3::sub_mat(&self.cross, &scale_mat(&outer(&sc, &ec), self.count));
         let (xx, xy, xz, yx, yy, yz, zx, zy, zz) = (
             cross_covariance[0][0],
             cross_covariance[0][1],

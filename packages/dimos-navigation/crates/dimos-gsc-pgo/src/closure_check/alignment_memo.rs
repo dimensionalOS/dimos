@@ -261,11 +261,18 @@ mod relative_icp_tests {
                 ),
             )
         };
-        let r2: Mat3 =
+        let replayed_rotation: Mat3 =
             std::array::from_fn(|row| std::array::from_fn(|column| replayed[1 + 3 * row + column]));
-        let t2 = [replayed[10], replayed[11], replayed[12]];
+        let replayed_translation = [replayed[10], replayed[11], replayed[12]];
         let (want_r, want_t) = relative(&rc, &tc, &rs, &ps, &rt, &pt);
-        let (got_r, got_t) = relative(&r2, &t2, &rs2, &ps2, &rt2, &pt2);
+        let (got_r, got_t) = relative(
+            &replayed_rotation,
+            &replayed_translation,
+            &rs2,
+            &ps2,
+            &rt2,
+            &pt2,
+        );
         assert!(
             mat3::norm(&mat3::sub(&want_t, &got_t)) < 1e-9,
             "{want_t:?} vs {got_t:?}"

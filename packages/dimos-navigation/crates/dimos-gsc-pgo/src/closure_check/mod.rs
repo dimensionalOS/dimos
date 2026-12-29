@@ -492,6 +492,13 @@ impl ClosureSearch {
             } else {
                 ""
             },
+        ) + &format!(
+            // the seed's turn (whole degrees) changes where ICP starts, and a place match's turn follows the graph's headings
+            ":s{}",
+            self.init_rotation[1][0]
+                .atan2(self.init_rotation[0][0])
+                .to_degrees()
+                .round()
         ) + if self.landmark_seed_covariance.is_some() {
             ":lm"
         } else {
@@ -536,15 +543,9 @@ impl GscPgo {
         diag.learned_odometry_error_estimate = self.learned_odometry_error_estimate();
         let source_position = self.key_poses.position(diag.source_id);
         let target_position = self.key_poses.position(target_idx);
-        // ICP seeds the source at the target's position (after long drift its own position wouldn't overlap); the clouds already carry each keyframe's heading, so a place match turns the source only by where its measured body heading disagrees with the graph's: target · Rz(-yaw) · sourceᵀ
+        // ICP seeds the source at the target's position (after long drift its own position wouldn't overlap); the clouds already carry each keyframe's heading, so a place match turns the source only by where its measured body heading disagrees with the graph's
         let mut init_rotation = seed_yaw.map_or(mat3::identity(), |yaw| {
-            mat3::mat_mul(
-                &mat3::mat_mul(
-                    &self.key_poses.get(target_idx).rotation_global,
-                    &mat3::rot_z(-yaw),
-                ),
-                &mat3::transpose(&self.key_poses.get(diag.source_id).rotation_global),
-            )
+            place_match_turn(&self.key_poses, diag.source_id, target_idx, yaw)
         });
         let mut init_translation = mat3::sub(
             &target_position,
@@ -640,4 +641,18 @@ impl GscPgo {
             self.commit_common(member);
         }
     }
+}
+
+/// The world turn about z that seeds `source` onto `target` for a place match at `yaw` (the body heading from source to target, `yaw_from_shift`): only the heading the graph doesn't already give, so each keyframe keeps its own roll and pitch.
+pub(crate) fn place_match_turn(
+    key_poses: &KeyFrames,
+    source: usize,
+    target: usize,
+    yaw: f64,
+) -> Mat3 {
+    let heading = |keyframe: usize| {
+        let rotation = key_poses.get(keyframe).rotation_global;
+        rotation[1][0].atan2(rotation[0][0])
+    };
+    mat3::rot_z(heading(target) - heading(source) - yaw)
 }

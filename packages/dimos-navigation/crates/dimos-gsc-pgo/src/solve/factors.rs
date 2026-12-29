@@ -904,13 +904,13 @@ mod tests {
         );
     }
 
-    /// A tag at `tag` (world) seen at `time` with position sd `sd` (m) and inlier probability `p` (NaN = unset).
+    /// A tag at `tag` (world) seen at `time` with position sd `sd` (m) and inlier probability `inlier_probability` (NaN = unset).
     struct TagSeen {
         time: f64,
         id: u64,
         tag: mat3::Vec3,
         sd: f64,
-        p: f64,
+        inlier_probability: f64,
     }
 
     /// Drive `truth` (time -> pose) for `duration` s at 10 Hz, the odometry off by `drift` and stated at `xy_per_sqrt_m`, seeing `tags`; then finish.
@@ -958,7 +958,7 @@ mod tests {
                     point.rotation,
                     point.position,
                     point.information,
-                    seen.p,
+                    seen.inlier_probability,
                 );
                 next_tag += 1;
             }
@@ -1002,7 +1002,7 @@ mod tests {
                     id,
                     tag,
                     sd: 0.05,
-                    p: f64::NAN,
+                    inlier_probability: f64::NAN,
                 });
             }
         }
@@ -1053,7 +1053,7 @@ mod tests {
                 id: 9,
                 tag: [-3.0, 1.0, 0.5],
                 sd: 2.0,
-                p: probability,
+                inlier_probability: probability,
             });
             let pgo = drive(truth, drift, 1.0, 80.0, &tags);
             let last = pgo.key_poses().last().unwrap();
@@ -1098,7 +1098,7 @@ mod tests {
                     id,
                     tag: board(id),
                     sd: 0.05,
-                    p: 0.999,
+                    inlier_probability: 0.999,
                 })
             })
             .collect();
@@ -1162,7 +1162,7 @@ mod tests {
                     id,
                     tag: board(id),
                     sd: 0.05,
-                    p: f64::NAN,
+                    inlier_probability: f64::NAN,
                 })
             })
             .collect();

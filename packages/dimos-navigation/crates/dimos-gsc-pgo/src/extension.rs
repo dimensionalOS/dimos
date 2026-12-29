@@ -75,7 +75,7 @@ impl PendingExtension {
          -> Vec<f64> {
             search.memo_alignment_onto(onto, &key_suffix, tag, at, compute)
         };
-        let t0 = std::time::Instant::now();
+        let extended_icp_start = std::time::Instant::now();
         let extended = search.extended_icp(
             cur_idx,
             target_idx,
@@ -86,7 +86,7 @@ impl PendingExtension {
             &seeds,
             &memo_alignment,
         );
-        timing.extended_icp_s += t0.elapsed().as_secs_f64();
+        timing.extended_icp_s += extended_icp_start.elapsed().as_secs_f64();
         let Some(extended) = extended else {
             return search.yank_rejected(diag, timing, &icp);
         };

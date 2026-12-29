@@ -98,9 +98,11 @@ pub fn inverse(matrix: &Mat3) -> Option<Mat3> {
     if determinant.abs() < f64::EPSILON {
         return None;
     }
-    let cofactor = |r0: usize, c0: usize, r1: usize, c1: usize| {
-        matrix[r0][c0] * matrix[r1][c1] - matrix[r0][c1] * matrix[r1][c0]
-    };
+    let cofactor =
+        |first_row: usize, first_column: usize, second_row: usize, second_column: usize| {
+            matrix[first_row][first_column] * matrix[second_row][second_column]
+                - matrix[first_row][second_column] * matrix[second_row][first_column]
+        };
     Some([
         [
             cofactor(1, 1, 2, 2) / determinant,
@@ -238,16 +240,22 @@ pub fn rotation_angle(rotation: &Mat3) -> f64 {
 }
 
 /// Geodesic rotation angle between two orientations, in radians (Eigen `angularDistance`).
-pub fn angular_distance(r1: &Mat3, r2: &Mat3) -> f64 {
-    let q1 = quat_from_mat(r1);
-    let q2 = quat_from_mat(r2);
-    // d = q1 * conj(q2)
-    let (w1, x1, y1, z1) = (q1[0], q1[1], q1[2], q1[3]);
-    let (w2, x2, y2, z2) = (q2[0], -q2[1], -q2[2], -q2[3]);
-    let dw = w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2;
-    let dx = w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2;
-    let dy = w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2;
-    let dz = w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2;
+pub fn angular_distance(first_rotation: &Mat3, second_rotation: &Mat3) -> f64 {
+    let first_quat = quat_from_mat(first_rotation);
+    let second_quat = quat_from_mat(second_rotation);
+    // d = first_quat * conj(second_quat)
+    let (first_w, first_x, first_y, first_z) =
+        (first_quat[0], first_quat[1], first_quat[2], first_quat[3]);
+    let (second_w, second_x, second_y, second_z) = (
+        second_quat[0],
+        -second_quat[1],
+        -second_quat[2],
+        -second_quat[3],
+    );
+    let dw = first_w * second_w - first_x * second_x - first_y * second_y - first_z * second_z;
+    let dx = first_w * second_x + first_x * second_w + first_y * second_z - first_z * second_y;
+    let dy = first_w * second_y - first_x * second_z + first_y * second_w + first_z * second_x;
+    let dz = first_w * second_z + first_x * second_y - first_y * second_x + first_z * second_w;
     2.0 * (dx * dx + dy * dy + dz * dz).sqrt().atan2(dw.abs())
 }
 

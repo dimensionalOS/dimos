@@ -301,14 +301,14 @@ impl PreparedDescriptor {
             // each column's dot over the rings in order, `LANES` columns at once (padding lanes are never read)
             for (chunk, chunk_dots) in dots.as_chunks_mut::<LANES>().0.iter_mut().enumerate() {
                 let mut sums = [0.0f32; LANES];
-                let j0 = chunk * LANES;
+                let column_offset = chunk * LANES;
                 for row_index in 0..rings {
-                    let row: &[f32; LANES] = self.padded_rows[row_index * self.stride + j0..]
-                        [..LANES]
+                    let row: &[f32; LANES] = self.padded_rows
+                        [row_index * self.stride + column_offset..][..LANES]
                         .try_into()
                         .expect("a chunk");
                     let shifted: &[f32; LANES] = candidate.doubled_rows
-                        [row_index * candidate.doubled_stride + shift + j0..][..LANES]
+                        [row_index * candidate.doubled_stride + shift + column_offset..][..LANES]
                         .try_into()
                         .expect("a chunk");
                     for lane in 0..LANES {

@@ -334,9 +334,9 @@ pub(crate) fn solve_core(
         config.lm_relative_error_tolerance,
         config.lm_max_iterations,
     );
-    let mut r2 = residual(&state);
-    let mut u2 = unary_residuals(&state);
-    let mut s2 = sighting_residuals(&state);
+    let mut residual_values = residual(&state);
+    let mut unary_residual_values = unary_residuals(&state);
+    let mut sighting_residual_values = sighting_residuals(&state);
     let gnc_ran = worst > threshold || unary_worst > unary_threshold || sighting_worst > 1.0;
     if gnc_ran {
         // the gentlest start any over-cutoff factor kind needs; μ must be > 0, so the least positive normal f64 at minimum
@@ -397,13 +397,13 @@ pub(crate) fn solve_core(
         while gnc_iterations < config.gnc_max_rounds {
             gnc_iterations += 1;
             gnc_mu = mu;
-            for (weight, &residual) in weights.iter_mut().zip(&r2) {
+            for (weight, &residual) in weights.iter_mut().zip(&residual_values) {
                 *weight = tls(residual, threshold, mu);
             }
-            for (weight, &residual) in unary_weights.iter_mut().zip(&u2) {
+            for (weight, &residual) in unary_weights.iter_mut().zip(&unary_residual_values) {
                 *weight = tls(residual, unary_threshold, mu);
             }
-            for (weight, &residual) in sighting_weights.iter_mut().zip(&s2) {
+            for (weight, &residual) in sighting_weights.iter_mut().zip(&sighting_residual_values) {
                 *weight = tls(residual, 1.0, mu);
             }
             if config.gnc_bent_state == GncBentState::Gtsam {
@@ -422,9 +422,9 @@ pub(crate) fn solve_core(
                 config.lm_relative_error_tolerance,
                 config.lm_max_iterations,
             );
-            r2 = residual(&state);
-            u2 = unary_residuals(&state);
-            s2 = sighting_residuals(&state);
+            residual_values = residual(&state);
+            unary_residual_values = unary_residuals(&state);
+            sighting_residual_values = sighting_residuals(&state);
             let settled = weights
                 .iter()
                 .chain(&unary_weights)
@@ -456,9 +456,9 @@ pub(crate) fn solve_core(
     };
     let (kept, unary_kept, sighting_kept) = if gnc_ran {
         (
-            verdict(&r2, threshold),
-            verdict(&u2, unary_threshold),
-            verdict(&s2, 1.0),
+            verdict(&residual_values, threshold),
+            verdict(&unary_residual_values, unary_threshold),
+            verdict(&sighting_residual_values, 1.0),
         )
     } else {
         (

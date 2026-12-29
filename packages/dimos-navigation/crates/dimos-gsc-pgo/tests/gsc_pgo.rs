@@ -39,17 +39,21 @@ fn voxel_downsample_emits_per_voxel_centroids() {
             .copied()
             .unwrap()
     };
-    let c0 = find(0.2);
+    let origin_voxel_centroid = find(0.2);
     assert!(
-        (c0[1] - 0.3).abs() < 1e-6 && (c0[2] - 0.4).abs() < 1e-6,
-        "centroid, not voxel center: {c0:?}"
+        (origin_voxel_centroid[1] - 0.3).abs() < 1e-6
+            && (origin_voxel_centroid[2] - 0.4).abs() < 1e-6,
+        "centroid, not voxel center: {origin_voxel_centroid:?}"
     );
-    let c1 = find(1.5);
-    assert!((c1[1] - 0.25).abs() < 1e-6 && (c1[2] - 0.75).abs() < 1e-6);
-    let c2 = find(-0.5);
+    let lone_point_centroid = find(1.5);
     assert!(
-        (c2[1] - 0.5).abs() < 1e-6,
-        "negative coords bin by floor: {c2:?}"
+        (lone_point_centroid[1] - 0.25).abs() < 1e-6
+            && (lone_point_centroid[2] - 0.75).abs() < 1e-6
+    );
+    let negative_voxel_centroid = find(-0.5);
+    assert!(
+        (negative_voxel_centroid[1] - 0.5).abs() < 1e-6,
+        "negative coords bin by floor: {negative_voxel_centroid:?}"
     );
     // resolution <= 0 passes through
     assert_eq!(voxel_downsample(&cloud, 0.0).len(), cloud.len());
