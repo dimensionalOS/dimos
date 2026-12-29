@@ -130,7 +130,7 @@ fn premap(world: &[Vec3]) -> Premap {
     }
 }
 
-/// A cross-map candidate: the live keyframe at `query_time` looks like premap keyframe `target`, Scan Context's heading from the live body to the premap's at `guess_yaw`.
+/// A cross-map candidate: the live keyframe at `query_time` looks like premap keyframe `target`, its guess turning live points into the premap keyframe's frame by `guess_yaw`.
 fn cross_map(query_time: f64, target: usize, guess_yaw: f64) -> ClosureCandidate {
     ClosureCandidate {
         ts: query_time,
@@ -185,8 +185,8 @@ fn walk_heading(candidates: &[(f64, f64)], tf_mode: PremapTfMode, live_yaw: f64)
                 if !sent[candidate_index] && current_x >= live_x {
                     sent[candidate_index] = true;
                     let target = ((current_x + offset + 28.0) / 0.5).round() as usize;
-                    // premap heading minus live heading, as Scan Context's yaw_from_shift gives it
-                    pgo.add_closure_candidate(cross_map(kf_time, target, -live_yaw));
+                    // live heading minus premap heading (the premap keyframes face along x)
+                    pgo.add_closure_candidate(cross_map(kf_time, target, live_yaw));
                 }
             }
             pgo.search_for_closure_pairs();

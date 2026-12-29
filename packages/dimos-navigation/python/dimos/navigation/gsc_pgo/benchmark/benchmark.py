@@ -52,6 +52,14 @@ RUN_OUTPUTS = ("solve.jsonl", "summary.json", "overshoots.jsonl", "scan_context.
 FIXED_ARGS = ["--config", "config.json", "--output", "a.json", "--event-dump", "a.kf"]
 
 
+def unit_share(text: str) -> float:
+    """A number from 0 to 1 (argparse type): NaN or one outside would silently miscount."""
+    value = float(text)
+    if not 0.0 <= value <= 1.0:
+        raise argparse.ArgumentTypeError(f"{text} is not between 0 and 1")
+    return value
+
+
 def cargo_build(crate: Path, name: str = "pgo-eval") -> Path:
     """Build the `name` binary in `crate` (cargo, else the repo's nix dev shell) and return it."""
     cargo = ["cargo", "build", "--release", "--features", "native", "--bin", name]
@@ -374,7 +382,7 @@ def add_score_flags(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--kept-weight",
-        type=float,
+        type=unit_share,
         default=0.5,
         help="a closure whose final GNC weight is above this counts as kept",
     )

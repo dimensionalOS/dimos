@@ -637,7 +637,6 @@ impl GscPgo {
     }
 }
 
-/// The world turn about z that seeds `source` onto `target` for a place match at `yaw` (the body heading from source to target, `yaw_from_shift`): only the heading the graph doesn't already give, so each keyframe keeps its own roll and pitch.
 /// A seed's turn as a cache key tag (":s<whole degrees>"): it changes where ICP starts, and a place match's turn follows the graph's headings.
 pub(crate) fn seed_turn_tag(rotation: &Mat3) -> String {
     format!(
@@ -646,6 +645,7 @@ pub(crate) fn seed_turn_tag(rotation: &Mat3) -> String {
     )
 }
 
+/// The world turn about z that seeds `source` onto `target` for a place match at `yaw` (the body heading from source to target, `yaw_from_shift`): only the heading the graph doesn't already give, so each keyframe keeps its own roll and pitch.
 pub(crate) fn place_match_turn(
     key_poses: &KeyFrames,
     source: usize,
