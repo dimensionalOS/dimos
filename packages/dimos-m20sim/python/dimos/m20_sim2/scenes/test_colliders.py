@@ -128,3 +128,55 @@ def test_the_simple_colliders_load_in_mujoco(tmp_path) -> None:
     kinds = {int(model.geom_type[i]) for i in range(model.ngeom)}
     assert kinds == {int(mujoco.mjtGeom.mjGEOM_BOX), int(mujoco.mjtGeom.mjGEOM_MESH)}
     assert all(model.geom_group[i] == 3 and model.geom_contype[i] == 1 for i in range(model.ngeom))
+
+
+def test_a_curb_across_the_ground_grid_keeps_its_edge(tmp_path) -> None:
+    """A 15 cm curb running diagonally across the ground grid: its colliders' top is the curb's within the tolerance everywhere off the edge, and the edge sits where the curb's is, not a staircase."""
+    mujoco = pytest.importorskip("mujoco")
+    from importlib import import_module
+
+    try:
+        import_module("mujoco._usd")
+    except ImportError:
+        pytest.skip("MuJoCo's USD reader is not installed")
+    stage = Usd.Stage.CreateInMemory()
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
+    stage.SetDefaultPrim(UsdGeom.Xform.Define(stage, "/town").GetPrim())
+    # the street (z 0) and the raised sidewalk (z 0.15) meet along y = 0.6 x + 0.3, the curb's face vertical
+    curb = 0.15
+    edge = lambda x: 0.6 * x + 0.3  # noqa: E731
+    road = [(-2, -2, 0), (2, -2, 0), (2, edge(2), 0), (-2, edge(-2), 0)]
+    walk = [(-2, edge(-2), curb), (2, edge(2), curb), (2, 2, curb), (-2, 2, curb)]
+    face = [(-2, edge(-2), 0), (2, edge(2), 0), (2, edge(2), curb), (-2, edge(-2), curb)]
+    for name, corners in (("road", road), ("walk", walk), ("face", face)):
+        mesh = UsdGeom.Mesh.Define(stage, f"/town/street/collision/{name}")
+        mesh.CreatePointsAttr(corners)
+        mesh.CreateFaceVertexCountsAttr([4])
+        mesh.CreateFaceVertexIndicesAttr([0, 1, 2, 3])
+        _collider(mesh.GetPrim())
+    policy = ColliderPolicy(rules=(("/town/street/collision/*", "support"),))
+    counts = simplify_colliders(
+        stage,
+        stage.GetDefaultPrim().GetPath().AppendChild("SimColliders"),
+        policy,
+        np.array([-2.0, -2.0]),
+        np.array([2.0, 2.0]),
+    )
+    assert counts["step_cells"] > 0 and counts["step_pieces"] >= counts["step_cells"]
+    stage.GetRootLayer().Export(str(tmp_path / "curb.usda"))
+    model = mujoco.MjSpec.from_file(str(tmp_path / "curb.usda")).compile()
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    geom = np.zeros(1, np.int32)
+    worst = 0.0
+    # rays off the ground grid's lines (a ray exactly on two boxes' shared face can slip between them)
+    for x in np.linspace(-1.8, 1.8, 61) + 0.0037:
+        for y in np.linspace(-1.8, 1.8, 61) + 0.0041:
+            # off the edge by more than one in-cell sample, the top is the surface's
+            if abs(y - edge(x)) / np.hypot(1, 0.6) < 2 * policy.support_step_sample_m:
+                continue
+            top = 5.0 - mujoco.mj_ray(
+                model, data, np.array([x, y, 5.0]), np.array([0, 0, -1.0]), None, 1, -1, geom
+            )
+            worst = max(worst, abs(top - (curb if y > edge(x) else 0.0)))
+    assert worst <= policy.support_tolerance_m
