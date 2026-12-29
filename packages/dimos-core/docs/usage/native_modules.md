@@ -275,7 +275,7 @@ At startup the process checks its methods against the wrapper's `@native_rpc` st
 
 ### Start and stop
 
-A process that serves RPCs also serves its module's `start` and `stop`, so Python never does. Methods named `start` and `stop` in the `#[rpc_methods]` block run when those are called. A module with no `@native_rpc` stubs sets `native_lifecycle = True` on the wrapper to get this:
+A process that serves RPCs also serves a start RPC, which the wrapper's `start` calls, and its module's `stop`. Methods named `start` and `stop` in the `#[rpc_methods]` block run when those are called. A module with no `@native_rpc` stubs sets `native_lifecycle = True` on the wrapper to get this:
 
 ```python skip
 class GainDemo(NativeModule):
@@ -296,7 +296,7 @@ impl GainDemo {
 }
 ```
 
-`build()` listens on `core/register` (`dimos/core/register` on zenoh), launches the process with that channel and the kind and name to register as, and waits until the process registers there. Every registration shares that channel, so it says what it registers: `{kind: "module", name: <instance name>, rpcs: [...]}`, the RPCs the process serves, and `build()` raises if they differ from the `@native_rpc` stubs. The coordinator's `start` call then reaches the process and runs the Rust `start`. It returns once that finishes, and raises its error. Input handlers and RPCs only run after it. `stop()` runs the Rust `stop`, and the process then exits on its own. It gets SIGTERM only if it hangs. Without a wrapper, `start` runs right after setup and `stop` runs on SIGTERM.
+`build()` listens on `core/register` (`dimos/core/register` on zenoh), launches the process with that channel and the kind and name to register as, and waits until the process registers there. Every registration shares that channel, so it says what it registers: `{kind: "module", name: <instance name>, rpcs: [...]}`, the RPCs the process serves, and `build()` raises if they differ from the `@native_rpc` stubs. The coordinator's `start` call then reaches the process through the wrapper and runs the Rust `start`. It returns once that finishes, and raises its error. Input handlers and RPCs only run after it. `stop()` runs the Rust `stop`, and the process then exits on its own. It gets SIGTERM only if it hangs. Without a wrapper, `start` runs right after setup and `stop` runs on SIGTERM.
 
 A runnable example is [rpc_counter.rs](/packages/dimos-core/crates/dimos-module/examples/rpc_counter.rs).
 
