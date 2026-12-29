@@ -142,7 +142,7 @@ def main(
     rows.sort(key=lambda r: (r[4] or 0, r[1]), reverse=True)
 
     table = Table(title=path.name)
-    table.add_column("Stream", style="cyan")
+    table.add_column("Stream", style="cyan", no_wrap=True)
     table.add_column("Type", style="magenta")
     table.add_column("Items", justify="right")
     table.add_column("Poses", justify="right")

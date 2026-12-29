@@ -19,6 +19,7 @@ from types import ModuleType
 
 from mcap.writer import Writer
 import pytest
+from typer import unstyle
 from typer.testing import CliRunner
 
 from dimos.memory.cli.app import mem_app
@@ -138,6 +139,21 @@ def test_timing_adds_columns_to_the_summary(tmp_path: Path, drops: str | None) -
     }
     assert {name: dict(list(row.items())[:-3]) for name, row in rows.items()} == plain
     assert f"Recorder queue drops: {drops or 'unrecorded'}" in result.output
+
+
+def test_timing_keeps_stream_names_whole_in_a_terminal(tmp_path: Path) -> None:
+    path = tmp_path / "memory.db"
+    name = "realsense_depth_camera_info"
+    with SqliteStore(path=str(path)) as store:
+        for ts in (1.0, 2.0):
+            store.stream(name, Imu).append(Imu(ts=ts), ts=ts, tags={RECEPTION_TS_TAG: ts})
+    terminal = {"COLUMNS": "120", "FORCE_COLOR": "1", "TERM": "xterm-256color"}
+
+    result = CliRunner().invoke(mem_app, ["summary", str(path), "--timing"], env=terminal)
+
+    row = next(line for line in unstyle(result.output).splitlines() if name in line)
+    cells = [cell.strip() for cell in row.strip("│").split("│")]
+    assert cells[-3:] == ["1.000s", "0.000s", "0.000s"]
 
 
 def test_summary_skips_a_stream_whose_type_is_not_installed(
