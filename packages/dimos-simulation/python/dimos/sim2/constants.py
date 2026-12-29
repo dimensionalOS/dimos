@@ -20,5 +20,7 @@ import numpy as np
 KQ_NOTE_NSECONDS = 0x4
 # macOS <sys/event.h>: the timer is never coalesced with others.
 KQ_NOTE_CRITICAL = 0x20
+# Bytes per pixel of the 8-bit RGB images the usdcam worker writes (its RGB_BYTES).
+RGB_BYTES = 3
 # How far an orientation quaternion's length may be from 1: 16 float32 rounding steps, a margin for poses from float32 code (sim2's own float64 poses are ~1e-15 off).
 UNIT_QUATERNION_TOLERANCE = 16 * float(np.finfo(np.float32).eps)

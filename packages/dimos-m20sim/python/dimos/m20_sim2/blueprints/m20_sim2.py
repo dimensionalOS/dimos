@@ -47,7 +47,7 @@ from dimos.m20_sim2.modules.robot import CAMERA_OPTICAL, M20_MOUNTS, M20_TOP, M2
 from dimos.m20_sim2.modules.slam import SimSlam
 from dimos.m20_sim2.scenes.aic_locations import AIC_LOCATIONS
 from dimos.m20_sim2.scenes.aic_premap import AIC_PREMAP
-from dimos.m20_sim2.scenes.modules.aic_loop import AicLoop
+from dimos.m20_sim2.scenes.modules.aic_loop import AIC_LOOP_LOOKS, AicLoop
 from dimos.m20_sim2.sensors.modules.airy import M20AirySim, M20AirySimConfig
 from dimos.m20_sim2.sensors.modules.cameras import M20CameraSim, M20H264EncoderSim, m20_camera
 from dimos.m20_sim2.sensors.modules.lidar_render import M20LidarRenderModule
@@ -65,6 +65,7 @@ from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
+from dimos.sim2.sensors.camera.renderers.usdcam import UsdcamRenderer
 from dimos.sim2.sensors.imu.modules.imu import ImuConfig
 from dimos.utils.data import get_generated_data_dir
 from dimos.visualization.vis_module import vis_module
@@ -137,12 +138,25 @@ class M20CamerasConfig(BaseModel):
     hz: float = Field(default=10.0, gt=0)
     # The image-based light a USD dome of intensity 1 lights the scene with: Filament's default indirect light (Filament ignores a dome's ambient light).
     dome_lux: float = Field(default=30_000.0, ge=0)
+    # usdcam bakes the scene's still lighting once (cached), so a frame draws only what moves lit live: fast enough for both cameras.
+    usdcam_bake: bool = True
+    # usdcam's cache cap, GB (None: usdcam's); the AIC loop's bake is ~3.5 GB, and a cap under it bakes again on every start.
+    usdcam_cache_max_gb: float | None = Field(default=None, gt=0)
+    # The bake's lamps a texel keeps (None: usdcam's 4); 2 saves about 1 GB of RAM and of GPU memory, for a machine short of either. Changing it bakes again once.
+    usdcam_bake_lamps_per_texel: int | None = Field(default=None, gt=0)
+    # The bake's light texels a metre (None: usdcam's 10); 7 about halves its light pages, lamp shadows a little softer. Changing it bakes again once.
+    usdcam_bake_texels_per_meter: float | None = Field(default=None, gt=0)
 
 
-def m20_cameras(spawn: Mount, config: M20CamerasConfig | None = None) -> MetaBlueprint:
-    """Both camera twins on ``spawn``'s M20 onto the topics the real ones use (``<mount>``, ``<mount>_info``), their renderer and encoders."""
+def m20_cameras(
+    spawn: Mount, environment: str | None = None, config: M20CamerasConfig | None = None
+) -> MetaBlueprint:
+    """Both camera twins on ``spawn``'s M20 onto the topics the real ones use (``<mount>``, ``<mount>_info``), their renderer and encoders. The ``CameraRenderer`` choice draws them with usdcam (``environment``, the scene's textured original, in place of its own) or MuJoCo Filament (the scene as physics has it)."""
     config = config or M20CamerasConfig()
     raws = {topic: f"_{topic}_raw" for topic in CAMERA_MOUNTS}
+    names = tuple(
+        f"{spawn.name}/{mount.name}/{M20CameraSim.name}" for mount in CAMERA_MOUNTS.values()
+    )
     cameras = autoconnect(
         *(
             on_mount(
@@ -171,11 +185,25 @@ def m20_cameras(spawn: Mount, config: M20CamerasConfig | None = None) -> MetaBlu
             spawn,
             shared={*raws.values(), *(f"{name}_info" for name in raws)},
         ),
-        CameraRenderModule.blueprint(
-            renderer=partial(MujocoRenderer, dome_lux=config.dome_lux),
-            cameras=tuple(
-                f"{spawn.name}/{mount.name}/{M20CameraSim.name}" for mount in CAMERA_MOUNTS.values()
-            ),
+        ChoiceAtom(
+            name="CameraRenderer",
+            default="usdcam",
+            choices={
+                "usdcam": CameraRenderModule.blueprint(
+                    renderer=partial(
+                        UsdcamRenderer,
+                        environment=environment,
+                        bake=config.usdcam_bake,
+                        cache_max_gb=config.usdcam_cache_max_gb,
+                        bake_lamps_per_texel=config.usdcam_bake_lamps_per_texel,
+                        bake_texels_per_meter=config.usdcam_bake_texels_per_meter,
+                    ),
+                    cameras=names,
+                ),
+                "mujoco": CameraRenderModule.blueprint(
+                    renderer=partial(MujocoRenderer, dome_lux=config.dome_lux), cameras=names
+                ),
+            },
         ),
         *(
             M20H264EncoderSim.blueprint(instance_name=f"{name}_encoder", fps=config.hz).remappings(
@@ -270,8 +298,9 @@ def m20_sim2_in(
     battery: SimBatteryConfig | None = None,
     cameras: bool = False,
     extra: Iterable[Blueprint] = (),
+    camera_environment: str | None = None,
 ) -> MetaBlueprint:
-    """The M20's twins on ``spawn`` in ``scene`` with the robot's navigation stack, relocalization against ``premap`` and the patrol orchestrator, on the robot's frames: world (the planners' and the premap's), map (odometry, its start at the spawn point), the body under the spawn point's name."""
+    """The M20's twins on ``spawn`` in ``scene`` with the robot's navigation stack, relocalization against ``premap`` and the patrol orchestrator, on the robot's frames: world (the planners' and the premap's), map (odometry, its start at the spawn point), the body under the spawn point's name. The usdcam camera renderer draws ``camera_environment`` (the scene's textured original) in place of the scene's own."""
     base_frame = f"{spawn.name}/{constants.BASE_FRAME}"
     composed = autoconnect(
         vis_module(viewer_backend=global_config.viewer),
@@ -282,7 +311,9 @@ def m20_sim2_in(
             name="RobotCameras",
             default="on" if cameras else "off",
             choices={
-                "on": autoconnect(m20_twins(spawn, battery, textured=True), m20_cameras(spawn)),
+                "on": autoconnect(
+                    m20_twins(spawn, battery, textured=True), m20_cameras(spawn, camera_environment)
+                ),
                 "off": m20_twins(spawn, battery),
             },
         ),
@@ -376,6 +407,7 @@ m20_sim2 = autoconnect(
         AicLoop.mounts.robot_open,
         premap=str(get_generated_data_dir(AIC_PREMAP)),
         battery=AicBatteryConfig(),
+        camera_environment=AIC_LOOP_LOOKS,
     )
 )
 

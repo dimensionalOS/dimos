@@ -576,7 +576,7 @@ robots:
         m20-sim2:
           title: 'M20 in sim2: patrol'
           description: 'The simulated M20 in the AIC loop scene with the real navigation stack, relocalization against the AIC premap, and the patrol: it walks the named locations and docks to charge when its simulated battery is low.'
-          choices: &choices_RobotCameras_M20Slam_M20Orchestrator
+          choices: &choices_RobotCameras_M20Slam_CameraRenderer_M20Orchestrator
             RobotCameras:
               label: Cameras
               description: The front and rear camera twins; they draw the M20's textured look, which is downloaded for them.
@@ -589,6 +589,12 @@ robots:
               options:
                 simslam: {label: True pose, description: 'The simulated body''s true pose, for runs that test only navigation.'}
                 dimslam: {label: dimSLAM, description: 'dimSLAM on the simulated Airys, as on the robot.'}
+            CameraRenderer:
+              label: Camera renderer
+              description: What draws the cameras' images.
+              options:
+                usdcam: {label: usdcam, description: 'The scene''s textured original, with its lights.'}
+                mujoco: {label: MuJoCo, description: 'MuJoCo Filament, the scene as physics has it.'}
             M20Orchestrator:
               label: Patrol
               description: The patrol orchestrator (waits for "patrol", walks the premap's named locations, docks to charge when low).

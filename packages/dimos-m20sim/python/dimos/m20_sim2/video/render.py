@@ -12,13 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Render a ``record.py`` recording to an mp4 with sim2's camera renderer (MuJoCo Filament), a camera chasing the M20. The camera trails the robot's body at ``--offset`` (in the body's heading frame), looking at it; frames are the recording's world states, one per video frame. Needs a GPU context (EGL on Linux)."""
+"""Render a ``record.py`` recording to an mp4 with one of sim2's camera renderers, a camera chasing the M20: ``--renderer mujoco`` (MuJoCo Filament, the simplified scene), ``usdcam`` (the scene's textured original, ``--environment``) or ``both`` side by side. The camera trails the robot's body at ``--offset`` (in the body's heading frame), looking at it; frames are the recording's world states, one per video frame. Needs a GPU context (EGL on Linux for MuJoCo)."""
 
 from __future__ import annotations
 
 import argparse
 from fractions import Fraction
+import json
 from pathlib import Path
+from typing import Any, Literal, get_args
 
 import av
 import mujoco
@@ -29,13 +31,14 @@ from scipy.spatial.transform import Rotation
 
 from dimos.m20_sim2.blueprints.m20_sim2 import M20CamerasConfig
 from dimos.m20_sim2.modules.robot import M20_LOOK
-from dimos.m20_sim2.scenes.modules.aic_loop import AicLoop
+from dimos.m20_sim2.scenes.modules.aic_loop import AIC_LOOP_LOOKS, AicLoop
 from dimos.m20_sim2.video.record import load_recording
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.deeprobotics.m20 import constants
-from dimos.sim2.sensors.camera.config import CameraConfig
+from dimos.sim2.sensors.camera.config import USD_FROM_OPTICAL, CameraConfig
 from dimos.sim2.sensors.camera.renderers import mujoco_native
+from dimos.sim2.sensors.camera.renderers.usdcam import UsdcamRenderer, transform
 from dimos.sim2.state import ORIENTATION, POSITION, body_names, body_rows
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.pxr import open_stage
@@ -74,6 +77,18 @@ class ChaseRenderer(mujoco_native._NativeMujocoRenderer):
             look_at(self.eye, self.target) @ np.diag([1, -1, -1])
         ).as_quat(scalar_first=True)
         mujoco.mj_camlight(self.geometry.model, self.geometry.data)  # type: ignore[attr-defined]  # MuJoCo 4.0
+
+
+class ChaseUsdcamRenderer(UsdcamRenderer):
+    """The usdcam renderer with its one camera placed by hand each frame, the chased robot drawn."""
+
+    # Set before every draw.
+    eye: NDArray[np.float64]
+    target: NDArray[np.float64]
+
+    def _view(self, name: str, poses: list[NDArray[np.float64]]) -> NDArray[np.float64]:
+        """The chase camera's world-from-USD-camera pose, placed by hand rather than from its mount."""
+        return transform(look_at(self.eye, self.target) @ USD_FROM_OPTICAL.T, self.eye)
 
 
 def _caption(frame: NDArray[np.uint8], lines: list[str], config: RenderConfig) -> None:
@@ -121,9 +136,19 @@ class RenderConfig(BaseModel):
         description="the body the camera chases",
     )
     caption: str = Field(
-        default="M20 in sim2 (Pim's MuJoCo physics + Filament renderer), AIC loop",
-        description="the first line of text on every frame",
+        default="",
+        description="the first line of text on every frame (default: names the physics and the renderer)",
     )
+    plain: bool = Field(default=False, description="no text on the frames (label them afterwards)")
+    renderer: Literal["mujoco", "usdcam", "both"] = Field(
+        default="mujoco",
+        description="what draws the frames: MuJoCo Filament, usdcam, or both side by side",
+    )
+    environment: str = Field(
+        default=AIC_LOOP_LOOKS,
+        description="usdcam: the USD drawn in place of the scene's own (its textured original); '' keeps the scene's",
+    )
+    look: str = Field(default="{}", description="usdcam: Look fields as JSON")
     offset: list[float] = Field(
         default=[-3.2, -1.6, 1.6],
         description="the camera's place from the body (m, in its heading frame): behind, to its right, above",
@@ -180,11 +205,18 @@ def main() -> None:
     parser.add_argument("out")
     for name, value in RenderConfig():
         flag = f"--{name.replace('_', '-')}"
-        help = RenderConfig.model_fields[name].description
-        if isinstance(value, list):
-            parser.add_argument(flag, type=float, nargs=len(value), default=value, help=help)
+        field = RenderConfig.model_fields[name]
+        if isinstance(value, bool):
+            parser.add_argument(flag, action="store_true", help=field.description)
+        elif isinstance(value, list):
+            parser.add_argument(
+                flag, type=float, nargs=len(value), default=value, help=field.description
+            )
         else:
-            parser.add_argument(flag, type=type(value), default=value, help=help)
+            choices = get_args(field.annotation) or None
+            parser.add_argument(
+                flag, type=type(value), default=value, choices=choices, help=field.description
+            )
     args = parser.parse_args()
     config = RenderConfig(**{name: getattr(args, name) for name in RenderConfig.model_fields})
 
@@ -206,8 +238,22 @@ def main() -> None:
     recorded = open_stage(recording["usd"])
     if not any(prim.GetName() == M20_LOOK for prim in recorded.Traverse()):
         parser.error("the recording's M20 has no textured look: record it with RobotCameras=on")
-    renderer = ChaseRenderer(dome_lux=args.dome_lux)
-    renderer.load(UsdModel.from_layer(recording["usd"]), (view,))
+    scene = UsdModel.from_layer(recording["usd"])
+    renderers: dict[str, Any] = {}
+    if args.renderer in ("mujoco", "both"):
+        renderers["MuJoCo Filament"] = ChaseRenderer(dome_lux=args.dome_lux)
+    if args.renderer in ("usdcam", "both"):
+        renderers["usdcam"] = ChaseUsdcamRenderer(
+            environment=args.environment or None,
+            look=json.loads(args.look),
+            hide_camera_bodies=False,
+        )
+    for renderer in renderers.values():
+        renderer.load(scene, (view,))
+    video_width = width * len(renderers)
+    caption = args.caption or (
+        f"M20 in sim2 (Pim's MuJoCo physics + {' | '.join(renderers)} renderer), AIC loop"
+    )
     states = [WorldState.lcm_decode(b) for b in recording["states"]]
     if args.frames:
         states = states[: args.frames]
@@ -216,7 +262,7 @@ def main() -> None:
     stream = video.add_stream(
         "libx264",
         rate=Fraction(fps).limit_denominator(),
-        width=width,
+        width=video_width,
         height=height,
         pix_fmt="yuv420p",
     )
@@ -235,9 +281,15 @@ def main() -> None:
         if smooth_yaw is None:
             smooth_yaw = heading
         smooth_yaw += args.turn * np.angle(np.exp(1j * (heading - smooth_yaw)))
-        renderer.target = smooth_target + np.array([0, 0, args.aim_height])
-        renderer.eye = smooth_target + Rotation.from_euler("z", smooth_yaw).apply(args.offset)
-        frame = np.ascontiguousarray(renderer.render(state, (args.body,))[args.body][0]).copy()
+        views = []
+        for renderer in renderers.values():
+            renderer.target = smooth_target + np.array([0, 0, args.aim_height])
+            renderer.eye = smooth_target + Rotation.from_euler("z", smooth_yaw).apply(args.offset)
+            view_frame = np.ascontiguousarray(
+                renderer.render(state, (args.body,))[args.body][0]
+            ).copy()
+            views.append(view_frame)
+        frame = np.ascontiguousarray(np.hstack(views))
         now_ns = state.header.time_ns
         command = [c for c in commands if c[0] <= now_ns]
         said = (
@@ -245,13 +297,15 @@ def main() -> None:
             if command
             else "standing"
         )
-        _caption(frame, [args.caption, f"t {(now_ns - start) / 1e9:5.1f} s   {said}"], config)
+        if not args.plain:
+            _caption(frame, [caption, f"t {(now_ns - start) / 1e9:5.1f} s   {said}"], config)
         video.mux(stream.encode(av.VideoFrame.from_ndarray(frame, format="rgb24")))
         if args.png and n % args.png_every == 0:
             Image.fromarray(frame).save(f"{args.png}{n:05d}.png")
     video.mux(stream.encode())
     video.close()
-    renderer.close()
+    for renderer in renderers.values():
+        renderer.close()
     logger.info("rendered", frames=len(states), out=args.out)
 
 

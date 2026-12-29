@@ -1,0 +1,289 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+from contextlib import ExitStack
+from functools import partial
+import json
+from pathlib import Path
+import shutil
+import sys
+
+import numpy as np
+import pytest
+
+from dimos.core.native_module import prebuilt_native_dir
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.robot.assets.model import UsdModel
+from dimos.sim2.description import scene_revision
+from dimos.sim2.sensors.camera.config import CameraConfig
+from dimos.sim2.sensors.camera.renderers.usdcam import UsdcamRenderer, _matrix
+from dimos.sim2.state import BODY_WIDTH, body_names, body_rows, hashed_id, named_world_state
+from dimos.utils.usd_utils.pxr import layer_from, load_pxr
+
+LEFT = "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"
+RIGHT = "world/world/right_mount/cartesian_pusher/base_link/carriage/tool/camera"
+# Stamped by the pusher's optical body, drawn from its USD Camera prim.
+COLOR = CameraConfig(LEFT, depth=False, usd_frame_id=f"{LEFT}/view")
+
+
+# A stand-in for the sim2_usdcam worker: it answers every request and writes each to the log, one JSON line apiece.
+_STUB = """import json, os, sys
+answers = os.fdopen(int(sys.argv[2]), "w")
+with open(sys.argv[0] + ".log", "a") as log:
+    for line in sys.stdin:
+        log.write(line)
+        log.flush()
+        print(json.dumps({"ok": True, "loaded": {}}), file=answers, flush=True)
+"""
+
+
+@pytest.fixture
+def stub_worker(tmp_path: Path):
+    """A renderer factory on the stub worker, and the requests it was sent."""
+    script = tmp_path / "stub_usdcam"
+    script.write_text(f"#!{sys.executable}\n{_STUB}")
+    script.chmod(0o755)
+    renderers = []
+
+    def make(**kwargs) -> UsdcamRenderer:
+        renderer = UsdcamRenderer(executable=str(script), **kwargs)
+        renderers.append(renderer)
+        return renderer
+
+    def requests() -> list[dict]:
+        log = Path(f"{script}.log")
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    yield make, requests
+    for renderer in renderers:
+        renderer.close()
+
+
+def _drawn_optical(request: dict) -> np.ndarray:
+    """The world-from-optical frame of a draw request's first view."""
+    view = request["views"][0]
+    optical = np.eye(4)
+    optical[:3, :3] = np.array(view["axes"]).T
+    optical[:3, 3] = view["eye"]
+    return optical
+
+
+def _usd_world(world: UsdModel, frame: str) -> np.ndarray:
+    pxr = load_pxr()
+    stage = pxr.Usd.Stage.Open(layer_from(pxr, world.usd, "fixture", world.asset_root))
+    return _matrix(
+        pxr.UsdGeom.XformCache().GetLocalToWorldTransform(stage.GetPrimAtPath("/" + frame))
+    )
+
+
+def test_a_camera_rides_its_body_from_where_the_usd_puts_it(
+    mujoco_usd, world, poses, backend, motor_commands, stub_worker
+):
+    make, requests = stub_worker
+    renderer = make()
+    renderer.load(world, (COLOR,))
+    # Its bodies are named as the world's samples name them: a sample of the world is drawn.
+    assert len(requests()[0]["bodies"]) == len(poses().body_ids)
+
+    def optical(sample):
+        renderer.render(sample, (LEFT,))
+        return _drawn_optical(requests()[-1])
+
+    np.testing.assert_allclose(optical(poses()), _usd_world(world, LEFT), atol=1e-6)
+    before = optical(poses())
+    backend.apply_action(motor_commands(), [])
+    for _ in range(300):
+        backend.step()
+    after = optical(poses())
+    carriage = body_rows(poses())[body_names(poses()).index(LEFT)]
+    np.testing.assert_allclose(after[:3, 3], carriage[:3], atol=1e-6)
+    assert np.linalg.norm(after[:3, 3] - before[:3, 3]) > 0.05
+
+
+def test_a_sample_of_another_scene_is_refused(mujoco_usd, world, poses, stub_worker):
+    make, _ = stub_worker
+    renderer = make()
+    renderer.load(world, (COLOR,))
+    sample = poses()
+    sample.model_revision = hashed_id("another scene")
+    with pytest.raises(ValueError, match="does not match"):
+        renderer.render(sample, (LEFT,))
+
+
+def test_depth_cameras_fail_at_load(world):
+    with pytest.raises(ValueError, match="color cameras only"):
+        UsdcamRenderer().load(world, (CameraConfig(LEFT, usd_frame_id=f"{LEFT}/view"),))
+
+
+def test_the_environment_replaces_what_the_scene_root_references(world, tmp_path, stub_worker):
+    pxr = load_pxr()
+    original = tmp_path / "original.usda"
+    original.write_text(world.usd)
+    textured = tmp_path / "textured.usda"
+    textured.write_text(world.usd)
+    scene = UsdModel.from_layer(
+        '#usda 1.0\n(defaultPrim = "world")\n'
+        f'def Xform "world" (prepend references = @{original}@</world>) {{}}\n'
+    )
+    make, requests = stub_worker
+    make(environment=str(textured)).load(scene, (COLOR,))
+    usd = requests()[-1]["usd"]
+    stage = pxr.Usd.Stage.Open(usd)
+    references = stage.GetPrimAtPath("/world").GetPrimStack()
+    assets = {
+        str(reference.assetPath)
+        for spec in references
+        for reference in spec.referenceList.GetAddedOrExplicitItems()
+    }
+    assert assets == {str(textured)}
+    # The same scene is the same file, so usdcam's cache of it stays valid.
+    make(environment=str(textured)).load(scene, (COLOR,))
+    assert requests()[-1]["usd"] == usd
+
+
+def test_bake_turns_on_the_scene_render_settings_bake(world, tmp_path, stub_worker):
+    pxr = load_pxr()
+    make, requests = stub_worker
+    with pytest.raises(ValueError, match="RenderSettings"):
+        make(bake=True).load(world, (COLOR,))
+    original = tmp_path / "original.usda"
+    original.write_text(world.usd)
+    looked = UsdModel.from_layer(
+        '#usda 1.0\n(defaultPrim = "world")\n'
+        f'def Xform "world" (prepend references = @{original}@</world>) {{\n'
+        '    def RenderSettings "look" {\n        custom float dimos:look:ao = 0.5\n    }\n}\n'
+    )
+    make(bake=True, cache_max_gb=16, bake_lamps_per_texel=2, bake_texels_per_meter=7).load(
+        looked, (COLOR,)
+    )
+    stage = pxr.Usd.Stage.Open(requests()[-1]["usd"])
+    look = stage.GetPrimAtPath("/world/look")
+    assert look.GetAttribute("dimos:look:bake").Get() is True
+    assert look.GetAttribute("dimos:look:bakeLampsPerTexel").Get() == 2
+    assert look.GetAttribute("dimos:look:bakeTexelsPerMeter").Get() == pytest.approx(7)
+    assert look.GetAttribute("dimos:look:ao").Get() == pytest.approx(0.5)
+
+
+# A lit floor, a red box on a moving body and a camera on a fixed post looking at it.
+_STAGE = """#usda 1.0
+(
+    defaultPrim = "world"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+def Xform "world" {
+    def Mesh "floor" {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-5, -5, 0), (5, -5, 0), (5, 5, 0), (-5, 5, 0)]
+        color3f[] primvars:displayColor = [(0.6, 0.6, 0.6)]
+    }
+    def DistantLight "sun" {
+        float inputs:intensity = 2
+    }
+    def DomeLight "sky" {
+        float inputs:intensity = 1
+    }
+    def Xform "box" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+        def Cube "shape" {
+            double size = 0.5
+            color3f[] primvars:displayColor = [(0.9, 0.1, 0.1)]
+        }
+    }
+    def Xform "post" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+        def Xform "camera" {
+            matrix4d xformOp:transform = ((0, -1, 0, 0), (0, 0, -1, 0), (1, 0, 0, 0), (-3, 0, 0.25, 1))
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+            def Camera "view" {
+                float3 xformOp:rotateXYZ = (180, 0, 0)
+                uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+            }
+        }
+    }
+}
+"""
+
+
+def _sample(scene: UsdModel, box_y: float):
+    rows = np.zeros((2, BODY_WIDTH))
+    rows[:, 6] = 1
+    rows[0, :3] = (0, box_y, 0.25)
+    return named_world_state(
+        WorldState(
+            header=SampleHeader(
+                clock_id=hashed_id("test"),
+                epoch=0,
+                time_ns=0,
+                source_id=hashed_id("test"),
+                frame_id="world",
+            ),
+            model_revision=scene_revision(scene),
+        ),
+        ["world/box", "world/post"],
+        rows,
+    )
+
+
+@pytest.mark.self_hosted
+def test_usdcam_draws_the_scene_where_its_bodies_are():
+    """Needs a GPU and cargo (the worker is built from this checkout)."""
+    if prebuilt_native_dir() is None and shutil.which("cargo") is None:
+        pytest.skip("the usdcam worker is neither prebuilt nor buildable here (no cargo)")
+    scene = UsdModel.from_layer(_STAGE)
+    camera = CameraConfig("world/post/camera", depth=False, usd_frame_id="world/post/camera/view")
+    small = CameraConfig(
+        "world/post/camera",
+        usd_frame_id="world/post/camera/view",
+        depth=False,
+        width=160,
+        height=120,
+        fx=94.18,
+        fy=94.18,
+        cx=80,
+        cy=60,
+    )
+    with ExitStack() as cleanup:
+        renderer = UsdcamRenderer()
+        cleanup.callback(renderer.close)
+        renderer.load(scene, (camera,))
+        centered = renderer.render(_sample(scene, 0.0), (camera.frame_id,))[camera.frame_id][0]
+        assert centered.shape == (240, 320, 3)
+        red = (centered[..., 0].astype(int) - centered[..., 1]) > 60
+        # The box faces the camera at the image's centre.
+        assert red[120, 160] and red.mean() > 0.01
+        moved = renderer.render(_sample(scene, 1.0), (camera.frame_id,))[camera.frame_id][0]
+        moved_red = (moved[..., 0].astype(int) - moved[..., 1]) > 60
+        # +y in the world is left in the image (optical x is world -y): the box went left.
+        columns = np.nonzero(moved_red.any(axis=0))[0]
+        assert not moved_red[120, 160] and columns.mean() < 160
+        # A returned image is the caller's: a later draw leaves it as it was.
+        np.testing.assert_array_equal(red, (centered[..., 0].astype(int) - centered[..., 1]) > 60)
+        replay = renderer.render(_sample(scene, 0.0), (camera.frame_id,))[camera.frame_id][0]
+        assert np.mean(np.abs(replay.astype(int) - centered) > 5) < 1e-3
+    with ExitStack() as cleanup:
+        renderer = UsdcamRenderer()
+        cleanup.callback(renderer.close)
+        renderer.load(scene, (small,))
+        assert renderer.render(_sample(scene, 0.0), (small.frame_id,))[small.frame_id][0].shape == (
+            120,
+            160,
+            3,
+        )
+
+
+def test_camera_render_module_can_make_it():
+    # CameraRenderModule.open_sensor calls its renderer factory with no arguments.
+    made = partial(UsdcamRenderer, environment=None)()
+    assert isinstance(made, UsdcamRenderer) and made.pid is None
