@@ -80,7 +80,9 @@ def composed(deployment):
 def camera_blueprint(world, request):
     def camera(name, hz, device=SimCameraModule):
         color, depth = device is not SimDepthCameraModule, device is not SimColorCameraModule
-        ports = [p for p, has in (("color_image", color), ("depth_image", depth)) if has]
+        ports = [
+            port for port, enabled in (("color_image", color), ("depth_image", depth)) if enabled
+        ]
         return device.attach(
             getattr(CameraScene.mounts, name),
             instance_name=name,
@@ -169,8 +171,12 @@ def test_two_mounted_cameras_share_one_scene_and_keep_topics_rates_and_timestamp
     assert render.statistics()["scene_loads"] == 1
     assert render.statistics()["cameras"] == 2
     assert render.statistics()["error"] == ""
-    assert [m.ts for m in samples["left", "color_image"]] == pytest.approx(stamps, abs=1e-6)
-    assert [m.ts for m in samples["right", "color_image"]] == pytest.approx(stamps[::2], abs=1e-6)
+    assert [message.ts for message in samples["left", "color_image"]] == pytest.approx(
+        stamps, abs=1e-6
+    )
+    assert [message.ts for message in samples["right", "color_image"]] == pytest.approx(
+        stamps[::2], abs=1e-6
+    )
     assert cameras.get_instance(device_name("left")).statistics()["acquisitions"] == 5
     assert cameras.get_instance(device_name("right")).statistics()["acquisitions"] == 3
     assert samples["left", "color_image"][0].shape == (240, 320, 3)
@@ -350,3 +356,12 @@ def test_mounted_camera_finds_its_namespaced_owner(mocker):
             device.camera_config("other/CameraRenderModule")
     finally:
         device.dispose()
+
+
+def test_deferred_start_cannot_launch_a_stopped_sensor(mocker):
+    camera = CameraRenderModule(renderer=MujocoRenderer, cameras=("a",))
+    camera.stop()
+    open_sensor = mocker.patch.object(camera, "open_sensor")
+    camera._start_sensor()
+    assert camera._thread is None
+    open_sensor.assert_not_called()

@@ -39,6 +39,7 @@ from dimos.sim2.sensors.lidar.config import Raycaster
 from dimos.sim2.sensors.lidar.raycasters.native import load_extension, nix_build
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import Poses, RaySceneRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
+from dimos.types.timestamped import split_timestamp
 from dimos.utils.data import get_generated_data_dir, get_project_root
 
 CRATE = DIMOS_PROJECT_ROOT / "packages/dimos-simulation/crates/dimos-sim2-gpu-ray-scene"
@@ -123,6 +124,17 @@ class PackedPointCloud2(PointCloud2):
         self._packed, self._point_step, self._decoded = data, point_step, False
         super().__init__(frame_id=frame_id, ts=ts)
 
+    def __getstate__(self) -> dict[str, object]:
+        # Packed bytes remain authoritative. Never pickle a decoded Open3D cache.
+        return {
+            key: self.__dict__[key] for key in ("_packed", "_point_step", "frame_id", "ts", "seq")
+        }
+
+    def __setstate__(self, state: dict[str, object]) -> None:
+        self.__dict__.update(state)
+        self._decoded = False
+        self._pcd_legacy_cache = None
+
     @property
     def _pcd_tensor(self) -> Any:
         if not self.__dict__.get("_decoded", True):
@@ -142,8 +154,8 @@ class PackedPointCloud2(PointCloud2):
         msg.header = Header()
         msg.header.seq = self.seq
         msg.header.frame_id = frame_id or self.frame_id
-        ts = self.ts or 0.0
-        msg.header.stamp = Time(sec=int(ts), nsec=int((ts - int(ts)) * 1e9))
+        seconds, nanos = split_timestamp(self.ts or 0.0)
+        msg.header.stamp = Time(sec=seconds, nsec=nanos)
         count = len(self)
         msg.height, msg.width = (1, count) if count else (0, 0)
         msg.fields = _point_fields()

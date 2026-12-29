@@ -86,6 +86,7 @@ class _PoseSensorModule(Module, ABC):
         self._queue: Queue[WorldState] = Queue(128)
         self._done = threading.Event()
         self._thread: threading.Thread | None = None
+        self._lifecycle_lock = threading.Lock()
         self._stats_lock = threading.Lock()
         self._stats: dict[str, Any] = {
             "acquisitions": 0,
@@ -123,12 +124,15 @@ class _PoseSensorModule(Module, ABC):
             if scene is not None
             else compose_scene(modules)
         )
-        if not self._done.is_set():
-            self._start_sensor()
+        self._start_sensor()
 
     def _start_sensor(self) -> None:
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
+        with self._lifecycle_lock:
+            if self._done.is_set() or self._thread is not None:
+                return
+            worker = threading.Thread(target=self._run, daemon=True)
+            worker.start()
+            self._thread = worker
 
     def _on_observations(self, sample: WorldState) -> None:
         try:
@@ -142,6 +146,8 @@ class _PoseSensorModule(Module, ABC):
             self._queue.put_nowait(sample)
 
     def _run(self) -> None:
+        if self._done.is_set():
+            return
         try:
             self.open_sensor(self._scene)
             try:
@@ -197,10 +203,12 @@ class _PoseSensorModule(Module, ABC):
 
     @rpc
     def stop(self) -> None:
-        self._done.set()
+        with self._lifecycle_lock:
+            self._done.set()
+            worker = self._thread
         self.interrupt_sensor()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
-            if self._thread.is_alive():
+        if worker is not None:
+            worker.join(timeout=5)
+            if worker.is_alive():
                 raise RuntimeError("sensor worker did not stop")
         super().stop()

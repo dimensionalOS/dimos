@@ -32,6 +32,7 @@ from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import GpuLidarSweep
 from dimos.sim2.sensors.lidar.raycasters.lidar_render import RaycastConfig
+from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
 from dimos.sim2.sensors.poses import _PoseSensorModule, renderer_names, watch_renderer
 
@@ -134,7 +135,12 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
 
     def _open_scene(self, scene: UsdModel, factory: Callable[[], Raycaster]) -> None:
         self.raycaster = factory()
-        self.raycaster.load(scene, self.config.sensor.excluded_bodies)
+        sensor = self.config.sensor
+        excluded = sensor.excluded_bodies
+        # Native scenes bake optical exclusions into their acceleration structures.
+        if isinstance(self.raycaster, RaySceneRaycaster) and sensor.frame_id not in excluded:
+            excluded = (*excluded, sensor.frame_id)
+        self.raycaster.load(scene, excluded)
         self._sweep.open(self.raycaster)
 
     def measure(self, sample: WorldState) -> tuple[PointCloud2, PointCloud2 | None] | None:
