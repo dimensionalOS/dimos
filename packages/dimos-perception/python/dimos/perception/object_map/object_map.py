@@ -56,6 +56,12 @@ class Sighting:
         self.seen_yaw = yaw
         self._apply(np.eye(4))
 
+    def blocked_by(self, points: NDArray[np.float64]) -> bool:
+        """Something new stands in front of this object."""
+        camera = self.world_to_optical.inverse().to_matrix()[:3, 3]
+        before, now = _middle(self.seen_points), _middle(points)
+        return _distance(before, camera) - _distance(now, camera) >= SAME_OBJECT
+
     def move(self, correction: NDArray[np.float64]) -> None:
         """Shift along with the map."""
         if np.abs(correction - self.correction).max() > SMALLEST_MOVE:
@@ -66,7 +72,7 @@ class Sighting:
         self.correction = correction
         self.points = self.seen_points @ correction[:3, :3].T + correction[:3, 3]
         self.yaw = self.seen_yaw + float(np.arctan2(correction[1, 0], correction[0, 0]))
-        self.center = (self.points.min(axis=0) + self.points.max(axis=0)) / 2
+        self.center = _middle(self.points)
 
 
 class MapObject:
@@ -105,12 +111,18 @@ class MapObject:
     def drop_strays(self) -> list[Sighting]:
         """Remove sightings that moved away."""
         self.refresh()
-        strays = [s for s in self.sightings if _distance(s.center, self.center) >= SAME_OBJECT]
+        strays = self._far_from(self.center)
+        if len(strays) == len(self.sightings):
+            # An even split keeps the oldest side.
+            strays = self._far_from(self.sightings[0].center)
         for stray in strays:
             self.sightings.remove(stray)
-        if strays and self.sightings:
+        if strays:
             self.refresh()
         return strays
+
+    def _far_from(self, center: NDArray[np.float64]) -> list[Sighting]:
+        return [s for s in self.sightings if _distance(s.center, center) >= SAME_OBJECT]
 
     def could_be(self, sightings: Iterable[Sighting]) -> bool:
         """Separate boxes in one photo are separate objects."""
@@ -150,12 +162,11 @@ class ObjectMap:
         strays = [stray for found in moved for stray in found.drop_strays()]
         for found in moved:
             self.objects.remove(found)
-            if not found.sightings:
-                continue
             match = _closest(self.objects, found.center, found.sightings)
             if match is None:
                 self.objects.append(found)
             else:
+                match.id = min(match.id, found.id)
                 match.absorb(found.sightings)
         for sighting in strays:
             self.add(sighting)
@@ -170,6 +181,11 @@ def _closest(
         if distances[index] < SAME_OBJECT and objects[index].could_be(sightings):
             return objects[index]
     return None
+
+
+def _middle(points: NDArray[np.float64]) -> NDArray[np.float64]:
+    middle: NDArray[np.float64] = (points.min(axis=0) + points.max(axis=0)) / 2
+    return middle
 
 
 def _distance(first: NDArray[np.float64], second: NDArray[np.float64]) -> float:

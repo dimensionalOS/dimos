@@ -49,6 +49,7 @@ POSE_TOLERANCE = 0.2  # seconds
 CAMERA_DELAY = 0.14  # seconds
 RETRY_EVERY = 0.5  # seconds
 RETRY_FOR = 4.0  # seconds
+LOOP_SCANS = 3  # old scans in a row
 
 
 def default_detector() -> Detector:
@@ -94,6 +95,7 @@ class ObjectPlacer(Module):
     def _start_over(self) -> None:
         self._lidar = RecentLidar()
         self._cloud: PointCloud2 | None = None
+        self._old_scans = 0
         self._map = ObjectMap()
         self._correction = MapCorrection()
         self._waiting: list[Sighting] = []
@@ -118,9 +120,14 @@ class ObjectPlacer(Module):
 
     def _on_lidar(self, scan: PointCloud2) -> None:
         with self._lock:
-            # A looped replay jumps back in time.
             if self._cloud is not None and scan.ts < self._cloud.ts - RETRY_FOR:
+                self._old_scans += 1
+                # The Go2 sometimes sends one wrong time.
+                if self._old_scans < LOOP_SCANS:
+                    return
+                # A looped replay stays back in time.
                 self._start_over()
+            self._old_scans = 0
             self._lidar.add(scan)
             if self._cloud is not None and scan.ts - self._cloud.ts < RETRY_EVERY:
                 return
@@ -150,9 +157,11 @@ class ObjectPlacer(Module):
             points = place_box(sighting.box, cloud, camera_info, sighting.world_to_optical)
             if points is None:
                 continue
+            whole = self._groups.whole_object(points)
             is_new = not sighting.placed
-            yaw = best_yaw(self._groups.surroundings(points))
-            sighting.place(self._groups.whole_object(points), yaw)
+            if not is_new and sighting.blocked_by(whole):
+                continue
+            sighting.place(whole, best_yaw(self._groups.surroundings(points)))
             sighting.move(self._correction.at(sighting.ts))
             if is_new:
                 self._map.add(sighting)

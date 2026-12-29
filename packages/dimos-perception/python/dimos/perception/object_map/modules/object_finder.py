@@ -17,6 +17,7 @@ from dimos.agents.annotation import skill
 from dimos.agents.capabilities import CAP_MOVEMENT
 from dimos.core.module import Module
 from dimos.core.stream import In
+from dimos.msgs.geometry_msgs.PointStamped import PointStamped
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -26,6 +27,7 @@ from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 from dimos.navigation.go2.replanning_a_star.spec import NavigationInterfaceSpec
 
 MAX_LISTED = 5
+STOP_SHORT = 0.8  # meters
 
 
 class ObjectFinder(Module):
@@ -34,12 +36,15 @@ class ObjectFinder(Module):
     placed_objects: In[Detection3DArray]
     odom: In[PoseStamped]
     goal_reached: In[Bool]
+    clicked_point: In[PointStamped]
+    stop_movement: In[Bool]
 
     _navigation: NavigationInterfaceSpec
     _objects: list[Detection3D] = []
     _robot: PoseStamped | None = None
     _going_to: Detection3D | None = None
     _turning: bool = False
+    _tried_closer_side: bool = False
 
     async def handle_placed_objects(self, objects: Detection3DArray) -> None:
         self._objects = objects.detections
@@ -56,12 +61,29 @@ class ObjectFinder(Module):
             self._turning = True
             self._set_goal(_facing(target, robot, robot.position))
             return
-        if reached.data or self._turning:
+        if not self._turning and not self._tried_closer_side:
+            # The middle of an object can be unreachable.
+            self._tried_closer_side = True
+            self._set_goal(_facing(target, robot, _in_front(target, robot)))
+            return
+        if self._turning:
             outcome = f"Stopped {_distance(target, robot):.1f} m from {_name(target)}."
+            if not reached.data:
+                outcome += " Could not turn to face it."
         else:
             outcome = f"Could not reach {_name(target)}."
-        self.tool_update("go_to_object", outcome)
-        self._finish()
+        self._finish(outcome)
+
+    async def handle_clicked_point(self, clicked: PointStamped) -> None:
+        # The planner already follows the click.
+        if self._going_to is not None:
+            self._finish(f"Someone sent the robot away from {_name(self._going_to)}.")
+
+    async def handle_stop_movement(self, stop: Bool) -> None:
+        if stop.data and self._going_to is not None:
+            # We may have just sent another goal.
+            self._navigation.cancel_goal(reason="ObjectFinder: someone took over")
+            self._finish(f"Someone stopped the walk to {_name(self._going_to)}.")
 
     @skill
     async def find_object(self, name: str) -> str:
@@ -98,6 +120,7 @@ class ObjectFinder(Module):
             return f"{self._not_found(name)} Still walking to {_name(self._going_to)}."
         self._going_to = matches[0]
         self._turning = False
+        self._tried_closer_side = False
         # The planner stops at the nearest free spot.
         self._set_goal(_facing(matches[0], self._robot, matches[0].bbox.center.position))
         return f"Walking to {_name(matches[0])}. Call stop_going to cancel."
@@ -107,18 +130,22 @@ class ObjectFinder(Module):
         """Stop walking to an object."""
         if self._going_to is None:
             return "Not walking to an object."
-        self._finish()
         self._navigation.cancel_goal(reason="ObjectFinder: stop requested")
+        self._finish()
         return "Stopped."
 
     def _set_goal(self, goal: PoseStamped) -> None:
         try:
             self._navigation.set_goal(goal)
         except Exception:
+            # The planner may still have the goal.
+            self._navigation.cancel_goal(reason="ObjectFinder: could not set goal")
             self._finish()
             raise
 
-    def _finish(self) -> None:
+    def _finish(self, outcome: str = "") -> None:
+        if outcome:
+            self.tool_update("go_to_object", outcome)
         self._going_to = None
         self._turning = False
         self.stop_tool("go_to_object")
@@ -156,6 +183,15 @@ def _distance(found: Detection3D, robot: PoseStamped) -> float:
     """Distance on the ground."""
     place = found.bbox.center.position
     return math.hypot(place.x - robot.x, place.y - robot.y)
+
+
+def _in_front(found: Detection3D, robot: PoseStamped) -> Vector3:
+    """A spot just before the object."""
+    place = found.bbox.center.position
+    share = STOP_SHORT / max(_distance(found, robot), STOP_SHORT)
+    x = place.x + share * (robot.x - place.x)
+    y = place.y + share * (robot.y - place.y)
+    return Vector3(x, y, 0.0)
 
 
 def _facing(found: Detection3D, robot: PoseStamped, spot: Vector3) -> PoseStamped:

@@ -160,3 +160,26 @@ def test_two_labels_in_one_photo_count_as_one_photo(object_map):
     object_map.add(sighting(1.0, 3.0, "chair"))
 
     assert object_map.objects[0].photos() == 1
+
+
+def test_joined_objects_keep_the_older_id(object_map):
+    seen = [sighting(1.0, 3.0), sighting(2.0, 3.0), sighting(3.0, 4.0)]
+    for each in seen:
+        object_map.add(each)
+
+    for each in seen:
+        each.place(np.array([[3.4, 0.0, 0.5]]), 0.0)
+    object_map.refresh()
+
+    assert [found.id for found in object_map.objects] == [0]
+
+
+def test_even_split_keeps_the_id_on_one_side(object_map):
+    seen = [sighting(1.0, 3.0), sighting(2.0, 3.0)]
+    for each in seen:
+        object_map.add(each)
+
+    seen[1].place(np.array([[6.0, 0.0, 0.5]]), 0.0)
+    object_map.refresh()
+
+    assert [(found.id, found.center[0]) for found in object_map.objects] == [(0, 3.0), (1, 6.0)]

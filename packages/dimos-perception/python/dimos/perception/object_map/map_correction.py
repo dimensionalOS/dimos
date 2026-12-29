@@ -20,6 +20,8 @@ from numpy.typing import NDArray
 from dimos.msgs.geometry_msgs.PoseArray import PoseArray
 from dimos.msgs.geometry_msgs.Transform import Transform
 
+MIN_SAVED_MAP = 5  # keyframes
+
 
 class MapCorrection:
     """How far loop closure moved each part of the map."""
@@ -36,7 +38,7 @@ class MapCorrection:
         poses = [Transform.from_pose("", pose).to_matrix() for pose in keyframes]
         if not poses:
             return
-        self._start = self._find_start(poses)
+        self._start = self._find_start(len(poses))
         self._latest = poses[self._start :]
         for pose in self._latest[len(self._first) :]:
             self._times.append(keyframes.ts)
@@ -45,24 +47,16 @@ class MapCorrection:
             now @ np.linalg.inv(first) for now, first in zip(self._latest, self._first, strict=True)
         ]
 
-    def _find_start(self, poses: list[NDArray[np.float64]]) -> int:
+    def _find_start(self, total: int) -> int:
         """Skip a saved map, which joins in front of our keyframes."""
-        after_saved_map = len(poses) - len(self._latest) - 1
-        if not self._latest:
-            return after_saved_map
-        starts = [self._start, max(after_saved_map, self._start)]
-        return min(starts, key=lambda start: _distance(poses[start:], self._latest))
+        added = total - self._start - len(self._latest)
+        # Normally one is added, a few after missed messages.
+        if self._latest and added < MIN_SAVED_MAP:
+            return self._start
+        return total - len(self._latest) - 1
 
     def at(self, ts: float) -> NDArray[np.float64]:
         """The move for things seen at this time."""
         if not self._moves:
             return np.eye(4)
         return self._moves[max(bisect_right(self._times, ts) - 1, 0)]
-
-
-def _distance(poses: list[NDArray[np.float64]], before: list[NDArray[np.float64]]) -> float:
-    """How far the keyframes moved in total."""
-    return sum(
-        float(np.linalg.norm(now[:3, 3] - old[:3, 3]))
-        for now, old in zip(poses, before, strict=False)
-    )

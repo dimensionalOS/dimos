@@ -180,9 +180,37 @@ async def test_old_photos_are_dropped_without_lidar(placer, publish):
 
 async def test_looped_replay_starts_over(placer, publish):
     placer._on_lidar(chair_scan(15.0, x=-5.0))
-    placer._on_lidar(chair_scan(10.0))
+    for ts in (9.8, 9.9, 10.0):
+        placer._on_lidar(chair_scan(ts))
 
     await placer.handle_color_image(photo(10.0))
     await placer.handle_color_image(photo(10.1))
 
     assert [placed["label"] for placed in published(publish)] == ["chair id=0"]
+
+
+async def test_one_wrong_time_keeps_the_map(placer, publish):
+    placer._on_lidar(chair_scan(10.0))
+    await placer.handle_color_image(photo(10.0))
+    await placer.handle_color_image(photo(10.1))
+
+    placer._on_lidar(chair_scan(1.0))
+    placer._on_lidar(chair_scan(11.0))
+
+    assert [placed["label"] for placed in published(publish)] == ["chair id=0"]
+
+
+async def test_person_in_front_does_not_move_the_chair(placer, publish):
+    placer._on_lidar(chair_scan(10.0))
+    await placer.handle_color_image(photo(10.0))
+    await placer.handle_color_image(photo(10.1))
+
+    placer._on_lidar(chair_scan(11.0, x=1.5))
+
+    [placed] = published(publish)
+    assert placed["position"]["x"] == pytest.approx(3.0, abs=0.05)
+
+
+def test_listens_to_lidar_and_map_corrections(placer, publish):
+    placer.lidar.subscribe.assert_called_once_with(placer._on_lidar)
+    placer.pgo_keyframes.subscribe.assert_called_once_with(placer._on_keyframes)

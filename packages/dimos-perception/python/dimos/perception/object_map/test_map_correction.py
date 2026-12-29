@@ -45,13 +45,15 @@ def test_only_the_old_part_of_the_map_moves():
     assert moved(correction, 9.0) == pytest.approx([0.0, 0.0, 0.0])
 
 
-def test_saved_map_in_front_moves_nothing():
+def test_saved_map_in_front_is_skipped():
     correction = MapCorrection()
     correction.update(keyframes(1.0, 0.0))
     correction.update(keyframes(2.0, 0.0, 1.0))
 
-    correction.update(keyframes(3.0, 20.0, 21.0, 22.0, 0.0, 1.0, 2.0))
-    correction.update(keyframes(4.0, 20.0, 21.0, 22.0, 0.4, 1.0, 2.0, 3.0))
+    # The saved map covers the same route.
+    saved = (0.1, 1.1, 2.1, 3.1, 4.1)
+    correction.update(keyframes(3.0, *saved, 0.4, 1.0, 2.0))
+    correction.update(keyframes(4.0, *saved, 0.4, 1.0, 2.0, 3.0))
 
     assert moved(correction, 1.5) == pytest.approx([0.4, 0.0, 0.0])
     assert moved(correction, 2.5) == pytest.approx([0.0, 0.0, 0.0])
