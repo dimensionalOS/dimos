@@ -67,8 +67,7 @@ class SimConfig(SceneConfig):
     dt_ns: PositiveInt = 2_000_000
     # Stamps on wall time, stepping to catch up to it (times speed); off, or with pace_to_wall_time off, runs its own clock from 0.
     wall_time: bool = True
-    # Sim seconds per wall second, on wall time: below 1 gives a slow machine headroom, above 1 runs a scenario faster.
-    # Stamps start at wall time and count sim time, so away from 1 they drift from the wall clock at that ratio.
+    # Sim seconds per wall second on wall time (stamps then count sim time): below 1 gives a slow machine headroom, above 1 runs faster.
     speed: PositiveFloat = 1.0
     # Most sim time one catch-up covers; past it the excess is dropped and stamps rebased, rather than spiralling.
     max_burst_seconds: NonNegativeFloat = 0.1
@@ -499,6 +498,9 @@ class SimModule(Module):
             if self._wall.rebased():
                 # Before the burst, so commands that expired in the dropped time stay expired.
                 self._time_ns = self._wall.start_ns + self._sim_ns
+                period = round(1e9 / self.config.observation_hz)
+                # The next sample is on the rebased stamps' first observation boundary.
+                self._next_sample_ns = -(-self._time_ns // period) * period
                 with self._status_lock:
                     self._status["late_steps"] += 1
                 self._set_status(dropped_ns=self._wall.dropped_ns)
