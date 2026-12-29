@@ -17,7 +17,7 @@ import math
 import cbor2
 
 from dimos.msgs.helpers import resolve_msg_type
-from dimos.msgs.raw.world_msgs.CborKeyValueCommand import CborKeyValueCommand
+from dimos.msgs.raw.world_msgs.CborKeyValue import CborKeyValue
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.WorldAction import WorldAction as LCMWorldAction
 from dimos.msgs.world_msgs.WorldAction import WorldAction
@@ -42,7 +42,7 @@ def action() -> WorldAction:
             ),
         ],
         cbor_key_value_commands=[
-            CborKeyValueCommand(
+            CborKeyValue(
                 entity_id=7,
                 key="base_velocity",
                 value_length=len(base_velocity),

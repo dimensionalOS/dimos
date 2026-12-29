@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from dimos.constants import NS_PER_SECOND
 from dimos.msgs.raw.std_msgs.Time import Time
-from dimos.msgs.raw.world_msgs.CborKeyValueCommand import CborKeyValueCommand
+from dimos.msgs.raw.world_msgs.CborKeyValue import CborKeyValue
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.WorldAction import WorldAction as LCMWorldAction
 
@@ -34,7 +34,7 @@ class WorldAction(LCMWorldAction):  # type: ignore[misc]
         ts_ns: int = 0,
         frame: int = 0,
         joint_commands: list[JointCommand] | None = None,
-        cbor_key_value_commands: list[CborKeyValueCommand] | None = None,
+        cbor_key_value_commands: list[CborKeyValue] | None = None,
     ) -> None:
         joint_commands = list(joint_commands or [])
         cbor_key_value_commands = list(cbor_key_value_commands or [])

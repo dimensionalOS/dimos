@@ -7,6 +7,7 @@ struct WorldAction {
     int64_t frame;
     int32_t joint_commands_length;
     world_msgs.JointCommand joint_commands[joint_commands_length];
+    // Set keys of entities' data; what a key does is the sim's (e.g. a kinematic base's "base_velocity")
     int32_t cbor_key_value_commands_length;
-    world_msgs.CborKeyValueCommand cbor_key_value_commands[cbor_key_value_commands_length];
+    world_msgs.CborKeyValue cbor_key_value_commands[cbor_key_value_commands_length];
 }
