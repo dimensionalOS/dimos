@@ -53,8 +53,6 @@ ROBOT_OPEN = Spawn(
     translate=(51.4, -29.7, -4.014),
     yaw_deg=-115.0,
 )
-# Room left around the M20's own bounds in its spawn volume, so it fits as it settles onto the floor and its legs swing.
-SPAWN_MARGIN_M = 0.1
 
 
 def m20_spawn_volume(
@@ -153,9 +151,15 @@ def main() -> None:
     parser.add_argument(
         "--walk", type=Path, default=AIC_WALK, help="keep the scene along this walk"
     )
+    parser.add_argument(
+        "--spawn-margin",
+        type=float,
+        default=0.1,
+        help="room (m) around the M20's own bounds in its spawn volume, so it fits as it settles and its legs swing",
+    )
     args = parser.parse_args()
     out = args.out or get_generated_data_dir(AIC_LOOP_DIR)
-    low, high = m20_spawn_volume(SPAWN_MARGIN_M)
+    low, high = m20_spawn_volume(args.spawn_margin)
     how = replace(
         along_walk(AIC_LOOP, args.walk.expanduser()),
         spawns=(replace(ROBOT_OPEN, low=low, high=high),),
