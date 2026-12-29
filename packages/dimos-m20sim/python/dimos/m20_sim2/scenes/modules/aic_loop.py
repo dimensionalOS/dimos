@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import replace
+import json
 from pathlib import Path
 
 import numpy as np
@@ -40,11 +41,11 @@ logger = setup_logger()
 
 # The aic_loop1 recording's dataset folder, which the scene and its walk come from.
 AIC_LOOP_DATASET = Path("~/datasets/lite_recorder/aic_loop1")
-# The recording's sim scene checkpoint (IcyGrouse, 2026-12-20): 65k prims, 5.5k materials, 300 textures.
-AIC_LOOP_SOURCE = AIC_LOOP_DATASET / "checkpoints" / "aic_loop1_v3189_2026-12-20.usdz"
-# The live scene the checkpoint was saved from (sim_live/live, the files its scene.usda reaches, published with bin/data-push): its looks layers (textures, the night's lamps, sky and RenderSettings) are what usdcam draws, where the checkpoint draws flat.
+# The recording's sim scene checkpoint: the live scene (sim_live/live) at version 3692 (2026-12-29, the sidewalk crack fix), every layer and asset its scene.usda names copied as they were, with MANIFEST.json (each file's sha256, one sha256 over them: 7f4420b2a0e0...). Same frame as the earlier v3189 checkpoint.
+AIC_LOOP_SOURCE = AIC_LOOP_DATASET / "checkpoints" / "aic_loop1_v3692" / "scene.usda"
+# The live scene's looks layers (textures, the night's lamps, sky and RenderSettings, the files its scene.usda reaches, published with bin/data-push), what usdcam draws where the checkpoint draws flat: still v3189's, as v3692's are not published yet.
 AIC_LOOP_LOOKS = "8047f50f6465487e41bd9492d5a09afd/aic_loop1_looks"
-AIC_LOOP_DIR = "m20_sim2/aic_loop1_v3189"
+AIC_LOOP_DIR = "m20_sim2/aic_loop1_v3692"
 # The recording's walk around the block (its camera's poses, in the scene's frame): the scene is kept along it, and mapped from it.
 AIC_WALK = AIC_LOOP_DATASET / "sim_live" / "traj.npz"
 
@@ -131,8 +132,17 @@ def main() -> None:
     args = parser.parse_args()
     out = args.out or get_generated_data_dir(AIC_LOOP_DIR)
     how = along_walk(AIC_LOOP, args.walk.expanduser())
+    source = args.source.expanduser()
+    # a pinned checkpoint names its version and content hash beside its root layer
+    manifest = source.parent / "MANIFEST.json"
+    pinned = json.loads(manifest.read_text()) if manifest.exists() else {}
     logger.info(
-        "AIC loop scene built", out=str(out), **simplify_scene(args.source.expanduser(), out, how)
+        "AIC loop scene built",
+        out=str(out),
+        source=str(source),
+        source_version=pinned.get("version"),
+        source_sha256=pinned.get("sha256"),
+        **simplify_scene(source, out, how),
     )
 
 
