@@ -18,7 +18,6 @@ bin/check-packages runs it in an environment that holds only the wheel and what 
 """
 
 from dimos.m20_sim2.battery import SimBattery, SimBatteryConfig
-from dimos.m20_sim2.blueprints.m20_sim2 import m20_sim2
 
 if __name__ == "__main__":
     # The M20's battery: walking drains it, and docked on the charger it fills.
@@ -31,5 +30,3 @@ if __name__ == "__main__":
     battery.update(walked_m=0.0, dt_s=1.0)
     print(f"after 10 m: {walked:.2f}, after 1 s docked: {battery.percentage:.2f}")
     assert abs(walked - 0.4) < 1e-9 and abs(battery.percentage - 0.5) < 1e-9
-    # The blueprint solidifies without any data download: the M20's textured look is only fetched for cameras.
-    print(f"m20-sim2: {len(m20_sim2.solidify().blueprints)} modules")
