@@ -20,27 +20,22 @@ massless sensor frames.
 """
 
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Mapping
 
 import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.sensor_msgs.JointState import JointState
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.constants import STANDARD_GRAVITY
-from dimos.sim2.description import scene_revision
 from dimos.sim2.devices import SimulatedRobot, validate
 from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.mujoco.mounts import SCALAR_JOINTS, Mounts
 from dimos.sim2.mujoco.world import compile_world
 from dimos.sim2.physics.drives import UsdDrive, usd_drives, usd_with_mjc_servos
-from dimos.sim2.physics.interface import capture
-from dimos.sim2.projection import JointTargets, named_interfaces
 from dimos.sim2.scene import usd_layer
 from dimos.sim2.state import (
     ANGULAR_ACCELERATION,
@@ -50,42 +45,19 @@ from dimos.sim2.state import (
     LINEAR_VELOCITY,
     ORIENTATION,
     POSITION,
-    WORLD_PATH,
     Rows,
-    hashed_id,
-    random_clock_id,
 )
 from dimos.utils.usd_utils.frames import world_frame_prims
 from dimos.utils.usd_utils.pxr import open_stage
 
 
 class MujocoBackend:
-    """One plant for SimModule and isolated, explicitly stepped evaluation.
+    """The MuJoCo plant SimModule steps; it calls every method on its physics thread."""
 
-    A running stack calls load and step only on the SimModule owner. Evaluation
-    passes the composed scene to construction and advances fixed solver steps.
-    """
-
-    def __init__(
-        self,
-        scene: UsdModel | None = None,
-        simulated: Iterable[SimulatedRobot] = (),
-        *,
-        object_contact_rates: Mapping[str, float] | None = None,
-        dt_ns: int | None = None,
-    ) -> None:
-        """With ``scene``, an offline evaluator stepped by ``advance``; ``dt_ns`` None keeps the scene's own timestep."""
+    def __init__(self) -> None:
         self._mounted: Mounts | None = None
         self._devices: list[SimulatedRobot] = []
         self._object_rates: Mapping[str, float] = {}
-        self._offline = scene is not None
-        self.wall_origin_ns: int | None = None
-        if scene is not None:
-            self._revision = scene_revision(scene)
-            self._clock = random_clock_id()
-            self._sequence = 0
-            self.configure_mounts(list(simulated), object_contact_rates or {})
-            self.load(scene, dt_ns)
 
     def configure_mounts(
         self, devices: list[SimulatedRobot], object_contact_rates: Mapping[str, float]
@@ -101,7 +73,7 @@ class MujocoBackend:
     def load(
         self,
         scene: UsdModel,
-        dt_ns: int | None,
+        dt_ns: int,
         gravity_world: tuple[float, float, float] = STANDARD_GRAVITY,
     ) -> None:
         self.usd = scene.usd
@@ -109,12 +81,11 @@ class MujocoBackend:
             # Absolute, so a cached copy of the layer still finds the files beside the scene.
             scene = UsdModel.from_layer(scene.usd, scene.source_path.absolute())
         body_frames: dict[str, str] = {}
-        mounted = bool(self._devices or self._object_rates or self._offline)
+        mounted = bool(self._devices or self._object_rates)
         if mounted:
             layer = usd_layer(scene, transform=usd_with_mjc_servos)
             self.model = compile_world(layer, self._devices, body_frames=body_frames).compile()
-            if dt_ns is not None:
-                self.model.opt.timestep = dt_ns / 1e9
+            self.model.opt.timestep = dt_ns / 1e9
             self.model.opt.gravity[:] = gravity_world
         else:
             # MuJoCo's USD reader ignores UsdPhysics drives, so spell them as its own servos first.
@@ -376,46 +347,6 @@ class MujocoBackend:
         if self._mounted is None:
             return [self._layout]
         return self._mounted.observations(self.data, acquired_at_wall_ns)
-
-    def frame(self) -> WorldState:
-        """Capture a complete acquisition for a stepped evaluation."""
-        if not self._offline:
-            raise RuntimeError("live snapshots belong to SimModule")
-        self._sequence += 1
-        header = SampleHeader(
-            clock_id=self._clock,
-            time_ns=round(self.data.time * 1e9),
-            source_id=hashed_id("eval"),
-            sequence=self._sequence,
-            frame_id=WORLD_PATH,
-        )
-        # A stepped evaluation may supply a deterministic wall clock.
-        stamp = None if self.wall_origin_ns is None else self.wall_origin_ns + header.time_ns
-        return capture(self, header, self._revision, acquired_at_wall_ns=stamp)
-
-    def advance(
-        self,
-        steps: int,
-        actions: Sequence[JointTargets] = (),
-        *,
-        on_substep: Callable[[float, mujoco.MjData], None] | None = None,
-    ) -> float:
-        """Advance a stepped evaluator with the same plant and interface validation as SimModule."""
-        if not self._offline or steps < 0:
-            raise ValueError("advance requires an offline plant and nonnegative steps")
-        for target in actions:
-            names = [
-                f"{target.entity}/{name}" if f"{target.entity}/{name}" in self._drives else name
-                for name in target.names
-            ]
-            self.apply_action(named_interfaces(target, names), [])
-        for _ in range(steps):
-            start = float(self.data.time)
-            self._integrate()
-            if on_substep is not None:
-                on_substep(start, self.data)
-        mujoco.mj_forward(self.model, self.data)
-        return float(self.data.time)
 
     def close(self) -> None:
         pass

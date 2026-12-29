@@ -20,6 +20,7 @@ from importlib import import_module
 from importlib.util import find_spec
 from pathlib import Path
 import sys
+from typing import Any
 
 import mujoco
 
@@ -97,13 +98,13 @@ def build_scene(
         usd = str(stage.GetRootLayer().ExportToString())
     local = materialize_scene(UsdModel.from_layer(usd))
     spec = mujoco.MjSpec.from_file(str(local.source_path))
+    apply_sliding_friction(spec, load_pxr().Usd.Stage.Open(str(local.source_path)))
     if kinematic:
         add_named_sites(spec, Path(str(local.source_path)))
     _bind_names(spec, local)
     if dt_ns is not None:
         spec.option.timestep = dt_ns / 1e9
     spec.option.gravity = gravity_world
-    spec.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
     spec.compiler.fusestatic = False
     if not kinematic:
         return spec
@@ -122,6 +123,26 @@ def build_scene(
     for body in list(spec.bodies)[1:]:
         body.mocap = True
     return spec
+
+
+def apply_sliding_friction(spec: mujoco.MjSpec, stage: Any) -> None:
+    """Give each geom (named by its prim path) the friction of its collider's, or nearest ancestor's, bound physics material, which MuJoCo's USD reader drops."""
+    geoms = {geom.name: geom for geom in spec.geoms}
+    bound: dict[str, float | None] = {}
+    # The composed stage, so bindings and materials from sublayers and references count too.
+    for prim in stage.Traverse():
+        path = str(prim.GetPath())
+        friction = bound.get(str(prim.GetParent().GetPath()))
+        binding = prim.GetRelationship("material:binding:physics")
+        targets = binding.GetTargets() if binding else []
+        if targets:
+            material = stage.GetPrimAtPath(targets[0])
+            attribute = material.GetAttribute("physics:dynamicFriction") if material else None
+            friction = float(attribute.Get()) if attribute and attribute.HasValue() else None
+        bound[path] = friction
+        geom = geoms.get(path)
+        if geom is not None and friction is not None:
+            geom.friction = (friction, geom.friction[1], geom.friction[2])
 
 
 def add_named_sites(spec: mujoco.MjSpec, layer: Path) -> None:

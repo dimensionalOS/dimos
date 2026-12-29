@@ -180,6 +180,9 @@ class SimModule(Module):
                 self._start_physics()
             else:
                 when_scene_modules_started(self, self._begin_scene, self._fail_startup)
+        except Exception as error:
+            self._fail_startup(error)
+            raise
         finally:
             self._starting = False
 
