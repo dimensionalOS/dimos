@@ -419,6 +419,21 @@ def test_fill_preserves_grid_and_marks_held_frame() -> None:
     np.testing.assert_array_equal(samples[1].observation["other"], [5.0])
 
 
+def test_inspection_fails_if_a_recorded_stream_cannot_be_read(mocker: MockerFixture) -> None:
+    """Only a stream that was never recorded counts as one without data."""
+    store = _FakeStore({"anchor": _scalar_stream([(0.0, 0.0)])})
+    mocker.patch.object(store, "stream", side_effect=TypeError("cannot be read"))
+
+    with pytest.raises(TypeError, match="cannot be read"):
+        inspect_episode_quality(
+            store,
+            Episode(id="ep_0", start_ts=0.0, end_ts=2.0),
+            {"anchor": _feature("anchor")},
+            SyncConfig(anchor="anchor", rate_hz=1.0, tolerance_ms=100.0),
+            QualityConfig(),
+        )
+
+
 def test_strict_quality_rejects_missing_fixed_rate_slot() -> None:
     store = _FakeStore(
         {

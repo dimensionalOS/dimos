@@ -353,7 +353,13 @@ def _source_messages(
 ) -> Iterator[tuple[float, Any]]:
     """Read a recorded source once, independently of its feature projections."""
     start = -math.inf if source_kind == "joint_position_updates" else episode.start_ts
-    source: Stream[Any, Any] = store.stream(stream).time_range(start, episode.end_ts)
+    try:
+        recorded: Stream[Any, Any] = store.stream(stream)
+    except (TypeError, KeyError):
+        if stream not in store.list_streams():
+            return  # Never recorded, so callers report it like a stream with no messages.
+        raise
+    source = recorded.time_range(start, episode.end_ts)
     # Release observations as we consume them so inspection does not retain images.
     pending = deque(sorted(source, key=lambda observation: observation.ts))
     while pending:
@@ -586,11 +592,11 @@ def inspect_episode_quality(
                 duration = values[-1] - values[0]
                 rate = (len(values) - 1) / duration if duration > 0 else 0.0
                 gap_ms = max(b - a for a, b in pairwise(values)) * 1000.0
+                report.max_gaps_ms[key] = gap_ms
             else:
                 rate = 0.0
-                gap_ms = math.inf
+                gap_ms = math.inf  # Not in the report, because JSON has no infinity.
             report.source_rates_hz[key] = rate
-            report.max_gaps_ms[key] = gap_ms
             if quality.mode == "strict" and rate < sync.rate_hz * quality.min_source_rate_ratio:
                 report.rejection_reasons.append(
                     f"{key}: source rate {rate:.2f}Hz is below "
