@@ -1,0 +1,139 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Camera device parameters; intrinsics in optical coordinates: +X right, +Y down, +Z forward."""
+
+from dataclasses import dataclass
+import math
+from typing import Any, Literal, Protocol
+
+import numpy as np
+from numpy.typing import NDArray
+from scipy.spatial.transform import Rotation
+
+from dimos.hardware.sensors.camera.spec import OPTICAL_ROTATION
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.robot.assets.model import UsdModel
+from dimos.sim2.description import sensor_model
+from dimos.utils.usd_utils.pxr import layer_from, load_pxr
+
+# The ROS optical axes (+Z forward, +Y down) as columns in the USD camera's (looks down -Z, +Y up).
+USD_FROM_OPTICAL = np.diag([1.0, -1.0, -1.0])
+# A USD camera's axes as columns in a frame of each of Isaac Sim's camera_axes; "world" is +X forward, +Z up.
+MOUNT_FROM_USD: dict[str, NDArray[np.float64]] = {
+    "usd": np.eye(3),
+    "ros": USD_FROM_OPTICAL.T,
+    "world": Rotation.from_quat(
+        [OPTICAL_ROTATION.x, OPTICAL_ROTATION.y, OPTICAL_ROTATION.z, OPTICAL_ROTATION.w]
+    ).as_matrix()
+    @ USD_FROM_OPTICAL.T,
+}
+# The tf role of each camera device's USD Camera prim, the frame its renderer draws from.
+USD_CAMERA = "usd_camera"
+
+
+@dataclass(frozen=True)
+class CameraConfig:
+    # The ROS optical frame (+Z forward, +Y down) images and CameraInfo are stamped with, as the real driver names it.
+    frame_id: str
+    hz: float = 15
+    width: int = 320
+    height: int = 240
+    fx: float = 188.36
+    fy: float = 188.36
+    cx: float = 160
+    cy: float = 120
+    min_depth_m: float = 0.0
+    # Accept every finite float32 depth while keeping the blueprint JSON-serializable.
+    max_depth_m: float = float(np.finfo(np.float32).max)
+    # What the camera has. A missing image is neither rendered nor published.
+    color: bool = True
+    depth: bool = True
+    stamp_tolerance: float | None = None
+    # The axes of the frame the camera mounts on (Isaac Sim's camera_axes): "world" (+X forward, +Z up), "ros" (+Z forward, +Y down) or "usd" (-Z forward, +Y up).
+    mount_axes: Literal["world", "ros", "usd"] = "world"
+    # The tf frame of the USD Camera prim (looks down -Z, +Y up) a renderer draws from; its device sets it.
+    usd_frame_id: str = ""
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.min_depth_m < self.max_depth_m:
+            raise ValueError("invalid camera depth range")
+        if not (self.color or self.depth):
+            raise ValueError("a camera has color, depth or both")
+        if min(self.width, self.height, self.fx, self.fy, self.hz) <= 0 or not all(
+            map(math.isfinite, (self.fx, self.fy, self.cx, self.cy, self.hz))
+        ):
+            raise ValueError("invalid camera intrinsics/rate")
+        if self.mount_axes not in MOUNT_FROM_USD:
+            raise ValueError(f"mount_axes is one of {sorted(MOUNT_FROM_USD)}")
+        if self.frame_id == USD_CAMERA:
+            raise ValueError(f"{USD_CAMERA!r} names the USD Camera prim, not the optical frame")
+
+
+class CameraRenderer(Protocol):
+    """One scene, many camera views, called only on the rendering owner thread.
+
+    Load scene resources once; share native contexts between compatible views.
+    A render call applies one complete acquisition to every requested camera.
+    Each camera is drawn from its ``usd_frame_id``, a USD Camera prim's frame
+    (looks down -Z, +Y up). Results are keyed by camera frame ID: RGB uint8 (H, W, 3), optical-axis
+    depth float32 (H, W) in metres. Arrays must survive subsequent render calls.
+    An image a camera does not have is not read: a renderer may leave it empty.
+    Unsupported projections must fail at load, never silently change intrinsics.
+    """
+
+    def load(self, scene: UsdModel, cameras: tuple[CameraConfig, ...]) -> None: ...
+    def render(
+        self, sample: WorldState, camera_ids: tuple[str, ...]
+    ) -> dict[str, tuple[NDArray[np.uint8], NDArray[np.float32]]]: ...
+    def close(self) -> None: ...
+
+
+def camera_usd(camera: CameraConfig) -> str:
+    """As Isaac Sim mounts a camera: camera_link on the mount, its UsdGeom.Camera ``usd_camera`` (looks down -Z, +Y up) turned from the mount's axes, and below that the ROS optical frame ``frame_id``."""
+    pxr = load_pxr()
+    model = sensor_model("camera", "camera_link")
+    layer = layer_from(pxr, model.usd, "camera", None)
+    stage = pxr.Usd.Stage.Open(layer)
+    path = "/" + model.root_link
+    optics = pxr.UsdGeom.Camera.Define(stage, f"{path}/{USD_CAMERA}")
+    optics.GetPrim().SetDisplayName(camera.frame_id + "/" + USD_CAMERA)
+    _orient(pxr, optics, MOUNT_FROM_USD[camera.mount_axes])
+    focal = 20.0
+    optics.CreateFocalLengthAttr(focal)
+    optics.CreateHorizontalApertureAttr(focal * camera.width / camera.fx)
+    optics.CreateVerticalApertureAttr(focal * camera.height / camera.fy)
+    optics.CreateHorizontalApertureOffsetAttr(focal * (camera.cx - camera.width / 2) / camera.fx)
+    optics.CreateVerticalApertureOffsetAttr(focal * (camera.height / 2 - camera.cy) / camera.fy)
+    optical = pxr.UsdGeom.Xform.Define(
+        stage, f"{path}/{USD_CAMERA}/{pxr.Tf.MakeValidIdentifier(camera.frame_id)}"
+    )
+    _orient(pxr, optical, USD_FROM_OPTICAL)
+    return str(layer.ExportToString())
+
+
+def camera_frames(camera: CameraConfig) -> dict[str, str]:
+    """camera_usd's tf roles: the optical frame (``frame_id``) and the USD Camera prim (``usd_camera``)."""
+    pxr = load_pxr()
+    lens = f"camera/camera_link/{USD_CAMERA}"
+    return {
+        camera.frame_id: f"{lens}/{pxr.Tf.MakeValidIdentifier(camera.frame_id)}",
+        USD_CAMERA: lens,
+    }
+
+
+def _orient(pxr: Any, prim: Any, rotation: NDArray[np.float64]) -> None:
+    """Give ``prim`` the rotation whose columns are its axes in its parent's."""
+    w, x, y, z = Rotation.from_matrix(rotation).as_quat(scalar_first=True)
+    prim.AddOrientOp(pxr.UsdGeom.XformOp.PrecisionDouble).Set(pxr.Gf.Quatd(w, x, y, z))
