@@ -15,6 +15,7 @@
 """Shared bounded input/lifecycle for independent camera and lidar modules."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from pathlib import Path
 from queue import Empty, Full, Queue
 import threading
@@ -25,10 +26,12 @@ from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
 from dimos.core.module import Module
+from dimos.core.module_events import ModuleEvent
+from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import In
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.description import SceneConfig, compose_scene
+from dimos.sim2.description import SceneConfig, compose_scene, when_scene_modules_started
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -45,6 +48,29 @@ def renderer_names(namespace: str, configured: str) -> set[str]:
     return names
 
 
+def watch_renderer(
+    module: Module, configured: str, kind: str, bind: Callable[[RPCClient | None], None]
+) -> None:
+    """Validate the assigned renderer at startup and use its announced RPC address."""
+    names = renderer_names(module.namespace, configured).intersection(
+        module.config.deployed_modules
+    )
+    if not names:
+        raise ValueError(f"no {kind} renderer named {configured!r}")
+    if len(names) != 1:
+        raise ValueError(f"ambiguous {kind} renderer, specify an absolute renderer_name")
+
+    def receive(event: ModuleEvent) -> None:
+        if event.name not in names:
+            return
+        if event.gone:
+            bind(None)
+        elif event.event == "module_started" and f"{kind}_statistics" in event.rpcs:
+            bind(module.module_client(event))
+
+    module.watch_modules(receive)
+
+
 class PoseSensorConfig(SceneConfig):
     pass
 
@@ -52,6 +78,7 @@ class PoseSensorConfig(SceneConfig):
 class _PoseSensorModule(Module, ABC):
     config: PoseSensorConfig
     dedicated_worker: ClassVar[bool] = True
+    ready_when_started: ClassVar[bool] = False
     observations: In[WorldState]
 
     def __init__(self, **kwargs: Any) -> None:
@@ -75,8 +102,19 @@ class _PoseSensorModule(Module, ABC):
         # Rolling sensors need history, before the async handler's LATEST mailbox.
         self.register_disposable(Disposable(self.observations.subscribe(self._on_observations)))
 
-    @rpc
-    def on_system_modules(self, modules: list[Any]) -> None:
+        when_scene_modules_started(self, self._begin_scene)
+
+    def _begin_scene(self, modules: list[Any]) -> None:
+        if self._done.is_set():
+            return
+        try:
+            self._configure(modules)
+        except Exception as error:
+            with self._stats_lock:
+                self._stats["error"] = repr(error)
+            raise
+
+    def _configure(self, modules: list[Any]) -> None:
         if self._thread is not None:
             return
         scene = self.config.scene
@@ -85,7 +123,8 @@ class _PoseSensorModule(Module, ABC):
             if scene is not None
             else compose_scene(modules)
         )
-        self._start_sensor()
+        if not self._done.is_set():
+            self._start_sensor()
 
     def _start_sensor(self) -> None:
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -106,6 +145,7 @@ class _PoseSensorModule(Module, ABC):
         try:
             self.open_sensor(self._scene)
             try:
+                self.announce_ready()
                 while not self._done.is_set():
                     try:
                         sample = self._queue.get(timeout=0.1)
