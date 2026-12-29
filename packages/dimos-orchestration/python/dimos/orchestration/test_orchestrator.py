@@ -27,7 +27,9 @@ from dimos.core.coordination.blueprints import Blueprint, autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
 from dimos.core.introspection.module.info import extract_rpc_info
-from dimos.core.module import Module
+from dimos.core.module import Module, ModuleConfig
+from dimos.core.module_events import ModuleEvent
+from dimos.core.rpc_client import ModuleProxyProtocol, RPCClient
 from dimos.core.stream import In, Out
 from dimos.msgs.raw.actionlib_msgs.GoalID import GoalID
 from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
@@ -165,9 +167,15 @@ NEAREST: list[tuple[str, set[str], str]] = [
 ]
 
 
+class FakeBaseConfig(ModuleConfig):
+    # With a name, start() returns only once the module of that name has started.
+    start_after: str | None = None
+
+
 class FakeBase(Module):
     """Reports each goal as reached, by its id, until it is halted."""
 
+    config: FakeBaseConfig
     status: Out[GoalStatus]
     orchestrator_request: Out[String]
 
@@ -188,6 +196,19 @@ class FakeBase(Module):
         with self._called:
             self._called.wait_for(lambda: len(self._calls) >= count)
             return list(self._calls)
+
+    @rpc
+    def start(self) -> None:
+        super().start()
+        if self.config.start_after is not None:
+            other_started = threading.Event()
+
+            def on_event(event: ModuleEvent) -> None:
+                if (event.event, event.name) == ("module_started", self.config.start_after):
+                    other_started.set()
+
+            self.watch_modules(on_event)
+            assert other_started.wait(30.0)
 
     @rpc
     def go_to(self, name: str) -> str:
@@ -223,6 +244,34 @@ class FakeBase(Module):
     @rpc
     def calls(self) -> list[str]:
         return list(self._calls)
+
+
+class StartsLast(Module):
+    """Its start() returns once the Orchestrator has started, and keeps what the base was asked by then."""
+
+    def __init__(self, **kwargs: object) -> None:
+        super().__init__(**kwargs)
+        self._asked_before: list[str] = []
+
+    @rpc
+    def start(self) -> None:
+        super().start()
+        started: dict[str, RPCClient] = {}
+        both_started = threading.Event()
+
+        def on_event(event: ModuleEvent) -> None:
+            if event.event == "module_started":
+                started[event.name] = self.module_client(event)
+                if {"FakeBase", "Orchestrator"} <= started.keys():
+                    both_started.set()
+
+        self.watch_modules(on_event)
+        assert both_started.wait(30.0)
+        self._asked_before = started["FakeBase"].calls()
+
+    @rpc
+    def asked_before(self) -> list[str]:
+        return list(self._asked_before)
 
 
 class Listener(Module):
@@ -294,9 +343,11 @@ def test_an_alias_means_the_module_it_maps_to(tmp_path: Path) -> None:
     assert definition.activities[0].start == "FakeBase.go_to"
 
 
-def _calls_with(coordinator: ModuleCoordinator, wanted: set[str]) -> list[str]:
+def _calls_with(
+    coordinator: ModuleCoordinator, wanted: set[str], base: ModuleProxyProtocol | None = None
+) -> list[str]:
     """The fake's calls, read a moment after it has had every wanted one."""
-    base = coordinator.get_instance(FakeBase)
+    base = base or coordinator.get_instance(FakeBase)
     wait_until(
         lambda: wanted <= set(base.calls()),
         timeout=10.0,
@@ -333,6 +384,29 @@ def test_the_orchestrator_drives_a_module_in_a_namespace(
     calls = _calls_with(build(blueprint), {"halt", "mark"})
     assert calls[0] == "go_to lobby"
     assert sorted(calls[1:]) == ["halt", "mark"]
+
+
+def test_the_nearest_module_is_driven_when_one_farther_out_starts_first(
+    tmp_path: Path, build: Build
+) -> None:
+    robot = autoconnect(
+        FakeBase.blueprint(start_after="FakeBase"),
+        Orchestrator.blueprint(file=_written(tmp_path, JOB)),
+    ).namespace("robot1")
+    coordinator = build(autoconnect(FakeBase.blueprint(), robot))
+
+    calls = _calls_with(coordinator, {"halt", "mark"}, coordinator.get_instance("robot1/fakebase"))
+    assert calls[0] == "go_to lobby"
+    assert coordinator.get_instance("fakebase").calls() == []
+
+
+def test_the_first_activity_waits_for_a_module_the_file_does_not_name(
+    tmp_path: Path, build: Build
+) -> None:
+    coordinator = build(autoconnect(_blueprint(_written(tmp_path, JOB)), StartsLast.blueprint()))
+
+    assert coordinator.get_instance(StartsLast).asked_before() == []
+    assert _calls_with(coordinator, {"halt", "mark"})[0] == "go_to lobby"
 
 
 def test_an_on_waits_for_a_message_on_its_stream(tmp_path: Path, build: Build) -> None:
