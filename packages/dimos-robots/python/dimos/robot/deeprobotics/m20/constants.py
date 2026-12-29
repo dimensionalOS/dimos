@@ -65,6 +65,8 @@ FRONT_LIDAR_RPY = (0.0, -math.pi / 2, math.pi)
 REAR_LIDAR_RPY = (0.0, -math.pi / 2, 0.0)
 FRONT_LIDAR_FRAME = "front_lidar"
 REAR_LIDAR_FRAME = "rear_lidar"
+# Relocalization tries a match on every Nth sweep of the Airys (a count, not a timer): about once a second at their 10 Hz, as Jeff asked
+RELOCALIZATION_EVERY_SWEEPS = 10
 
 # The Airys' streams on AOS's eth0 (vendor config.yaml): multicast group, lidar address, MSOP/DIFOP/IMU ports.
 FRONT_LIDAR_GROUP = "224.10.10.201"

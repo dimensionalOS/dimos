@@ -114,18 +114,6 @@ def _configured(
     )
 
 
-def _real_setting(module: type[ModuleBase], field: str) -> Any:
-    """The value the real M20 blueprint (its Rust stack, what runs on the robot) gives ``module``'s ``field``."""
-    solid = (
-        real._m20_rust.solidify() if isinstance(real._m20_rust, MetaBlueprint) else real._m20_rust
-    )
-    return next(
-        atom.kwargs[field]
-        for atom in solid.blueprints
-        if atom.module is module and field in atom.kwargs
-    )
-
-
 def _m20_links(spawn: Mount) -> tuple[str, ...]:
     """The tf frame of every link of the M20 on ``spawn``: what an Airy twin leaves out of its rays, as dimSLAM cuts the body out of a real sweep."""
     usd = M20BodyConfig().usd
@@ -313,7 +301,7 @@ def m20_sim2_in(
             real.m20_relocalization(
                 "deskewed_cloud",
                 attempt_after_frames=list(_lidar_frames(spawn)),
-                attempt_every_sweeps=_real_setting(PremapModule, "attempt_every_sweeps"),
+                attempt_every_sweeps=constants.RELOCALIZATION_EVERY_SWEEPS,
             ),
             {
                 PremapModule: {
