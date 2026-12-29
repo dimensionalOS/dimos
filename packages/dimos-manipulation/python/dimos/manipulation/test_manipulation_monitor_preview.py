@@ -226,8 +226,6 @@ class TestOnJointState:
         assert state.velocity == pytest.approx([0.0, 0.5, 0.1, 0.0])
 
     def test_stops_forwarding_once_odometry_goes_stale(self, module_factory, mocker):
-        clock = mocker.patch("dimos.manipulation.manipulation_module.time.monotonic")
-        clock.return_value = 100.0
         planar = PlanarBaseDefinition(
             velocity_limits=(1.0, 1.0, 2.0), acceleration_limits=(1, 1, 1)
         )
@@ -236,6 +234,7 @@ class TestOnJointState:
             model=RobotModel.from_file(Path("/path/to/robot.urdf")).with_planar_base(planar),
             joint_names=["base/x", "base/y", "base/yaw", "left/joint1"],
         )
+        clock = mocker.patch.object(module.clock, "now", return_value=100.0)
         module._on_odometry(Odometry())
         arm = JointState(name=["left/joint1"], position=[0.3])
 

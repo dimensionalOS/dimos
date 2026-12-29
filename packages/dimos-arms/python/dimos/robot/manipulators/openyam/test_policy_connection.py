@@ -35,12 +35,12 @@ from dimos.control.policy_tracker import (
     PoseGoal,
     PositionGoal,
 )
-from dimos.control.tasks import pose_target_ik
 from dimos.control.tasks.operator_hold_task.operator_hold_task import (
     OperatorHoldTask,
     operator_hold_task,
 )
 from dimos.control.tick_loop import TickLoop
+from dimos.core import clock as module_clock
 from dimos.core.global_config import global_config
 from dimos.manipulation.planning.spec.config import RobotModelConfig
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -757,7 +757,7 @@ def quest_control(
         monotonic=lambda: clock.mono,
         perf_counter=lambda: clock.mono + clock.input_offset,
     )
-    for module in (connection_source, pose_target_ik, control_coordinator, tick_loop):
+    for module in (connection_source, module_clock, control_coordinator, tick_loop):
         mocker.patch.object(module, "time", test_time)
     mocker.patch.object(global_config, "simulation", "")
     mocker.patch.object(TickLoop, "_loop")  # Keep startup subscriptions, step ticks by hand.
