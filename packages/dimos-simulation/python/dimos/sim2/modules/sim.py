@@ -186,6 +186,9 @@ class SimModule(Module):
             if not self._ready.done():
                 self._ready.set_exception(error)
             self._first_sample.set()
+            # This callback runs after start() has returned, outside the normal
+            # startup exception handler. Report the same lifecycle failure.
+            self._events.publish("module_crashed", error=error)
             raise
 
     def _compose(self, modules: list[Any]) -> None:
@@ -217,7 +220,7 @@ class SimModule(Module):
             self._threads.append(publisher)
             publisher.start()
         except Exception:
-            self.stop()
+            self._stop_physics()
             raise
 
     @rpc
@@ -249,13 +252,18 @@ class SimModule(Module):
 
     @rpc
     def stop(self) -> None:
+        self._stop_physics()
+        super().stop()
+
+    def _stop_physics(self) -> None:
         self._done.set()
         self._wake.set()
         for thread in self._threads:
+            if thread.ident is None:
+                continue
             thread.join(timeout=5)
             if thread.is_alive():
                 raise RuntimeError(f"{thread.name} did not stop")
-        super().stop()
 
     def _load(self) -> None:
         c = self.config

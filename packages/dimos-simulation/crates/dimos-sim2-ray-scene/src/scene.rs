@@ -48,12 +48,11 @@ pub struct Poses<'a> {
     pub rounded_mat: &'a [Mat3],
 }
 
-/// A bounding sphere, relative to a cast's origin, tested in float32 as RayScene's _near tests it.
+/// Keep the squared radius in f64 so small, distant shapes reach the intersection test.
 struct Bound {
     center: Vec3,
-    center32: [f32; 3],
-    outside: f32,
-    behind: f32,
+    outside: f64,
+    behind: f64,
 }
 
 impl Bound {
@@ -61,16 +60,14 @@ impl Bound {
         let center = shapes::sub(center, origin);
         Bound {
             center,
-            center32: center.map(|x| x as f32),
-            outside: (shapes::dot(center, center) - radius * radius) as f32,
-            behind: -(radius as f32),
+            outside: shapes::dot(center, center) - radius * radius,
+            behind: -radius,
         }
     }
 
     /// Whether the ray from the origin passes through it.
-    fn near(&self, direction: [f32; 3]) -> bool {
-        let c = self.center32;
-        let along = c[0] * direction[0] + c[1] * direction[1] + c[2] * direction[2];
+    fn near(&self, direction: Vec3) -> bool {
+        let along = shapes::dot(self.center, direction);
         along * along > self.outside && along > self.behind
     }
 }
@@ -123,9 +120,8 @@ impl Scene {
                 if let Some(fixed) = &fixed {
                     nearer(fixed[ray]);
                 }
-                let direction32 = direction.map(|x| x as f32);
                 for (i, body) in self.bodies.iter().enumerate() {
-                    if !bodies[i].near(direction32) {
+                    if !bodies[i].near(direction) {
                         continue;
                     }
                     let rotation = &poses.body_mat[i];
@@ -136,7 +132,7 @@ impl Scene {
                     nearer((dist, shapes::to_world(rotation, normal)));
                 }
                 for (i, geom) in self.rounded.iter().enumerate() {
-                    if !rounded[i].near(direction32) {
+                    if !rounded[i].near(direction) {
                         continue;
                     }
                     let pos = poses.rounded_pos[i];

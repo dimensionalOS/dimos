@@ -274,6 +274,17 @@ def test_slow_scan_keeps_int64_until_acquisition_mapping(mocker):
     sweep.gpu.sweep.assert_not_called()
 
 
+def test_large_sweep_uses_motion_batches_when_it_exceeds_the_adapter_limit(mocker):
+    sensor = LidarConfig("mount", pattern=partial(AiryScan, 1), scan_hz=1 / 3, publish_truth=False)
+    sweep = GpuLidarSweep(sensor, lambda _: None)
+    sweep.open(mocker.Mock(spec=GpuRaySceneRaycaster))
+    sweep.gpu.max_sweep_rays = 65535 * 32
+    general = mocker.patch("dimos.sim2.sensors.lidar.sweep.LidarSweep.cast", return_value=None)
+    assert sweep.cast(0) is None
+    general.assert_called_once_with(0)
+    sweep.gpu.sweep.assert_not_called()
+
+
 def test_packed_sweep_rejects_a_visible_mount():
     raycaster = GpuRaySceneRaycaster.__new__(GpuRaySceneRaycaster)
     raycaster._seen_bodies = {"mount"}

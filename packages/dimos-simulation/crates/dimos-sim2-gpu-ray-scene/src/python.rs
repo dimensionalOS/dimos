@@ -232,6 +232,11 @@ struct SweepRequest<'py> {
 
 #[pymethods]
 impl PyLidar {
+    #[getter]
+    fn max_sweep_rays(&self) -> usize {
+        self.scene.lock().expect("scene lock").max_sweep_rays()
+    }
+
     /// One sweep's kept points as PointCloud2 data (POINT_FIELDS, POINT_STEP bytes each), from a SweepRequest dict.
     fn sweep<'py>(
         &self,

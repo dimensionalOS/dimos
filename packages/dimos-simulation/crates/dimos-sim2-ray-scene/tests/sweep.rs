@@ -152,3 +152,29 @@ fn capsules_and_cylinders_are_hit_on_their_sides_and_ends() {
         assert!((end.1[2] - 1.0).abs() < 1e-12);
     }
 }
+
+#[test]
+fn hits_a_small_sphere_at_range() {
+    let scene = Scene {
+        fixed: None,
+        bodies: vec![],
+        planes: vec![],
+        rounded: vec![RoundedGeom {
+            kind: Rounded::Sphere,
+            size: [0.005, 0.0, 0.0],
+            radius: 0.005,
+        }],
+    };
+    let posed = Poses {
+        rounded_pos: &[[30.0, 0.0, 0.0]],
+        rounded_mat: &[IDENTITY],
+        ..still()
+    };
+    let forward = [1.0, 0.0, 0.0];
+    let hit = cast(&scene, &posed, [0.0; 3], forward, 40.0);
+    assert!((hit.0 - 29.995).abs() < 1e-8, "{hit:?}");
+    assert_eq!(
+        cast(&scene, &posed, [0.0, 0.006, 0.0], forward, 40.0).0,
+        -1.0
+    );
+}
