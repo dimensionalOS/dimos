@@ -24,6 +24,7 @@ from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.protocol.tf.tf import TF
 from dimos.sim2.modules.sim import SimModule
+from dimos.sim2.pacing import Waker
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.encoder.modules.encoder import EncoderConfig, SimJointEncoderModule
 from dimos.sim2.sensors.imu.modules.imu import ImuConfig, SimImuModule
@@ -59,6 +60,8 @@ def run_with_pause(sim, command, mocker):
         clock.monotonic.return_value += elapsed / 1e9
 
     mocker.patch.object(sim._done, "wait", side_effect=wait)
+    # Every wait goes through the stop event, not macOS's kqueue timer, so the virtual clock sees it.
+    mocker.patch.object(Waker, "wait", lambda waker, seconds: waker._stop.wait(max(0.0, seconds)))
     sim.submit(command(sim._header("test"), ttl=0.1))
     sim._run()
     status = sim.status()
@@ -76,7 +79,8 @@ async def test_host_pause_does_not_consume_a_scan_or_expire_a_target(
     mujoco_usd, world, command, mocker
 ):
     with ExitStack() as cleanup:
-        sim = SimModule(scene=world, backend=MujocoBackend)
+        # Its own clock from 0, paced to the virtual host clock.
+        sim = SimModule(scene=world, backend=MujocoBackend, wall_time=False)
         cleanup.callback(sim.stop)
         sim._scene = world
         frames = run_with_pause(sim, command, mocker)
@@ -85,7 +89,8 @@ async def test_host_pause_does_not_consume_a_scan_or_expire_a_target(
         imu._simulation = sim
         imu.build()
         transforms = TF()
-        mocker.patch.object(imu, "_tf", transforms)
+        # Hardware publishes its edges straight onto its tf port.
+        mocker.patch.object(imu.tf, "publish", side_effect=transforms.receive_tfmessage)
         encoder = SimJointEncoderModule(sensor=EncoderConfig(None, hz=50), publish_sim_time=True)
         cleanup.callback(encoder.dispose)
         lidar = SimLidarModule(
