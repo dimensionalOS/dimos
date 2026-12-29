@@ -24,6 +24,7 @@ import time
 from typing import Any, ClassVar, cast
 import uuid
 
+from pydantic import PositiveInt
 from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
@@ -56,6 +57,8 @@ class SimConfig(SceneConfig):
     # This additional stream is opt-in for remote subscribers with WorldMirror.
     publish_changes: bool = False
     keyframe_interval: int = 100
+    # Each controller reuses a stable source ID for the life of this run.
+    max_command_sources: PositiveInt = 256
     joint_ids: tuple[str, ...] = ()
     object_contact_rates: dict[str, float] = {}
 
@@ -257,6 +260,12 @@ class SimModule(Module):
                     < command.valid_until_ns
                 ):
                     raise ValueError("invalid action schedule")
+                # Evicting a source would allow replay of its earlier sequences.
+                if (
+                    h.source_id not in self._sequences
+                    and len(self._sequences) >= self.config.max_command_sources
+                ):
+                    raise ValueError("command source limit reached")
                 if h.sequence <= self._sequences.get(h.source_id, -1):
                     raise ValueError("duplicate or out-of-order command")
                 if command.apply_at_ns > self._time_ns:
