@@ -24,7 +24,7 @@ import mujoco
 
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import materialize_scene
-from dimos.sim2.scene import spawn_volume_paths
+from dimos.sim2.scene import is_spawn_point
 from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.frames import named_frame_paths, world_frame_prims
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr, open_stage
@@ -89,7 +89,7 @@ def build_scene(
     local = materialize_scene(UsdModel.from_layer(usd))
     spec = mujoco.MjSpec.from_file(str(local.source_path))
     # Spawn points' guide volumes neither collide nor render, as compile_world leaves them out.
-    volumes = spawn_volume_paths(Path(str(local.source_path)))
+    volumes = _spawn_volume_paths(Path(str(local.source_path)))
     for geom in [geom for geom in spec.geoms if geom.name in volumes]:
         spec.delete(geom)
     if kinematic:
@@ -116,6 +116,20 @@ def build_scene(
     for body in list(spec.bodies)[1:]:
         body.mocap = True
     return spec
+
+
+def _spawn_volume_paths(layer: Path) -> set[str]:
+    """The prim paths of every spawn point's guide volume on the composed stage, so referenced spawn points and inherited guide purpose count too."""
+    pxr = load_pxr()
+    stage = pxr.Usd.Stage.Open(str(layer))
+    return {
+        str(child.GetPath())
+        for prim in stage.Traverse()
+        if is_spawn_point(prim)
+        for child in prim.GetChildren()
+        if child.IsA(pxr.UsdGeom.Gprim)
+        and pxr.UsdGeom.Imageable(child).ComputePurpose() == pxr.UsdGeom.Tokens.guide
+    }
 
 
 def add_named_sites(spec: mujoco.MjSpec, layer: Path) -> None:

@@ -804,3 +804,14 @@ def test_a_silent_lidar_does_not_stop_the_attempts(module):
         m._on_scan(_scan_from("front"))
         m._keep_scans()
     assert len(changes) == 3
+
+
+def test_a_thread_capped_align_puts_open3ds_thread_limit_back():
+    import open3d as o3d
+
+    rng = np.random.default_rng(0)
+    room = PointCloud2.from_numpy(_room(rng)).pointcloud
+    relocalizer = CloudRelocalizer(room, MID360.model_copy(update={"threads": 1}))
+    before = o3d.utility.get_max_threads()
+    relocalizer.align(room, np.eye(4))
+    assert o3d.utility.get_max_threads() == before

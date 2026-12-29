@@ -16,6 +16,7 @@ import asyncio
 
 import av
 import numpy as np
+import pytest
 
 from dimos.m20_sim2.sensors.modules.cameras import M20H264EncoderSim, m20_camera
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
@@ -58,8 +59,10 @@ def _nal_types(packet: bytes) -> set[int]:
     return {packet[i + 3] & 0x1F for i in range(len(packet) - 3) if packet[i : i + 3] == b"\0\0\1"}
 
 
-def _psnr(a: np.ndarray, b: np.ndarray) -> float:
-    return float(10 * np.log10(255**2 / np.mean((a.astype(float) - b.astype(float)) ** 2)))
+def _psnr(decoded: np.ndarray, original: np.ndarray) -> float:
+    return float(
+        10 * np.log10(255**2 / np.mean((decoded.astype(float) - original.astype(float)) ** 2))
+    )
 
 
 def test_h264_twin_sends_decodable_frames_at_its_bitrate_with_a_keyframe_a_second(mocker, request):
@@ -96,3 +99,27 @@ def test_h264_twin_sends_decodable_frames_at_its_bitrate_with_a_keyframe_a_secon
         ]
         assert len(decoded) == len(frames) - start
         assert min(_psnr(a, b) for a, b in zip(decoded, frames[start:], strict=True)) > 30
+
+
+def test_m20_camera_rejects_a_size_h264_cannot_encode():
+    with pytest.raises(ValueError, match="even"):
+        m20_camera(63, 36, hz=10, frame_id="front_camera_optical")
+
+
+def test_buffered_h264_packets_keep_their_own_frames_stamps_and_flush_on_stop(mocker):
+    # no zerolatency: libx264 holds frames back (lookahead, B-frames) and sends their packets later
+    encoder = M20H264EncoderSim(fps=10.0, tune="")
+    encoder.video = mocker.Mock()
+    rng = np.random.default_rng(0)
+    stamps = [1_766_000_000.0 + index / 10 for index in range(12)]
+    for stamp in stamps:
+        pixels = rng.integers(0, 256, (36, 64, 3)).astype(np.uint8)
+        asyncio.run(
+            encoder.handle_image(Image.from_numpy(pixels, format=ImageFormat.RGB, ts=stamp))
+        )
+    held_back = len(stamps) - encoder.video.publish.call_count
+    encoder.stop()
+    sent = [call.args[0].ts for call in encoder.video.publish.call_args_list]
+
+    assert held_back > 0
+    assert sorted(sent) == stamps

@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import argparse
-import pickle
+from pathlib import Path
 import time
 
 import numpy as np
@@ -28,6 +28,7 @@ from dimos.m20_sim2.modules.controller import M20ControllerSimConfig
 from dimos.m20_sim2.modules.robot import M20_MOUNTS
 from dimos.m20_sim2.scenes.modules.aic_loop import AicLoop
 from dimos.m20_sim2.sensors.modules.airy import M20AirySimConfig
+from dimos.m20_sim2.video.record import load_recording
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.robot.assets.model import UsdModel
@@ -62,7 +63,7 @@ def main() -> None:
     )
     parser.add_argument("--sweeps", type=int, default=10)
     args = parser.parse_args()
-    recording = pickle.load(open(args.recording, "rb"))
+    recording = load_recording(Path(args.recording))
     scene = UsdModel.from_layer(recording["usd"])
     state = WorldState.lcm_decode(recording["states"][len(recording["states"]) // 2])
     row = body_rows(state)[body_names(state).index(args.frame)]

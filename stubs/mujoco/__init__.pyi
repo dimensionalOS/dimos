@@ -187,12 +187,15 @@ class mjtGeom:
     mjGEOM_CYLINDER: int
     mjGEOM_BOX: int
     mjGEOM_MESH: int
+    mjGEOM_HFIELD: int
 
 class mjtTexture:
     mjTEXTURE_2D: int
+    mjTEXTURE_SKYBOX: int
 
 class mjtBuiltin:
     mjBUILTIN_CHECKER: int
+    mjBUILTIN_FLAT: int
 
 class mjtTextureRole:
     mjTEXROLE_RGB: int
@@ -200,6 +203,7 @@ class mjtTextureRole:
 class mjtLightType:
     mjLIGHT_DIRECTIONAL: int
     mjLIGHT_SPOT: int
+    mjLIGHT_IMAGE: int
 
 class mjtJoint:
     mjJNT_FREE: int

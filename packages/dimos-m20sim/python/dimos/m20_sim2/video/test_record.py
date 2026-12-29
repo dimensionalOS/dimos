@@ -12,15 +12,30 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import json
 import math
 from pathlib import Path
+from queue import Queue
+import struct
+from typing import BinaryIO
 
 import numpy as np
 import pytest
 
-from dimos.m20_sim2.video.record import load_clouds, path_event, write_cloud
+from dimos.m20_sim2.video.record import (
+    EventLog,
+    FrameSchedule,
+    load_clouds,
+    load_recording,
+    path_event,
+    save_recording,
+    wait_for_goal_end,
+    write_cloud,
+)
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.nav_msgs.Path import Path as NavPath
+from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
+from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 
 
@@ -59,3 +74,59 @@ def test_a_plan_whose_poses_have_no_heading_is_logged_with_null_yaws() -> None:
     logged = path_event("global", plan)
     assert logged["xyz"] == [[1.0, 2.0, 0.5], [1.5, 2.0, 0.5]]
     assert logged["yaw"] == [None, pytest.approx(math.pi / 2)]
+
+
+def test_a_saved_recording_loads_back_the_same(tmp_path: Path) -> None:
+    sent = {
+        "usd": '#usda 1.0\ndef Xform "world" {}\n',
+        "states": [b"\x00\x01", b"", b"state three"],
+        "commands": [(1_700_000_000_123_456_789, 0.8, -0.35)],
+        "status": {"steps": 12},
+        "hz": 30.0,
+    }
+    save_recording(tmp_path / "run.rec", sent)
+    assert load_recording(tmp_path / "run.rec") == sent
+
+
+def test_a_save_cut_short_leaves_the_streamed_recording_to_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "run.rec"
+    Path(f"{out}.usd").write_text("#usda 1.0\n")
+    Path(f"{out}.states").write_bytes(struct.pack("<I", 3) + b"abc")
+    Path(f"{out}.meta.json").write_text(json.dumps({"hz": 30.0}))
+
+    def disk_full(file: BinaryIO, **arrays: object) -> None:
+        file.write(b"PK\x03\x04")
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(np, "savez", disk_full)
+    with pytest.raises(OSError):
+        save_recording(out, {"usd": "", "states": [], "commands": [], "status": {}, "hz": 30.0})
+    assert load_recording(out)["states"] == [b"abc"]
+
+
+def test_frames_keep_the_requested_rate_from_a_faster_stream() -> None:
+    schedule = FrameSchedule(30.0)
+    tick_ns = 5_000_000
+    kept = [tick for tick in range(201) if schedule.due(tick * tick_ns)]
+    # 0 to 1 s at 30 Hz: deadlines k / 30 s for k = 0..30, each kept on the first 200 Hz tick at or after it
+    assert len(kept) == 31
+    for frame, tick in enumerate(kept):
+        assert 0 <= tick * tick_ns - frame * schedule.step_ns < tick_ns
+
+
+def test_a_replaced_goals_preempted_is_not_the_new_goals_end() -> None:
+    over: Queue[tuple[int, int, int] | None] = Queue()
+    over.put((GoalStatus.PREEMPTED, 10, 5))
+    over.put((GoalStatus.SUCCEEDED, 11, 7))
+    assert wait_for_goal_end(over, Time(11, 7)) == GoalStatus.SUCCEEDED
+
+
+def test_an_event_after_the_log_closes_is_dropped(tmp_path: Path) -> None:
+    path = tmp_path / "run.events"
+    log = EventLog(path.open("w"))
+    log.write("battery", {"percentage": 0.5})
+    log.close()
+    log.write("battery", {"percentage": 0.4})
+    assert [json.loads(line)["percentage"] for line in path.read_text().splitlines()] == [0.5]
