@@ -19,6 +19,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import (
     SceneConfig,
     compose_scene,
+    materialize_scene,
     scene_revision,
     when_scene_modules_started,
 )
@@ -85,3 +86,35 @@ def test_compose_once_after_all_deployed_providers_have_started(mocker):
     for name in ("two", "two", "one"):
         receive(ModuleEvent(event="module_started", name=name, rpc_name=name, timestamp=0))
     compose.assert_called_once_with(["one", "two"])
+
+
+def _room(directory, part: str) -> UsdModel:
+    directory.mkdir(parents=True)
+    (directory / "part.usda").write_text(
+        f'#usda 1.0\n(defaultPrim = "{part}")\ndef Cube "{part}" {{}}\n'
+    )
+    room = directory / "room.usda"
+    room.write_text(
+        '#usda 1.0\n(defaultPrim = "world")\ndef Xform "world" {\n'
+        '    def "object" (prepend references = @part.usda@) {}\n}\n'
+    )
+    return UsdModel.from_file(room)
+
+
+def test_scene_revision_changes_when_a_file_it_references_changes(tmp_path):
+    pytest.importorskip("pxr")
+    first, second = _room(tmp_path / "first", "box"), _room(tmp_path / "second", "crate")
+    assert first.usd == second.usd
+    assert scene_revision(first) != scene_revision(second)
+    assert scene_revision(first) == scene_revision(_room(tmp_path / "again", "box"))
+
+
+def test_a_scene_from_a_relative_path_resolves_its_files_beside_it(tmp_path, monkeypatch):
+    pytest.importorskip("pxr")
+    from pxr import Usd
+
+    _room(tmp_path / "fixtures", "box")
+    monkeypatch.chdir(tmp_path)
+    cached = materialize_scene(UsdModel.from_file("fixtures/room.usda"))
+    stage = Usd.Stage.Open(str(cached.source_path))
+    assert stage.GetPrimAtPath("/world/object").GetTypeName() == "Cube"

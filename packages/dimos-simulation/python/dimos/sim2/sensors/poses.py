@@ -122,7 +122,7 @@ class _PoseSensorModule(Module, ABC):
         self._scene = (
             (UsdModel.from_file(scene) if isinstance(scene, Path) else scene)
             if scene is not None
-            else compose_scene(modules)
+            else compose_scene(modules, self.config)
         )
         self._start_sensor()
 

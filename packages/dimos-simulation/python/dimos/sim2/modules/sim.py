@@ -195,7 +195,7 @@ class SimModule(Module):
             if self.config.joint_ids:
                 raise ValueError("Mounted devices require the complete joint set")
             self._backend.configure_mounts(devices, self.config.object_contact_rates)
-        self._scene = compose_scene(modules)
+        self._scene = compose_scene(modules, self.config)
 
     @rpc
     def get_world_usd(self) -> str:

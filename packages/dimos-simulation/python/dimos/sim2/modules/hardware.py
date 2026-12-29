@@ -28,7 +28,15 @@ from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.sim2.description import joint_paths
 from dimos.sim2.sensors.sampling import Acquisition
-from dimos.sim2.state import ORIENTATION, POSITION, body_names, body_rows, joint_names, joint_rows
+from dimos.sim2.state import (
+    ORIENTATION,
+    POSITION,
+    WORLD_PATH,
+    body_names,
+    body_rows,
+    joint_names,
+    joint_rows,
+)
 
 if TYPE_CHECKING:
     from dimos.core.coordination.blueprints import Blueprint
@@ -64,10 +72,14 @@ class SimHardwareModule(HardwareModule):
         if not self._tf_acquisition.due(sample.header):
             return
         stamp = sample.acquired_at_wall_ns / 1e9
-        q = dict(zip(joint_names(sample), joint_rows(sample)[:, 0], strict=True))
-        positions = {name: q[path] for name, path in self._joint_paths.items() if path in q}
+        joint_positions = dict(zip(joint_names(sample), joint_rows(sample)[:, 0], strict=True))
+        positions = {
+            name: joint_positions[path]
+            for name, path in self._joint_paths.items()
+            if path in joint_positions
+        }
         edges = self.static_transforms(stamp) + self.moving_transforms(positions, stamp)
-        poses = {"world": np.eye(4)}
+        poses = {WORLD_PATH: np.eye(4)}
         needed = {frame for edge in edges for frame in (edge.frame_id, edge.child_frame_id)}
         for name, row in zip(body_names(sample), body_rows(sample), strict=True):
             if name not in needed:
@@ -76,8 +88,7 @@ class SimHardwareModule(HardwareModule):
             matrix[:3, :3] = Rotation.from_quat(row[ORIENTATION]).as_matrix()
             matrix[:3, 3] = row[POSITION]
             poses[name] = matrix
-        # USD scopes and joint anchor frames need not be native physics bodies.
-        # Fill those frames by FK, retaining physics poses for floating bodies.
+        # Frames that are not physics bodies (scopes, joint anchors) get their pose by forward kinematics.
         pending = list(edges)
         while pending:
             rest = []

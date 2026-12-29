@@ -40,8 +40,10 @@ from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import (
+    JOINT_WIDTH,
     PATH,
     WORLD_ID,
+    WORLD_PATH,
     WorldMirror,
     body_rows,
     entity_paths,
@@ -121,8 +123,8 @@ class DeviceState:
         self._listeners.append(listener)
 
     def _index(self, packet: WorldState, layout: bytes) -> None:
-        self.entities = {WORLD: Entity("world")}
-        self.ids = {"world": WORLD}
+        self.entities = {WORLD: Entity(WORLD_PATH)}
+        self.ids = {WORLD_PATH: WORLD}
         self._body_indices.clear()
         self._joint_indices.clear()
         self._members.clear()
@@ -131,15 +133,15 @@ class DeviceState:
         self._last.clear()
         paths = entity_paths(packet)
         for name, body, joint_ids, robot, odom in cbor2.loads(layout):
-            i = len(self.entities)
+            body_entity = len(self.entities)
             entry = Entity(name)
             if robot:
                 entry.cbor[ROBOT] = True
             if odom is not None:
                 entry.cbor[ODOM_FRAME] = odom
-            self.entities[i] = entry
-            self.ids[name] = self._owners[packet.body_ids[body]] = i
-            self._body_indices[i] = body
+            self.entities[body_entity] = entry
+            self.ids[name] = self._owners[packet.body_ids[body]] = body_entity
+            self._body_indices[body_entity] = body
             self._members[name] = []
             for joint in joint_ids:
                 canonical = paths[packet.joint_ids[joint]]
@@ -148,15 +150,15 @@ class DeviceState:
                     if robot and canonical.startswith(f"{name}/")
                     else f"{name}/{canonical}"
                 )
-                if path in self.ids:
-                    self._members[name].append(self.ids[path])
-                    continue
-                j = len(self.entities)
-                self.entities[j] = Entity(path)
-                self.ids[path] = j
-                self._joint_ids[path] = packet.joint_ids[joint]
-                self._joint_indices[j] = joint
-                self._members[name].append(j)
+                if path not in self.ids:
+                    joint_entity = len(self.entities)
+                    self.entities[joint_entity] = Entity(path)
+                    self.ids[path] = joint_entity
+                    self._joint_ids[path] = packet.joint_ids[joint]
+                    self._joint_indices[joint_entity] = joint
+                # A joint owns its own properties, as validate_state accepts.
+                self._owners[packet.joint_ids[joint]] = self.ids[path]
+                self._members[name].append(self.ids[path])
         self._layout = layout
 
     def apply(self, message: WorldState) -> None:
@@ -166,7 +168,16 @@ class DeviceState:
             if packet is None:
                 return
             props = {(it.entity_id, it.key): bytes(it.value) for it in packet.cbor_observations}
-            layout = props.pop((WORLD_ID, LAYOUT))
+            layout = props.pop((WORLD_ID, LAYOUT), None)
+            if layout is None:
+                # A world with no mounted hardware sends no layout: each body is its own entity.
+                paths = entity_paths(packet)
+                layout = cbor2.dumps(
+                    [
+                        [paths[body], row, [], False, None]
+                        for row, body in enumerate(packet.body_ids)
+                    ]
+                )
             names = {key: props.pop(key) for key in [key for key in props if key[1] == PATH]}
             if (
                 previous is None
@@ -183,8 +194,8 @@ class DeviceState:
             self.ts = stamp
             self.frame = packet.header.sequence + 1
             rows = body_rows(packet)
-            for i, index in self._body_indices.items():
-                entry = self.entities[i]
+            for entity, index in self._body_indices.items():
+                entry = self.entities[entity]
                 row = rows[index]
                 entry.pose, entry.velocity, entry.acceleration, entry.ts = (
                     row[:7],
@@ -193,8 +204,8 @@ class DeviceState:
                     stamp,
                 )
             values = joint_rows(packet)
-            for i, index in self._joint_indices.items():
-                self.entities[i].joint = values[index]
+            for entity, index in self._joint_indices.items():
+                self.entities[entity].joint = values[index]
             self.received = []
             for owner, key in self._last.keys() - props.keys():
                 if owner in self._owners:
@@ -203,15 +214,18 @@ class DeviceState:
                 if self._last.get((owner, key)) == raw or owner not in self._owners:
                     continue
                 value = cbor2.loads(raw)
-                idx = self._owners[owner]
-                self.entities[idx].cbor[key] = value
-                self.received.append((idx, key, value))
+                entity = self._owners[owner]
+                self.entities[entity].cbor[key] = value
+                self.received.append((entity, key, value))
             self._last = props
-            h = packet.header
+            header = packet.header
             waiters = [
                 future
                 for future, timer in self._waiters.items()
-                if timer is None or h.epoch != timer.epoch or h.time_ns >= timer.next_ns
+                if timer is None
+                or header.clock_id != timer.clock_id
+                or header.epoch != timer.epoch
+                or header.time_ns >= timer.next_ns
             ]
             for future in waiters:
                 del self._waiters[future]
@@ -234,10 +248,10 @@ class DeviceState:
 
     def joints(self, robot: str) -> tuple[list[str], NDArray[np.float64]]:
         with self.lock:
-            members = [self.entities[i] for i in self._members.get(robot, ())]
+            members = [self.entities[entity] for entity in self._members.get(robot, ())]
             return [item.path.removeprefix(f"{robot}/") for item in members], np.asarray(
                 [item.joint for item in members], dtype=np.float64
-            ).reshape(-1, 3)
+            ).reshape(-1, JOINT_WIDTH)
 
     async def _next(self, timer: Acquisition | None) -> float:
         loop = asyncio.get_running_loop()
@@ -264,28 +278,37 @@ class DeviceState:
         while True:
             yield await self._next(timer)
 
-    def action(self, target: "JointTargets", *, valid_for_ns: int = 100_000_000) -> ActionCommand:
-        """Schedule measured-device control on the current simulation clock."""
+    def action(self, target: "JointTargets", *, valid_for_ns: int) -> ActionCommand:
+        """Schedule measured-device control on the current simulation clock, valid for ``valid_for_ns`` (the caller's control period)."""
         with self.lock:
             state = self._mirrored.current
             if state is None:
                 raise RuntimeError("joint commands need a complete acquisition")
-            h = state.header
+            header = state.header
             self._sequence += 1
             joints = [self._joint_ids[f"{target.entity}/{name}"] for name in target.names]
-            rows = interfaces(target, joints)
+            rows = [
+                JointCommand(
+                    interface_name=name,
+                    joint_ids_length=len(joints),
+                    joint_ids=joints,
+                    values_length=len(values),
+                    values=values,
+                )
+                for name, values in _interface_values(target, len(joints))
+            ]
             return ActionCommand(
                 header=SampleHeader(
-                    clock_id=h.clock_id,
-                    epoch=h.epoch,
-                    time_ns=h.time_ns,
+                    clock_id=header.clock_id,
+                    epoch=header.epoch,
+                    time_ns=header.time_ns,
                     source_id=hashed_id(f"{target.entity}/{self._source}"),
                     sequence=self._sequence,
                     frame_id=target.entity,
                 ),
-                based_on_time_ns=h.time_ns,
-                apply_at_ns=h.time_ns,
-                valid_until_ns=h.time_ns + valid_for_ns,
+                based_on_time_ns=header.time_ns,
+                apply_at_ns=header.time_ns,
+                valid_until_ns=header.time_ns + valid_for_ns,
                 joint_commands_length=len(rows),
                 joint_commands=rows,
             )
@@ -313,20 +336,6 @@ def _interface_values(target: JointTargets, count: int) -> list[tuple[str, list[
                 raise ValueError(f"{field_name} requires one finite value per joint")
             rows.append((field_name, list(values)))
     return rows
-
-
-def interfaces(target: JointTargets, joint_ids: list[int]) -> list[JointCommand]:
-    """One JointCommand per interface ``target`` sets, addressed to ``joint_ids``."""
-    return [
-        JointCommand(
-            interface_name=name,
-            joint_ids_length=len(joint_ids),
-            joint_ids=list(joint_ids),
-            values_length=len(values),
-            values=values,
-        )
-        for name, values in _interface_values(target, len(joint_ids))
-    ]
 
 
 def named_interfaces(target: JointTargets, names: list[str]) -> list[NamedJointCommand]:
