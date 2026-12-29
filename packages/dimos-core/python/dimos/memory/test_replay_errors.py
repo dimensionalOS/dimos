@@ -73,7 +73,6 @@ def _play_to_the_end(module: ReplayModule, port: str) -> list[Any]:
     module.outputs[port].subscribe(received.append)
     try:
         module.start()
-        module.on_system_modules_ready([])
         assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
     finally:
         module.stop()
@@ -92,30 +91,6 @@ def test_corrupt_payload_stops_the_replay(
     assert log.error.call_count == 1
     assert log.error.call_args.args == ("Replay stopped: recording could not be read",)
     # A retained exception must not keep a cursor alive past the recording's close.
-    module._error = None
-    gc.collect()
-
-
-def test_repeat_decode_failure_stops_the_replay(tmp_path: Path, mocker: MockerFixture) -> None:
-    path = str(tmp_path / "poses.db")
-    with SqliteStore(path=path, page_size=1) as store:
-        store.stream("pose", PoseStamped).append(PoseStamped(ts=1.0), ts=1.0)
-    decode, calls = PoseStamped.lcm_decode, 0
-
-    def fail_repeat(raw: bytes) -> PoseStamped:
-        nonlocal calls
-        if threading.current_thread().name == "replay-reader":
-            calls += 1
-            if calls == 2:
-                raise OSError("corrupt repeat")
-        return decode(raw)
-
-    mocker.patch.object(PoseStamped, "lcm_decode", side_effect=fail_repeat)
-    log = mocker.patch("dimos.memory.replay_module.logger")
-    module = replay_module(path)(dataset=path, loop=True, buffer_size=1)
-    assert [pose.ts for pose in _play_to_the_end(module, "pose")] == [1.0]
-    assert str(module._error) == "corrupt repeat"
-    assert log.error.call_args.args == ("Replay stopped: recording could not be read",)
     module._error = None
     gc.collect()
 
