@@ -151,7 +151,7 @@ def test_queued_sweep_cannot_cross_a_world_reset_or_source_change(
     assert not lidar.messages
 
 
-def test_native_renderer_hides_only_the_casting_lidars_housing(world, request):
+def test_native_renderer_hides_only_the_casting_lidars_housing(mujoco_usd, world, request):
     render = LidarRenderModule(raycaster=RaySceneRaycaster, lidars=("left", "right"))
     request.addfinalizer(render.dispose)
     request.addfinalizer(render.close_sensor)

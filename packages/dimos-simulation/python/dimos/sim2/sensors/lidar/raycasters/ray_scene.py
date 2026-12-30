@@ -330,7 +330,7 @@ class RaySceneRaycaster:
             if _seen(model, geom, (SCENE_VISUAL_GROUP,), blind)
         }
         self.body_ids, self._revision = geometry.body_ids, geometry.revision
-        self._entity_ids = geometry.entity_ids
+        self._entities = geometry.entities
         # MuJoCo's model (every mesh, with its BVH) is most of a scene's memory and casts nothing here, so it is dropped: the native scene holds the triangles, and each sample poses what moves.
         del geometry, model
         _release_freed_memory()
@@ -338,7 +338,11 @@ class RaySceneRaycaster:
     def set_poses(self, sample: WorldState) -> None:
         """Pose what moves from ``sample``, refusing one of another scene, as MujocoGeometry.set_poses does."""
         rows = scene_poses(
-            sample, self._revision, self._entity_ids, tolerance=UNIT_QUATERNION_TOLERANCE
+            sample,
+            self._revision,
+            self.body_ids,
+            self._entities,
+            tolerance=UNIT_QUATERNION_TOLERANCE,
         )
         self._scene.set_poses(rows)
 
