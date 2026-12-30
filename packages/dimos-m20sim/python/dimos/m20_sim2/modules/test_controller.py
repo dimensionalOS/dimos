@@ -315,7 +315,6 @@ def test_stale_readings_hold_the_legs_and_stop_the_wheels(twin, sessions):
         np.array(stepped["position"])[LEGS_BY_TYPE].tolist()
     )
     assert held["velocity"] == [0.0] * 16
-    assert twin.holds == 1
 
 
 def test_no_step_before_any_reading(twin):

@@ -14,6 +14,8 @@
 
 """The M20 body's USD and the tf it publishes."""
 
+import math
+
 import pytest
 
 pytest.importorskip("pxr")
@@ -33,7 +35,7 @@ from dimos.sim2.sensors.camera.config import USD_CAMERA
 from dimos.sim2.sensors.camera.modules.camera import CameraModuleConfig
 from dimos.simulation.m20_sim.world import STAND_HEIGHT as M20_STAND_HEIGHT
 from dimos.utils.usd_utils.frames import usd_frame_pose
-from dimos.utils.usd_utils.pxr import load_pxr
+from dimos.utils.usd_utils.pxr import load_pxr, open_stage
 
 # Read off the field, not a built config: building one makes its USD, at collection.
 SETTLE_M = M20BodyConfig.model_fields["settle_m"].default
@@ -67,8 +69,16 @@ def test_its_textured_look_is_drawn_when_the_cameras_ask_for_it():
 
 
 def test_its_legs_start_in_the_standing_pose():
-    drives = {j.name: j for j in M20BodyConfig().usd.joints}
-    assert set(constants.STAND_JOINT_POSITIONS) <= set(drives)
+    pxr, usd = load_pxr(), M20BodyConfig().usd
+    stage = open_stage(usd.usd, root=usd.asset_root)
+    joints = {prim.GetName(): prim for prim in stage.Traverse() if prim.IsA(pxr.UsdPhysics.Joint)}
+    targets = {
+        name: pxr.UsdPhysics.DriveAPI(joints[name], "angular").GetTargetPositionAttr().Get()
+        for name in constants.STAND_JOINT_POSITIONS
+    }
+    assert targets == pytest.approx(
+        {name: math.degrees(radians) for name, radians in constants.STAND_JOINT_POSITIONS.items()}
+    )
 
 
 def test_where_the_body_is_is_left_to_slam():

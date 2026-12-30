@@ -83,8 +83,10 @@ class M20ControllerSimConfig(M20BodyConfig):
     policy_dir: Path | None = None
     # The real controller's policy rate.
     rate_hz: float = Field(default=POLICY_HZ, gt=0)
-    # How long a policy step's targets stay valid in the world, unless a newer step replaces them.
-    command_ttl_s: float = Field(default=0.1, gt=0)
+    # How long a policy step's targets stay valid in the world, unless a newer step replaces them: as long as the real controller trusts the readings they came from (its safety.imu_timeout_s).
+    command_ttl_s: float = Field(
+        default_factory=lambda: float(REAL["safety"]["imu_timeout_s"]), gt=0
+    )
     # Seconds a cmd_vel is followed for (the real blueprint's command_timeout_s, the vendor bridge's).
     command_timeout_s: float = Field(default=constants.CMD_VEL_TIMEOUT_S, gt=0)
     # The real controller's cmd_vel clamp (m/s, m/s, rad/s).
@@ -99,8 +101,8 @@ class M20ControllerSimConfig(M20BodyConfig):
     zero_command: dict[str, Any] = Field(
         default_factory=lambda: dict(REAL["states"]["rl_control"]["zero_command"])
     )
-    # How often joint_state goes out (the motors' readings).
-    joint_state_hz: float = Field(default=50.0, gt=0)
+    # How often joint_state goes out (the motors' readings): once per policy step.
+    joint_state_hz: float = Field(default=POLICY_HZ, gt=0)
     # Its battery packs and the charger it docks on (no physical dock: it docks within the charger's radius).
     battery: SimBatteryConfig = Field(default_factory=SimBatteryConfig)
     # How often the packs report (the real controller's are about 1 Hz).
@@ -291,15 +293,6 @@ class M20ControllerSim(M20Body):
             self._lying = True
             self._command = np.zeros_like(self._command)
         return True
-
-    @rpc
-    def charge_status(self) -> dict[str, Any]:
-        with self._lock:
-            return {
-                "charging": self._battery.docked,
-                "percentage": self._battery.percentage,
-                "at_charger": self._where is not None and self._battery.at_charger(self._where),
-            }
 
     def _read_joints(self, sample: WorldState) -> JointState | None:
         """Its 16 motors' angles and speeds in the world, named as the real controller names them."""
