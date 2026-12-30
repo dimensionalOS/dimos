@@ -15,6 +15,7 @@
 """The geometry-only MuJoCo scene that cameras and ray casts look at: every body is posed from observations."""
 
 from pathlib import Path
+from typing import Any
 
 import mujoco
 import numpy as np
@@ -41,7 +42,9 @@ def build_optical_scene(scene: UsdModel) -> mujoco.MjSpec:
     shown = mujoco.MjvOption().geomgroup
     visible_groups = {group for group, visible in enumerate(shown) if visible}
     hidden_group = int(np.flatnonzero(shown == 0)[0])
-    remove, hide = [], []
+    # Prim paths to deactivate, and rigid-body hulls to keep but hide.
+    remove: list[Any] = []
+    hide: list[Any] = []
     for prim in list(stage.Traverse()):
         if not prim:
             continue
