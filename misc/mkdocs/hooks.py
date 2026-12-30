@@ -357,7 +357,7 @@ def on_post_page(output, page, config):
 _GIT_PROBE = ["rev-parse", "--show-toplevel", "--is-shallow-repository"]
 _GIT_LOG = (
     "-c log.follow=false --literal-pathspecs log --no-color --no-show-signature "
-    "--diff-merges=first-parent --first-parent "
+    "--root --diff-merges=first-parent --first-parent "
     "--no-renames --name-status -z --pretty=tformat:%x1e%ct --"
 ).split()
 

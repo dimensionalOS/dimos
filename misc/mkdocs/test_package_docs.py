@@ -13,6 +13,7 @@
 # limitations under the License.
 
 
+from datetime import datetime, timezone
 import gzip
 import os
 from pathlib import Path
@@ -127,18 +128,26 @@ class TestPackageDocs(unittest.TestCase):
             )
 
     def test_sitemap_lastmod_uses_git_dates_per_source(self) -> None:
-        env = {"PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1"}
+        env = {
+            "PATH": os.environ["PATH"],
+            "GIT_CONFIG_NOSYSTEM": "1",
+            # A build date in 2033, after every commit below.
+            "SOURCE_DATE_EPOCH": "2000000000",
+        }
         with TemporaryDirectory() as folder, patch.dict(os.environ, env, clear=True, HOME=folder):
-            # The only Git config in play. Under it, `git log -m` lists no files for a merge.
+            # The only Git config in play. Under it, `git log -m` lists no files for a merge
+            # or for the root commit.
             _write(
                 Path(folder, ".gitconfig"),
-                "[user]\nname = Test\nemail = test@example.org\n[log]\ndiffMerges = off\n",
+                "[user]\nname = Test\nemail = test@example.org\n"
+                "[log]\ndiffMerges = off\nshowRoot = false\n",
             )
             root = Path(folder, "repo")
             readme = root / "README.md"
             stayed = root / "docs" / "usage" / "stayed.md"
             moved = root / "packages" / "dimos-example" / "docs" / "usage" / "moved.md"
-            for page in (readme, stayed, moved):
+            restored = root / "docs" / "usage" / "restored.md"
+            for page in (readme, stayed, moved, restored):
                 _write(page, "First.")
             _git(root, "init", "-b", "main")
             _git(root, "add", ".")
@@ -154,6 +163,9 @@ class TestPackageDocs(unittest.TestCase):
             _write(readme, "Edited.")
             # Already 8 January in UTC.
             _git(root, "commit", "-am", "Edit README", date="2026-01-07T20:00:00-08:00")
+            restored.unlink()
+            _git(root, "commit", "-am", "Delete restored.md", date="2026-01-09T12:00:00Z")
+            _write(restored, "Back, but not committed.")
             _write(root / "docs" / "usage" / "draft.md", "Untracked.")
             _build(root)
             self.assertEqual(
@@ -162,9 +174,15 @@ class TestPackageDocs(unittest.TestCase):
                     "https://example.org/": "2026-01-08",
                     "https://example.org/usage/stayed/": "2026-01-05",
                     "https://example.org/usage/moved/": "2026-01-01",
+                    "https://example.org/usage/restored/": None,
                     "https://example.org/usage/draft/": None,
                 },
             )
+            # The gzip header has the date of the newest page, not of the build or the last commit.
+            with gzip.open(root / "site" / "sitemap.xml.gz") as archive:
+                archive.read(1)  # mtime is None until the header is read.
+                newest = datetime(2026, 1, 8, tzinfo=timezone.utc)
+                self.assertEqual(archive.mtime, newest.timestamp())
 
             # A depth-one clone has a single commit, which would date every page.
             shallow = Path(folder, "shallow")
