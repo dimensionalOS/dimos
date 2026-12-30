@@ -70,7 +70,7 @@ def model_revision(scene: str) -> int:
 
 @lru_cache
 def entity_id(path: str) -> int:
-    """The same canonical USD path identifies a row in every worker."""
+    """Assign a row ID in our physics backends. Readers use the published path table."""
     return WORLD if path == "world" else _digest_id(path)
 
 
@@ -152,6 +152,22 @@ def body_rows(state: WorldState) -> Rows:
 
 def _identity(state: WorldState) -> tuple[int, int]:
     return state.header.source_id, state.model_revision
+
+
+class EntityIds:
+    """The current producer's path table, shared by a reader's acquisitions."""
+
+    def __init__(self) -> None:
+        self._identity: tuple[int, int] | None = None
+        self.by_id: dict[int, str] = {}
+        self.by_path: dict[str, int] = {}
+
+    def learn(self, sample: WorldState) -> None:
+        identity = _identity(sample)
+        if not sample.incremental and identity != self._identity:
+            self.by_id = entity_paths(sample)
+            self.by_path = {path: entity for entity, path in self.by_id.items()}
+            self._identity = identity
 
 
 def validate_state(state: WorldState) -> None:
