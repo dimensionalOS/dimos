@@ -3,8 +3,11 @@
 
 Walks the whole `dimos` package for any `NativeModuleConfig` subclass whose
 `build_command` is a `nix build` (a `nix develop -c cargo build` leaves no
-store path to publish, so it stays outside the gate). Discovery is pure AST (stdlib only, no dimos import),
-so this script runs on a bare `python3` with nothing installed.
+store path to publish, so it stays outside the gate), and for any class that
+declares a `native_build` ClassVar: a worker binary that is not a module (a
+renderer's subprocess) but ships beside the modules all the same. Discovery is
+pure AST (stdlib only, no dimos import), so this script runs on a bare `python3`
+with nothing installed.
 
 Modes (exactly one):
 
@@ -141,6 +144,9 @@ def _github_output(line: str) -> None:
 # them, mirroring what the AST scan below accepts (a direct base by that name).
 _HAS_NATIVE_CONFIG = re.compile(r"^class\s+\w+\s*\(\s*NativeModuleConfig\b", re.MULTILINE)
 _SKIP_PREFIXES = ("test_", "demo_", "conftest")
+# A worker a class starts itself declares its install build in its class body, as
+# `native_build: ClassVar[str] = "nix build ..."` beside `native_source_dir: ClassVar[str] = "..."`.
+_HAS_NATIVE_WORKER = re.compile(r"^\s+native_build\s*:\s*ClassVar\[str\]", re.MULTILINE)
 
 
 @dataclass(frozen=True, order=True)
@@ -239,8 +245,8 @@ def _alternate_builds(classdef: ast.ClassDef, source: str, build_command: str) -
     return ()
 
 
-def discover() -> tuple[DiscoveredModule, ...]:
-    found = []
+def _python_sources(marker: re.Pattern[str]):
+    """(package dir, path, repo-relative source) of every dimos .py file whose text matches ``marker``."""
     walks = ((package_dir, walk) for package_dir in PACKAGE_DIRS for walk in os.walk(package_dir))
     for package_dir, (dirpath, dirnames, filenames) in walks:
         dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_DIRS)
@@ -248,39 +254,75 @@ def discover() -> tuple[DiscoveredModule, ...]:
             if not filename.endswith(".py") or filename.startswith(_SKIP_PREFIXES):
                 continue
             path = Path(dirpath) / filename
-            if not _HAS_NATIVE_CONFIG.search(path.read_text()):
+            if marker.search(path.read_text()):
+                yield package_dir, path, path.relative_to(REPO_ROOT).as_posix()
+
+
+def _build_dir(source_dir: str, source: str, name: str) -> str:
+    """``source_dir`` as a repo-relative POSIX path, refusing one outside the repository."""
+    build_rel = os.path.relpath(os.path.normpath(REPO_ROOT / source_dir), REPO_ROOT)
+    if build_rel.startswith(".."):
+        raise SystemExit(f"{source}: {name}.source_dir escapes the repository: {source_dir!r}")
+    return PurePosixPath(build_rel).as_posix()
+
+
+def discover() -> tuple[DiscoveredModule, ...]:
+    found = []
+    for package_dir, path, source in _python_sources(_HAS_NATIVE_CONFIG):
+        for node in ast.parse(path.read_text(), filename=source).body:
+            if not isinstance(node, ast.ClassDef) or not any(
+                isinstance(base, ast.Name) and base.id == "NativeModuleConfig"
+                for base in node.bases
+            ):
                 continue
-            source = path.relative_to(REPO_ROOT).as_posix()
-            for node in ast.parse(path.read_text(), filename=source).body:
-                if not isinstance(node, ast.ClassDef) or not any(
-                    isinstance(base, ast.Name) and base.id == "NativeModuleConfig"
-                    for base in node.bases
-                ):
-                    continue
-                module = path.relative_to(package_dir.parent).with_suffix("").as_posix()
-                qualname = f"{module.replace('/', '.')}.{node.name}"
-                build_command = _literal_default(node, "build_command", source)
-                if not is_nix_build(build_command):
-                    continue
-                source_dir = _literal_default(node, "source_dir", source)
-                if source_dir is None:
-                    raise SystemExit(f"{source}: {node.name} requires source_dir")
-                build_dir = os.path.normpath(REPO_ROOT / source_dir)
-                build_rel = os.path.relpath(build_dir, REPO_ROOT)
-                if build_rel.startswith(".."):
-                    raise SystemExit(
-                        f"{source}: {node.name}.source_dir escapes the repository: {source_dir!r}"
-                    )
-                found.append(
-                    DiscoveredModule(
-                        qualname=qualname,
-                        source=source,
-                        build_command=build_command,
-                        build_dir=PurePosixPath(build_rel).as_posix(),
-                        crate=workspace_target(build_command, build_rel, f"{source}: {node.name}"),
-                        alternate_builds=_alternate_builds(node, source, build_command),
-                    )
+            module = path.relative_to(package_dir.parent).with_suffix("").as_posix()
+            qualname = f"{module.replace('/', '.')}.{node.name}"
+            build_command = _literal_default(node, "build_command", source)
+            if not is_nix_build(build_command):
+                continue
+            source_dir = _literal_default(node, "source_dir", source)
+            if source_dir is None:
+                raise SystemExit(f"{source}: {node.name} requires source_dir")
+            build_dir = _build_dir(source_dir, source, node.name)
+            found.append(
+                DiscoveredModule(
+                    qualname=qualname,
+                    source=source,
+                    build_command=build_command,
+                    build_dir=build_dir,
+                    crate=workspace_target(build_command, build_dir, f"{source}: {node.name}"),
+                    alternate_builds=_alternate_builds(node, source, build_command),
                 )
+            )
+    return tuple(sorted(found))
+
+
+def discover_workers() -> tuple[DiscoveredModule, ...]:
+    """The worker binaries classes declare with ``native_build`` (not modules), built, published and staged like one."""
+    found = []
+    for package_dir, path, source in _python_sources(_HAS_NATIVE_WORKER):
+        module = path.relative_to(package_dir.parent).with_suffix("").as_posix()
+        for node in ast.parse(path.read_text(), filename=source).body:
+            if not isinstance(node, ast.ClassDef):
+                continue
+            build_command = _literal_default(node, "native_build", source)
+            if build_command is None:
+                continue
+            if not is_nix_build(build_command):
+                raise SystemExit(f"{source}: {node.name}.native_build must be a `nix build`")
+            source_dir = _literal_default(node, "native_source_dir", source)
+            if source_dir is None:
+                raise SystemExit(f"{source}: {node.name} requires native_source_dir")
+            build_dir = _build_dir(source_dir, source, node.name)
+            found.append(
+                DiscoveredModule(
+                    qualname=f"{module.replace('/', '.')}.{node.name}",
+                    source=source,
+                    build_command=build_command,
+                    build_dir=build_dir,
+                    crate=workspace_target(build_command, build_dir, f"{source}: {node.name}"),
+                )
+            )
     return tuple(sorted(found))
 
 
@@ -686,7 +728,7 @@ def main() -> None:
         " nix-copying missing store paths by exact path (no evaluation)",
     )
     args = parser.parse_args()
-    modules = discover()
+    modules = discover() + discover_workers()
 
     if args.link_results:
         link_results(args.link_results)

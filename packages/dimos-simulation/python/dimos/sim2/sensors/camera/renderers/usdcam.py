@@ -29,7 +29,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, ClassVar
 
 import numpy as np
 from numpy.typing import NDArray
@@ -100,6 +100,9 @@ class UsdcamRenderer:
     # The worker binary; None: built from this checkout with ``build_command`` (or DIMOS_NATIVE_DIR's prebuilt).
     executable: str | None = None
     build_command: str = "cargo build --release --message-format=json -p dimos-sim2-usdcam"
+    # The worker's install build, which bin/native-modules builds and an AppImage ships at DIMOS_NATIVE_DIR (run from native_source_dir).
+    native_build: ClassVar[str] = "nix build -L -f ../../../../native/rust dimos-sim2-usdcam"
+    native_source_dir: ClassVar[str] = "packages/dimos-simulation/crates/dimos-sim2-usdcam"
 
     def __post_init__(self) -> None:
         self._process: subprocess.Popen[bytes] | None = None
