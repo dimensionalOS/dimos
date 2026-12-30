@@ -217,7 +217,8 @@ def test_one_mounted_velocity_command_works_through_both_engines(
         paths: dict[int, str] = {}
 
         names, before = sample(0)
-        assert names == ["x", "y", "yaw"]
+        # A mounted robot names its joints by frame; DimSim's configured robot by path under the robot.
+        assert [name.rsplit("/", 1)[-1] for name in names] == ["x", "y", "yaw"]
         target = JointTargets(BOT, tuple(names), velocity=(0.5, 0.0, 0.0))
         action = SimActions.lcm_decode(reader.action(target, valid_for_ns=500_000_000).lcm_encode())
         joint_commands, cbor_commands = named_action(action, paths)
