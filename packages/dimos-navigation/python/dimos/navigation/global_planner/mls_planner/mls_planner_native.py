@@ -23,6 +23,7 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.nav_msgs.LineSegments3D import LineSegments3D
 from dimos.msgs.nav_msgs.Path import Path
 from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
+from dimos.msgs.raw.geometry_msgs.PoseStamped import PoseStamped as LCMPoseStamped
 from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
@@ -116,7 +117,9 @@ class MLSPlannerNative(NativeModule, spec.GlobalPlanner):
         orientation = pose.orientation if face_heading else spec.NO_HEADING
         goal = PoseStamped(frame_id=pose.frame_id, position=pose.position, orientation=orientation)
         self.goal.transport.publish(goal)
-        return Time(*goal.ros_timestamp())
+        # The stamp as the sent message carries it, which nav_status echoes, whatever rounding the encoder uses.
+        stamp: Time = LCMPoseStamped.lcm_decode(goal.lcm_encode()).header.stamp
+        return stamp
 
     @rpc
     def stop_navigation(self) -> None:

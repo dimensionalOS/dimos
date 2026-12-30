@@ -231,8 +231,7 @@ def wait_for_goal_end(over: Queue[tuple[int, int, int] | None], stamp: Time) -> 
         if ended is None:
             return None
         status, sec, nsec = ended
-        # go_to's stamp is rounded to the ns and nav_status echoes it truncated: one ns apart at most
-        if abs((sec - stamp.sec) * NS_PER_SECOND + nsec - stamp.nsec) <= 1:
+        if (sec, nsec) == (stamp.sec, stamp.nsec):
             return status
 
 

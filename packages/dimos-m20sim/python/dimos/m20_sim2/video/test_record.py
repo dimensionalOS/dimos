@@ -124,10 +124,11 @@ def test_a_replaced_goals_preempted_is_not_the_new_goals_end() -> None:
     assert wait_for_goal_end(over, Time(11, 7)) == GoalStatus.SUCCEEDED
 
 
-def test_a_goal_stamp_rounded_by_go_to_matches_the_truncated_one_nav_status_sends() -> None:
+def test_a_goal_one_ns_off_is_another_goal() -> None:
     over: Queue[tuple[int, int, int] | None] = Queue()
     over.put((GoalStatus.ABORTED, 1766000000, 99999904))
-    assert wait_for_goal_end(over, Time(1766000000, 99999905)) == GoalStatus.ABORTED
+    over.put((GoalStatus.SUCCEEDED, 1766000000, 99999905))
+    assert wait_for_goal_end(over, Time(1766000000, 99999905)) == GoalStatus.SUCCEEDED
 
 
 def test_a_new_recording_over_an_old_one_loads_as_the_new_run(tmp_path: Path) -> None:
