@@ -33,10 +33,8 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.geometry.optical import build_optical_scene
 from dimos.sim2.geometry.query import MujocoGeometry
-from dimos.sim2.sensors.camera.config import CameraConfig
+from dimos.sim2.sensors.camera.config import NO_COLOR, NO_DEPTH, CameraConfig
 from dimos.sim2.sensors.camera.renderers.mujoco import (
-    _NO_COLOR,
-    _NO_DEPTH,
     MujocoRenderSettings,
     _shared_views,
     normalize_legacy_lights,
@@ -194,14 +192,15 @@ class _NativeMujocoRenderer:
                 width = max(width, left)
                 height += max(camera.height for camera in row)
             # MuJoCo 4 recreates its offscreen swapchain when the viewport extents change, so RGB and depth share one atlas size.
-            for kind, dtype, pixel_format in (
-                ("color", np.uint8, mjrf.PixelFormat.PIXEL_FORMAT_RGB8),
-                ("depth", np.float32, mjrf.PixelFormat.PIXEL_FORMAT_R32F),
+            for kind, empty, pixel_format in (
+                ("color", NO_COLOR, mjrf.PixelFormat.PIXEL_FORMAT_RGB8),
+                ("depth", NO_DEPTH, mjrf.PixelFormat.PIXEL_FORMAT_R32F),
             ):
                 if not any(getattr(camera, kind) for camera in cameras):
                     continue
-                shape = (height, width, 3) if kind == "color" else (height, width)
-                atlas = self._atlases[kind] = np.zeros(shape, dtype=dtype)
+                # An image's own shape and dtype, the size of the whole atlas.
+                shape = (height, width, *empty.shape[2:])
+                atlas = self._atlases[kind] = np.zeros(shape, dtype=empty.dtype)
                 config = mjrf.RenderTargetConfig(
                     width=width, height=height, color_format=pixel_format
                 )
@@ -223,7 +222,7 @@ class _NativeMujocoRenderer:
         model, data = self.geometry.model, self.geometry.data
         self._lights.update(data)
         self._renderables.update(data)
-        result = {name: (_NO_COLOR, _NO_DEPTH) for name in camera_ids}
+        result = {name: (NO_COLOR, NO_DEPTH) for name in camera_ids}
         for kind, atlas in self._atlases.items():
             rects = {
                 name: self._rects[name] for name in camera_ids if getattr(self._cameras[name], kind)
