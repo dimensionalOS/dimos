@@ -35,6 +35,7 @@ from dimos.core.global_config import global_config
 from dimos.core.module import ModuleBase
 from dimos.hardware.hardware_module import Mount, hardware_frame_ids
 from dimos.mapping.dim_slam.dim_slam import BodyMaskConfig, DimSlam
+from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
 from dimos.mapping.relocalization.module import PremapModule
 from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPlannerNative
 from dimos.navigation.local_planner.native import LocalPlannerNative
@@ -290,6 +291,8 @@ def m20_sim2_in(
     camera_config: M20CamerasConfig | None = None,
     # a relocalization match every Nth Airy sweep, ~1 s at 10 Hz as on the robot: lower corrects drift sooner, higher spares CPU
     relocalization_every_sweeps: int = 10,
+    # the voxel map's whole-map cloud (global_map, the real blueprint's every 50th sweep): nothing here reads it (the planner plans on local_map), so it is off; turn it on to view or record it
+    global_map: bool = False,
 ) -> MetaBlueprint:
     """The M20's twins on ``spawn`` in ``scene`` with the robot's navigation stack, relocalization against ``premap`` and the patrol orchestrator, on the robot's frames: world (the planners' and the premap's), map (odometry, its start at the spawn point), the body under the spawn point's name. With ``cameras``, the camera twins are ``camera_config``'s (their size, rate and calibration)."""
     base_frame = f"{spawn.name}/{constants.BASE_FRAME}"
@@ -314,8 +317,11 @@ def m20_sim2_in(
                 lidar="deskewed_cloud", pre_trace_subsample=1, odom_frame=constants.MAP_FRAME
             ),
             {
-                module: {"base_frame": base_frame}
-                for module in (MLSPlannerNative, LocalPlannerNative, TrajectoryFollowerNative)
+                **{
+                    module: {"base_frame": base_frame}
+                    for module in (MLSPlannerNative, LocalPlannerNative, TrajectoryFollowerNative)
+                },
+                **({} if global_map else {RayTracingVoxelMap: {"global_emit_every": 0}}),
             },
         ),
         # the real blueprint's continuous relocalization and its values against the premap, mapped in the scene's own frame (its root), so the fix world -> premap is world -> scene root: one tf tree
