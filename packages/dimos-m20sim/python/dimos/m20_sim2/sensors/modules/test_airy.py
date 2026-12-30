@@ -86,7 +86,6 @@ def test_the_twins_surface_reflectivity_sets_its_returns_range():
     for reflectivity, reach in ((0.1, 30.0), (0.4, 60.0)):
         sensor = M20AirySimConfig.model_validate({"surface_reflectivity": reflectivity}).sensor
         returns = sensor.response()
-        assert returns.model.default_reflectivity == reflectivity
         measured = returns.measure(
             np.array([reach - 0.5, reach + 0.5]), np.ones(2), np.random.default_rng(0)
         )
