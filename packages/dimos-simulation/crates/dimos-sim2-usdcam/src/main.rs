@@ -19,7 +19,6 @@ use std::fs::File;
 use std::io::{BufRead, Write};
 use std::os::fd::FromRawFd;
 use std::os::unix::fs::FileExt;
-use std::path::Path;
 
 use serde::Deserialize;
 use usdcam::glam::{Mat3, Mat4, Quat, Vec3};
@@ -52,10 +51,6 @@ struct Load {
     hidden: Vec<usize>,
     cameras: Vec<Camera>,
     look: Look,
-    /// None: usdcam's (MuJoCo's defaults).
-    style: Option<Style>,
-    /// Blender's AgX tables (`Agx::read`); None: usdcam's built-in fit.
-    agx_lut: Option<String>,
     /// usdcam's cache cap, GB; None: usdcam's.
     cache_max_gb: Option<f64>,
 }
@@ -106,7 +101,7 @@ fn open(load: Load, pixels: File) -> Result<Worker, String> {
         std::env::set_var("USDCAM_CACHE_MAX_GB", cache_max_gb.to_string());
     }
     let look = &load.look;
-    let style = load.style.clone().unwrap_or_default();
+    let style = Style::default();
     let scene = usdcam::cache::load(
         &load.usd,
         &body_of,
@@ -115,10 +110,7 @@ fn open(load: Load, pixels: File) -> Result<Worker, String> {
         look.sun_strength,
         &style,
     )?;
-    let agx = match &load.agx_lut {
-        Some(path) => Agx::read(Path::new(path))?,
-        None => Agx::builtin(),
-    };
+    let agx = Agx::builtin();
     let moving: BTreeSet<usize> = (0..load.bodies.len()).collect();
     let hidden: BTreeSet<usize> = load.hidden.iter().copied().collect();
     let mut renderers: Vec<Renderer> = Vec::new();

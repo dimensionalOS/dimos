@@ -87,10 +87,6 @@ class UsdcamRenderer:
     environment: str | None = None
     # usdcam ``Look`` fields (shadows, samples, textures, near, sun_strength, ...); the rest keep usdcam's defaults.
     look: Mapping[str, Any] = field(default_factory=dict)
-    # usdcam ``Style`` fields (MuJoCo's headlight, specular and which ``mjc:group``s are drawn); None: usdcam's.
-    style: Mapping[str, Any] | None = None
-    # Blender's AgX tables (an .npz); None: usdcam's built-in fit.
-    agx_lut: str | None = None
     # Bake still geometry's lamp and sky light once (cached), so each frame draws only what moves lit live: usdcam's dimos:look:bake on the stage's RenderSettings.
     bake: bool = False
     # usdcam's cache cap ($USDCAM_CACHE_MAX_GB), GB; None: usdcam's. A bake is a few GB, and a cap under it bakes again on every start.
@@ -161,8 +157,6 @@ class UsdcamRenderer:
                 for camera, offset, size in zip(cameras, offsets, sizes, strict=False)
             ],
             "look": dict(self.look),
-            "style": dict(self.style) if self.style is not None else None,
-            "agx_lut": self.agx_lut,
             "cache_max_gb": self.cache_max_gb,
         }
         executable = self._executable()
