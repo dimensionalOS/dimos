@@ -37,11 +37,13 @@ from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2._sim2_test_helpers import entity_ids
 from dimos.sim2.description import scene_revision
 from dimos.sim2.modules.sim import SimConfig, SimModule
 from dimos.sim2.physics.interface import capture as capture_state
 from dimos.sim2.physics.mujoco import MujocoBackend
-from dimos.sim2.state import entity_ids, hashed_id, naming
+from dimos.sim2.state import hashed_id, naming
+from dimos.utils.usd_utils.pxr import load_pxr
 
 
 @pytest.fixture
@@ -79,7 +81,9 @@ def world() -> UsdModel:
 
 @pytest.fixture(scope="session")
 def mujoco_usd() -> None:
-    """Only native scene compilation needs this optional MuJoCo extension."""
+    """Only native scene compilation needs this optional MuJoCo extension, loaded through load_pxr (after Drake)."""
+    pytest.importorskip("pxr")
+    load_pxr()
     pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
 
 

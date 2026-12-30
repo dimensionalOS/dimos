@@ -81,8 +81,8 @@ class MountedBackend(Protocol):
     ) -> None: ...
 
 
-# One entity of the layout row: its name, body index, joints by name, whether it is a robot, and its odom frame.
-LayoutEntity = tuple[str, int, list[str], bool, str | None]
+# One entity of the layout row: its name, body index, joints by name, and whether it is a robot.
+LayoutEntity = tuple[str, int, list[str], bool]
 
 
 class JointLayout:
@@ -99,8 +99,8 @@ class JointLayout:
                 WORLD_PATH,
                 LAYOUT,
                 [
-                    [name, body, [index[joint] for joint in joints if joint in index], robot, odom]
-                    for name, body, joints, robot, odom in self._entities
+                    [name, body, [index[joint] for joint in joints if joint in index], robot]
+                    for name, body, joints, robot in self._entities
                 ],
             )
         return self._rows[joint_ids]
