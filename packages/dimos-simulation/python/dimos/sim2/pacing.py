@@ -23,7 +23,7 @@ import threading
 import time
 from typing import Any
 
-from dimos.sim2.constants import KQ_MAX_TIMER_S, KQ_NOTE_CRITICAL, KQ_NOTE_NSECONDS
+from dimos.sim2.constants import KQ_MAX_TIMER_S, KQ_NOTE_CRITICAL, KQ_NOTE_NSECONDS, NS_PER_SECOND
 
 
 class Waker:
@@ -71,7 +71,7 @@ class Waker:
                     filter=select.KQ_FILTER_TIMER,
                     flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
                     fflags=KQ_NOTE_NSECONDS | KQ_NOTE_CRITICAL,
-                    data=max(1, round(min(seconds, KQ_MAX_TIMER_S) * 1e9)),
+                    data=max(1, round(min(seconds, KQ_MAX_TIMER_S) * NS_PER_SECOND)),
                 )
                 self._kqueue.control([timer], 1, None)
         with self._lock:
@@ -142,4 +142,4 @@ class WallClock:
     def wait_s(self, sim_ns: int) -> float:
         """Seconds until the step after ``sim_ns`` is due."""
         due = self._started_ns + (sim_ns + self.dt_ns) / self.speed
-        return max(0.0, (due - self._monotonic_ns()) / 1e9)
+        return max(0.0, (due - self._monotonic_ns()) / NS_PER_SECOND)

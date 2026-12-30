@@ -890,3 +890,48 @@ def test_the_world_announces_it_started_with_epoch_zero(started):
     module = started()
     module.epoch.publish.assert_called_once()
     assert module.epoch.publish.call_args.args[0].data == 0
+
+
+def test_a_deferred_scene_that_fails_to_compose_announces_the_crash(mocker, crashes):
+    mocker.patch.object(Module, "start")
+    module = SimModule(backend=MujocoBackend, deployed_modules=("scene",))
+    mocker.patch.object(module, "actions")
+    providers: list = []
+    mocker.patch.object(module, "watch_modules", side_effect=providers.append)
+    invalid = ValueError("invalid scene")
+    mocker.patch("dimos.sim2.modules.sim.compose_scene", side_effect=invalid)
+    try:
+        module.start()
+        started = ModuleEvent(event="module_started", name="scene", rpc_name="scene", timestamp=0)
+        with pytest.raises(ValueError, match="invalid scene"):
+            providers[0](started)
+        assert crashes.announced == [invalid]
+        assert module.status()["status"] == "fault"
+        with pytest.raises(ValueError, match="invalid scene"):
+            module.snapshot()
+    finally:
+        module.stop()
+
+
+def test_the_world_usd_is_served_while_physics_is_still_compiling(mujoco_usd, world, mocker):
+    compiling, compiled = threading.Event(), threading.Event()
+
+    class _StillCompiling(MujocoBackend):
+        def load(self, scene, dt_ns):
+            compiling.set()
+            compiled.wait()
+            super().load(scene, dt_ns)
+
+    mocker.patch.object(Module, "start")
+    module = SimModule(backend=_StillCompiling, scene=world)
+    for stream in ("actions", "observations", "changes", "epoch"):
+        mocker.patch.object(module, stream)
+    starting = threading.Thread(target=module.start)
+    starting.start()
+    try:
+        compiling.wait()
+        assert module.get_world_usd() == world.usd
+    finally:
+        compiled.set()
+        starting.join()
+        module.stop()
