@@ -214,7 +214,7 @@ struct PyLidar {
     scene: Arc<Mutex<Scene>>,
 }
 
-/// One sweep, a dict with these keys: its kept steps' global indices, offsets (ns) and pose buckets, each bucket's sensor position (b, 3), rotation (b, 9) and scene poses, the random stream (seed, epoch, stamp), and sim2's extra range noise and range limits.
+/// One sweep, a dict with these keys: its kept steps' global indices, offsets (ns) and pose buckets, each bucket's sensor position (b, 3), rotation (b, 9) and scene poses, the random stream (seed, sequence, stamp), and sim2's extra range noise and range limits.
 #[derive(FromPyObject)]
 #[pyo3(from_item_all)]
 struct SweepRequest<'py> {

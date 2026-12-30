@@ -19,14 +19,26 @@ changes stream keeps a WorldMirror and supplies SimModule.snapshot for recovery.
 The base is the *published* sequence, independent of the physics/acquisition rates.
 """
 
-from collections.abc import Callable
-from typing import TypeAlias
+from collections.abc import Callable, Sequence
+from functools import lru_cache
+from hashlib import sha256
+from typing import TypeAlias, TypeVar
 
+import cbor2
 import numpy as np
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 
-from dimos.msgs.raw.sensor_msgs.JointState import JointState
+from dimos.msgs.raw.geometry_msgs.Accel import Accel
+from dimos.msgs.raw.geometry_msgs.Point import Point
+from dimos.msgs.raw.geometry_msgs.Pose import Pose
+from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.raw.geometry_msgs.Twist import Twist
+from dimos.msgs.raw.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.std_msgs.Time import Time
+from dimos.msgs.raw.world_msgs.BodyState import BodyState
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
+from dimos.msgs.raw.world_msgs.JointState import JointState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.cbor import validate_cbor_entries
 
@@ -40,75 +52,126 @@ LINEAR_ACCELERATION = slice(13, 16)
 ANGULAR_ACCELERATION = slice(16, 19)
 
 
-def body_rows(state: WorldState) -> Rows:
-    """Pose, twist and physical acceleration in body_ids order, in world axes."""
-    count = len(state.body_ids)
-    if state.body_ids_length != count or state.body_values_length != count * BODY_WIDTH:
-        raise ValueError("invalid body row count")
-    return np.asarray(state.body_values, dtype=np.float64).reshape(count, BODY_WIDTH)
+WORLD = 0
 
 
-def _joint_rows(joints: JointState) -> Rows:
-    return np.column_stack((joints.position, joints.velocity, joints.effort))
+def _digest_id(text: str) -> int:
+    return int.from_bytes(sha256(text.encode()).digest()[:8], "big", signed=True)
 
 
-def _joints(template: JointState, names: list[str], rows: Rows) -> JointState:
-    count = len(names)
-    return JointState(
-        header=template.header,
-        name_length=count,
-        position_length=count,
-        velocity_length=count,
-        effort_length=count,
-        name=names,
-        position=rows[:, 0].tolist(),
-        velocity=rows[:, 1].tolist(),
-        effort=rows[:, 2].tolist(),
+@lru_cache
+def source_id(name: str) -> int:
+    return _digest_id(name)
+
+
+def model_revision(scene: str) -> int:
+    return _digest_id(scene)
+
+
+@lru_cache
+def entity_id(path: str) -> int:
+    """The same canonical USD path identifies a row in every worker."""
+    return WORLD if path == "world" else _digest_id(path)
+
+
+@lru_cache
+def path_observations(paths: tuple[str, ...]) -> list[CborObservation]:
+    """Encode the static part of a complete observation once per layout."""
+    result = []
+    for path in paths:
+        raw = cbor2.dumps(path)
+        result.append(
+            CborObservation(entity_id=entity_id(path), key="path", value_length=len(raw), value=raw)
+        )
+    return result
+
+
+def entity_paths(sample: WorldState) -> dict[int, str]:
+    return {p.entity_id: cbor2.loads(p.value) for p in sample.cbor_observations if p.key == "path"}
+
+
+def timestamp(ns: int) -> Time:
+    sec, nsec = divmod(ns, 1_000_000_000)
+    return Time(sec=sec, nsec=nsec)
+
+
+def wall_time_ns(sample: WorldState) -> int:
+    return int(sample.timestamp.sec) * 1_000_000_000 + int(sample.timestamp.nsec)
+
+
+def body_state(path: str, row: ArrayLike) -> BodyState:
+    """Convert one backend row in world axes to the typed wire representation."""
+    values = np.asarray(row, dtype=np.float64)
+    return BodyState(
+        entity_id=entity_id(path),
+        pose=Pose(position=Point(*values[POSITION]), orientation=Quaternion(*values[ORIENTATION])),
+        velocity=Twist(
+            linear=Vector3(*values[LINEAR_VELOCITY]), angular=Vector3(*values[ANGULAR_VELOCITY])
+        ),
+        acceleration=Accel(
+            linear=Vector3(*values[LINEAR_ACCELERATION]),
+            angular=Vector3(*values[ANGULAR_ACCELERATION]),
+        ),
     )
 
 
-def _identity(state: WorldState) -> tuple[str, int, str, str]:
-    h = state.header
-    return h.clock_id, h.epoch, h.source_id, state.model_revision
+def body_values(bodies: Sequence[BodyState]) -> Rows:
+    """Numeric view for vectorized geometry and backend operations."""
+    rows = np.empty((len(bodies), BODY_WIDTH), dtype=np.float64)
+    for row, body in zip(rows, bodies, strict=True):
+        p, q = body.pose.position, body.pose.orientation
+        v, w = body.velocity.linear, body.velocity.angular
+        a, alpha = body.acceleration.linear, body.acceleration.angular
+        row[:] = (
+            p.x,
+            p.y,
+            p.z,
+            q.x,
+            q.y,
+            q.z,
+            q.w,
+            v.x,
+            v.y,
+            v.z,
+            w.x,
+            w.y,
+            w.z,
+            a.x,
+            a.y,
+            a.z,
+            alpha.x,
+            alpha.y,
+            alpha.z,
+        )
+    return rows
+
+
+def body_rows(state: WorldState) -> Rows:
+    return body_values(state.bodies)
+
+
+def _identity(state: WorldState) -> tuple[int, int]:
+    return state.header.source_id, state.model_revision
 
 
 def validate_state(state: WorldState) -> None:
-    """Validate detached numeric data before it can become a reader's baseline."""
-    h, j = state.header, state.joint_truth
-    if (
-        not h.clock_id
-        or not h.source_id
-        or not state.model_revision
-        or min(h.epoch, h.sequence, h.time_ns, state.acquired_at_wall_ns) < 0
-    ):
-        raise ValueError("invalid acquisition identity")
+    h = state.header
+    if min(h.sequence, h.time_ns, wall_time_ns(state)) < 0:
+        raise ValueError("invalid acquisition time or sequence")
     if state.incremental and not 0 <= state.base_sequence < h.sequence:
         raise ValueError("invalid base sequence")
-    for names in (state.body_ids, j.name):
-        if not all(names) or len(set(names)) != len(names):
-            raise ValueError("empty or duplicate row name")
-    if (
-        len(
-            {
-                len(j.name),
-                j.name_length,
-                j.position_length,
-                j.velocity_length,
-                j.effort_length,
-                len(j.position),
-                len(j.velocity),
-                len(j.effort),
-            }
-        )
-        != 1
-    ):
-        raise ValueError("invalid joint row count")
+    if len(state.bodies) != state.bodies_length or len(state.joints) != state.joints_length:
+        raise ValueError("invalid row count")
+    ids = {b.entity_id for b in state.bodies} | {j.entity_id for j in state.joints}
+    if len(ids) != len(state.bodies) + len(state.joints):
+        raise ValueError("duplicate entity ID")
     if state.cbor_observations_length != len(state.cbor_observations):
         raise ValueError("invalid property count")
-    if not state.incremental and state.cbor_observations:
-        validate_cbor_entries(state.cbor_observations, {"world", *state.body_ids, *j.name})
+    if not state.incremental:
+        validate_cbor_entries(state.cbor_observations, {WORLD, *ids})
     bodies = body_rows(state)
-    if not np.isfinite(bodies).all() or not np.isfinite(_joint_rows(j)).all():
+    joints = [(j.position, j.velocity, j.effort) for j in state.joints]
+    if not np.isfinite(bodies).all() or not np.isfinite(joints).all():
         raise ValueError("nonfinite world state")
     if not np.allclose(np.linalg.norm(bodies[:, ORIENTATION], axis=1), 1, atol=1e-6, rtol=0):
         raise ValueError("invalid body quaternion")
@@ -116,30 +179,28 @@ def validate_state(state: WorldState) -> None:
 
 def _packet(
     latest: WorldState,
-    ids: list[str],
-    rows: Rows,
-    joints: JointState,
+    bodies: list[BodyState],
+    joints: list[JointState],
     properties: list[CborObservation],
     *,
     base: int | None = None,
 ) -> WorldState:
     return WorldState(
+        timestamp=latest.timestamp,
         header=latest.header,
-        acquired_at_wall_ns=latest.acquired_at_wall_ns,
         model_revision=latest.model_revision,
         incremental=base is not None,
         base_sequence=base if base is not None else 0,
-        body_ids_length=len(ids),
-        body_ids=ids,
-        body_values_length=rows.size,
-        body_values=rows.ravel().tolist(),
-        joint_truth=joints,
+        bodies_length=len(bodies),
+        bodies=bodies,
+        joints_length=len(joints),
+        joints=joints,
         cbor_observations_length=len(properties),
         cbor_observations=properties,
     )
 
 
-def _property_id(prop: CborObservation) -> tuple[str, str]:
+def _property_id(prop: CborObservation) -> tuple[int, str]:
     return prop.entity_id, prop.key
 
 
@@ -150,48 +211,43 @@ def changes_from(previous: WorldState | None, current: WorldState) -> WorldState
     if (
         previous is None
         or _identity(previous) != _identity(current)
-        or previous.body_ids != current.body_ids
-        or previous.joint_truth.name != current.joint_truth.name
+        or previous.header.sequence >= current.header.sequence
+        or previous.header.time_ns > current.header.time_ns
+        or [b.entity_id for b in previous.bodies] != [b.entity_id for b in current.bodies]
+        or [j.entity_id for j in previous.joints] != [j.entity_id for j in current.joints]
         or list(map(_property_id, previous.cbor_observations))
         != list(map(_property_id, current.cbor_observations))
-        or previous.header.sequence >= current.header.sequence
     ):
         return current
-    bodies = body_rows(current)
-    joints = _joint_rows(current.joint_truth)
-    bi = np.flatnonzero(np.any(body_rows(previous) != bodies, axis=1))
-    ji = np.flatnonzero(np.any(_joint_rows(previous.joint_truth) != joints, axis=1))
-    # Sensors often repeat one contact acquisition for several physics
-    # steps. Compare the encoded bytes without decoding or losing precision.
+    changed = np.any(body_rows(previous) != body_rows(current), axis=1)
+    bodies = [current.bodies[i] for i in np.flatnonzero(changed)]
+    joints = [
+        new
+        for old, new in zip(previous.joints, current.joints, strict=True)
+        if (old.position, old.velocity, old.effort) != (new.position, new.velocity, new.effort)
+    ]
     properties = [
         new
         for old, new in zip(previous.cbor_observations, current.cbor_observations, strict=True)
         if old.value != new.value
     ]
-    if (
-        bi.size == len(bodies)
-        and ji.size == len(joints)
-        and len(properties) == len(current.cbor_observations)
+    if (len(bodies), len(joints), len(properties)) == (
+        current.bodies_length,
+        current.joints_length,
+        current.cbor_observations_length,
     ):
         return current
-    names = [current.joint_truth.name[i] for i in ji]
-    return _packet(
-        current,
-        [current.body_ids[i] for i in bi],
-        bodies[bi],
-        _joints(current.joint_truth, names, joints[ji]),
-        properties,
-        base=previous.header.sequence,
-    )
+    return _packet(current, bodies, joints, properties, base=previous.header.sequence)
 
 
-def _replace(rows: Rows, ids: list[str], updates: Rows, names: list[str]) -> Rows:
-    result = rows.copy()
-    indices = {name: index for index, name in enumerate(ids)}
-    try:
-        result[[indices[name] for name in names]] = updates
-    except KeyError as exc:
-        raise ValueError(f"unknown row: {exc.args[0]}") from exc
+_Row = TypeVar("_Row", BodyState, JointState)
+
+
+def _replace(rows: Sequence[_Row], changes: Sequence[_Row]) -> list[_Row]:
+    updates = {row.entity_id: row for row in changes}
+    result = [updates.pop(row.entity_id, row) for row in rows]
+    if updates:
+        raise ValueError(f"unknown row: {next(iter(updates))}")
     return result
 
 
@@ -207,34 +263,24 @@ class WorldMirror:
         self._snapshot = snapshot
         self.current: WorldState | None = None
         self.recoveries = 0
-        self._latest: tuple[str, int, str, int] | None = None
-        self._latest_time_ns = -1
+        self._latest: SampleHeader | None = None
 
     def apply(self, packet: WorldState) -> WorldState | None:
         current = self.current
         h = packet.header
-        # Keep the newest sequence even while a gap has invalidated the rows.
-        # A late keyframe must not resurrect state from before the gap.
-        stamp = h.clock_id, h.epoch, h.source_id, h.sequence
-        if self._latest is not None and h.clock_id == self._latest[0]:
-            # Epoch orders the run. Sequence numbers belong to their own producer.
-            if h.epoch < self._latest[1]:
-                return None
-            # Sequence numbers restart on a handoff. Simulation time remains
-            # ordered across sources on this clock within the same epoch.
-            if (
-                h.epoch == self._latest[1]
-                and h.source_id != self._latest[2]
-                and h.time_ns <= self._latest_time_ns
-            ):
-                return None
-            if stamp[:3] == self._latest[:3] and (
-                h.sequence < self._latest[3] or (stamp == self._latest and current is not None)
+        last = self._latest
+        # The producer's sequence advances even when simulation time resets.
+        # Across a handoff, only the simulation timestamps are comparable.
+        if last is not None:
+            if h.source_id != last.source_id:
+                if h.time_ns <= last.time_ns:
+                    return None
+            elif h.sequence < last.sequence or (
+                h.sequence == last.sequence and current is not None
             ):
                 return None
         validate_state(packet)
-        self._latest = stamp
-        self._latest_time_ns = h.time_ns
+        self._latest = h
         if not packet.incremental:
             self.current = packet
             return packet
@@ -252,26 +298,22 @@ class WorldMirror:
                 return None
             if current.header.sequence >= h.sequence:
                 self.current = current
-                self._latest = h.clock_id, h.epoch, h.source_id, current.header.sequence
-                self._latest_time_ns = current.header.time_ns
+                self._latest = current.header
                 self.recoveries += 1
                 return current
             if current.header.sequence != packet.base_sequence:
                 return None
             self.recoveries += 1
         self.current = None
-        bodies = _replace(body_rows(current), current.body_ids, body_rows(packet), packet.body_ids)
-        before, after = current.joint_truth, packet.joint_truth
-        joints = _replace(_joint_rows(before), before.name, _joint_rows(after), after.name)
+        bodies = _replace(current.bodies, packet.bodies)
+        joints = _replace(current.joints, packet.joints)
         updates = {_property_id(prop): prop for prop in packet.cbor_observations}
         if len(updates) != len(packet.cbor_observations):
             raise ValueError("duplicate property update")
         properties = [updates.pop(_property_id(old), old) for old in current.cbor_observations]
         if updates:
             raise ValueError("unknown property update")
-        result = _packet(
-            packet, current.body_ids, bodies, _joints(after, before.name, joints), properties
-        )
+        result = _packet(packet, bodies, joints, properties)
         validate_state(result)
         self.current = result
         return result
