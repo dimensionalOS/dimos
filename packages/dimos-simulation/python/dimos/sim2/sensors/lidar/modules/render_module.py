@@ -229,6 +229,10 @@ class LidarRenderModule(_PoseSensorModule):
                 raycaster.close()
         with self._stats_lock:
             self._stats["lidars"] = len(self._sweeps)
+            self._stats["gpu_lidars"] = sum(
+                isinstance(sweep, GpuLidarSweep) and sweep.gpu is not None
+                for sweep in self._sweeps.values()
+            )
             self._stats["scene_loads"] = self._stats.get("scene_loads", 0) + loads
 
     def acquire(self, sample: WorldState, *, latest: bool = True) -> None:
