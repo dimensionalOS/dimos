@@ -16,20 +16,10 @@ struct WorldState {
     boolean incremental;
     int64_t base_sequence;
 
-    // One row of 19 doubles per body, measured at the body origin in world axes.
-    // xyz (m), quaternion xyzw, linear and angular velocity, linear and angular
-    // acceleration (SI). Linear acceleration is without gravity: a body at rest reads 0.
-    int32_t body_ids_length;
-    int64_t body_ids[body_ids_length];
-    int32_t body_values_length;
-    double body_values[body_values_length];
-
-    // One row of 3 doubles per scalar joint: position (rad or m), velocity (rad/s or m/s) and effort (N*m or N, actuator-applied).
-    int32_t joint_ids_length;
-    int64_t joint_ids[joint_ids_length];
-    int32_t joint_values_length;
-    double joint_values[joint_values_length];
-
+    int32_t bodies_length;
+    BodyState bodies[bodies_length];
+    int32_t joints_length;
+    JointState joints[joints_length];
     int32_t cbor_observations_length;
     CborObservation cbor_observations[cbor_observations_length];
 }
