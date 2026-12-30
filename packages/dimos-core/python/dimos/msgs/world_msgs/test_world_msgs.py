@@ -22,6 +22,7 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.helpers import resolve_msg_type
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.geometry_msgs.Accel import Accel
+from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.BodyState import BodyState
 from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
@@ -30,7 +31,7 @@ from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.JointState import JointState
 from dimos.msgs.world_msgs.WorldState import WorldState
 
-ACQUIRED_AT_WALL_NS = 1_800_000_000_123_456_789
+MEASURED_SEC, MEASURED_NSEC = 1_800_000_000, 123_456_789
 TIME_NS = 2_500_000_000
 WORLD, BASE, HIP, THIGH = 0, 7, 8, 9
 
@@ -77,7 +78,7 @@ def complete_world_state() -> WorldState:
     ]
     return WorldState(
         header=sample_header(sequence=42),
-        acquired_at_wall_ns=ACQUIRED_AT_WALL_NS,
+        timestamp=Time(sec=MEASURED_SEC, nsec=MEASURED_NSEC),
         model_revision=MODEL_REVISION,
         incremental=False,
         base_sequence=0,
@@ -126,7 +127,7 @@ def test_complete_world_state_round_trips_with_ids_and_names() -> None:
     header = received.header
     assert (header.time_ns, header.clock_id) == (TIME_NS, CLOCK_ID)
     assert (header.source_id, header.sequence, header.frame_id) == (SOURCE_ID, 42, "")
-    assert received.acquired_at_wall_ns == ACQUIRED_AT_WALL_NS
+    assert (received.timestamp.sec, received.timestamp.nsec) == (MEASURED_SEC, MEASURED_NSEC)
     assert (received.model_revision, received.incremental, received.base_sequence) == (
         MODEL_REVISION,
         False,

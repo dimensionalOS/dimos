@@ -36,9 +36,9 @@ JOINT_DTYPE = np.dtype(
     [("entity_id", ">i8"), ("position", ">f8"), ("velocity", ">f8"), ("effort", ">f8")]
 )
 COUNT = struct.Struct(">i")
-# SampleHeader's four int64s before frame_id, then acquired_at_wall_ns and model_revision
-SAMPLE_HEADER_NUMBERS = struct.Struct(">qqqq")
-WALL_AND_REVISION = struct.Struct(">qq")
+# The timestamp and SampleHeader's four int64s before frame_id, then model_revision
+TIMESTAMP_AND_HEADER_NUMBERS = struct.Struct(">iiqqqq")
+REVISION = struct.Struct(">q")
 INCREMENTAL_AND_BASE = struct.Struct(">bq")
 
 
@@ -54,9 +54,9 @@ class WorldState(LCMWorldState):  # type: ignore[misc]
         fingerprint = LCMWorldState._get_packed_fingerprint()
         if data[: len(fingerprint)] != fingerprint:
             raise ValueError("not a world_msgs.WorldState")
-        offset = len(fingerprint) + SAMPLE_HEADER_NUMBERS.size
+        offset = len(fingerprint) + TIMESTAMP_AND_HEADER_NUMBERS.size
         (frame_id_length,) = COUNT.unpack_from(data, offset)
-        offset += COUNT.size + frame_id_length + WALL_AND_REVISION.size + INCREMENTAL_AND_BASE.size
+        offset += COUNT.size + frame_id_length + REVISION.size + INCREMENTAL_AND_BASE.size
         (body_count,) = COUNT.unpack_from(data, offset)
         offset += COUNT.size
         bodies = np.frombuffer(data, BODY_DTYPE, body_count, offset)

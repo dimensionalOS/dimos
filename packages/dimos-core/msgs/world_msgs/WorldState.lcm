@@ -2,9 +2,9 @@ package world_msgs;
 
 // A simulated world's state at one instant: its bodies, joints and extra keyed data, by entity id (0 is the world), ids staying the same for one clock_id, source_id and model_revision.
 struct WorldState {
+    // Unix time the state was measured
+    std_msgs.Time timestamp;
     common_msgs.SampleHeader header;
-    // Unix time the state was captured, nanoseconds
-    int64_t acquired_at_wall_ns;
     // The first 8 bytes of the scene's sha256 (over whatever scene text the producer hashes), as a big-endian signed int64
     int64_t model_revision;
     // True when only some entities are listed, false when all are
