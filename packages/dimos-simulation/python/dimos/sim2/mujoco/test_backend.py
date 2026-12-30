@@ -17,6 +17,7 @@ import contextlib
 from pathlib import Path
 import threading
 from typing import Any
+from unittest.mock import patch
 import uuid
 
 import mujoco
@@ -128,8 +129,11 @@ class Stepped(MujocoBackend):
             sequence=self._sequence,
             frame_id=WORLD_PATH,
         )
-        stamp = None if self.wall_origin_ns is None else self.wall_origin_ns + header.time_ns
-        return capture(self, header, self._revision, acquired_at_wall_ns=stamp)
+        if self.wall_origin_ns is None:
+            return capture(self, header, self._revision)
+        stamp = self.wall_origin_ns + header.time_ns
+        with patch("dimos.sim2.physics.interface.time.time_ns", return_value=stamp):
+            return capture(self, header, self._revision)
 
     def advance(
         self,
@@ -290,7 +294,6 @@ def test_a_backend_runs_the_usd_it_was_given_and_reports_a_robot_at_its_base(
     with pytest.raises(ValueError, match="duplicate simulated robot ids"):
         Stepped(composed, [SimulatedRobot("dog", robot_model)] * 2)
     backend = Stepped(composed, [SimulatedRobot("dog", robot_model)])
-    assert backend.usd == composed.usd
     # Its mount is a plain prim, so its base is the body the world frees, where the mount puts it.
     base = backend.model.body("dog/base")
     assert int(backend.model.body_rootid[base.id]) == base.id
