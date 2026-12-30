@@ -223,6 +223,13 @@ class _NativeMujocoRenderer:
         self._lights.update(data)
         self._renderables.update(data)
         result = {name: (NO_COLOR, NO_DEPTH) for name in camera_ids}
+        # One GL camera per view, shared by its color and depth passes.
+        gl_cameras = {}
+        for name in camera_ids:
+            camera = mujoco.MjvCamera()
+            camera.type = mujoco.mjtCamera.mjCAMERA_FIXED
+            camera.fixedcamid = self._camera_ids[name]
+            gl_cameras[name] = mujoco.mjv_camera2GLCamera(model, data, camera)
         for kind, atlas in self._atlases.items():
             rects = {
                 name: self._rects[name] for name in camera_ids if getattr(self._cameras[name], kind)
@@ -237,12 +244,8 @@ class _NativeMujocoRenderer:
                 for name, (left, top, width, height) in rects.items()
             }
             views = []
-            cameras = {}
             for name, (left, top, width, height) in rects.items():
-                camera = mujoco.MjvCamera()
-                camera.type = mujoco.mjtCamera.mjCAMERA_FIXED
-                camera.fixedcamid = self._camera_ids[name]
-                cameras[name] = gl_camera = mujoco.mjv_camera2GLCamera(model, data, camera)
+                gl_camera = gl_cameras[name]
                 request = mjrf.RenderRequest()
                 request.scene = self._scene
                 request.target = self._targets[kind]
@@ -276,8 +279,8 @@ class _NativeMujocoRenderer:
             # MuJoCo 4.0's OpenGL backend reads back once per submission, so a channel's views share one atlas.
             frame = self._context.render(views, [self._reads[kind]])
             self._context.wait_for_frame(frame)
-            for name, gl_camera in cameras.items():
-                left, top, width, height = rects[name]
+            for name, (left, top, width, height) in rects.items():
+                gl_camera = gl_cameras[name]
                 pixels = atlas[top : top + height, left : left + width]
                 rgb, depth = result[name]
                 if kind == "color":
@@ -287,7 +290,7 @@ class _NativeMujocoRenderer:
                     near, far = gl_camera.frustum_near, gl_camera.frustum_far
                     depth = np.where(
                         pixels > 0, near * far / (near + (far - near) * pixels), 0
-                    ).astype(np.float32)
+                    ).astype(np.float32, copy=False)
                 result[name] = rgb, depth
         return result
 

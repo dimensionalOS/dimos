@@ -327,7 +327,7 @@ class CameraRenderModule(_PoseSensorModule):
                 np.isfinite(depth) & (depth >= camera.min_depth_m) & (depth <= camera.max_depth_m),
                 depth,
                 0,
-            ).astype(np.float32)
+            ).astype(np.float32, copy=False)
             depth_image.publish(Image.from_numpy(depth, ImageFormat.DEPTH, camera.frame_id, stamp))
         camera_info.publish(
             CameraInfo(
