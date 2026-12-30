@@ -30,7 +30,7 @@ from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.contacts import CONTACT_STATE
-from dimos.sim2.modules.sim import SimModule
+from dimos.sim2.modules.sim import SimConfig, SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import DeviceState
 from dimos.sim2.state import (
@@ -224,9 +224,25 @@ def test_future_action_waits_for_its_time_without_stalling_physics(make_sim, unt
     until(lambda: slide(sim.inspect()) > 0.1)
 
 
-def test_command_expiry_holds_motor_while_physics_continues(make_sim, until, after, command):
-    sim = make_sim(joint_ids=(SLIDE,))
-    # A creep takes over a minute to reach the slide's end, so its expiry lands mid-travel even after a stall.
+def test_command_expiry_holds_motor_while_physics_continues(
+    started, ticks, until, after, command, mocker
+):
+    # A wall clock that only physics steps move, so the 0.1 s lifetime spans exactly its 50 steps on any machine.
+    clock = SimpleNamespace(now_ns=time.time_ns())
+
+    class Backend(MujocoBackend):
+        def step(self) -> None:
+            super().step()
+            clock.now_ns += SimConfig.model_fields["dt_ns"].default
+
+    mocker.patch(
+        "dimos.sim2.modules.sim.time",
+        SimpleNamespace(time_ns=lambda: clock.now_ns, monotonic=time.monotonic),
+    )
+    # In this process, so the patched clock is the one the sim reads.
+    sim = started(Backend, joint_ids=(SLIDE,))
+    sim.observations.publish.side_effect = ticks.put
+    # A creep takes over a minute to reach the slide's end, so its expiry lands mid-travel.
     creep = dict(positions=(0.0,), velocities=[0.01], kp=0.0, kd=20.0)
     sim.submit(command(sim.inspect(), **creep))
     until(lambda: slide(sim.inspect()) > 0.001)
