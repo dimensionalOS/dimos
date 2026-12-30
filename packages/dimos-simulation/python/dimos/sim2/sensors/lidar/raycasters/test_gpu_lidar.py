@@ -21,9 +21,7 @@ import pickle
 import numpy as np
 import pytest
 
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.protocol.encode import cbor
 from dimos.sim2.conftest import STEP_NS
 from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
@@ -32,6 +30,7 @@ from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
 from dimos.sim2.sensors.lidar.modules.render_module import LidarRenderModule
 from dimos.sim2.sensors.lidar.raycasters import lidar_render, native
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import (
+    GpuLidarConfig,
     GpuLidarSweep,
     GpuRaySceneRaycaster,
     PackedPointCloud2,
@@ -305,54 +304,115 @@ def test_airy_keeps_every_firing_at_fractional_boundaries():
             assert offsets.min() >= 0 and offsets.max() < duration
 
 
-def test_no_firings_skip_both_sweep_paths(mocker):
-    sensor = LidarConfig("mount", pattern=partial(AiryScan, 100), scan_hz=100, publish_truth=False)
-    sweep = GpuLidarSweep(sensor, lambda _: None)
-    sweep.open(mocker.Mock(), STEP_NS)
-    assert sweep.cast(900_000_000) is None
-    sweep.open(mocker.Mock(spec=GpuRaySceneRaycaster), STEP_NS)
-    assert sweep.cast(900_000_000) is None
-    sweep.gpu.sweep.assert_not_called()
+def _loaded(caster, world, excluded=(LIDAR_FRAME,)):
+    caster.load(world, excluded)
+    return caster
 
 
-def test_slow_scan_keeps_int64_until_acquisition_mapping(mocker):
-    sensor = LidarConfig("mount", pattern=partial(AiryScan, 5), scan_hz=0.2, publish_truth=False)
-    sweep = GpuLidarSweep(sensor, lambda _: None)
-    sweep.open(mocker.Mock(spec=GpuRaySceneRaycaster), STEP_NS)
-    general = mocker.patch("dimos.sim2.sensors.lidar.sweep.LidarSweep.cast", return_value=None)
-    assert sweep.cast(0) is None
-    general.assert_called_once_with(0)
-    sweep.gpu.sweep.assert_not_called()
+def _sweep_holding(sensor, caster, poses, ends):
+    """A GPU sweep on ``caster`` holding the pushers' poses at sim 0 and ``ends`` (sim ns, Unix ns measured)."""
+    counts = []
+    sweep = GpuLidarSweep(sensor, counts.append)
+    sweep.open(caster, STEP_NS)
+    for sim_ns, wall_ns in ((0, 4_000_000_000), ends):
+        sample = poses(sim_ns)
+        sample.timestamp = unix_time(wall_ns)
+        sweep.due(sample)
+    # Only what a cast counts from here on.
+    counts.clear()
+    return sweep, counts
 
 
-def test_large_sweep_uses_motion_batches_when_it_exceeds_the_adapter_limit(mocker):
-    sensor = LidarConfig("mount", pattern=partial(AiryScan, 1), scan_hz=1 / 3, publish_truth=False)
-    sweep = GpuLidarSweep(sensor, lambda _: None)
-    sweep.open(mocker.Mock(spec=GpuRaySceneRaycaster), STEP_NS)
-    sweep.gpu.max_sweep_rays = 65535 * 32
-    general = mocker.patch("dimos.sim2.sensors.lidar.sweep.LidarSweep.cast", return_value=None)
-    assert sweep.cast(0) is None
-    general.assert_called_once_with(0)
-    sweep.gpu.sweep.assert_not_called()
+@pytest.mark.self_hosted  # MuJoCo's native USD importer and a GPU with ray queries.
+def test_no_firings_skip_both_sweep_paths(world, poses):
+    sensor = LidarConfig(
+        LIDAR_FRAME, pattern=partial(AiryScan, 100), scan_hz=100, publish_truth=False
+    )
+    for caster in (GpuRaySceneRaycaster(), RaySceneRaycaster()):
+        sweep, counts = _sweep_holding(sensor, _loaded(caster, world), poses, (0, 4_000_000_000))
+        assert (sweep.gpu is not None) == isinstance(caster, GpuRaySceneRaycaster)
+        try:
+            assert sweep.cast(900_000_000) is None
+            assert not counts
+        finally:
+            sweep.close()
+            caster.close()
 
 
-def test_a_still_gpu_scene_refuses_a_sample_of_another_scene(mocker):
-    raycaster = mocker.Mock(spec=GpuRaySceneRaycaster, _revision=7)
-    raycaster._scene = mocker.Mock(moves=False)
-    other = WorldState(header=SampleHeader(time_ns=0), model_revision=8)
-    with pytest.raises(ValueError, match="does not match"):
-        GpuRaySceneRaycaster.scene_poses(raycaster, other)
-    same = WorldState(header=SampleHeader(time_ns=0), model_revision=7)
-    assert GpuRaySceneRaycaster.scene_poses(raycaster, same) is raycaster._scene.poses
-    raycaster.set_poses.assert_not_called()
+@pytest.mark.self_hosted  # MuJoCo's native USD importer and a GPU with ray queries.
+def test_slow_scan_keeps_int64_until_acquisition_mapping(world, poses):
+    # Five simulated seconds outrun uint32 nanoseconds; measured in two, they fit once mapped.
+    sensor = LidarConfig(
+        LIDAR_FRAME, pattern=partial(AiryScan, 5), scan_hz=0.2, motion_hz=0.2, publish_truth=False
+    )
+    caster = _loaded(GpuRaySceneRaycaster(), world)
+    sweep, counts = _sweep_holding(sensor, caster, poses, (5_000_000_000, 6_000_000_000))
+    try:
+        assert sweep.gpu is not None
+        scan = sweep.cast(0)
+    finally:
+        sweep.close()
+        caster.close()
+    assert scan is not None and not counts
+    raw, truth = scan
+    # sim2's sweep (the GPU's returns no truth cloud) cast it, its times mapped onto the measured two seconds.
+    assert not isinstance(raw, PackedPointCloud2) and truth is not None
+    assert len(raw.points_f32()) // 3 > 1000
+    assert raw.offset_times_u32().max() <= 2_000_000_000 < 5_000_000_000
 
 
-def test_packed_sweep_rejects_a_visible_mount(mocker):
-    raycaster = mocker.Mock(spec=GpuRaySceneRaycaster, seen_bodies=frozenset({"mount"}))
-    raycaster.check_excluded = partial(GpuRaySceneRaycaster.check_excluded, raycaster)
-    sensor = LidarConfig("mount", pattern=partial(AiryScan, 1), publish_truth=False)
-    with pytest.raises(ValueError, match="leave it out"):
-        GpuLidarSweep(sensor, lambda _: None).open(raycaster, STEP_NS)
+@pytest.mark.self_hosted  # MuJoCo's native USD importer and a GPU with ray queries.
+def test_large_sweep_uses_motion_batches_when_it_exceeds_the_adapter_limit(world, poses):
+    sensor = LidarConfig(
+        LIDAR_FRAME,
+        pattern=partial(AiryScan, 1),
+        scan_hz=1 / 3,
+        motion_hz=1 / 3,
+        publish_truth=False,
+    )
+    # Small workgroups lower how many rays one dispatch casts below a three-second turn's.
+    caster = _loaded(GpuRaySceneRaycaster(GpuLidarConfig(workgroup_size=32)), world)
+    sweep, counts = _sweep_holding(sensor, caster, poses, (3_000_000_000, 7_000_000_000))
+    try:
+        steps, _ = AiryScan(1).steps(0, 3_000_000_000)
+        assert steps.size * airy.BEAMS > sweep.gpu.max_sweep_rays
+        scan = sweep.cast(0)
+    finally:
+        sweep.close()
+        caster.close()
+    assert scan is not None and not counts
+    raw, truth = scan
+    assert not isinstance(raw, PackedPointCloud2) and truth is not None
+    assert len(raw.points_f32()) // 3 > 1000
+
+
+@pytest.mark.self_hosted  # MuJoCo's native USD importer and a GPU with ray queries.
+def test_a_gpu_scene_refuses_a_sample_of_another_scene(pushers):
+    world, sample = pushers
+    caster = _loaded(GpuRaySceneRaycaster(), world, ())
+    try:
+        other = copy.deepcopy(sample)
+        other.model_revision = sample.model_revision + 1
+        with pytest.raises(ValueError, match="does not match"):
+            caster.scene_poses(other)
+        # Its own scene's sample poses it.
+        caster.scene_poses(sample)
+    finally:
+        caster.close()
+
+
+@pytest.mark.self_hosted  # MuJoCo's native USD importer and a GPU with ray queries.
+def test_packed_sweep_rejects_a_visible_mount(world):
+    # The lidar link has no visual geometry; the carriage it rides on does.
+    carriage = "world/world/left_mount/cartesian_pusher/base_link/carriage"
+    caster = _loaded(GpuRaySceneRaycaster(), world, ())
+    try:
+        assert carriage in caster.seen_bodies
+        sensor = LidarConfig(carriage, pattern=partial(AiryScan, 1), publish_truth=False)
+        with pytest.raises(ValueError, match="leave it out"):
+            GpuLidarSweep(sensor, lambda _: None).open(caster, STEP_NS)
+    finally:
+        caster.close()
 
 
 def test_first_embree_download_has_a_writable_parent(tmp_path, mocker):
