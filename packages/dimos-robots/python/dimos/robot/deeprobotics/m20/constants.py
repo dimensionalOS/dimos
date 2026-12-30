@@ -152,6 +152,3 @@ BASIC_SERVER_CHARGE_TYPE = 2
 BASIC_SERVER_CHARGE_COMMAND = 24
 # Largest APDU payload: its length field is 16 bits, as is a UDP datagram's
 BASIC_SERVER_MAX_PAYLOAD_BYTES = 0xFFFF
-
-# The image width (px) the M20 camera calibration's focal length was taken at; another width scales it by width / this.
-FOCAL_REFERENCE_WIDTH_PX = 1280

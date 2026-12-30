@@ -100,3 +100,8 @@ def test_a_bad_sensor_is_a_config_error(sensor):
 def test_a_missing_sensor_is_a_config_error():
     with pytest.raises(ValidationError, match="sensor"):
         CameraModuleConfig()
+
+
+def test_distortion_coefficients_must_fit_their_model():
+    with pytest.raises(ValueError, match="distortion"):
+        CameraConfig("view", distortion_model="equidistant")

@@ -31,7 +31,6 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.deeprobotics.m20.constants import (
-    FOCAL_REFERENCE_WIDTH_PX,
     FRONT_CAMERA_RTSP_URL,
     FRONT_CAMERA_XYZ,
     REAR_CAMERA_RTSP_URL,
@@ -46,7 +45,7 @@ _OPTICAL_ROT = Quaternion(-0.5, 0.5, -0.5, 0.5)
 
 def _camera_info(width: int, height: int, focal_length_1280_px: float, frame_id: str) -> CameraInfo:
     """Intrinsics scaled from a focal length measured on 1280 px wide images to this image size."""
-    focal_length = focal_length_1280_px * width / FOCAL_REFERENCE_WIDTH_PX
+    focal_length = focal_length_1280_px * width / 1280.0
     return CameraInfo.from_intrinsics(
         fx=focal_length,
         fy=focal_length,

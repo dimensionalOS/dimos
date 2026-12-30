@@ -1,0 +1,9 @@
+# The real M20 rear camera's calibration (10 ChArUco views, 0.79 px reprojection error), from dimos_m20_rust data/camera_calib/out/rear_camera.yaml.
+image_width: 1920
+image_height: 1080
+camera_name: rear_camera
+distortion_model: equidistant
+camera_matrix: {rows: 3, cols: 3, data: [707.4195969632805, 0.0, 929.4776374012924, 0.0, 708.0743567082177, 576.2348601713526, 0.0, 0.0, 1.0]}
+distortion_coefficients: {rows: 1, cols: 4, data: [0.04156768958120823, -0.016277765762596517, 0.0, 0.0]}
+rectification_matrix: {rows: 3, cols: 3, data: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]}
+projection_matrix: {rows: 3, cols: 4, data: [707.4195969632805, 0.0, 929.4776374012924, 0.0, 0.0, 708.0743567082177, 576.2348601713526, 0.0, 0.0, 0.0, 1.0, 0.0]}

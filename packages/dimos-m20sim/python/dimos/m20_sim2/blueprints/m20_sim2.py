@@ -49,7 +49,12 @@ from dimos.m20_sim2.scenes.aic_locations import AIC_LOCATIONS
 from dimos.m20_sim2.scenes.aic_premap import AIC_PREMAP
 from dimos.m20_sim2.scenes.modules.aic_loop import AIC_LOOP_LOOKS, AicLoop
 from dimos.m20_sim2.sensors.modules.airy import M20AirySim, M20AirySimConfig
-from dimos.m20_sim2.sensors.modules.cameras import M20CameraSim, M20H264EncoderSim, m20_camera
+from dimos.m20_sim2.sensors.modules.cameras import (
+    CALIBRATION_DIR,
+    M20CameraSim,
+    M20H264EncoderSim,
+    m20_camera,
+)
 from dimos.m20_sim2.sensors.modules.lidar_render import M20LidarRenderModule
 from dimos.m20_sim2.sensors.modules.yesense import M20YesenseImuSim
 from dimos.mapping.dim_slam.dim_slam import BodyMaskConfig, DimSlam
@@ -142,6 +147,8 @@ class M20CamerasConfig(BaseModel):
     width: int = Field(default=640, gt=0)
     height: int = Field(default=360, gt=0)
     hz: float = Field(default=10.0, gt=0)
+    # The cameras' calibrations, one ``<topic>.yaml`` each; point it at a newer calibration of the real cameras.
+    calibration_dir: Path = CALIBRATION_DIR
     # The image-based light a USD dome of intensity 1 lights the scene with: Filament's default indirect light (Filament ignores a dome's ambient light).
     dome_lux: float = Field(default=30_000.0, ge=0)
     # usdcam bakes the scene's still lighting once (cached), so a frame draws only what moves lit live: fast enough for both cameras.
@@ -169,7 +176,11 @@ def m20_cameras(
                 M20CameraSim.blueprint(
                     attached_to=mount.name,
                     sensor=m20_camera(
-                        config.width, config.height, config.hz, CAMERA_OPTICAL[topic]
+                        config.calibration_dir / f"{topic}.yaml",
+                        config.width,
+                        config.height,
+                        config.hz,
+                        CAMERA_OPTICAL[topic],
                     ),
                     # Its edges are rigid on the robot: published once per image, not at the 50 Hz default.
                     tf_hz=config.hz,

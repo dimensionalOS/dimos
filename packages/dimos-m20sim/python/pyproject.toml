@@ -63,6 +63,7 @@ Issues = "https://github.com/dimensionalOS/dimos/issues"
 include = [
     "dimos/**/*.py",
     "dimos/**/*.toml",
+    "dimos/**/*.yaml",
 ]
 exclude = ["**/test_*.py", "**/conftest.py"]
 

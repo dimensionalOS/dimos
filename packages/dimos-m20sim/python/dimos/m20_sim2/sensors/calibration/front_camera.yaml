@@ -1,0 +1,9 @@
+# The real M20 front camera's rough calibration (2 ChArUco views, too few to trust), from dimos_m20_rust data/camera_calib/out/front_camera.yaml.
+image_width: 1920
+image_height: 1080
+camera_name: front_camera
+distortion_model: equidistant
+camera_matrix: {rows: 3, cols: 3, data: [727.1021688671273, 0.0, 809.5422578186509, 0.0, 753.5697034119984, 579.825957222372, 0.0, 0.0, 1.0]}
+distortion_coefficients: {rows: 1, cols: 4, data: [-0.07256116034373566, 0.011263295673247312, 0.0, 0.0]}
+rectification_matrix: {rows: 3, cols: 3, data: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]}
+projection_matrix: {rows: 3, cols: 4, data: [727.1021688671273, 0.0, 809.5422578186509, 0.0, 0.0, 753.5697034119984, 579.825957222372, 0.0, 0.0, 0.0, 1.0, 0.0]}

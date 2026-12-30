@@ -90,7 +90,7 @@ class _NativeMujocoRenderer:
             spec.visual.headlight.ambient = self._settings.unlit_ambient
             spec.visual.headlight.diffuse = self._settings.unlit_diffuse
         for view, camera in enumerate(cameras):
-            # The full pinhole model (sensor size, both focal lengths, principal point), so CameraInfo's intrinsics are what renders; lengths are in pixels, as only their ratios set the view.
+            # The full pinhole model (sensor size, both focal lengths, principal point), so CameraInfo's intrinsics are what renders; lengths are in pixels, as only their ratios set the view. MuJoCo has no lens distortion: a distorted camera renders as this pinhole, unlike its CameraInfo.
             spec.worldbody.add_camera(
                 name=f"sim2_view_{view}",
                 resolution=[camera.width, camera.height],

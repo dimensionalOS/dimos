@@ -333,8 +333,8 @@ class CameraRenderModule(_PoseSensorModule):
             CameraInfo(
                 width=camera.width,
                 height=camera.height,
-                distortion_model="plumb_bob",
-                D=[0.0] * 5,
+                distortion_model=camera.distortion_model,
+                D=list(camera.distortion),
                 K=[camera.fx, 0, camera.cx, 0, camera.fy, camera.cy, 0, 0, 1],
                 R=[1.0, 0, 0, 0, 1.0, 0, 0, 0, 1.0],
                 P=[camera.fx, 0, camera.cx, 0, 0, camera.fy, camera.cy, 0, 0, 0, 1.0, 0],
