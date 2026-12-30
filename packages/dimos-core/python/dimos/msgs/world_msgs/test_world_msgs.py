@@ -41,7 +41,7 @@ def first_8_bytes_of_sha256(data: bytes) -> int:
     return int.from_bytes(hashlib.sha256(data).digest()[:8], "big", signed=True)
 
 
-SOURCE_ID = first_8_bytes_of_sha256(b"mujoco")
+CONTROLLER_ID = first_8_bytes_of_sha256(b"controller")
 MODEL_REVISION = first_8_bytes_of_sha256(b"<mujoco model='go2'/>")
 
 
@@ -68,7 +68,6 @@ def complete_world_state() -> WorldState:
     ]
     return WorldState(
         timestamp=Time(sec=MEASURED_SEC, nsec=MEASURED_NSEC),
-        source_id=SOURCE_ID,
         sequence=42,
         model_revision=MODEL_REVISION,
         incremental=False,
@@ -86,6 +85,7 @@ def sim_actions() -> SimActions:
     base_velocity = cbor2.dumps([0.4, 0.0, 0.1])
     return SimActions(
         timestamp=Time(sec=MEASURED_SEC, nsec=MEASURED_NSEC),
+        source_id=CONTROLLER_ID,
         apply_at_ns=MEASURED_NS + STEP_NS,
         duration_ns=20_000_000,
         joint_commands_length=2,
@@ -116,7 +116,7 @@ def test_complete_world_state_round_trips_with_ids_and_names() -> None:
     sent = complete_world_state()
     received = WorldState.lcm_decode(sent.lcm_encode())
 
-    assert (received.source_id, received.sequence) == (SOURCE_ID, 42)
+    assert received.sequence == 42
     assert (received.timestamp.sec, received.timestamp.nsec) == (MEASURED_SEC, MEASURED_NSEC)
     assert (received.model_revision, received.incremental, received.base_sequence) == (
         MODEL_REVISION,
@@ -143,7 +143,6 @@ def test_complete_world_state_round_trips_with_ids_and_names() -> None:
 def test_incremental_world_state_with_one_joint_round_trips() -> None:
     change = WorldState(
         timestamp=Time(sec=MEASURED_SEC, nsec=MEASURED_NSEC + STEP_NS),
-        source_id=SOURCE_ID,
         sequence=43,
         model_revision=MODEL_REVISION,
         incremental=True,
@@ -152,11 +151,7 @@ def test_incremental_world_state_with_one_joint_round_trips() -> None:
         joints=[JointState(entity_id=THIGH, position=-0.6, velocity=1.4, effort=-11.0)],
     )
     received = WorldState.lcm_decode(change.lcm_encode())
-    assert (received.source_id, received.sequence, received.model_revision) == (
-        SOURCE_ID,
-        43,
-        MODEL_REVISION,
-    )
+    assert (received.sequence, received.model_revision) == (43, MODEL_REVISION)
     assert (received.timestamp.sec, received.timestamp.nsec) == (
         MEASURED_SEC,
         MEASURED_NSEC + STEP_NS,
@@ -177,6 +172,7 @@ def test_sim_actions_round_trips_with_ids() -> None:
     received = SimActions.lcm_decode(sent.lcm_encode())
 
     assert (received.timestamp.sec, received.timestamp.nsec) == (MEASURED_SEC, MEASURED_NSEC)
+    assert received.source_id == CONTROLLER_ID
     assert (received.apply_at_ns, received.duration_ns) == (MEASURED_NS + STEP_NS, 20_000_000)
     hip, thigh = received.joint_commands
     assert (hip.joint_id, hip.position, hip.velocity, hip.effort, hip.kp, hip.kd) == (

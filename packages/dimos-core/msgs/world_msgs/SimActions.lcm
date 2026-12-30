@@ -4,6 +4,8 @@ package world_msgs;
 struct SimActions {
     // Unix time when the actions were sent
     std_msgs.Time timestamp;
+    // Who sent them: the first 8 bytes of the SHA-256 of the sender's UTF-8 name, as a big-endian signed int64
+    int64_t source_id;
     // When the targets start applying, Unix time in nanoseconds
     int64_t apply_at_ns;
     // How long the targets apply, in nanoseconds from apply_at_ns

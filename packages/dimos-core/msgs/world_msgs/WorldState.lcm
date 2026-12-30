@@ -1,11 +1,9 @@
 package world_msgs;
 
-// Ground truth at one instant. Entity IDs are stable for a given source_id and model_revision.
+// Ground truth at one instant. Entity IDs are stable for a given model_revision.
 struct WorldState {
     // Unix time when the state was measured
     std_msgs.Time timestamp;
-    // First 8 bytes of the SHA-256 of the producer's UTF-8 name, as a big-endian signed int64
-    int64_t source_id;
     // Counts this producer's states
     int64_t sequence;
     // First 8 bytes of the SHA-256 of the producer's scene text, as a big-endian signed int64
