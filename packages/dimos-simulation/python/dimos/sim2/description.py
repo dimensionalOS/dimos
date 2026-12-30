@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from numpy.typing import NDArray
 from pydantic import Field
 
 from dimos.core.module import Module, ModuleConfig
@@ -161,14 +162,30 @@ def materialize_scene(scene: UsdModel) -> UsdModel:
 
 def scene_gravity(scene: UsdModel) -> tuple[float, float, float]:
     """The world's gravity in m/s², from the scene's UsdPhysics Scene prim (standard gravity, down, when it has none)."""
+    direction, meters = _scene_gravity(scene)
+    x, y, z = direction * meters
+    return float(x), float(y), float(z)
+
+
+def _scene_gravity(scene: UsdModel) -> tuple[NDArray[np.float64], float]:
+    """The scene's gravity as a unit direction and m/s², kept apart so a zero gravity keeps its direction."""
     pxr = load_pxr()
     root = scene.source_path.parent if scene.source_path else None
     stage = pxr.Usd.Stage.Open(layer_from(pxr, scene.usd, "gravity", root), pxr.Usd.Stage.LoadNone)
-    physics_scene = next((p for p in stage.Traverse() if p.IsA(pxr.UsdPhysics.Scene)), None)
+    physics_scene = next(
+        (prim for prim in stage.Traverse() if prim.IsA(pxr.UsdPhysics.Scene)), None
+    )
     if physics_scene is None:
-        return STANDARD_GRAVITY
-    authored = _authored_gravity(physics_scene)
-    return _gravity(pxr, stage, *authored)
+        # A PhysicsScene may sit in a payload, which LoadNone left out: only then are payloads loaded.
+        stage.Load()
+        physics_scene = next(
+            (prim for prim in stage.Traverse() if prim.IsA(pxr.UsdPhysics.Scene)), None
+        )
+    if physics_scene is None:
+        standard = np.asarray(STANDARD_GRAVITY, dtype=float)
+        meters = float(np.linalg.norm(standard))
+        return standard / meters, meters
+    return _gravity(pxr, stage, *_authored_gravity(physics_scene))
 
 
 def sensor_gravity(
@@ -178,18 +195,17 @@ def sensor_gravity(
     pxr = load_pxr()
     root = sensor.source_path.parent if sensor.source_path else None
     stage = pxr.Usd.Stage.Open(layer_from(pxr, sensor.usd, "sensor gravity", root))
-    prim = next((p for p in stage.Traverse() if frame_path(p) == frame), None)
+    prim = next((each for each in stage.Traverse() if frame_path(each) == frame), None)
     if prim is None:
         raise ValueError(f"sensor USD has no prim for frame {frame!r}")
     direction, magnitude = _authored_gravity(prim)
     if direction is not None and magnitude is not None:
-        return _gravity(pxr, stage, direction, magnitude)
-    world = np.asarray(scene_gravity(scene()))
-    length = float(np.linalg.norm(world))
-    if direction is None:
-        direction = tuple(world / length) if length else (0.0, 0.0, -1.0)
-    meters = length if magnitude is None else _meters(pxr, stage, magnitude)
-    x, y, z = np.asarray(direction, float) / np.linalg.norm(direction) * meters
+        unit, meters = _gravity(pxr, stage, direction, magnitude)
+    else:
+        world_direction, world_meters = _scene_gravity(scene())
+        unit = world_direction if direction is None else _unit(direction)
+        meters = world_meters if magnitude is None else _meters(pxr, stage, magnitude)
+    x, y, z = unit * meters
     return float(x), float(y), float(z)
 
 
@@ -218,8 +234,8 @@ def _meters(pxr: Any, stage: Any, magnitude: float) -> float:
 
 def _gravity(
     pxr: Any, stage: Any, direction: tuple[float, ...] | None, magnitude: float | None
-) -> tuple[float, float, float]:
-    """Gravity in m/s² with UsdPhysics' defaults: down the up axis (z unless the stage says y), at standard gravity."""
+) -> tuple[NDArray[np.float64], float]:
+    """Gravity's unit direction and m/s², with UsdPhysics' defaults: down the up axis (z unless the stage says y), at standard gravity."""
     if direction is None:
         y_up = stage.HasAuthoredMetadata("upAxis") and pxr.UsdGeom.GetStageUpAxis(stage) == "Y"
         direction = (0.0, -1.0, 0.0) if y_up else (0.0, 0.0, -1.0)
@@ -228,8 +244,13 @@ def _gravity(
         if magnitude is None
         else _meters(pxr, stage, magnitude)
     )
-    x, y, z = np.asarray(direction, float) / np.linalg.norm(direction) * meters
-    return float(x), float(y), float(z)
+    return _unit(direction), meters
+
+
+def _unit(direction: tuple[float, ...]) -> NDArray[np.float64]:
+    vector = np.asarray(direction, dtype=float)
+    unit: NDArray[np.float64] = vector / np.linalg.norm(vector)
+    return unit
 
 
 def joint_paths(scene: UsdModel) -> dict[str, str]:

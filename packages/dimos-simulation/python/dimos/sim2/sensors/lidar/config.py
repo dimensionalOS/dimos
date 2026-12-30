@@ -80,6 +80,8 @@ class LidarConfig:
     # Optical exclusions refer to links in the shared model, never whole robots.
     excluded_bodies: tuple[str, ...] = ()
     publish_truth: bool = True
+    # The frame of the world-registered truth cloud: rename it for a stack whose world frame is called otherwise (e.g. map).
+    world_frame_id: str = "world"
 
 
 class Raycaster(Protocol):

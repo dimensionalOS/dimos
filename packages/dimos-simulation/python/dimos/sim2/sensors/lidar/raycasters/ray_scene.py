@@ -30,6 +30,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.geometry.optical import build_optical_scene
 from dimos.sim2.geometry.query import MujocoGeometry
+from dimos.sim2.sensors.lidar.constants import SPACE_DIMENSIONS, TRIANGLE_CORNERS
 from dimos.sim2.sensors.lidar.raycasters.native import ray_scene_native
 from dimos.sim2.state import ORIENTATION, body_names, body_rows
 from dimos.simulation.sim_world.body import COLLISION_GROUP, SCENE_VISUAL_GROUP
@@ -51,11 +52,16 @@ _CASTABLE = frozenset(
         int(mujoco.mjtGeom.mjGEOM_PLANE),
         int(mujoco.mjtGeom.mjGEOM_SPHERE),
         int(mujoco.mjtGeom.mjGEOM_CAPSULE),
-        int(mujoco.mjtGeom.mjGEOM_ELLIPSOID),  # type: ignore[attr-defined]  # MuJoCo 4.0
+        int(mujoco.mjtGeom.mjGEOM_ELLIPSOID),
         int(mujoco.mjtGeom.mjGEOM_CYLINDER),
         *_TRIANGULATED,
     }
 )
+
+
+class UncastableSceneError(ValueError):
+    """A scene with geoms a ray scene cannot cast (a heightfield, say), which MuJoCo's mj_ray can."""
+
 
 Poses = tuple[NDArray[np.float64], ...]
 # float32 vertices and uint32 faces, as the native scenes take them (Open3D's RaycastingScene took them so).
@@ -73,30 +79,31 @@ class RayScene:
         world_triangles: Triangles | None = None,
     ) -> None:
         """A cast of what `model`'s geoms in `groups` show (and `world_triangles`, static triangles in world coordinates that were never compiled into it), posed from `data`, without the bodies in `blind_to`, by `native_scene` (sim2_ray_scene.Scene's constructor, Embree's when None). It keeps no reference to `model` or `data`: set_poses poses what moves from body poses."""
-        seen = [g for g in range(model.ngeom) if _seen(model, g, groups, blind_to)]
-        unsupported = {int(model.geom_type[g]) for g in seen} - _CASTABLE
+        seen = [geom for geom in range(model.ngeom) if _seen(model, geom, groups, blind_to)]
+        unsupported = {int(model.geom_type[geom]) for geom in seen} - _CASTABLE
         if unsupported:
-            names = sorted(mujoco.mjtGeom(t).name for t in unsupported)  # type: ignore[call-arg, attr-defined]  # MuJoCo 4.0
-            raise ValueError(f"a ray scene cannot cast against {names} geoms")
-        moves = {g: bool(model.body_weldid[model.geom_bodyid[g]] != 0) for g in seen}
-        kind = {g: int(model.geom_type[g]) for g in seen}
-        static = [g for g in seen if kind[g] in _TRIANGULATED and not moves[g]]
+            names = sorted(mujoco.mjtGeom(kind).name for kind in unsupported)
+            raise UncastableSceneError(f"a ray scene cannot cast against {names} geoms")
+        moves = {geom: bool(model.body_weldid[model.geom_bodyid[geom]] != 0) for geom in seen}
+        kind = {geom: int(model.geom_type[geom]) for geom in seen}
+        static = [geom for geom in seen if kind[geom] in _TRIANGULATED and not moves[geom]]
         fixed_vertices, fixed_faces = _joined(
             [
                 *([world_triangles] if world_triangles else []),
-                _triangles(model, data, static, np.eye(4)),
+                _triangles(model, data, static, model.body("world").id),
             ]
         )
         world_triangles = None
         by_body: dict[int, list[int]] = {}
-        for g in seen:
-            if kind[g] in _TRIANGULATED and moves[g]:
-                by_body.setdefault(int(model.geom_bodyid[g]), []).append(g)
+        for geom in seen:
+            if kind[geom] in _TRIANGULATED and moves[geom]:
+                by_body.setdefault(int(model.geom_bodyid[geom]), []).append(geom)
         bodies = np.array(sorted(by_body), dtype=np.int64)
-        meshes = [_triangles(model, data, by_body[body], _pose(data, body)) for body in bodies]
-        planes = np.array([g for g in seen if kind[g] == _PLANE], dtype=np.int64)
+        meshes = [_triangles(model, data, by_body[body], body) for body in bodies]
+        planes = np.array([geom for geom in seen if kind[geom] == _PLANE], dtype=np.int64)
         rounded = np.array(
-            [g for g in seen if kind[g] not in _TRIANGULATED and kind[g] != _PLANE], dtype=np.int64
+            [geom for geom in seen if kind[geom] not in _TRIANGULATED and kind[geom] != _PLANE],
+            dtype=np.int64,
         )
         self.native = (native_scene or ray_scene_native().Scene)(
             (fixed_vertices, fixed_faces),
@@ -107,9 +114,9 @@ class RayScene:
             ],
             model.geom_size[planes],
             (
-                [int(model.geom_type[g]) for g in rounded],
+                [int(model.geom_type[geom]) for geom in rounded],
                 model.geom_size[rounded],
-                [float(model.geom_rbound[g]) for g in rounded],
+                [float(model.geom_rbound[geom]) for geom in rounded],
             ),
         )
         del fixed_vertices, fixed_faces, meshes
@@ -150,15 +157,15 @@ class RayScene:
             shape_pos[moving] = rows[on, :3] + np.einsum(
                 "nij,nj->ni", rotation, self._shape_pos[moving]
             )
-            shape_mat[moving] = (rotation @ self._shape_mat[moving]).reshape(-1, 9)
-        n = self._plane_count
+            shape_mat[moving] = (rotation @ self._shape_mat[moving]).reshape(len(rotation), -1)
+        planes = self._plane_count
         self.poses = (
             body_pos,
-            body_mat.reshape(-1, 9),
-            shape_pos[:n],
-            shape_mat[:n],
-            shape_pos[n:],
-            shape_mat[n:],
+            body_mat.reshape(len(body_mat), -1),
+            shape_pos[:planes],
+            shape_mat[:planes],
+            shape_pos[planes:],
+            shape_mat[planes:],
         )
 
     def cast(
@@ -200,17 +207,11 @@ def _matrices(quaternions: NDArray[np.float64]) -> NDArray[np.float64]:
     return np.asarray(Rotation.from_quat(quaternions).as_matrix())
 
 
-def _pose(data: mujoco.MjData, body: int) -> NDArray[np.float64]:
-    pose = np.eye(4)
-    pose[:3, :3], pose[:3, 3] = data.xmat[body].reshape(3, 3), data.xpos[body]
-    return pose
-
-
-def _mesh(model: mujoco.MjModel, g: int) -> tuple[NDArray[np.floating], NDArray[np.integer]]:
+def _mesh(model: mujoco.MjModel, geom: int) -> tuple[NDArray[np.floating], NDArray[np.integer]]:
     """A geom's triangles in its own frame: a box's from its half sizes, a mesh's as compiled (views of the model's arrays)."""
-    if model.geom_type[g] == int(mujoco.mjtGeom.mjGEOM_BOX):
-        return _BOX_CORNERS * model.geom_size[g], _BOX_FACES
-    mesh = model.geom_dataid[g]
+    if model.geom_type[geom] == int(mujoco.mjtGeom.mjGEOM_BOX):
+        return _BOX_CORNERS * model.geom_size[geom], _BOX_FACES
+    mesh = model.geom_dataid[geom]
     start, count = model.mesh_vertadr[mesh], model.mesh_vertnum[mesh]
     face_start, face_count = model.mesh_faceadr[mesh], model.mesh_facenum[mesh]
     return (
@@ -220,18 +221,22 @@ def _mesh(model: mujoco.MjModel, g: int) -> tuple[NDArray[np.floating], NDArray[
 
 
 def _triangles(
-    model: mujoco.MjModel, data: mujoco.MjData, geoms: list[int], frame: NDArray[np.float64]
+    model: mujoco.MjModel, data: mujoco.MjData, geoms: list[int], body: int
 ) -> Triangles:
-    """The geoms' triangles, as posed in `data`, in the frame whose world pose is `frame`, each geom's posed in float64 first."""
-    meshes = [_mesh(model, g) for g in geoms]
-    vertices = np.empty((sum(len(v) for v, _ in meshes), 3), dtype=np.float32)
-    faces = np.empty((sum(len(f) for _, f in meshes), 3), dtype=np.uint32)
-    rotation, position = frame[:3, :3], frame[:3, 3]
+    """The geoms' triangles, as posed in `data`, in `body`'s frame (the world's for the world body), each geom's posed in float64 first."""
+    meshes = [_mesh(model, geom) for geom in geoms]
+    vertex_count = sum(len(points) for points, _ in meshes)
+    vertices = np.empty((vertex_count, SPACE_DIMENSIONS), dtype=np.float32)
+    face_count = sum(len(triangles) for _, triangles in meshes)
+    faces = np.empty((face_count, TRIANGLE_CORNERS), dtype=np.uint32)
+    rotation = data.xmat[body].reshape(SPACE_DIMENSIONS, SPACE_DIMENSIONS)
+    position = data.xpos[body]
     vertex, face = 0, 0
-    for g, (local, triangles) in zip(geoms, meshes, strict=True):
+    for geom, (local, triangles) in zip(geoms, meshes, strict=True):
         world = (
-            np.asarray(local, dtype=np.float64) @ data.geom_xmat[g].reshape(3, 3).T
-            + data.geom_xpos[g]
+            np.asarray(local, dtype=np.float64)
+            @ data.geom_xmat[geom].reshape(SPACE_DIMENSIONS, SPACE_DIMENSIONS).T
+            + data.geom_xpos[geom]
         )
         vertices[vertex : vertex + len(local)] = (world - position) @ rotation
         faces[face : face + len(triangles)] = triangles + vertex
@@ -246,16 +251,16 @@ def _joined(parts: list[Triangles]) -> Triangles:
         return np.zeros((0, 3), dtype=np.float32), np.zeros((0, 3), dtype=np.uint32)
     if len(parts) == 1:
         return parts[0]
-    vertices = np.concatenate([v for v, _ in parts])
-    starts = np.cumsum([0, *(len(v) for v, _ in parts[:-1])])
+    vertices = np.concatenate([points for points, _ in parts])
+    starts = np.cumsum([0, *(len(points) for points, _ in parts[:-1])])
     faces = np.concatenate(
-        [f + np.uint32(start) for (_, f), start in zip(parts, starts, strict=True)]
+        [triangles + np.uint32(start) for (_, triangles), start in zip(parts, starts, strict=True)]
     )
     return vertices, faces
 
 
 def take_world_meshes(spec: mujoco.MjSpec) -> Triangles:
-    """The triangles a lidar sees of the world body's mesh geoms (each placed by its own offset and its mesh's scale, in no frame and with no reference pose, one geom per mesh), taken out of `spec` before MuJoCo compiles it: a compiled mesh's BVH, normals and polygons were most of a large scene's memory, and a ray scene casts none of them. A geom is seen as RayScene sees one: in a group below the hidden colliders' (COLLISION_GROUP), and not fully transparent. Each taken mesh is left a hidden centimetre tetrahedron, since deleting from a spec copies the whole model."""
+    """The triangles a lidar sees of the world body's mesh geoms (each placed by its own offset and its mesh's scale, in no frame and with no reference pose, one geom per mesh), taken out of `spec` before MuJoCo compiles it: a compiled mesh's BVH, normals and polygons were most of a large scene's memory, and a ray scene casts none of them. A geom is seen as RayScene sees one: in the scene's visible group (SCENE_VISUAL_GROUP), and not fully transparent. Each taken mesh is left a hidden centimetre tetrahedron, since deleting from a spec copies the whole model."""
     users: dict[str, int] = {}
     for geom in spec.geoms:
         if geom.type == mujoco.mjtGeom.mjGEOM_MESH:
@@ -275,8 +280,8 @@ def take_world_meshes(spec: mujoco.MjSpec) -> Triangles:
             continue
         material = spec.material(geom.material) if geom.material else None
         alpha = material.rgba[3] if material is not None else geom.rgba[3]
-        if geom.group < COLLISION_GROUP and alpha > 0:
-            vertices = np.asarray(mesh.uservert, dtype=np.float32).reshape(-1, 3)
+        if geom.group == SCENE_VISUAL_GROUP and alpha > 0:
+            vertices = np.asarray(mesh.uservert, dtype=np.float32).reshape(-1, SPACE_DIMENSIONS)
             if (
                 np.any(geom.pos != 0)
                 or np.any(geom.quat != [1, 0, 0, 0])
@@ -286,7 +291,8 @@ def take_world_meshes(spec: mujoco.MjSpec) -> Triangles:
                 rotation = Rotation.from_quat(geom.quat, scalar_first=True).as_matrix()
                 placed = (vertices * mesh.scale) @ rotation.T + geom.pos
                 vertices = placed.astype(np.float32)
-            taken.append((vertices, np.asarray(mesh.userface, dtype=np.uint32).reshape(-1, 3)))
+            faces = np.asarray(mesh.userface, dtype=np.uint32).reshape(-1, TRIANGLE_CORNERS)
+            taken.append((vertices, faces))
         mesh.uservert, mesh.userface = _TETRAHEDRON
         mesh.usernormal, mesh.usertexcoord, mesh.userfacenormal, mesh.userfacetexcoord = (
             [],
@@ -313,7 +319,7 @@ class RaySceneRaycaster:
         geometry.select_surfaces(excluded_bodies)
         model = geometry.model
         # The static triangles are taken where the data puts them: the scene's bodies at their authored poses.
-        mujoco.mj_kinematics(model, geometry.data)  # type: ignore[attr-defined]  # MuJoCo 4.0
+        mujoco.mj_kinematics(model, geometry.data)
         blind = {model.body(name).id for name in excluded_bodies}
         # The scene's visible group only, as MujocoRaycaster casts: the surfaces a camera sees, never the hidden colliders
         self._scene = RayScene(
@@ -325,11 +331,12 @@ class RaySceneRaycaster:
             world_triangles=world_triangles,
         )
         del world_triangles
-        self._seen_bodies = {
+        # The bodies the native scene has a surface of.
+        self.seen_bodies = frozenset(
             model.body(int(model.geom_bodyid[geom])).name
             for geom in range(model.ngeom)
             if _seen(model, geom, (SCENE_VISUAL_GROUP,), blind)
-        }
+        )
         self.body_ids, self._revision = geometry.body_ids, geometry.revision
         self._layout: tuple[str, ...] | None = None
         self._order = np.zeros(0, dtype=np.int64)
@@ -361,7 +368,11 @@ class RaySceneRaycaster:
         directions: NDArray[np.float64],
         exclude_body: str | None = None,
     ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-        if origins.shape != directions.shape or origins.ndim != 2 or origins.shape[1] != 3:
+        if (
+            origins.shape != directions.shape
+            or origins.ndim != 2
+            or origins.shape[1] != SPACE_DIMENSIONS
+        ):
             raise ValueError("ray origins and directions must be matching N x 3 arrays")
         if exclude_body is not None:
             self.check_excluded(exclude_body)
@@ -372,13 +383,9 @@ class RaySceneRaycaster:
         # Any finite hit counts (the lidar's range model cuts its returns); a miss is infinitely far, past the largest float.
         return self._scene.cast(origins[0], directions, sys.float_info.max)
 
-    def sees(self, body: str) -> bool:
-        """Whether the native scene includes a surface of this body."""
-        return body in self._seen_bodies
-
     def check_excluded(self, body: str) -> None:
         """Both packed sweeps and individual casts require the mount to be invisible."""
-        if self.sees(body):
+        if body in self.seen_bodies:
             raise ValueError(f"a ray scene sees {body!r}: leave it out when it loads")
 
     def close(self) -> None:

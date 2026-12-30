@@ -22,6 +22,7 @@ import numpy as np
 import pytest
 
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.protocol.encode import cbor
 from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
 from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
@@ -35,7 +36,7 @@ from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import (
     gpu_ray_scene_native,
 )
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
-from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
+from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster, UncastableSceneError
 from dimos.sim2.sensors.lidar.raycasters.test_ray_scene import pushers  # noqa: F401
 from dimos.sim2.state import (
     body_ids,
@@ -57,9 +58,29 @@ def test_auto_falls_back_only_when_native_backends_are_unavailable(mocker):
         lidar_render, "gpu_ray_scene_native", side_effect=RuntimeError("no adapter")
     )
     embree = mocker.patch.object(lidar_render, "ray_scene_native")
-    assert isinstance(config.make_raycaster(), RaySceneRaycaster)
+    assert isinstance(config.prepare_raycaster()(), RaySceneRaycaster)
     embree.side_effect = ImportError("no extension")
-    assert isinstance(config.make_raycaster(), MujocoRaycaster)
+    assert isinstance(config.prepare_raycaster()(), MujocoRaycaster)
+
+
+@pytest.mark.parametrize(("backend", "falls_back"), [("auto", True), ("embree", False)])
+def test_only_auto_falls_back_to_mujoco_for_a_scene_a_ray_scene_cannot_cast(
+    mocker, backend, falls_back
+):
+    config = lidar_render.RaycastConfig(lidar_backend=backend)
+    native_caster = mocker.Mock(spec=RaySceneRaycaster)
+    native_caster.load.side_effect = UncastableSceneError("a ray scene cannot cast against hfield")
+    mujoco_load = mocker.patch.object(MujocoRaycaster, "load")
+    scene = mocker.Mock()
+    if not falls_back:
+        with pytest.raises(UncastableSceneError):
+            config.load_raycaster(lambda: native_caster, scene, ("mount",))
+        mujoco_load.assert_not_called()
+        return
+    caster = config.load_raycaster(lambda: native_caster, scene, ("mount",))
+    assert isinstance(caster, MujocoRaycaster)
+    mujoco_load.assert_called_once_with(scene, ("mount",))
+    native_caster.close.assert_called_once()
 
 
 @pytest.mark.self_hosted
@@ -94,6 +115,13 @@ def test_packed_cloud_encodes_its_bytes_and_decodes_its_points():
     assert restored.seq == 7
     np.testing.assert_array_equal(restored.points_f32().reshape(-1, 3), points)
     assert restored.lcm_encode() == cloud.lcm_encode()
+    # CBOR transports decode by the sent class: it comes back packed, as sent.
+    received = cbor.decode(cbor.encode(cloud))
+    assert isinstance(received, PackedPointCloud2) and not received._decoded
+    assert (received.frame_id, received.seq) == ("lidar_link", 7)
+    assert received.ts == pytest.approx(12.5)
+    assert received.lcm_encode() == cloud.lcm_encode()
+    np.testing.assert_array_equal(received.points_f32().reshape(-1, 3), points)
 
 
 @pytest.mark.self_hosted  # MuJoCo's native USD importer and a GPU with ray queries.
@@ -243,7 +271,8 @@ def test_the_gpu_renderer_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves
     assert gpu_scan.frame_id == cpu_scan.frame_id and gpu_scan.ts == cpu_scan.ts
     assert len(cpu_scan.points_f32()) // 3 > 1000
     keys = [
-        c.offset_times_u32().astype(np.int64) * 256 + c.lines_u8() for c in (gpu_scan, cpu_scan)
+        scan.offset_times_u32().astype(np.int64) * 256 + scan.lines_u8()
+        for scan in (gpu_scan, cpu_scan)
     ]
     common, mine, theirs = np.intersect1d(*keys, return_indices=True)
     assert len(common) >= 0.999 * max(map(len, keys))
@@ -303,15 +332,16 @@ def test_large_sweep_uses_motion_batches_when_it_exceeds_the_adapter_limit(mocke
     sweep.gpu.sweep.assert_not_called()
 
 
-def test_packed_sweep_rejects_a_visible_mount():
-    raycaster = GpuRaySceneRaycaster.__new__(GpuRaySceneRaycaster)
-    raycaster._seen_bodies = {"mount"}
+def test_packed_sweep_rejects_a_visible_mount(mocker):
+    raycaster = mocker.Mock(spec=GpuRaySceneRaycaster, seen_bodies=frozenset({"mount"}))
+    raycaster.check_excluded = partial(GpuRaySceneRaycaster.check_excluded, raycaster)
     sensor = LidarConfig("mount", pattern=partial(AiryScan, 1), publish_truth=False)
     with pytest.raises(ValueError, match="leave it out"):
         GpuLidarSweep(sensor, lambda _: None).open(raycaster)
 
 
 def test_first_embree_download_has_a_writable_parent(tmp_path, mocker):
+    mocker.patch.object(native.platform, "machine", return_value="x86_64")
     mocker.patch.object(native, "get_generated_data_dir", side_effect=lambda path: tmp_path / path)
 
     def download(url, archive):
@@ -320,6 +350,14 @@ def test_first_embree_download_has_a_writable_parent(tmp_path, mocker):
     mocker.patch.object(native.urllib.request, "urlretrieve", side_effect=download)
     with pytest.raises(RuntimeError, match="sha256"):
         native._embree_linux()
+
+
+def test_arm_linux_has_no_embree_so_auto_moves_on(mocker):
+    mocker.patch.object(native.platform, "machine", return_value="aarch64")
+    download = mocker.patch.object(native.urllib.request, "urlretrieve")
+    with pytest.raises(ImportError, match="aarch64"):
+        native._embree_linux()
+    download.assert_not_called()
 
 
 def test_auto_probes_once_in_module_build(mocker):

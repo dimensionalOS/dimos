@@ -18,6 +18,11 @@ use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 use std::sync::{Arc, OnceLock};
 
+use crate::constants::{
+    BUFFER_TYPE_INDEX, BUFFER_TYPE_VERTEX, BUILD_QUALITY_HIGH, FORMAT_FLOAT3, FORMAT_UINT3,
+    GEOMETRY_TYPE_TRIANGLE, INVALID_GEOMETRY_ID, PACKET, SCENE_FLAG_ROBUST,
+};
+
 // rtcore_ray.h's RTCRay and RTCHit (RTC_MAX_INSTANCE_LEVEL_COUNT 1, with instance arrays).
 #[repr(C, align(16))]
 struct Ray {
@@ -48,9 +53,6 @@ struct RayHit {
     hit: Hit,
 }
 
-/// Rays cast together in one packet.
-const PACKET: usize = 16;
-
 // rtcore_ray.h's RTCRay16 and RTCHit16.
 #[repr(C, align(64))]
 struct RayPacket {
@@ -80,16 +82,6 @@ struct RayHitPacket {
     ray: RayPacket,
     hit: HitPacket,
 }
-
-// rtcore_*.h's enum values.
-const GEOMETRY_TYPE_TRIANGLE: i32 = 0;
-const BUFFER_TYPE_INDEX: i32 = 0;
-const BUFFER_TYPE_VERTEX: i32 = 1;
-const FORMAT_UINT3: i32 = 0x5003;
-const FORMAT_FLOAT3: i32 = 0x9003;
-const SCENE_FLAG_ROBUST: i32 = 1 << 2;
-const BUILD_QUALITY_HIGH: i32 = 2;
-const INVALID_GEOMETRY_ID: u32 = u32::MAX;
 
 // Found through the linker's search path: nix puts Embree there (crate.nix), a local build passes -L.
 #[link(name = "embree4")]
@@ -153,8 +145,15 @@ impl Drop for SceneHandle {
 }
 
 impl Mesh {
-    /// A BVH over `faces` (vertex indices) of `vertices`, in float32 as Open3D builds its own.
-    pub fn new(vertices: &[[f32; 3]], faces: &[[u32; 3]]) -> Mesh {
+    /// A BVH over `faces` (vertex indices) of `vertices`, in float32 as Open3D builds its own; an error when a face names a vertex past the end, which Embree would read out of bounds.
+    pub fn new(vertices: &[[f32; 3]], faces: &[[u32; 3]]) -> Result<Mesh, String> {
+        if faces
+            .iter()
+            .flatten()
+            .any(|&vertex| vertex as usize >= vertices.len())
+        {
+            return Err("a face names a vertex the mesh does not have".into());
+        }
         let device = device().0;
         unsafe {
             let scene = rtcNewScene(device);
@@ -185,9 +184,9 @@ impl Mesh {
             rtcAttachGeometry(scene, geometry);
             rtcReleaseGeometry(geometry);
             rtcCommitScene(scene);
-            Mesh {
+            Ok(Mesh {
                 scene: Arc::new(SceneHandle(scene)),
-            }
+            })
         }
     }
 
@@ -195,9 +194,9 @@ impl Mesh {
     pub fn cast(&self, origin: [f64; 3], direction: [f64; 3]) -> (f64, [f64; 3]) {
         let mut rayhit = RayHit {
             ray: Ray {
-                org: origin.map(|x| x as f32),
+                org: origin.map(|coordinate| coordinate as f32),
                 tnear: 0.0,
-                dir: direction.map(|x| x as f32),
+                dir: direction.map(|component| component as f32),
                 time: 0.0,
                 tfar: f32::INFINITY,
                 mask: u32::MAX,
@@ -286,5 +285,5 @@ fn hit_of(geom_id: u32, tfar: f32, ng: [f32; 3], direction: [f64; 3]) -> (f64, [
     } else {
         0.0
     };
-    (tfar as f64, normal.map(|n| n * flip))
+    (tfar as f64, normal.map(|component| component * flip))
 }

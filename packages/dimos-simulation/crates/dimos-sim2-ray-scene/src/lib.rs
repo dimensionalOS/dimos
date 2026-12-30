@@ -14,6 +14,7 @@
 
 //! sim2's ray casts in Rust: a scene of Embree BVHs and MuJoCo's analytic geoms.
 
+pub mod constants;
 pub mod embree;
 pub mod scene;
 pub mod shapes;

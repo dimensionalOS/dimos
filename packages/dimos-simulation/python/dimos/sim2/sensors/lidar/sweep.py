@@ -123,15 +123,13 @@ class LidarSweep:
         if self._history and sample.header.time_ns <= self._history[-1].header.time_ns:
             return None
         self._history.append(sample)
+        # Two sweeps of poses bound the history, whatever the observation rate.
         cutoff = sample.header.time_ns - round(2e9 / scan_hz)
         while len(self._history) > 2 and self._history[1].header.time_ns < cutoff:
             self._history.popleft()
-        if len(self._history) > 4096:
-            raise ValueError("lidar history exceeds the bounded input budget")
         if not due:
             return None
-        # Observations bracket a scan boundary. A late sample cannot move the
-        # boundary, or consecutive sweeps overlap and leave gaps.
+        # A late sample cannot move the scan boundary, or consecutive sweeps would overlap and leave gaps.
         start = self._sampling.next_ns - 2 * self._sampling.period_ns
         if start < self._history[0].header.time_ns:
             self._count("gaps")
@@ -160,7 +158,9 @@ class LidarSweep:
         for bucket in np.unique(buckets):
             indices = np.flatnonzero(buckets == bucket)
             stamp = start + int(offsets[indices[0]])
-            state = next((s for s in reversed(self._history) if s.header.time_ns <= stamp), None)
+            state = next(
+                (held for held in reversed(self._history) if held.header.time_ns <= stamp), None
+            )
             if state is None or stamp - state.header.time_ns > sensor.max_pose_gap_ns:
                 self._count("gaps")
                 return None
@@ -183,8 +183,7 @@ class LidarSweep:
             world_points.append(origins[keep] + world_rays[keep] * distance[keep, None])
             times.append(offsets[indices[keep]])
             channels.append(lines[indices[keep]])
-        # Each raw point is in the sensor axes at its own firing time. No
-        # simulator pose is used to deskew these estimator inputs.
+        # Each raw point is in the sensor axes at its own firing time, never deskewed by a simulator pose.
         timing = self.timing(start, np.concatenate(times))
         if timing is None:
             return None
@@ -199,7 +198,7 @@ class LidarSweep:
         )
         world = PointCloud2.from_numpy(
             np.concatenate(world_points).astype(np.float32),
-            frame_id="world",
+            frame_id=sensor.world_frame_id,
             timestamp=scan_stamp,
             offset_times=offsets_out,
         )

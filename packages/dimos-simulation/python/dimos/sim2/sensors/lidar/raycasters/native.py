@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The sim2_ray_scene extension (Rust and Embree, the crate in packages/dimos-simulation/crates): an install ships it beside this file, a checkout builds it: with nix on macOS, and on Linux with cargo against Intel's Embree release, since a nix glibc newer than the system's cannot load into the venv's Python."""
+"""The sim2_ray_scene extension (Rust and Embree, the crate in packages/dimos-simulation/crates), built only in a checkout: with nix on macOS, and on x86_64 Linux with cargo against Intel's Embree release, since a nix glibc newer than the system's cannot load into the venv's Python. Wheels ship no extension, so an install's auto lidar backend falls back to MuJoCo."""
 
 from collections.abc import Callable
 import fcntl
@@ -21,6 +21,7 @@ import importlib
 import importlib.machinery
 import importlib.util
 from pathlib import Path
+import platform
 import subprocess
 import sys
 import tarfile
@@ -39,7 +40,7 @@ _loaded: list[ModuleType] = []
 
 
 def ray_scene_native() -> ModuleType:
-    """The Embree ray scene extension: an install's, else a checkout's build."""
+    """The Embree ray scene extension, as a checkout builds it."""
     with _loading:
         if not _loaded:
             _loaded.append(load_extension(NAME, lambda: nix_build(CRATE, NAME), _cargo_build))
@@ -49,7 +50,7 @@ def ray_scene_native() -> ModuleType:
 def load_extension(
     name: str, nix_built: Callable[[], Path], cargo_built: Callable[[], Path]
 ) -> ModuleType:
-    """Extension ``name`` as installed in this package, else built in a checkout: by cargo on Linux (where a nix glibc newer than the system's cannot load into the venv's Python), by nix elsewhere."""
+    """Extension ``name`` if one was put beside this module, else built in a checkout: by cargo on Linux (where a nix glibc newer than the system's cannot load into the venv's Python), by nix elsewhere."""
     try:
         return importlib.import_module(f"{__package__}.{name}")
     except ModuleNotFoundError as exc:
@@ -68,7 +69,7 @@ def load_extension(
     return module
 
 
-# Intel's Linux build of Embree, linked against an old glibc so any distro's Python loads it.
+# Intel's Linux build of Embree (x86_64 only), linked against an old glibc so any distro's Python loads it.
 EMBREE_LINUX = (
     "https://github.com/RenderKit/embree/releases/download/v4.4.0/embree-4.4.0.x86_64.linux.tar.gz",
     "cb3d4402537fc9165c76c3316b8953dcfea523cd1eaf588e2de7639864ee3c57",
@@ -98,6 +99,8 @@ def _cargo_build() -> Path:
 
 def _embree_linux() -> Path:
     """Embree's lib folder, downloaded and checked against its hash the first time."""
+    if platform.machine() != "x86_64":
+        raise ImportError(f"Intel's Embree release has no {platform.machine()} Linux build")
     url, sha256 = EMBREE_LINUX
     root = get_generated_data_dir(f"sim2/embree_{sha256[:12]}")
     library = root / "lib"

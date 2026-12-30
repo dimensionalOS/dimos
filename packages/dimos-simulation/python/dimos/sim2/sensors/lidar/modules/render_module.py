@@ -15,11 +15,13 @@
 """One lidar worker casts every lidar device's sweeps on one copy of the scene and publishes them on the devices' own outputs."""
 
 from collections.abc import Callable
+import threading
 from typing import Any, ClassVar
 
 from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
+from dimos.core.module_events import ModuleEvent
 from dimos.core.stream import Transport
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.world_msgs.WorldState import WorldState
@@ -31,6 +33,9 @@ from dimos.sim2.sensors.lidar.raycasters.lidar_render import RaycastConfig
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
 from dimos.sim2.sensors.poses import _PoseSensorModule
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
 
 
 class LidarRenderConfig(RaycastConfig):
@@ -55,6 +60,11 @@ class LidarRenderModule(_PoseSensorModule):
         # Each lidar's due sweep (its start, ns), cast once no newer observation is queued.
         self._pending: dict[str, int] = {}
         self._raycasters: list[Raycaster] = []
+        # Each served device's lidar frame, its RPC client (None while it is not running), and the devices to read again before the next sweep.
+        self._frames: dict[str, str] = {}
+        self._devices: dict[str, Any] = {}
+        self._rebinds: set[str] = set()
+        self._devices_lock = threading.Lock()
 
     def _configure(self, modules: list[Any]) -> None:
         """Resolve the lidar devices from discovery after every device has started."""
@@ -62,7 +72,8 @@ class LidarRenderModule(_PoseSensorModule):
             return
         if not self.config.lidars or len(set(self.config.lidars)) != len(self.config.lidars):
             raise ValueError("a lidar renderer requires a nonempty list of unique lidar names")
-        name = self.config.instance_name or type(self).__name__
+        self.register_disposable(Disposable(self._unbind_all))
+        devices = {}
         for requested in self.config.lidars:
             device_name = (
                 requested.lstrip("/")
@@ -72,13 +83,78 @@ class LidarRenderModule(_PoseSensorModule):
             matches = [module for module in modules if module.instance_name == device_name]
             if len(matches) != 1 or "lidar_config" not in matches[0].rpcs:
                 raise ValueError(f"no lidar device named {device_name!r}")
-            device = matches[0]
-            outputs = {port.name: port.transport for port in device.get_stream_descriptors()}
-            lidar, pointcloud = outputs["lidar"].build(), outputs["pointcloud"].build()
-            for transport in (lidar, pointcloud):
-                self.register_disposable(Disposable(transport.stop))
-            self.add_lidar(device.lidar_config(name), lidar, pointcloud, device_name)
+            devices[device_name] = matches[0]
+            self._bind(device_name, matches[0])
+        with self._devices_lock:
+            self._devices = devices
+        self.watch_modules(self._on_device_event)
         super()._configure(modules)
+
+    def _bind(self, device_name: str, device: Any) -> None:
+        """Cast ``device``'s lidar, as its config and transports are now."""
+        outputs = {port.name: port.transport for port in device.get_stream_descriptors()}
+        lidar = outputs["lidar"].build()
+        try:
+            pointcloud = outputs["pointcloud"].build()
+        except BaseException:
+            lidar.stop()
+            raise
+        sensor = device.lidar_config(self.config.instance_name or type(self).__name__)
+        try:
+            self.add_lidar(sensor, lidar, pointcloud, device_name)
+        except BaseException:
+            lidar.stop()
+            pointcloud.stop()
+            raise
+        self._frames[device_name] = sensor.frame_id
+
+    def _unbind(self, device_name: str) -> None:
+        """Stop casting ``device_name``'s lidar."""
+        frame = self._frames.pop(device_name, None)
+        if frame is None:
+            return
+        self._sweeps.pop(frame).close()
+        self._pending.pop(frame, None)
+        self._publication_rates.pop(frame).stop()
+        for transport in self._outputs.pop(frame):
+            transport.stop()
+
+    def _unbind_all(self) -> None:
+        for device_name in list(self._frames):
+            self._unbind(device_name)
+
+    def _on_device_event(self, event: ModuleEvent) -> None:
+        with self._devices_lock:
+            if event.name not in self._devices:
+                return
+            if event.gone:
+                self._devices[event.name] = None
+            elif event.event == "module_started" and self._devices[event.name] is None:
+                self._devices[event.name] = self.module_client(event)
+            else:
+                return
+            self._rebinds.add(event.name)
+
+    def _apply_rebinds(self) -> None:
+        """On the worker: drop stopped devices, cast restarted ones as they are now, reopening the scene for their sweeps."""
+        with self._devices_lock:
+            pending = {name: self._devices[name] for name in self._rebinds}
+            self._rebinds.clear()
+        for device_name, device in pending.items():
+            self._unbind(device_name)
+            if device is None:
+                continue
+            try:
+                self._bind(device_name, device)
+            except Exception as error:
+                logger.error(
+                    "Lidar device could not be served", lidar=device_name, error=repr(error)
+                )
+                with self._stats_lock:
+                    self._stats["error"] = repr(error)
+        if any(name in self._frames for name in pending):
+            self._close_raycasters()
+            self.open_sensor(self._scene)
 
     def add_lidar(
         self,
@@ -95,7 +171,7 @@ class LidarRenderModule(_PoseSensorModule):
         self._publication_rates[sensor.frame_id] = PublicationRate(
             self, f"{label}: lidar", sensor.scan_hz
         )
-        self._counts[sensor.frame_id] = 0
+        self._counts.setdefault(sensor.frame_id, 0)
 
     @rpc
     def build(self) -> None:
@@ -103,7 +179,8 @@ class LidarRenderModule(_PoseSensorModule):
         self._factory = self.config.prepare_raycaster()
 
     def open_sensor(self, scene: UsdModel) -> None:
-        factory = getattr(self, "_factory", self.config.make_raycaster)
+        # build() prepares the factory; a module opened without it prepares one now.
+        factory = getattr(self, "_factory", None) or self.config.prepare_raycaster()
         try:
             self._open_scene(scene, factory)
         except BaseException:
@@ -120,9 +197,8 @@ class LidarRenderModule(_PoseSensorModule):
 
         def load(excluded: tuple[str, ...]) -> Raycaster:
             nonlocal loads
-            caster = factory()
+            caster = self.config.load_raycaster(factory, scene, excluded)
             self._raycasters.append(caster)
-            caster.load(scene, excluded)
             loads += 1
             return caster
 
@@ -131,7 +207,7 @@ class LidarRenderModule(_PoseSensorModule):
             shared = False
             for sweep in sweeps:
                 frame = sweep.sensor.frame_id
-                if isinstance(raycaster, RaySceneRaycaster) and raycaster.sees(frame):
+                if isinstance(raycaster, RaySceneRaycaster) and frame in raycaster.seen_bodies:
                     # Hide only this lidar's housing. The other lidars still see it.
                     sweep.open(load((*excluded, frame)))
                 else:
@@ -145,6 +221,8 @@ class LidarRenderModule(_PoseSensorModule):
             self._stats["scene_loads"] = self._stats.get("scene_loads", 0) + loads
 
     def acquire(self, sample: WorldState, *, latest: bool = True) -> None:
+        if self._rebinds:
+            self._apply_rebinds()
         # Every sample goes into every lidar's pose history; a sweep is cast once the queue is drained, and a lidar whose next sweep came due before then drops the older one.
         for frame, sweep in self._sweeps.items():
             self._publication_rates[frame].begin()
@@ -186,6 +264,9 @@ class LidarRenderModule(_PoseSensorModule):
     def close_sensor(self) -> None:
         for sweep in self._sweeps.values():
             sweep.close()
+        self._close_raycasters()
+
+    def _close_raycasters(self) -> None:
         for raycaster in self._raycasters:
             raycaster.close()
         self._raycasters.clear()

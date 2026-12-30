@@ -66,7 +66,7 @@ class MujocoRaycaster:
                 1e6,
             )
         else:
-            for i, (origin, direction) in enumerate(zip(origins, directions, strict=True)):
+            for ray, (origin, direction) in enumerate(zip(origins, directions, strict=True)):
                 mujoco.mj_multiRay(
                     self.geometry.model,
                     self.geometry.data,
@@ -75,9 +75,9 @@ class MujocoRaycaster:
                     self._groups,
                     True,
                     excluded,
-                    hit[i : i + 1],
-                    distances[i : i + 1],
-                    normals[i],
+                    hit[ray : ray + 1],
+                    distances[ray : ray + 1],
+                    normals[ray],
                     1,
                     1e6,
                 )

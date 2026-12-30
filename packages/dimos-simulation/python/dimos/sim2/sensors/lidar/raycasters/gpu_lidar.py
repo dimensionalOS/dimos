@@ -49,7 +49,7 @@ _loaded: list[ModuleType] = []
 
 
 def gpu_ray_scene_native() -> ModuleType:
-    """The GPU ray scene extension: an install's, else a checkout's build."""
+    """The GPU ray scene extension, as a checkout builds it."""
     with _loading:
         if not _loaded:
             _loaded.append(load_extension(NAME, lambda: nix_build(CRATE, NAME), _cargo_build))
@@ -94,7 +94,9 @@ class GpuRaySceneRaycaster(RaySceneRaycaster):
         )
 
     def scene_poses(self, sample: WorldState) -> Poses:
-        """Where ``sample`` puts what the rays see (the poses at load when nothing moves)."""
+        """Where ``sample`` puts what the rays see (the poses at load when nothing moves), refusing a sample of another scene as set_poses does."""
+        if sample.incremental or sample.model_revision != self._revision:
+            raise ValueError("body pose sample does not match the resolved scene")
         if self._scene.moves:
             self.set_poses(sample)
         return self._scene.poses
@@ -120,15 +122,38 @@ def _point_fields() -> list[PointField]:
 class PackedPointCloud2(PointCloud2):
     """A PointCloud2 whose wire bytes the GPU packed: encoding sends them as they are, and its points are decoded only if something in this process reads them."""
 
-    def __init__(self, data: bytes, point_step: int, frame_id: str, ts: float) -> None:
+    def __init__(
+        self,
+        data: bytes,
+        point_step: int,
+        frame_id: str,
+        ts: float,
+        fields: list[PointField] | None = None,
+    ) -> None:
         self._packed, self._point_step, self._decoded = data, point_step, False
+        # The points' fields: the extension's layout, or the sender's for a received cloud (which needs no extension).
+        self._fields = _point_fields() if fields is None else fields
         super().__init__(frame_id=frame_id, ts=ts)
+
+    @classmethod
+    def lcm_decode(cls, data: bytes) -> PackedPointCloud2:
+        """A sent packed cloud as it was, its points still decoded only if read (CBOR transports decode by the sent class)."""
+        msg = LCMPointCloud2.lcm_decode(data)
+        stamp = msg.header.stamp
+        cloud = cls(
+            bytes(msg.data),
+            msg.point_step,
+            msg.header.frame_id,
+            stamp.sec + stamp.nsec / 1e9,
+            list(msg.fields),
+        )
+        cloud.seq = msg.header.seq
+        return cloud
 
     def __getstate__(self) -> dict[str, object]:
         # Packed bytes remain authoritative. Never pickle a decoded Open3D cache.
-        return {
-            key: self.__dict__[key] for key in ("_packed", "_point_step", "frame_id", "ts", "seq")
-        }
+        keys = ("_packed", "_point_step", "_fields", "frame_id", "ts", "seq")
+        return {key: self.__dict__[key] for key in keys}
 
     def __setstate__(self, state: dict[str, object]) -> None:
         self.__dict__.update(state)
@@ -158,7 +183,7 @@ class PackedPointCloud2(PointCloud2):
         msg.header.stamp = Time(sec=seconds, nsec=nanos)
         count = len(self)
         msg.height, msg.width = (1, count) if count else (0, 0)
-        msg.fields = _point_fields()
+        msg.fields = self._fields
         msg.fields_length = len(msg.fields)
         msg.point_step = self._point_step
         msg.row_step = self._point_step * count
@@ -203,8 +228,7 @@ class GpuLidarSweep(LidarSweep):
         steps, offsets = self._gpu_pattern.steps(start, duration)
         if not offsets.size:
             return None
-        # Native points carry uint32 simulation offsets. For longer sweeps keep
-        # int64 through the normal per-bucket path until acquisition time is mapped.
+        # Native points carry uint32 offsets: a longer sweep keeps int64 offsets on the per-bucket path.
         if offsets.min() < 0 or offsets.max() > np.iinfo(np.uint32).max:
             return super().cast(start)
         # A long scan can fit the timestamp field but exceed a single dispatch.
@@ -216,7 +240,9 @@ class GpuLidarSweep(LidarSweep):
         positions, rotations, poses = [], [], []
         for interval in intervals:
             stamp = start + int(offsets[np.argmax(held == interval)])
-            state = next((s for s in reversed(self._history) if s.header.time_ns <= stamp), None)
+            state = next(
+                (held for held in reversed(self._history) if held.header.time_ns <= stamp), None
+            )
             if state is None or stamp - state.header.time_ns > sensor.max_pose_gap_ns:
                 self._count("gaps")
                 return None
@@ -241,8 +267,7 @@ class GpuLidarSweep(LidarSweep):
         )
         native = gpu_ray_scene_native()
         step = native.POINT_STEP
-        # Map the retained returns through exactly the same acquisition stamps
-        # as the CPU path. Leave the other packed fields on the fast path.
+        # The returns' times map through the CPU path's acquisition stamps; the other packed fields stay as packed.
         field = next(offset for name, offset, _ in native.POINT_FIELDS if name == "offset_time")
         layout = np.dtype(
             {"names": ["time"], "formats": ["<u4"], "offsets": [field], "itemsize": step}
@@ -272,6 +297,6 @@ def _returns(model: Any) -> dict[str, Any]:
     out: dict[str, Any] = {name: float(getattr(model, name)) for name in names}
     # The GPU keeps returns out to the detection range of the surfaces' (default) reflectivity, as the CPU's returns do.
     out["max_range"] = float(model.detection_range(model.default_reflectivity))
-    out["incidence_deg"] = [float(x) for x in model.incidence_deg]
-    out["incidence_p_return"] = [float(x) for x in model.incidence_p_return]
+    out["incidence_deg"] = [float(angle) for angle in model.incidence_deg]
+    out["incidence_p_return"] = [float(chance) for chance in model.incidence_p_return]
     return out

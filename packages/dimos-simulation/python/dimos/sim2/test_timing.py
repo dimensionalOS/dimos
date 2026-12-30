@@ -72,9 +72,9 @@ def run_with_pause(sim, command, mocker):
     assert status["late_steps"] == 1
     assert status["accepted_commands"] == status["expired_targets"] == 1
     # Physics takes every step, but the pause is in every stamp: the target's 100 ms of wall time ran out during it.
-    assert [s.header.sequence for s in frames] == list(range(51))
-    assert all(measured_ns(s) == s.header.time_ns for s in frames)
-    gaps = [b.header.time_ns - a.header.time_ns for a, b in pairwise(frames)]
+    assert [frame.header.sequence for frame in frames] == list(range(51))
+    assert all(measured_ns(frame) == frame.header.time_ns for frame in frames)
+    gaps = [later.header.time_ns - earlier.header.time_ns for earlier, later in pairwise(frames)]
     assert gaps[20] == pytest.approx(162 * MS, abs=MS)
     assert max(gaps[:20] + gaps[21:]) < 3 * MS
     assert expirations[0] == frames[21].header.time_ns
@@ -115,8 +115,7 @@ async def test_a_host_pause_is_in_every_stamp_and_expires_a_target_on_wall_time(
         ):
             cleanup.callback(port.subscribe(output.append))
 
-        # Process queued samples after the run. A worker's current wall time
-        # must never replace a sample's original acquisition timestamp.
+        # Queued samples are processed after the run: a worker's wall time never replaces a sample's acquisition stamp.
         for state in frames:
             await imu.handle_observations(state)
             await encoder.handle_observations(state)
@@ -127,8 +126,8 @@ async def test_a_host_pause_is_in_every_stamp_and_expires_a_target_on_wall_time(
         # Every reading carries its frame's wall-clock capture, so the pause is in them too, sim streams included.
         expected = [(ORIGIN + ms * MS) / NS_PER_SECOND for ms in (0, 20, 40, 202, 220, 240)]
         for readings in (imus, joints, control_imus, control_joints):
-            assert [r.ts for r in readings] == pytest.approx(expected, abs=1e-6)
-        assert [r.position for r in joints] == [r.position for r in control_joints]
+            assert [reading.ts for reading in readings] == pytest.approx(expected, abs=1e-6)
+        assert [joint.position for joint in joints] == [joint.position for joint in control_joints]
         # The pause left 160 ms of wall time without poses, so the sweep over it is dropped, not cast from stale ones.
         assert scans == []
 

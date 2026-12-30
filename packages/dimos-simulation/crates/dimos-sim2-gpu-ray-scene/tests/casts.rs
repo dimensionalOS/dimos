@@ -64,17 +64,17 @@ fn poses(
     rounded: &[([f64; 3], [f64; 9])],
 ) -> Poses {
     Poses {
-        body_pos: bodies.iter().map(|b| b.0).collect(),
-        body_mat: bodies.iter().map(|b| b.1).collect(),
-        plane_pos: planes.iter().map(|b| b.0).collect(),
-        plane_mat: planes.iter().map(|b| b.1).collect(),
-        rounded_pos: rounded.iter().map(|b| b.0).collect(),
-        rounded_mat: rounded.iter().map(|b| b.1).collect(),
+        body_pos: bodies.iter().map(|pose| pose.0).collect(),
+        body_mat: bodies.iter().map(|pose| pose.1).collect(),
+        plane_pos: planes.iter().map(|pose| pose.0).collect(),
+        plane_mat: planes.iter().map(|pose| pose.1).collect(),
+        rounded_pos: rounded.iter().map(|pose| pose.0).collect(),
+        rounded_mat: rounded.iter().map(|pose| pose.1).collect(),
     }
 }
 
-fn close(a: f64, b: f64) -> bool {
-    (a - b).abs() < 1e-4
+fn close(actual: f64, expected: f64) -> bool {
+    (actual - expected).abs() < 1e-4
 }
 
 #[test]
@@ -148,20 +148,20 @@ fn casts_a_sweep_in_ray_order_from_each_buckets_pose() {
         for beam in 0..beams {
             // Beam 0 points up and never hits; the others point down at growing angles.
             let elevation = if beam == 0 { 0.5 } else { -0.2 * beam as f64 };
-            let d = [
+            let direction = [
                 elevation.cos() * azimuth.cos(),
                 -elevation.cos() * azimuth.sin(),
                 elevation.sin(),
             ];
-            pattern.push(d.map(|x| x as f32));
+            pattern.push(direction.map(|component| component as f32));
         }
     }
     let lidar = sim2_gpu_ray_scene::scene::Lidar::new(&scene, &pattern, beams, None).unwrap();
     let plane = poses(&[], &[([0.0, 0.0, -1.0], IDENTITY)], &[]);
     // 20 steps (more than a turn), two buckets: the second sensor pose is 1 m higher.
     let steps: Vec<u64> = (0..20).collect();
-    let offsets: Vec<u32> = (0..20).map(|s| s * 1000).collect();
-    let buckets: Vec<u32> = (0..20).map(|s| (s >= 10) as u32).collect();
+    let offsets: Vec<u32> = (0..20).map(|step| step * 1000).collect();
+    let buckets: Vec<u32> = (0..20).map(|step| (step >= 10) as u32).collect();
     let sweep = Sweep {
         steps: &steps,
         offsets_ns: &offsets,
@@ -176,21 +176,24 @@ fn casts_a_sweep_in_ray_order_from_each_buckets_pose() {
     };
     let bytes = lidar.sweep(&mut scene, &sweep).unwrap();
     assert_eq!(bytes.len(), 20 * 3 * POINT_STEP);
-    for (i, point) in bytes.chunks(POINT_STEP).enumerate() {
-        let f = |at: usize| f32::from_le_bytes(point[at..at + 4].try_into().unwrap());
+    for (index, point) in bytes.chunks(POINT_STEP).enumerate() {
+        let float_at = |at: usize| f32::from_le_bytes(point[at..at + 4].try_into().unwrap());
         let offset = u32::from_le_bytes(point[16..20].try_into().unwrap());
-        let (step, beam) = (i / 3, i % 3 + 1);
+        let (step, beam) = (index / 3, index % 3 + 1);
         assert_eq!(offset, step as u32 * 1000);
         assert_eq!(point[21] as usize, beam);
         // In the sensor's frame the ground is 1 m down for the first bucket and 2 m for the second.
         let below = if step >= 10 { -2.0 } else { -1.0 };
-        assert!((f(8) - below).abs() < 1e-4, "point {i}: z {}", f(8));
+        assert!(
+            (float_at(8) - below).abs() < 1e-4,
+            "point {index}: z {}",
+            float_at(8)
+        );
         let expected = pattern[(step % steps_a_turn) * beams as usize + beam];
         let range = below / expected[2];
-        assert!((f(0) - expected[0] * range).abs() < 1e-3);
+        assert!((float_at(0) - expected[0] * range).abs() < 1e-3);
     }
-    // The nearest raw hit is 1/sin(0.6) = 1.771 m. With the same seed,
-    // some measurements move inside 1.76 m after applying range noise.
+    // The nearest raw hit is 1/sin(0.6) = 1.771 m: none is within 1.76 m until range noise moves some inside.
     let limited = Sweep {
         max_range: 1.76,
         ..sweep
@@ -225,10 +228,10 @@ fn casts_noise_and_dropout_from_the_return_model() {
         incidence_p_return: vec![0.5, 0.5],
     };
     let lidar = sim2_gpu_ray_scene::scene::Lidar::new(&scene, &pattern, 1, Some(returns)).unwrap();
-    let n = 20000u64;
-    let steps: Vec<u64> = (0..n).collect();
-    let offsets = vec![0u32; n as usize];
-    let buckets = vec![0u32; n as usize];
+    let rays = 20000u64;
+    let steps: Vec<u64> = (0..rays).collect();
+    let offsets = vec![0u32; rays as usize];
+    let buckets = vec![0u32; rays as usize];
     let none = poses(&[], &[], &[]);
     let sweep = Sweep {
         steps: &steps,
@@ -245,12 +248,17 @@ fn casts_noise_and_dropout_from_the_return_model() {
     let bytes = lidar.sweep(&mut scene, &sweep).unwrap();
     let ranges: Vec<f64> = bytes
         .chunks(POINT_STEP)
-        .map(|p| f32::from_le_bytes(p[0..4].try_into().unwrap()) as f64)
+        .map(|point| f32::from_le_bytes(point[0..4].try_into().unwrap()) as f64)
         .collect();
-    let kept = ranges.len() as f64 / n as f64;
+    let kept = ranges.len() as f64 / rays as f64;
     assert!((kept - 0.5).abs() < 0.02, "kept {kept}");
     let mean = ranges.iter().sum::<f64>() / ranges.len() as f64;
-    let std = (ranges.iter().map(|r| (r - mean).powi(2)).sum::<f64>() / ranges.len() as f64).sqrt();
+    let std = (ranges
+        .iter()
+        .map(|range| (range - mean).powi(2))
+        .sum::<f64>()
+        / ranges.len() as f64)
+        .sqrt();
     assert!((mean - 10.0).abs() < 1e-3, "mean {mean}");
     assert!((std - 0.01).abs() < 1e-3, "std {std}");
     // The same seed repeats the sweep.
@@ -262,26 +270,30 @@ fn casts_only_once_every_mesh_is_built() {
     // A large static grid and nine body boxes around the origin: a TLAS built over an unfinished BLAS misses or misplaces them.
     let mut grid = (Vec::new(), Vec::new());
     let side = 400u32;
-    for i in 0..=side {
-        for j in 0..=side {
+    for row in 0..=side {
+        for column in 0..=side {
             grid.0
-                .push([i as f32 * 0.25 - 50.0, j as f32 * 0.25 - 50.0, -3.0]);
+                .push([row as f32 * 0.25 - 50.0, column as f32 * 0.25 - 50.0, -3.0]);
         }
     }
-    for i in 0..side {
-        for j in 0..side {
-            let v = i * (side + 1) + j;
-            grid.1.push([v, v + 1, v + side + 1]);
-            grid.1.push([v + 1, v + side + 2, v + side + 1]);
+    for row in 0..side {
+        for column in 0..side {
+            let corner = row * (side + 1) + column;
+            grid.1.push([corner, corner + 1, corner + side + 1]);
+            grid.1
+                .push([corner + 1, corner + side + 2, corner + side + 1]);
         }
     }
     let angles: Vec<f64> = (0..9)
-        .map(|k| std::f64::consts::TAU * k as f64 / 9.0)
+        .map(|box_index| std::f64::consts::TAU * box_index as f64 / 9.0)
         .collect();
-    let directions: Vec<[f64; 3]> = angles.iter().map(|a| [a.cos(), a.sin(), 0.0]).collect();
+    let directions: Vec<[f64; 3]> = angles
+        .iter()
+        .map(|angle| [angle.cos(), angle.sin(), 0.0])
+        .collect();
     let placed: Vec<([f64; 3], [f64; 9])> = directions
         .iter()
-        .map(|d| ([d[0] * 4.0, d[1] * 4.0, 0.0], IDENTITY))
+        .map(|direction| ([direction[0] * 4.0, direction[1] * 4.0, 0.0], IDENTITY))
         .collect();
     for _ in 0..12 {
         let description = SceneDescription {
@@ -330,4 +342,50 @@ fn hits_a_small_sphere_at_range() {
         .cast(&posed, [0.0, 0.006, 0.0], &forward, 40.0)
         .unwrap();
     assert_eq!(miss[0].0, -1.0);
+}
+
+#[test]
+fn casts_thin_capsules_and_cylinders_at_range() {
+    // A 5 mm radius side 30 m out: in f32 its squared radius would vanish from the distance squared.
+    for kind in [3, 5] {
+        let description = SceneDescription {
+            fixed: None,
+            bodies: vec![],
+            planes: vec![],
+            rounded: vec![(kind, [0.005, 1.0, 0.0], 1.0)],
+        };
+        let mut scene = Scene::new(&description, &options()).expect("a GPU with ray queries");
+        let posed = poses(&[], &[], &[([30.0, 0.0, 0.0], IDENTITY)]);
+        let forward = [[1.0, 0.0, 0.0]];
+        let hits = scene.cast(&posed, [0.0; 3], &forward, 40.0).unwrap();
+        assert!(close(hits[0].0, 29.995), "mjtGeom {kind}: {hits:?}");
+        assert!(close(hits[0].1[0], -1.0), "mjtGeom {kind}: {hits:?}");
+        let miss = scene
+            .cast(&posed, [0.0, 0.006, 0.0], &forward, 40.0)
+            .unwrap();
+        assert_eq!(miss[0].0, -1.0, "mjtGeom {kind}");
+    }
+}
+
+#[test]
+fn casts_more_rays_than_one_dispatch_in_order() {
+    // Rays alternately down at a floor 2 m below and up at nothing, past one dispatch's worth.
+    let description = SceneDescription {
+        fixed: None,
+        bodies: vec![],
+        planes: vec![[0.0, 0.0, 0.0]],
+        rounded: vec![],
+    };
+    let mut scene = Scene::new(&description, &options()).expect("a GPU with ray queries");
+    let rays = scene.max_cast_rays() + 3;
+    let directions: Vec<[f64; 3]> = (0..rays)
+        .map(|ray| [0.0, 0.0, if ray % 2 == 0 { -1.0 } else { 1.0 }])
+        .collect();
+    let floor = poses(&[], &[([0.0, 0.0, -2.0], IDENTITY)], &[]);
+    let hits = scene.cast(&floor, [0.0; 3], &directions, 100.0).unwrap();
+    assert_eq!(hits.len(), rays);
+    for (ray, hit) in hits.iter().enumerate() {
+        let expected = if ray % 2 == 0 { 2.0 } else { -1.0 };
+        assert!(close(hit.0, expected), "ray {ray}: {hit:?}");
+    }
 }

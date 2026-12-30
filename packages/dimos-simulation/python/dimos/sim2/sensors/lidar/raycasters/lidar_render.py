@@ -21,6 +21,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from dimos.robot.assets.model import UsdModel
 from dimos.sim2.sensors.lidar.config import Raycaster
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import (
     GpuLidarConfig,
@@ -29,7 +30,7 @@ from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import (
 )
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.raycasters.native import ray_scene_native
-from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
+from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster, UncastableSceneError
 from dimos.sim2.sensors.poses import PoseSensorConfig
 from dimos.utils.logging_config import setup_logger
 
@@ -67,10 +68,6 @@ def _native_factory(
     return partial(GpuRaySceneRaycaster, gpu)
 
 
-def lidar_raycaster(backend: Literal["auto", "embree", "gpu"], gpu: GpuLidarConfig) -> Raycaster:
-    return _native_factory(backend, gpu)()
-
-
 class RaycastConfig(PoseSensorConfig):
     """An explicit factory takes precedence over the built-in backend selector."""
 
@@ -86,5 +83,18 @@ class RaycastConfig(PoseSensorConfig):
             return MujocoRaycaster
         return _native_factory(self.lidar_backend, self.gpu)
 
-    def make_raycaster(self) -> Raycaster:
-        return self.prepare_raycaster()()
+    def load_raycaster(
+        self, factory: Callable[[], Raycaster], scene: UsdModel, excluded: tuple[str, ...]
+    ) -> Raycaster:
+        """A raycaster from ``factory`` loaded with ``scene``; the auto backend falls back to MuJoCo's for a scene the native casters cannot cast."""
+        raycaster = factory()
+        try:
+            raycaster.load(scene, excluded)
+        except UncastableSceneError as error:
+            raycaster.close()
+            if self.raycaster is not None or self.lidar_backend != "auto":
+                raise
+            logger.warning(f"Using MuJoCo for lidar: {error}")
+            raycaster = MujocoRaycaster()
+            raycaster.load(scene, excluded)
+        return raycaster
