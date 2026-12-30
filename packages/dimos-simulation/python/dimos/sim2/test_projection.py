@@ -15,7 +15,6 @@
 
 """Small fully named acquisitions for device tests without an engine."""
 
-import asyncio
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -25,6 +24,7 @@ from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.projection import LAYOUT, DeviceState, JointTargets, property_row
+from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import (
     BODY_WIDTH,
     JOINT_WIDTH,
@@ -109,7 +109,7 @@ def test_mounted_device_keeps_sim_clock_and_commands_its_joints_by_id() -> None:
     assert list(message.joint_commands[0].joint_ids) == [entity_ids(last)[hand]]
 
 
-async def test_device_waits_for_first_sample_without_requesting_an_unavailable_snapshot() -> None:
+def test_device_takes_its_first_sample_without_requesting_an_unavailable_snapshot() -> None:
     seen = DeviceState()
 
     class Reader:
@@ -122,11 +122,8 @@ async def test_device_waits_for_first_sample_without_requesting_an_unavailable_s
         raise AssertionError("no snapshot before the first sample")
 
     seen.subscribe(reader, premature)
-    ready = asyncio.create_task(seen.ready())
-    await asyncio.sleep(0)
-    assert not ready.done()
+    assert not seen.due(Acquisition(50))
     reader.callback(acquisition(1.0, {"camera": (0, 0, 1, 0, 0, 0, 1)}))
-    await ready
     assert seen.entity("camera") is not None
 
 
@@ -145,43 +142,24 @@ def test_device_reindexes_renamed_joints_even_with_unchanged_mount_layout() -> N
     assert seen.entity("arm/a") is None
 
 
-async def test_device_rates_follow_source_time_and_never_repeat_a_paused_frame() -> None:
+def test_device_rates_follow_source_time_and_never_repeat_a_paused_frame() -> None:
     seen = DeviceState()
+    fast, slow = Acquisition(200), Acquisition(50)
 
-    async def tick(reader: Any) -> float:
-        return await anext(reader)
-
-    def update(ms: int) -> None:
+    def due(ms: int) -> tuple[bool, bool]:
         seen.apply(acquisition(ms / 1000, {"imu": (0, 0, 1, 0, 0, 0, 1)}))
+        return seen.due(fast), seen.due(slow)
 
-    fast, slow = seen.ticks(200), seen.ticks(50)
-    update(0)
-    assert await tick(fast) == await tick(slow) == 0
-    waiting = asyncio.create_task(tick(slow))
-    update(2)
-    due = asyncio.create_task(tick(fast))
-    await asyncio.sleep(0)
-    update(4)
-    await asyncio.sleep(0)
-    assert not due.done()
-    update(6)
-    assert await due == 0.006
+    assert due(0) == (True, True)
+    assert due(2) == (False, False)
+    assert due(4) == (False, False)
     # 5 ms periods on a 2 ms solver alternate between 6 and 4 ms.
-    update(10)
-    assert await tick(fast) == 0.01
-    assert not waiting.done()
-    update(20)
-    assert await waiting == await tick(fast) == 0.02
-    update(20)
-    paused = asyncio.create_task(tick(fast))
-    await asyncio.sleep(0)
-    await asyncio.sleep(0)
-    assert not paused.done()
-    update(102)
-    assert await paused == 0.102
-    assert await tick(slow) == 0.102
-    await fast.aclose()
-    await slow.aclose()
+    assert due(6) == (True, False)
+    assert due(10) == (True, False)
+    assert due(20) == (True, True)
+    # A paused world repeats its frame, which is not a new reading.
+    assert due(20) == (False, False)
+    assert due(102) == (True, True)
 
 
 def test_a_joints_own_properties_reach_its_entity() -> None:
@@ -200,21 +178,17 @@ def test_a_joints_own_properties_reach_its_entity() -> None:
     assert (seen.ids["arm/elbow"], "temperature", 41.5) in seen.received
 
 
-async def test_a_restarted_simulator_keeps_its_readers_ticking() -> None:
+def test_a_restarted_simulator_keeps_its_readers_sampling() -> None:
     seen = DeviceState()
-    reader = seen.ticks(50)
+    timer = Acquisition(50)
 
-    def update(ms: int, clock: str) -> None:
+    def due(ms: int, clock: str) -> bool:
         seen.apply(acquisition(ms / 1000, {"imu": (0, 0, 1, 0, 0, 0, 1)}, clock=clock))
+        return seen.due(timer)
 
-    update(10, "first")
-    assert await anext(reader) == 0.01
-    waiting = asyncio.create_task(anext(reader))
-    await asyncio.sleep(0)
+    assert due(10, "first")
     # The new clock restarts at zero, before the first clock's next period.
-    update(0, "restarted")
-    assert await waiting == 0.0
-    await reader.aclose()
+    assert due(0, "restarted")
 
 
 def test_a_world_without_mounted_hardware_still_projects_its_bodies() -> None:

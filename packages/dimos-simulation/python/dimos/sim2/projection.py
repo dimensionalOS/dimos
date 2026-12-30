@@ -20,8 +20,7 @@ names a robot's root row and its scalar joint rows in the complete packet.
 Those row indices stay local to the observation; actions address the packet's joint ids.
 """
 
-import asyncio
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from threading import RLock
 from typing import Any
@@ -71,11 +70,6 @@ class Entity:
     joint: NDArray[np.float64] | None = None
 
 
-def _resolve(future: asyncio.Future[None]) -> None:
-    if not future.done():
-        future.set_result(None)
-
-
 class DeviceState:
     """A read-only projection of body, IMU, joint and contact samples for mounted sensors."""
 
@@ -88,7 +82,6 @@ class DeviceState:
         self.ids: dict[str, int] = {}
         self.received: list[tuple[int, str, Any]] = []
         self._mirrored = WorldMirror()
-        self._waiters: dict[asyncio.Future[None], Acquisition | None] = {}
         self._listeners: list[Callable[[DeviceState], None]] = []
         self._body_indices: dict[int, int] = {}
         self._joint_indices: dict[int, int] = {}
@@ -205,25 +198,11 @@ class DeviceState:
                 self.entities[entity].cbor[key] = value
                 self.received.append((entity, key, value))
             self._last = props
-            header = packet.header
-            waiters = [
-                future
-                for future, timer in self._waiters.items()
-                if timer is None
-                or header.clock_id != timer.clock_id
-                or header.time_ns >= timer.next_ns
-            ]
-            for future in waiters:
-                del self._waiters[future]
-        for future in waiters:
-            loop = future.get_loop()
-            if not loop.is_closed():
-                loop.call_soon_threadsafe(_resolve, future)
         for listener in self._listeners:
             listener(self)
 
     def due(self, timer: Acquisition) -> bool:
-        """Gate a frame listener on the same simulation header as asynchronous ticks."""
+        """Whether the current sample is due for ``timer``, on its simulation header."""
         with self.lock:
             sample = self._mirrored.current
             return sample is not None and timer.due(sample.header)
@@ -238,31 +217,6 @@ class DeviceState:
             return [item.path.removeprefix(f"{robot}/") for item in members], np.asarray(
                 [item.joint for item in members], dtype=np.float64
             ).reshape(-1, JOINT_WIDTH)
-
-    async def _next(self, timer: Acquisition | None) -> float:
-        loop = asyncio.get_running_loop()
-        while True:
-            with self.lock:
-                sample = self._mirrored.current
-                if sample is not None and (timer is None or timer.due(sample.header)):
-                    return self.time
-                future: asyncio.Future[None] = loop.create_future()
-                self._waiters[future] = timer
-            try:
-                await future
-            finally:
-                with self.lock:
-                    self._waiters.pop(future, None)
-
-    async def ready(self) -> None:
-        """Wait for the first full sample. Snapshot RPCs are only needed after a gap."""
-        await self._next(None)
-
-    async def ticks(self, rate_hz: float) -> AsyncIterator[float]:
-        """Sample on the simulation clock. Slow readers skip periods without delaying other sensors."""
-        timer = Acquisition(rate_hz)
-        while True:
-            yield await self._next(timer)
 
     def action(self, target: "JointTargets", *, valid_for_ns: int) -> ActionCommand:
         """Schedule measured-device control on the current simulation clock, valid for ``valid_for_ns`` (the caller's control period)."""
