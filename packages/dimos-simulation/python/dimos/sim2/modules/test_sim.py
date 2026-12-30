@@ -638,7 +638,8 @@ def test_a_flood_of_commands_is_rejected_at_the_door(mocker):
 
 def test_a_warning_logs_again_only_when_its_reason_changes(started, mocker, command):
     warning = mocker.patch("dimos.sim2.modules.sim.logger.warning")
-    module = started()
+    # No real-time report within the test, so a loaded machine's slow steps add no warning of their own.
+    module = started(real_time_window_s=24 * 60 * 60)
     good = command(module.inspect())
     empty = command(module.inspect())
     empty.header.sequence = good.header.sequence + 1
@@ -649,7 +650,11 @@ def test_a_warning_logs_again_only_when_its_reason_changes(started, mocker, comm
     module.inspect()
     module.inspect()
     assert module.status()["rejected_commands"] == 5
-    assert [call.kwargs["reason"] for call in warning.call_args_list] == [
+    assert [
+        call.kwargs["reason"]
+        for call in warning.call_args_list
+        if call.args == ("Simulation command rejected",)
+    ] == [
         "duplicate or out-of-order command",
         "empty action",
         "duplicate or out-of-order command",
