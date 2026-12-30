@@ -293,7 +293,10 @@ fn main() {
     // usdcam's logs (its warnings, and the frame and GPU timings USDCAM_FRAME_TIMING / USDCAM_GPU_TIMING turn on) to stderr; RUST_LOG overrides the warn default.
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("usdcam=warn"));
-    let _ = tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).try_init();
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .try_init();
     let fds: Vec<i32> = std::env::args()
         .skip(1)
         .filter_map(|argument| argument.parse().ok())
