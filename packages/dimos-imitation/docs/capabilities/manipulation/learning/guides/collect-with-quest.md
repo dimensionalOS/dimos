@@ -1,8 +1,17 @@
 # Collect demonstrations with Quest
 
 First [check local WebXR in simulation](/packages/dimos-arms/docs/capabilities/manipulation/openyam_integration.md#control-a-simulated-openyam-from-the-quest-browser).
-Keep the arms disconnected during that check. Proceed only after verifying
-the host certificate fingerprint and the controls in simulation.
+Keep the arms disconnected during that check. For both setups, follow the
+walkthrough's trusted LAN, certificate verification and safety instructions.
+Always use `--simulation` for this check.
+
+- For one arm, use the walkthrough's command. It uses only the right controller.
+- For two arms, run `dimos --simulation run teleop-webxr-dual-openyam` instead.
+  Check that the left and right controllers each engage only their own arm
+  and operate the matching gripper.
+
+Proceed only after verifying the host certificate fingerprint and the controls
+in simulation.
 
 The collection commands below use physical arms. Follow [Robot Safety](/docs/platforms/safety/index.md)
 and [prepare the arms](/packages/dimos-arms/docs/capabilities/manipulation/damiao-connections.md#select-physical-can-interfaces) before starting.

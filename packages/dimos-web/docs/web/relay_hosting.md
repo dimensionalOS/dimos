@@ -101,7 +101,7 @@ Over the internet the JPEG video path is the slow part: every frame crosses the 
 
 `/api/info` now answers `"rtc": true` and the log says `WebRTC video through the Cloudflare Realtime SFU: on`.
 
-The robot needs aiortc for WebRTC video. In a checkout, `uv sync` includes it. If you sync individual packages, `dimos-web[webrtc]` provides it. On PyPI, use `dimos[webrtc]` for dimOS 0.0.16.post1. The separate `dimos-web` package hasn't been published yet.
+The robot needs aiortc for WebRTC video. In a checkout, `uv sync` includes it. If you sync individual packages, `dimos-web[webrtc]` provides it. On PyPI, use `dimos[web,webrtc]` for dimOS 0.0.16.post1. The `web` extra supplies aioquic for the relay bridge and `webrtc` supplies aiortc for video. The separate `dimos-web` package hasn't been published yet.
 
 Without aiortc the bridge logs once and keeps sending JPEG. `--rtc false` on the robot keeps JPEG on purpose (a comparison, or a robot without the CPU for H.264). A track channel sends nothing through the relay: `/api/stats` lists the SFU sessions and pulls under `rtc`, and the per-channel counters of `color_image` stay at zero. Cloudflare bills egress past 1 TB a month. The relay's own traffic drops to control messages.
 

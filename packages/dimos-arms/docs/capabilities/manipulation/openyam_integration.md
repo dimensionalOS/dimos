@@ -37,10 +37,12 @@ Skip the dimOS 0.0.16.post1 wheel for this exercise. The browser imports
 Use a trusted LAN shared by the host and headset. Local WebXR listens on all
 interfaces and uses HTTPS and encrypted WebSockets. It reuses the host's
 certificate and key if both are present. Otherwise, OpenSSL generates a
-self-signed certificate. A browser warns about that generated certificate,
-which is self-signed and issued to `localhost`, so with it this walkthrough
-ends at step 3. To continue, `assets/teleop_certs/` must already hold a
-`cert.pem` and `key.pem` that the headset trusts for the host address.
+self-signed certificate for `localhost` that triggers a browser warning.
+If you use that generated certificate, stop at step 3. To continue,
+`assets/teleop_certs/` must already contain `cert.pem` and its matching
+`key.pem`. The headset must trust the certificate, and the certificate must
+be valid for the host's LAN IP address in the Quest URL. The SHA-256
+fingerprints must also match in step 3.
 
 Keep the arm disconnected and run this simulation in the foreground.
 
@@ -48,7 +50,8 @@ Keep the arm disconnected and run this simulation in the foreground.
 dimos --simulation run teleop-webxr-openyam
 ```
 
-1. On the host, open Viser at `http://127.0.0.1:8095` to watch the simulated arm.
+1. On the host, open the local HTTP address in Viser's startup banner to watch
+   the simulated arm. Viser can use another port if the default (`8095`) is busy.
 2. From the checkout root on the host, read the certificate's SHA-256 fingerprint
    with `openssl x509 -in assets/teleop_certs/cert.pem -noout -fingerprint -sha256`.
 3. The Quest browser address is `https://<host-ip>:8443/teleop`, using the host's
@@ -73,7 +76,13 @@ follow [Collect demonstrations with Quest](/packages/dimos-imitation/docs/capabi
 
 On `main`, `OpenYamConnection` runs the learned tracker by default on a physical, non-teaching
 single OpenYAM. Dual OpenYAM, calibration, teaching, and simulation do not load
-this policy. The checkout includes ONNX Runtime. On first startup the connection
+this policy.
+
+A full `uv sync` at the checkout root includes ONNX Runtime. If you sync
+individual workspace packages, run
+`uv sync --package dimos-control --extra onnx --inexact` to add it.
+
+On first startup the connection
 pulls the pinned N53@20k ONNX
 from the [dimOS checkpoints repository](https://huggingface.co/dimoshf/checkpoints)
 on Hugging Face; subsequent starts can reuse its local Hub cache.
