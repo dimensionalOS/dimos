@@ -27,7 +27,7 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.sim2.projection import public_measurement
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.sampling import Acquisition, same_acquisition
-from dimos.sim2.state import entity_id, entity_paths
+from dimos.sim2.state import EntityIds
 
 
 @dataclass(frozen=True)
@@ -56,6 +56,7 @@ class SimJointEncoderModule(Module):
         super().__init__(**kwargs)
         c = self.config.sensor
         self._sampling = Acquisition(c.hz)
+        self._entities = EntityIds()
         self._publication_rate = PublicationRate(self, "joint_state", c.hz)
         self._last: JointState | None = None
         self._last_header: SampleHeader | None = None
@@ -72,14 +73,14 @@ class SimJointEncoderModule(Module):
             return self._last
         if not self._sampling.due(truth.header):
             return None
+        self._entities.learn(truth)
         if c.joints is None:
-            paths = entity_paths(truth)
             joints = truth.joints
-            names = [paths[j.entity_id] for j in joints]
+            names = [self._entities.by_id[j.entity_id] for j in joints]
         else:
             by_id = {j.entity_id: j for j in truth.joints}
             names = list(c.joints)
-            joints = [by_id[entity_id(name)] for name in names]
+            joints = [by_id[self._entities.by_path[name]] for name in names]
         position = np.array([j.position for j in joints]) + c.offset
         # Give encoders a distinct stream from the IMU at the same seed and tick.
         seed = np.random.SeedSequence(

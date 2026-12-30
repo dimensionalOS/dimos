@@ -15,11 +15,9 @@
 """Compose the USD served by the blueprint's HardwareModules."""
 
 from collections.abc import Callable, Sequence
-from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
-from dimos.constants import CACHE_DIR
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.module_events import ModuleEvent
 from dimos.core.rpc_client import RPCClient
@@ -27,7 +25,7 @@ from dimos.hardware.hardware_file_client import fetch_hardware_files
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.devices import meeting
 from dimos.sim2.protocols.devices import HardwareSpec
-from dimos.sim2.scene import check_spawn_fits, overlay_usds
+from dimos.sim2.scene import check_spawn_fits, layer_file, overlay_usds
 from dimos.sim2.state import model_revision
 from dimos.utils.safe_thread_map import safe_thread_map
 from dimos.utils.usd_utils.assets import publish_usd_assets, resolve_usd_assets
@@ -127,12 +125,7 @@ def scene_revision(scene: UsdModel) -> int:
 
 def materialize_scene(scene: UsdModel) -> UsdModel:
     root = str(scene.source_path.parent) if scene.source_path else ""
-    usd = resolve_usd_assets(scene.usd, root)
-    path = CACHE_DIR / "sim2" / "scenes" / (sha256(usd.encode()).hexdigest() + ".usda")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.exists():
-        path.write_text(usd)
-    return UsdModel.from_file(path)
+    return UsdModel.from_file(layer_file(resolve_usd_assets(scene.usd, root), "scene"))
 
 
 def joint_paths(scene: UsdModel) -> dict[str, str]:

@@ -105,14 +105,20 @@ class _PoseSensorModule(Module, ABC):
 
         when_scene_modules_started(self, self._begin_scene)
 
+    def _fail(self, error: BaseException) -> None:
+        # Scene discovery and the worker both run after start() has returned.
+        with self._stats_lock:
+            self._stats["error"] = repr(error)
+        if not self._done.is_set():
+            self._events.publish("module_crashed", error=error)
+
     def _begin_scene(self, modules: list[Any]) -> None:
         if self._done.is_set():
             return
         try:
             self._configure(modules)
         except Exception as error:
-            with self._stats_lock:
-                self._stats["error"] = repr(error)
+            self._fail(error)
             raise
 
     def _configure(self, modules: list[Any]) -> None:
@@ -160,10 +166,11 @@ class _PoseSensorModule(Module, ABC):
                     self.acquire(sample, latest=self._queue.empty())
             finally:
                 self.close_sensor()
-        except Exception as error:
-            # Worker boundary; visible to caller through statistics(), never swallowed.
-            with self._stats_lock:
-                self._stats["error"] = repr(error)
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException as error:
+            # PyO3 propagates native panics as BaseException.
+            self._fail(error)
 
     @abstractmethod
     def open_sensor(self, scene: UsdModel) -> None:

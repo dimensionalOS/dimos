@@ -87,6 +87,26 @@ def poses(backend, world):
 
 
 @pytest.fixture
+def numbered_poses(poses):
+    """The same wire samples from a producer that numbers entities in scene order."""
+
+    def sample(time_ns=0, sequence=0):
+        state = poses(time_ns, sequence)
+        # Detach the producer's cached path observations before renumbering.
+        state = WorldState.lcm_decode(state.lcm_encode())
+        rows = [*state.bodies, *state.joints]
+        ids = {row.entity_id: i for i, row in enumerate(rows, start=1)}
+        for row in rows:
+            row.entity_id = ids[row.entity_id]
+        for prop in state.cbor_observations:
+            if prop.entity_id != 0:
+                prop.entity_id = ids[prop.entity_id]
+        return state
+
+    return sample
+
+
+@pytest.fixture
 def make_sim(mujoco_usd, world, tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
