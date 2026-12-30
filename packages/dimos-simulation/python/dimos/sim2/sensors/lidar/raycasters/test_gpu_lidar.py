@@ -172,7 +172,7 @@ def test_a_gpu_sweep_is_the_airys_rays_cast_from_each_pose(pushers):
             "sensor_pos": positions,
             "sensor_mat": rotations.reshape(2, 9),
             "poses": [poses, poses],
-            "seed": (0, 0, 0),
+            "seed": (0, 0),
             "range_std": 0.0,
             "min_range": 0.0,
             "max_range": math.inf,
