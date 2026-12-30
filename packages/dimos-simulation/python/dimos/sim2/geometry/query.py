@@ -74,4 +74,3 @@ class MujocoGeometry:
         self.data.mocap_quat[self.mocap_ids] = np.roll(orientation, 1, axis=1)
         mujoco.mj_kinematics(self.model, self.data)
         mujoco.mj_comPos(self.model, self.data)
-        mujoco.mj_camlight(self.model, self.data)
