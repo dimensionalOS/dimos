@@ -30,11 +30,11 @@ import reactivex as rx
 from reactivex.testing import TestScheduler
 
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
-from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand as WorldJointCommand
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SimActions import SimActions
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.modules.sim import SimConfig, SimModule
@@ -78,12 +78,7 @@ def backend(mujoco_usd, world):
 @pytest.fixture
 def poses(backend, world):
     def capture(time_ns=0):
-        header = SampleHeader(
-            clock_id=hashed_id("test"),
-            time_ns=time_ns,
-            source_id=hashed_id("sim/observations"),
-            frame_id="world",
-        )
+        header = SampleHeader(time_ns=time_ns, source_id=hashed_id("sim/observations"))
         with patch("dimos.sim2.physics.interface.time.time_ns", return_value=time_ns):
             return capture_state(backend, header, scene_revision(world))
 
@@ -121,7 +116,7 @@ def make_sim(mujoco_usd, world, tmp_path, monkeypatch):
                     cleanup.callback(transport.subscribe(callback))
             sim = coordinator.get_instance(SimModule)
             if with_actions:
-                actions = coordinator.transports[("actions", ActionCommand)]
+                actions = coordinator.transports[("actions", SimActions)]
                 cleanup.callback(actions.stop)
                 return sim, actions
             return sim
@@ -161,7 +156,7 @@ def motor_commands():
 
 @pytest.fixture
 def command(world):
-    """An ActionCommand stamped as a sample (or its header), addressing joints by path; a bare header resolves them on the pushers world unmounted."""
+    """A SimActions stamped as a sample (or its header), addressing joints by path; a bare header resolves them on the pushers world unmounted."""
     unmounted: dict[str, int] = {}
 
     def joint_ids(names, state):
@@ -189,33 +184,22 @@ def command(world):
         state = sample if isinstance(sample, WorldState) else None
         header = sample.header if state is not None else sample
         ids = joint_ids(names, state)
-        return ActionCommand(
+        rows = [
+            WorldJointCommand(
+                joint_id=joint, position=position, velocity=0.0, effort=effort, kp=kp, kd=kd
+            )
+            for joint, position in zip(ids, positions, strict=True)
+        ]
+        return SimActions(
             header=SampleHeader(
-                clock_id=header.clock_id,
                 time_ns=header.time_ns,
                 source_id=hashed_id("test"),
                 sequence=header.sequence,
             ),
-            based_on_time_ns=header.time_ns,
             apply_at_ns=header.time_ns,
-            valid_until_ns=header.time_ns + round(ttl * 1e9),
-            joint_commands_length=5,
-            joint_commands=[
-                WorldJointCommand(
-                    interface_name=interface,
-                    joint_ids_length=len(ids),
-                    joint_ids=ids,
-                    values_length=len(values),
-                    values=list(values),
-                )
-                for interface, values in (
-                    ("position", positions),
-                    ("velocity", [0.0] * len(ids)),
-                    ("kp", [kp] * len(ids)),
-                    ("kd", [kd] * len(ids)),
-                    ("effort", [effort] * len(ids)),
-                )
-            ],
+            duration_ns=round(ttl * 1e9),
+            joint_commands_length=len(rows),
+            joint_commands=rows,
         )
 
     return make

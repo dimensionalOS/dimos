@@ -25,10 +25,10 @@ import cbor2
 import numpy as np
 import pytest
 
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
-from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SimActions import SimActions
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import compose_usds
 from dimos.sim2.devices import SimulatedRobot
@@ -36,7 +36,7 @@ from dimos.sim2.physics.dimsim.backend import DimSimBackend
 from dimos.sim2.physics.interface import PhysicsBackend, capture, named_action
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import LAYOUT, DeviceState, JointTargets
-from dimos.sim2.state import PATH, entity_paths, hashed_id
+from dimos.sim2.state import PATH, entity_paths, hashed_id, measured_ns
 from dimos.utils.usd_utils.layers import usd_under_namespace
 
 FIXTURES = Path(__file__).with_name("fixtures")
@@ -169,10 +169,12 @@ def test_first_step_after_placement_sees_the_new_collider(backend: PhysicsBacken
     assert backend.read_joints(backend.joint_ids).position[0] < 0.011
 
 
-def test_place_and_configured_gravity() -> None:
+def test_place_and_the_scenes_gravity() -> None:
     backend = DimSimBackend()
+    room = (FIXTURES / "room.usda").read_text()
+    moon = room.replace("physics:gravityMagnitude = 9.81", "physics:gravityMagnitude = 1.62")
     try:
-        backend.load(UsdModel.from_file(FIXTURES / "room.usda"), 10_000_000, (0, 0, -1.62))
+        backend.load(UsdModel.from_layer(moon, FIXTURES / "room.usda"), 10_000_000)
         backend.place(CRATE, (0, 0, 2, 0, 0, 0, 1))
         backend.step()
         body = backend.read_bodies()[backend.body_ids.index(CRATE)]
@@ -195,14 +197,13 @@ def test_one_mounted_velocity_command_works_through_both_engines(kind, room: Usd
 
         def sample(step: int):
             header = SampleHeader(
-                clock_id=hashed_id("test"),
                 time_ns=step * 2_000_000,
                 sequence=step,
                 source_id=hashed_id("sim"),
             )
             packet = capture(engine, header, hashed_id("fixture"))
             reader.apply(WorldState.lcm_decode(packet.lcm_encode()))
-            assert reader.ts == packet.acquired_at_wall_ns > 0
+            assert reader.ts == measured_ns(packet) > 0
             assert [row.key for row in packet.cbor_observations if row.key != PATH] == [LAYOUT]
             paths.update(entity_paths(packet))
             return reader.joints(BOT)
@@ -212,9 +213,7 @@ def test_one_mounted_velocity_command_works_through_both_engines(kind, room: Usd
         names, before = sample(0)
         assert names == ["x", "y", "yaw"]
         target = JointTargets(BOT, tuple(names), velocity=(0.5, 0.0, 0.0))
-        action = ActionCommand.lcm_decode(
-            reader.action(target, valid_for_ns=500_000_000).lcm_encode()
-        )
+        action = SimActions.lcm_decode(reader.action(target, valid_for_ns=500_000_000).lcm_encode())
         joint_commands, cbor_commands = named_action(action, paths)
         assert joint_commands[0].joint_names == [f"{BOT}/{n}" for n in names]
         engine.apply_action(joint_commands, cbor_commands)
