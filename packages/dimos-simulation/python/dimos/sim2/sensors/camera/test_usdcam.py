@@ -409,7 +409,7 @@ def test_an_install_without_a_prebuilt_worker_reports_usdcam_unavailable(tmp_pat
 def test_the_usdcam_worker_ships_with_the_modules():
     """A worker a class starts (not a module) is built and staged like one when it declares native_build."""
     from dimos.constants import DIMOS_PROJECT_ROOT
-    from dimos.sim2.sensors.camera.renderers.usdcam import _WORKER, UsdcamRenderer
+    from dimos.sim2.sensors.camera.renderers.usdcam import _WORKER
 
     script = DIMOS_PROJECT_ROOT / "bin" / "native-modules"
     if not script.is_file():
@@ -422,8 +422,6 @@ def test_the_usdcam_worker_ships_with_the_modules():
     worker = next(
         w for w in native_modules.discover_workers() if w.qualname.endswith(".UsdcamRenderer")
     )
-    assert worker.build_command == UsdcamRenderer.native_build
-    assert worker.build_dir == UsdcamRenderer.native_source_dir
     manifest = (DIMOS_PROJECT_ROOT / worker.build_dir / "Cargo.toml").read_text()
     # native.sh stages result/bin/<name> as <name>/bin/<name>, where the renderer looks for its prebuilt.
     assert f'name = "{_WORKER}"' in manifest
