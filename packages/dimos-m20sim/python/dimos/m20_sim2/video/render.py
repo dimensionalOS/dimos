@@ -34,6 +34,7 @@ from dimos.m20_sim2.blueprints.m20_sim2 import M20CamerasConfig
 from dimos.m20_sim2.modules.robot import M20_LOOK
 from dimos.m20_sim2.scenes.modules.aic_loop import AIC_LOOP_LOOKS, AicLoop
 from dimos.m20_sim2.video.record import load_recording
+from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.deeprobotics.m20 import constants
@@ -98,7 +99,7 @@ class ChaseUsdcamRenderer(UsdcamRenderer):
         camera: CameraConfig,
     ) -> _Mount:
         # In the world, not on a USD Camera prim: _view places it each frame.
-        return _Mount(None, np.eye(4))
+        return _Mount(None, Transform.identity().to_matrix())
 
     def _view(self, name: str, poses: list[NDArray[np.float64]]) -> NDArray[np.float64]:
         """The chase camera's world-from-USD-camera pose, placed by hand rather than from its mount."""
