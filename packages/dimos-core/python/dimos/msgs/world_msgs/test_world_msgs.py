@@ -101,7 +101,7 @@ def action_command() -> ActionCommand:
         joint_commands_length=1,
         joint_commands=[
             JointCommand(
-                interface=JointCommand.POSITION,
+                interface_id=JointCommand.POSITION,
                 joint_ids_length=2,
                 joint_ids=[HIP, THIGH],
                 values_length=2,
@@ -181,7 +181,7 @@ def test_action_command_round_trips_with_ids() -> None:
         TIME_NS + 20_000_000,
     )
     (joints,) = received.joint_commands
-    assert (joints.interface, list(joints.joint_ids), list(joints.values)) == (
+    assert (joints.interface_id, list(joints.joint_ids), list(joints.values)) == (
         JointCommand.POSITION,
         [HIP, THIGH],
         [0.1, -0.7],
@@ -202,4 +202,11 @@ def test_types_resolve_by_name() -> None:
 
 
 def test_joint_command_interfaces_are_numbered() -> None:
-    assert (JointCommand.POSITION, JointCommand.VELOCITY, JointCommand.EFFORT) == (0, 1, 2)
+    interfaces = (
+        JointCommand.POSITION,
+        JointCommand.VELOCITY,
+        JointCommand.EFFORT,
+        JointCommand.KP,
+        JointCommand.KD,
+    )
+    assert interfaces == (0, 1, 2, 3, 4)
