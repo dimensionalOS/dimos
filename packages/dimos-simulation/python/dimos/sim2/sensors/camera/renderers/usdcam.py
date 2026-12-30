@@ -30,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from typing import Any, BinaryIO, ClassVar
 
 import numpy as np
@@ -147,8 +148,11 @@ class UsdcamRenderer:
             raise ValueError(
                 "the usdcam renderer draws color cameras only; render depth with MujocoRenderer"
             )
+        started = time.monotonic()
         usd, bodies, mounts = self._stage(scene, cameras)
+        staged = time.monotonic()
         self._bodies, self._mounts, self._revision = bodies, mounts, scene_revision(scene)
+        hashed = time.monotonic()
         hidden = (
             sorted({mount.body for mount in mounts if mount.body is not None})
             if self.hide_camera_bodies
@@ -211,7 +215,15 @@ class UsdcamRenderer:
                         )
                 finally:
                     os.close(answers_out)
-            logger.info("usdcam loaded the scene", usd=str(usd), **self._ask(request)["loaded"])
+            loaded = self._ask(request)["loaded"]
+            logger.info(
+                "usdcam loaded the scene",
+                usd=str(usd),
+                stage_s=round(staged - started, 3),
+                hash_s=round(hashed - staged, 3),
+                worker_s=round(time.monotonic() - hashed, 3),
+                **loaded,
+            )
         except BaseException:
             self.close()
             raise
