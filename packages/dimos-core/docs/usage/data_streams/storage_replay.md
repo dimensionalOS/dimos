@@ -1,14 +1,17 @@
-# Sensor Storage and Replay
+# Record and replay sensor data in Python without rosbag
 
-Record sensor streams to disk and replay them with original timing. Useful for testing, debugging, and creating reproducible datasets.
+<a id="sensor-storage-and-replay"></a>
 
-`TimedSensorStorage` writes pickle files, which `LegacyPickleStore` reads back (they are the same class). This is the legacy format, and `TimedSensorReplay` cannot read it. `TimedSensorReplay` reads one stream of a dataset in the memory store (`data/<dataset>.db`). To record into the memory store, run a blueprint with `--record`; see [Recording](/packages/dimos-core/docs/usage/recording.md).
+Write timestamped sensor readings to SQLite with `SqliteStore` and replay them at their original intervals with `timed_playback`. You don't need ROS or a robot.
 
 ## Quick Start
 
-[Record and replay three readings in Python](#record-and-replay-a-sqlite-stream-in-python)
-without a robot or a downloaded dataset. The **Recording** and **Replaying**
-examples below use legacy pickle files and require your own data and callback.
+[Record and replay three simulated temperatures](#record-and-replay-a-sqlite-stream-in-python)
+without downloading a dataset. To capture streams from a blueprint, see [Recording](/packages/dimos-core/docs/usage/recording.md).
+
+The next two examples use your own data and callback. `TimedSensorStorage` and
+`LegacyPickleStore` are the same class and use legacy pickle files.
+`TimedSensorReplay` reads a stream from a SQLite dataset (`data/<dataset>.db`).
 
 ### Recording
 
@@ -224,7 +227,8 @@ with TemporaryDirectory() as folder:
         replay.pipe(ops.do_action(lambda obs: print(obs.ts, obs.data))).run()
 ```
 
-Expect `10.0 20`, `10.25 21` and `10.5 19` on separate lines (seconds and °C).
+Expect `10.0 20`, `10.25 21` and `10.5 19` on separate lines (seconds and °C)
+over about half a second. The temporary `readings.db` disappears when the example exits.
 Iteration alone reads the samples without pausing. `timed_playback` uses the
 timestamps to schedule each reading. `.run()` waits for playback to finish
 before the store closes.
