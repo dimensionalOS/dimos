@@ -25,7 +25,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.sim2.geometry.poses import pose_array, poses_by_id
+from dimos.sim2.sensors.lidar.body_poses import pose_array, poses_by_id
 from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
 from dimos.sim2.sensors.sampling import Acquisition
 

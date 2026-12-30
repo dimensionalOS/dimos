@@ -28,7 +28,7 @@ from scipy.spatial.transform import Rotation
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
-from dimos.sim2.geometry.mujoco import build_scene
+from dimos.sim2.geometry.optical import build_optical_scene
 from dimos.sim2.geometry.query import MujocoGeometry
 from dimos.sim2.sensors.lidar.raycasters.native import ray_scene_native
 from dimos.sim2.state import ORIENTATION, body_names, body_rows
@@ -306,7 +306,7 @@ class RaySceneRaycaster:
         self.native_scene = native_scene
 
     def load(self, scene: UsdModel, excluded_bodies: tuple[str, ...] = ()) -> None:
-        spec = build_scene(scene, kinematic=True)
+        spec = build_optical_scene(scene)
         world_triangles = take_world_meshes(spec)
         geometry = MujocoGeometry(spec.compile(), scene_revision(scene))
         del spec

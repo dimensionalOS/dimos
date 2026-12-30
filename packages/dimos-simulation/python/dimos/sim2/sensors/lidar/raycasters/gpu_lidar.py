@@ -34,7 +34,7 @@ from dimos.msgs.raw.std_msgs.Header import Header
 from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.sim2.geometry.poses import pose_array, poses_by_id
+from dimos.sim2.sensors.lidar.body_poses import pose_array, poses_by_id
 from dimos.sim2.sensors.lidar.config import Raycaster
 from dimos.sim2.sensors.lidar.raycasters.native import load_extension, nix_build
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import Poses, RaySceneRaycaster
