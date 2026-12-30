@@ -74,6 +74,8 @@ class CameraConfig:
     mount_axes: Literal["world", "ros", "usd"] = "world"
     # The tf frame of the USD Camera prim (looks down -Z, +Y up) a renderer draws from; its device sets it.
     usd_frame_id: str = ""
+    # Look settings its USD Camera prim declares (dimos:look:<name>, as a stage's RenderSettings has them) for a renderer that reads them: e.g. ("contactShadow", 0.0) for a camera that sees its own robot's body.
+    look: tuple[tuple[str, float], ...] = ()
 
     def __post_init__(self) -> None:
         if not 0 <= self.min_depth_m < self.max_depth_m:
@@ -124,6 +126,10 @@ def camera_usd(camera: CameraConfig) -> str:
     optics = pxr.UsdGeom.Camera.Define(stage, f"{path}/{USD_CAMERA}")
     optics.GetPrim().SetDisplayName(camera.frame_id + "/" + USD_CAMERA)
     _orient(pxr, optics, MOUNT_FROM_USD[camera.mount_axes])
+    for name, value in camera.look:
+        optics.GetPrim().CreateAttribute(
+            f"{LOOK_NAMESPACE}{name}", pxr.Sdf.ValueTypeNames.Float, custom=True
+        ).Set(value)
     # Lengths in pixels (only the ratios set the view): focal length fx, so the film is as wide as the image.
     focal = camera.fx
     optics.CreateFocalLengthAttr(focal)
@@ -138,6 +144,9 @@ def camera_usd(camera: CameraConfig) -> str:
     _orient(pxr, optical, USD_FROM_OPTICAL)
     return str(layer.ExportToString())
 
+
+# The namespace of a look setting on a USD Camera prim or a stage's RenderSettings.
+LOOK_NAMESPACE = "dimos:look:"
 
 # The prims camera_usd makes above the optical frame: the hardware root and the body it mounts by.
 _CAMERA_ROOT, _CAMERA_LINK = "camera", "camera_link"
