@@ -37,7 +37,7 @@ pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.
 
 
 @pytest.fixture
-def lidar(world):
+def lidar(world, mujoco_usd):
     module = SimLidarModule(
         scene=world,
         usd=world,
