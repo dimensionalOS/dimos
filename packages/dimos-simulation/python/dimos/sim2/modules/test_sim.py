@@ -15,6 +15,8 @@
 from itertools import pairwise
 from queue import Queue
 import threading
+import time
+from types import SimpleNamespace
 
 import cbor2
 import pytest
@@ -507,6 +509,112 @@ def test_a_physics_fault_while_running_announces_the_crash_once(mujoco_usd, worl
         assert str(crashes[0].kwargs["error"]) == "the engine died"
     finally:
         module.stop()
+
+
+def test_a_publisher_fault_announces_the_crash_once(mujoco_usd, world, mocker):
+    mocker.patch.object(Module, "start")
+    module = SimModule(backend=MujocoBackend, scene=world)
+    mocker.patch.object(module, "actions")
+    mocker.patch.object(module, "epoch")
+    mocker.patch.object(module, "observations").publish.side_effect = RuntimeError("link down")
+    crashed = threading.Event()
+    announce = mocker.patch.object(
+        module._events,
+        "publish",
+        side_effect=lambda event, **_: event == "module_crashed" and crashed.set(),
+    )
+    try:
+        module.start()
+        crashed.wait()
+        status = module.status()
+        assert status["status"] == "fault"
+        assert status["publication_error"] == "RuntimeError('link down')"
+    finally:
+        module.stop()
+    crashes = [call for call in announce.call_args_list if call.args[0] == "module_crashed"]
+    assert len(crashes) == 1
+    assert str(crashes[0].kwargs["error"]) == "link down"
+
+
+class _Clock:
+    """A monotonic clock that only the backend's steps move: each step costs ``cost_s`` of it."""
+
+    def __init__(self) -> None:
+        self.now_s = 0.0
+        self.cost_s = 0.0
+
+
+def _slow_then_fast_then_slow(clock: _Clock):
+    class Backend(MujocoBackend):
+        steps = 0
+
+        def step(self) -> None:
+            super().step()
+            # A 2 ms step that costs 4 ms runs at half real time; one that costs 2 ms keeps up.
+            Backend.steps += 1
+            clock.now_s += 0.004 if Backend.steps < 1000 or Backend.steps >= 2000 else 0.002
+
+    return Backend
+
+
+def test_running_below_real_time_warns_once_per_slowdown(mujoco_usd, world, mocker):
+    clock = _Clock()
+    mocker.patch(
+        "dimos.sim2.modules.sim.time",
+        SimpleNamespace(time_ns=time.time_ns, monotonic=lambda: clock.now_s),
+    )
+    second = threading.Event()
+    warning = mocker.patch(
+        "dimos.sim2.modules.sim.logger.warning",
+        side_effect=lambda *_, **__: warning.call_count == 2 and second.set(),
+    )
+    mocker.patch.object(Module, "start")
+    module = SimModule(
+        backend=_slow_then_fast_then_slow(clock), scene=world, pace_to_wall_time=False
+    )
+    mocker.patch.object(module, "actions")
+    try:
+        module.start()
+        second.wait()
+    finally:
+        module.stop()
+    # Four slow windows, then four at real time, then the second slowdown.
+    assert [call.args[0] for call in warning.call_args_list] == [
+        "Simulation is running below real time"
+    ] * 2
+    assert module.status()["repeated_warnings"] >= 3
+
+
+def test_falling_behind_warns_again_after_the_publisher_caught_up(mujoco_usd, world, mocker):
+    gate, published = threading.Event(), Queue()
+
+    def publish(sample) -> None:
+        gate.wait()
+        published.put(sample)
+
+    dropping = Queue()
+    warning = mocker.patch(
+        "dimos.sim2.modules.sim.logger.warning",
+        side_effect=lambda message, **_: dropping.put(message),
+    )
+    mocker.patch.object(Module, "start")
+    module = SimModule(backend=MujocoBackend, scene=world)
+    mocker.patch.object(module, "actions")
+    mocker.patch.object(module, "epoch")
+    mocker.patch.object(module, "observations").publish.side_effect = publish
+    try:
+        module.start()
+        assert dropping.get() == "Simulation publication is falling behind; dropping observations"
+        gate.set()
+        # More than the buffer holds, so physics has queued samples without dropping since.
+        for _ in range(module.config.observation_buffer * 4):
+            published.get()
+        gate.clear()
+        assert dropping.get() == "Simulation publication is falling behind; dropping observations"
+    finally:
+        gate.set()
+        module.stop()
+    assert warning.call_count >= 2
 
 
 class _BrokenInterrupt(MujocoBackend):

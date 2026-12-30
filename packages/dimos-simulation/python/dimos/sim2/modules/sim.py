@@ -57,6 +57,9 @@ from dimos.utils.usd_utils.lfs import pull_usd_assets
 
 logger = setup_logger()
 
+_FALLING_BEHIND = "Simulation publication is falling behind; dropping observations"
+_BELOW_REAL_TIME = "Simulation is running below real time"
+
 
 class SimConfig(SceneConfig):
     # The physics engine: MujocoBackend for articulated robots and contacts, DimSimBackend for fast planar bases.
@@ -113,7 +116,7 @@ class SimModule(Module):
     actions: In[SimActions]
     observations: Out[WorldState]
     changes: Out[WorldState]
-    # How many times this run's world has started over: 0 at start, one more on each reset.
+    # Published once the world has started, so devices drop state from an earlier run; always 0, as nothing resets the world.
     epoch: Out[Int32]
 
     def __init__(self, **kwargs: Any) -> None:
@@ -125,7 +128,6 @@ class SimModule(Module):
         self._publisher: threading.Thread | None = None
         # _sim_ns is sim time since start, which schedules steps and samples; _time_ns is the wall clock at the last capture or command check.
         self._time_ns = self._sim_ns = 0
-        self._epoch = 0
         self._observations: Queue[WorldState | None] = Queue(self.config.observation_buffer)
         self._published: WorldState | None = None
         self._ready: Future[None] = Future()
@@ -232,7 +234,7 @@ class SimModule(Module):
         try:
             self._physics.start()
             self._ready.result()
-            self.epoch.publish(Int32(self._epoch))
+            self.epoch.publish(Int32(0))
             self._publication_rate.begin()
             self._publisher = threading.Thread(
                 target=self._publish, name="sim2-observations", daemon=True
@@ -411,13 +413,14 @@ class SimModule(Module):
         sample = self._inspect()
         try:
             self._observations.put_nowait(sample)
+            self._warn_cleared(_FALLING_BEHIND)
         except Full:
             # Publishing must not stall physics. Keep the newest acquisition.
             self._make_room()
             self._observations.put_nowait(sample)
             with self._status_lock:
                 self._status["dropped_observations"] += 1
-            self._warn("Simulation publication is falling behind; dropping observations")
+            self._warn(_FALLING_BEHIND)
         period = round(1e9 / self.config.observation_hz)
         self._next_sample_ns = (self._sim_ns // period + 1) * period
 
@@ -437,6 +440,21 @@ class SimModule(Module):
         if not repeat:
             logger.warning(message, **fields)
 
+    def _warn_cleared(self, message: str) -> None:
+        """The condition behind ``message`` is over, so its next occurrence logs again."""
+        with self._status_lock:
+            self._warned.pop(message, None)
+
+    def _fault(self, cause: Exception, **fields: str) -> None:
+        """Record a fault; the first while running is announced, as before ready start() reports it, and an error stopping caused is no crash."""
+        with self._status_lock:
+            announce = self._status["status"] == "running" and not self._done.is_set()
+            self._status.update(
+                fields, status="fault", time_ns=self._time_ns, sim_time_ns=self._sim_ns
+            )
+        if announce:
+            self._events.publish("module_crashed", error=cause)
+
     def _run(self) -> None:
         try:
             self._load()
@@ -455,7 +473,9 @@ class SimModule(Module):
                     factor = (self._sim_ns - report_sim_ns) / 1e9 / (now - report_at)
                     self._set_status(real_time_factor=factor)
                     if factor < self.config.min_real_time_factor:
-                        self._warn("Simulation is running below real time", real_time_factor=factor)
+                        self._warn(_BELOW_REAL_TIME, real_time_factor=factor)
+                    else:
+                        self._warn_cleared(_BELOW_REAL_TIME)
                     report_at, report_sim_ns = now, self._sim_ns
                 if self.config.pace_to_wall_time:
                     deadline += step_s
@@ -467,10 +487,7 @@ class SimModule(Module):
                     self._done.wait(max(0, delay))
         except Exception as error:
             # Thread boundary: preserve the error for RPC/status and unblock startup.
-            self._set_status(status="fault", error=repr(error))
-            # Before ready, start() reports the failure; a fault while running is announced here, unless stopping caused it.
-            if self._ready.done() and self._ready.exception() is None and not self._done.is_set():
-                self._events.publish("module_crashed", error=error)
+            self._fault(error, error=repr(error))
             _settle(self._ready, error)
         finally:
             with self._operations_lock:
@@ -509,7 +526,7 @@ class SimModule(Module):
                 # A rejected request leaves physics running; any other error stops it, before the caller hears.
                 stops = not isinstance(error, (ValueError, KeyError))
                 if stops:
-                    self._set_status(status="fault", error=repr(error))
+                    self._fault(error, error=repr(error))
                 future.set_exception(error)
                 if stops:
                     raise
@@ -532,8 +549,7 @@ class SimModule(Module):
                     count += 1
                 self._publication_rate.published()
         except Exception as error:
-            with self._status_lock:
-                self._status.update(status="fault", publication_error=repr(error))
+            self._fault(error, publication_error=repr(error))
             self._done.set()
         finally:
             self._first_sample.set()
