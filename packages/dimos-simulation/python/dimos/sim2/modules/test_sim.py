@@ -13,7 +13,6 @@
 # limitations under the License.
 
 from itertools import pairwise
-import math
 from pathlib import Path
 from queue import Queue
 import threading
@@ -228,7 +227,7 @@ def test_future_action_waits_for_its_time_without_stalling_physics(make_sim, unt
 def test_command_expiry_holds_motor_while_physics_continues(make_sim, until, after, command):
     sim = make_sim(joint_ids=(SLIDE,))
     # A creep takes over a minute to reach the slide's end, so its expiry lands mid-travel even after a stall.
-    creep = dict(positions=(math.nan,), velocities=[0.01], kp=0.0, kd=20.0)
+    creep = dict(positions=(0.0,), velocities=[0.01], kp=0.0, kd=20.0)
     sim.submit(command(sim.inspect(), **creep))
     until(lambda: slide(sim.inspect()) > 0.001)
     sim.submit(command(sim.inspect(), ttl=0.1, **creep))
