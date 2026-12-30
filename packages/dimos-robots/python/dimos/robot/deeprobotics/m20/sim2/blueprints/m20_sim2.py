@@ -144,8 +144,8 @@ class M20CamerasConfig(BaseModel):
     # The camera twins' size; None: the calibration's, the real cameras' 1080p. Lower it (e.g. 640 x 360) on a laptop, where two rendered 1080p streams starve the physics.
     width: int | None = Field(default=None, gt=0)
     height: int | None = Field(default=None, gt=0)
-    # 45 Hz, smoother than the real 30 and what the usdcam renderer sustains for both fisheyes (lower it to spare a slow GPU).
-    hz: float = Field(default=45.0, gt=0)
+    # 35 Hz, smoother than the real 30 and what the usdcam renderer sustains for both fisheyes at 1080p (lower it to spare a slow GPU).
+    hz: float = Field(default=35.0, gt=0)
     # The cameras' calibrations, one ``<topic>.yaml`` each; point it at a newer calibration of the real cameras.
     calibration_dir: Path = CALIBRATION_DIR
     # The image-based light a USD dome of intensity 1 lights the scene with: Filament's default indirect light (Filament ignores a dome's ambient light).
