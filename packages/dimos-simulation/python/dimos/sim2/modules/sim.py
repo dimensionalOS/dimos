@@ -35,6 +35,7 @@ from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import validate_cbor_entries
+from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.description import (
     SceneConfig,
     compose_scene,
@@ -51,7 +52,6 @@ from dimos.sim2.physics.interface import (
 from dimos.sim2.protocols.devices import SimulatedRobotSpec
 from dimos.sim2.publication import PublicationRate, PublicationRateConfig
 from dimos.sim2.state import (
-    NS_PER_SECOND,
     WORLD_ID,
     WORLD_PATH,
     changes_from,
