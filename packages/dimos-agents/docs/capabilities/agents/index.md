@@ -172,6 +172,8 @@ Stop the demo with Ctrl+C before switching blueprints. To expose Go2 skills on r
 
 `dimos run mcp-server` alone exposes the server's own tools but no Go2 skills. Even if `agent_send` is listed, it only publishes a message; it does not start an agent. See the [MCP server README](/packages/dimos-agents/python/dimos/agents/mcp/README.md) for global setup and MCP Inspector.
 
+To [give a coding agent a simulated robot camera](/packages/dimos-agents/docs/capabilities/agents/robot-camera.md), run two read-only Python skills over MCP and compare the result with the image.
+
 ## Input Methods
 
 | Method | How it works |

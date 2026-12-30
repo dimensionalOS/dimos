@@ -176,6 +176,8 @@ See [installer options](docs/installation/index.md), or platform notes:
 
 > Full system requirements, tested configs, and dependency tiers: [docs/requirements.md](docs/requirements.md)
 
+On an Apple Silicon Mac, [save your first Go2 camera frame](docs/installation/osx.md#read-a-go2-camera-frame) from a recording without a robot or webcam.
+
 ## Manual installation
 
 If you need to install without the script, follow the system-package and Python steps for [Ubuntu](docs/installation/ubuntu.md#manual-installation), [macOS](docs/installation/osx.md#manual-installation), or [Nix](docs/installation/nix.md#manual-installation).
@@ -242,6 +244,8 @@ dimos stop                                # Shut down
 > Full CLI reference: [CLI Reference](packages/dimos-core/docs/usage/cli.md)
 >
 > Connect a coding agent (Claude Code, Codex, Cursor, …): [MCP server README](packages/dimos-agents/python/dimos/agents/mcp/README.md)
+
+[Give Claude Code, Codex or Gemini in Antigravity a simulated robot camera](packages/dimos-agents/docs/capabilities/agents/robot-camera.md) and test a Python skill over MCP.
 
 # dimTELE: Remote Teleop
 
@@ -352,6 +356,8 @@ if __name__ == "__main__":
 ```
 
 For a camera example with a local model, see [Visual questions on a Unitree Go2](packages/dimos-agents/docs/capabilities/agents/vision.md).
+
+[Control a simulated Go2 from your own Python agent](packages/dimos-unitree/docs/platforms/quadruped/go2/python-agent.md). Measure a short walk and ask Ollama to describe the camera view.
 
 ## Library API
 

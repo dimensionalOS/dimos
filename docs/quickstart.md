@@ -10,6 +10,8 @@ You need a machine running **Ubuntu 22.04 or newer** or **macOS 15 or newer on A
 
 The full hardware matrix, including tested configurations and Jetson boards, is on the [system requirements](/docs/requirements.md) page.
 
+On Apple Silicon, you can [read a recorded Go2 camera frame in Python](/docs/installation/osx.md#read-a-go2-camera-frame) before installing the full stack.
+
 If you use a coding agent such as Claude Code or OpenClaw, point it at the repository's [AGENTS.md](https://github.com/dimensionalOS/dimos/blob/main/AGENTS.md) so it understands the codebase conventions.
 
 ## Install dimOS
@@ -82,6 +84,8 @@ For the G1, run `dimos list` in the active environment to choose the simulation 
     The first run downloads any missing simulation data, including the Unitree robot meshes
     (about 19 MB compressed). Once the data is cached, both simulations can start offline.
 
+To [control a simulated Go2 from your own Python agent](/packages/dimos-unitree/docs/platforms/quadruped/go2/python-agent.md), try a one-meter walk and describe the view with a local model.
+
 ### Real robot
 
 With a Unitree Go2 on the same network, point dimOS at its IP address and drop the `--replay` flag:
@@ -97,6 +101,8 @@ dimos run unitree-go2
 
 
 ### LLM agent
+
+Using Claude Code, Codex or Gemini in Antigravity? [Test a Python skill on a simulated Go2 camera image over MCP](/packages/dimos-agents/docs/capabilities/agents/robot-camera.md) without starting the built-in agent.
 
 The `unitree-go2-agentic` blueprint pairs the built-in `Agent` with `McpServer` for natural-language control. Set `OPENAI_API_KEY` for the default model or [choose another provider or a local model](/packages/dimos-agents/docs/capabilities/agents/index.md#models). To test skills without an LLM or robot, try the [standalone MCP example](/packages/dimos-agents/docs/capabilities/agents/index.md#mcp) instead.
 
