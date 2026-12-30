@@ -48,6 +48,8 @@ _PORTS = ("color_image", "depth_image", "camera_info")
 class CameraRenderConfig(PoseSensorConfig):
     renderer: Callable[[], CameraRenderer]
     cameras: tuple[str, ...]
+    # Whether the renderer draws each camera's lens distortion: camera_info carries it only then, else the pinhole it draws (MuJoCo has no lens distortion).
+    draws_distortion: bool = False
     # When a camera's frame rate counts as too low: lengthen the window or lower the fraction for a renderer whose frame time varies.
     publication: PublicationRateConfig = PublicationRateConfig()
 
@@ -329,12 +331,13 @@ class CameraRenderModule(_PoseSensorModule):
                 0,
             ).astype(np.float32)
             depth_image.publish(Image.from_numpy(depth, ImageFormat.DEPTH, camera.frame_id, stamp))
+        drawn = self.config.draws_distortion
         camera_info.publish(
             CameraInfo(
                 width=camera.width,
                 height=camera.height,
-                distortion_model=camera.distortion_model,
-                D=list(camera.distortion),
+                distortion_model=camera.distortion_model if drawn else "plumb_bob",
+                D=list(camera.distortion) if drawn else [0.0] * 5,
                 K=[camera.fx, 0, camera.cx, 0, camera.fy, camera.cy, 0, 0, 1],
                 R=[1.0, 0, 0, 0, 1.0, 0, 0, 0, 1.0],
                 P=[camera.fx, 0, camera.cx, 0, 0, camera.fy, camera.cy, 0, 0, 0, 1.0, 0],

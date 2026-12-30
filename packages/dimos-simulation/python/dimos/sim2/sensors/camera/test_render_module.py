@@ -462,7 +462,16 @@ def test_age_limit_applies_before_and_after_a_render(mocker, deploy, times, rend
     assert module.statistics()["acquisitions"] == 0
 
 
-def test_camera_info_carries_the_cameras_lens_distortion(mocker, deploy):
+@pytest.mark.parametrize(
+    "draws_distortion, expected",
+    [
+        (True, ("equidistant", [0.04, -0.016, 0.0, 0.0])),
+        (False, ("plumb_bob", [0.0] * 5)),
+    ],
+)
+def test_camera_info_carries_the_lens_distortion_the_renderer_draws(
+    mocker, deploy, draws_distortion, expected
+):
     fisheye = CameraConfig(
         "a",
         hz=10,
@@ -471,12 +480,12 @@ def test_camera_info_carries_the_cameras_lens_distortion(mocker, deploy):
         distortion=(0.04, -0.016, 0.0, 0.0),
     )
     device = fake_device(mocker, "a", camera=fisheye)
-    module, discovery, ready = deploy({"rpc/a": device}, ("a",))
+    module, discovery, ready = deploy({"rpc/a": device}, ("a",), draws_distortion=draws_distortion)
     discovery.send("module_started", "a")
     assert ready.wait()
     module.acquire(sample_at(0))
     (info,) = sent(device, "camera_info")
-    assert (info.distortion_model, list(info.D)) == ("equidistant", [0.04, -0.016, 0.0, 0.0])
+    assert (info.distortion_model, list(info.D)) == expected
 
 
 def started_device(mocker, renderer_name, **config):
