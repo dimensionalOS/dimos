@@ -21,6 +21,7 @@ from itertools import count
 import math
 from pathlib import Path
 import threading
+import time
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, call
@@ -796,12 +797,18 @@ def test_a_disabled_arm_takes_no_command_until_clear_errors_enables_it(rig: Rig)
     rig.sdk.ServoMoveStart.assert_called_once_with(cmdType=1)
 
 
-def test_deadman_ends_the_servo_session_and_the_next_command_starts_another(rig: Rig) -> None:
-    rig.arm.config.deadman_timeout_s = 0.1
+def test_deadman_ends_the_servo_session_and_the_next_command_starts_another(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A pause of the whole test process, such as a full garbage collection in a busy
+    # CI worker, outlasts both 0.1 s timers. Neither is under test here: the deadman
+    # is fired by hand, its timer being ConnectionModule's, and feedback may age.
+    monkeypatch.setattr(connection, "LINK_TIMEOUT_S", 10.0)
     rig.begin_motion()
     rig.ack(1, 376)
 
-    wait_until(lambda: rig.arm.status().deadman_fired, timeout=1, interval=0.01)
+    rig.arm._on_loop(lambda: rig.arm._deadman_expired(rig.arm._command_seq))
+    wait_until(lambda: rig.arm.status().deadman_fired, timeout=10, interval=0.01)
     rig.sdk.ServoMoveEnd.assert_called_once_with(cmdType=1)
 
     # Frames 0 and 1 were the first session; ServoMoveEnd took frame 2.
@@ -814,6 +821,45 @@ def test_deadman_ends_the_servo_session_and_the_next_command_starts_another(rig:
         pytest.approx(_MEASURED_DEG), [0.0] * 4, cmdT=0.008, cmdType=1
     )
     assert rig.arm.status().last_error is None
+
+
+def test_a_deadman_due_while_the_reader_is_held_up_ends_the_session_once(
+    rig: Rig, mocker: MockerFixture
+) -> None:
+    # As when the process pauses between the reader taking a sample and checking it.
+    rig.arm.config.deadman_timeout_s = 0.1
+    expired = mocker.spy(rig.arm, "_deadman_expired")
+    read = rig.sdk.GetRobotRealTimeState.side_effect
+    held_since: list[float] = []
+    release = threading.Event()
+
+    def read_then_hold_the_reader() -> tuple[int, SimpleNamespace]:
+        sample = read()
+        if threading.current_thread() is rig.arm._reader and not held_since:
+            held_since.append(time.monotonic())
+            assert release.wait(10)
+        return sample  # type: ignore[no-any-return]
+
+    rig.begin_motion()
+    rig.ack(1, 376)
+    rig.sdk.GetRobotRealTimeState.side_effect = read_then_hold_the_reader
+    try:
+        # The deadman falls due and waits for the hardware lock the reader holds.
+        wait_until(
+            lambda: bool(held_since)
+            and expired.called
+            and time.monotonic() - held_since[0] > connection.LINK_TIMEOUT_S,
+            timeout=10,
+            interval=0.01,
+        )
+    finally:
+        release.set()
+
+    wait_until(lambda: rig.arm.status().deadman_fired, timeout=10, interval=0.01)
+    assert "feedback timed out" in str(rig.arm.status().last_error)
+    rig.sdk.ServoMoveEnd.assert_called_once_with(cmdType=1)
+    rig.move()
+    rig.sdk.ServoMoveStart.assert_called_once_with(cmdType=1)
 
 
 @pytest.mark.parametrize(
