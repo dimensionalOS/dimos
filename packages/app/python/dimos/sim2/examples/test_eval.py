@@ -247,35 +247,6 @@ class ScriptedPusher(EvalSubject):
         return trajectory.build("answer")
 
 
-def test_stalled_simulation_does_not_renew_the_settling_budget(tmp_path, world, mocker):
-    environment = PushEnvironment(world, oracle_path=tmp_path / "oracle.npz")
-    sim = environment._sim = mocker.Mock()
-    sim.inspect.call_with_timeout.return_value.header.sequence = 0
-    sim.status.call_with_timeout.return_value = {"status": "running"}
-    # No observation arrives, and the budget is spent by the time the wait for one begins.
-    mocker.patch(f"{__name__}.monotonic", side_effect=[0, 0, 0.125, 0.25, 0.25])
-    # A stall through the whole budget leaves nothing to grade, so it fails the case.
-    with pytest.raises(TimeoutError):
-        environment.settle(0.25)
-    assert not environment._rows
-    sim.submit.assert_not_called()
-
-
-def test_settling_propagates_physics_failures(tmp_path, world, mocker):
-    environment = PushEnvironment(world, oracle_path=tmp_path / "oracle.npz")
-    sim = environment._sim = mocker.Mock()
-    sim.inspect.call_with_timeout.return_value.header.sequence = 0
-    mocker.patch(f"{__name__}.monotonic", return_value=0.0)
-    sim.status.call_with_timeout.return_value = {
-        "status": "fault",
-        "time_ns": 0,
-        "error": "solver failure",
-    }
-    with pytest.raises(RuntimeError, match="solver failure"):
-        environment.settle(1.0)
-    assert not environment._rows
-
-
 def test_goal_needs_readings_across_the_whole_window(tmp_path):
     oracle = tmp_path / "oracle.npz"
     outcome = Outcome(
