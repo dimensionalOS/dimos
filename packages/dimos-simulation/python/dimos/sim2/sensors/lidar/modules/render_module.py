@@ -148,7 +148,7 @@ class LidarRenderModule(_PoseSensorModule):
         # Every sample goes into every lidar's pose history; a sweep is cast once the queue is drained, and a lidar whose next sweep came due before then drops the older one.
         for frame, sweep in self._sweeps.items():
             self._publication_rates[frame].begin()
-            if sample.header.epoch > sweep.epoch:
+            if sample.header.clock_id != sweep.clock_id:
                 self._pending.pop(frame, None)
             start = sweep.due(sample)
             if start is not None:

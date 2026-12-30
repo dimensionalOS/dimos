@@ -232,7 +232,8 @@ class GpuLidarSweep(LidarSweep):
                 "sensor_pos": np.array(positions, dtype=np.float64),
                 "sensor_mat": np.array(rotations, dtype=np.float64),
                 "poses": poses,
-                "seed": (int(sensor.seed), int(self._epoch), int(start)),
+                # The renderer takes three seed words; the middle one held the run count, which no longer varies.
+                "seed": (int(sensor.seed), 0, int(start)),
                 "range_std": float(sensor.range_std),
                 "min_range": float(sensor.min_range),
                 "max_range": float(sensor.max_range),

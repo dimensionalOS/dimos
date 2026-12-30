@@ -95,11 +95,12 @@ class LidarSweep:
         self._response = sensor.response() if sensor.response is not None else None
         self._history: deque[WorldState] = deque()
         self._sampling = Acquisition(sensor.scan_hz)
-        self._epoch = -1
+        self._clock_id: int | None = None
 
     @property
-    def epoch(self) -> int:
-        return self._epoch
+    def clock_id(self) -> int | None:
+        """The simulator run the pose history belongs to; a restarted simulator is a new clock."""
+        return self._clock_id
 
     def open(self, raycaster: Raycaster) -> None:
         """Cast on ``raycaster``, loaded with (at least) this lidar's excluded bodies."""
@@ -119,11 +120,9 @@ class LidarSweep:
         scan_hz = self.sensor.scan_hz
         # Check the clock even when a scan is not due.
         due = self._sampling.due(sample.header)
-        if sample.header.epoch < self._epoch:
-            return None
-        if sample.header.epoch != self._epoch:
+        if sample.header.clock_id != self._clock_id:
             self._history.clear()
-            self._epoch = sample.header.epoch
+            self._clock_id = sample.header.clock_id
         if self._history and sample.header.time_ns <= self._history[-1].header.time_ns:
             return None
         self._history.append(sample)
@@ -174,7 +173,7 @@ class LidarSweep:
             world_rays = directions[indices] @ rotation.T
             origins = np.broadcast_to(pose[:3], world_rays.shape).copy()
             distance, normals = self.raycaster.cast(origins, world_rays, sensor.frame_id)
-            rng = np.random.default_rng([sensor.seed, state.header.epoch, stamp])
+            rng = np.random.default_rng([sensor.seed, stamp])
             hit = distance >= 0
             if self._response is not None:
                 distance = self._response.measure(

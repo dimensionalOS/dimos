@@ -116,7 +116,7 @@ class SimImuModule(SimHardwareModule):
         rotation = Rotation.from_quat(q).as_matrix()
         gyro = rotation.T @ row[ANGULAR_VELOCITY]
         accel = rotation.T @ (row[LINEAR_ACCELERATION] - self._gravity_world)
-        rng = np.random.default_rng([c.seed, truth.header.epoch, truth.header.time_ns])
+        rng = np.random.default_rng([c.seed, truth.header.time_ns])
         gyro += np.asarray(c.gyro_bias) + rng.normal(0, c.gyro_std, 3)
         accel += np.asarray(c.accel_bias) + rng.normal(0, c.accel_std, 3)
         sample = Imu(

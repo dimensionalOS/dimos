@@ -19,7 +19,7 @@ from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
-from dimos.sim2.state import BODY_WIDTH, body_names
+from dimos.sim2.state import BODY_WIDTH, body_names, hashed_id
 
 pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.
 
@@ -59,7 +59,9 @@ def test_scan_uses_timed_geometry_history_and_rejects_gap(poses, lidar):
     assert len(world_cloud) == len(cloud)
     assert np.ptp(cloud.offset_times_u32()) > 80_000_000
     assert lidar.measure(poses(300_000_000)) is None
-    assert lidar.measure(poses(0, epoch=1)) is None
+    restarted = poses(0)
+    restarted.header.clock_id = hashed_id("restarted")
+    assert lidar.measure(restarted) is None
     assert lidar.statistics()["gaps"] >= 2
 
 

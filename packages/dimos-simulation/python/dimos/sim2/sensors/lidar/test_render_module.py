@@ -138,7 +138,7 @@ def test_queued_sweep_cannot_cross_a_world_reset(world, poses, request):
     for tick in range(51):
         render.acquire(moving(poses, tick), latest=False)
     reset = moving(poses, 0)
-    reset.header.epoch += 1
+    reset.header.clock_id = hashed_id("restarted")
     render.acquire(reset)
     assert not lidar.messages
 

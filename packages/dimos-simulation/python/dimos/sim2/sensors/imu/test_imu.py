@@ -58,11 +58,11 @@ def test_noise_is_acquired_once_and_timestamp_survives_codec(poses, imu):
     assert restored.orientation_covariance[0] == -1
     truth.header = SampleHeader(
         clock_id=hashed_id("test"),
-        epoch=1,
+        time_ns=2_000_000,
         frame_id="world/world/left_mount/cartesian_pusher/base_link/carriage/tool/imu",
     )
     c = imu.measure(truth)
-    assert c.ts == 0
+    assert c.ts == pytest.approx(0.002)
     assert c.linear_acceleration.z != a.linear_acceleration.z
 
 
