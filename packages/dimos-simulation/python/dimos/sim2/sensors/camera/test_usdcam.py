@@ -13,7 +13,6 @@
 # limitations under the License.
 
 from contextlib import ExitStack
-from functools import partial
 import json
 from pathlib import Path
 import shutil
@@ -277,12 +276,6 @@ def test_usdcam_draws_the_scene_where_its_bodies_are():
         )
 
 
-def test_camera_render_module_can_make_it():
-    # CameraRenderModule.open_sensor calls its renderer factory with no arguments.
-    made = partial(UsdcamRenderer, environment=None)()
-    assert isinstance(made, UsdcamRenderer) and made.pid is None
-
-
 def test_a_world_mounted_camera_draws_from_one_place_every_frame(stub_worker):
     # The post carries no rigid body here, so its camera is mounted in the world.
     scene = UsdModel.from_layer(
@@ -328,7 +321,7 @@ def test_a_renderer_stopped_while_loading_starts_no_worker(world, stub_worker):
     renderer.cancel()
     with pytest.raises(RuntimeError, match="cancelled"):
         renderer.load(world, (COLOR,))
-    assert renderer.pid is None and requests() == []
+    assert requests() == []
 
 
 def test_a_worker_that_exits_at_once_fails_the_load_with_its_exit(world, tmp_path):
@@ -338,7 +331,6 @@ def test_a_worker_that_exits_at_once_fails_the_load_with_its_exit(world, tmp_pat
     renderer = UsdcamRenderer(executable=str(script))
     with pytest.raises(RuntimeError, match="exited"):
         renderer.load(world, (COLOR,))
-    assert renderer.pid is None
 
 
 def test_bake_is_set_on_the_environment_s_render_settings(world, tmp_path, stub_worker):

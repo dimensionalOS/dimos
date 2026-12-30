@@ -397,10 +397,6 @@ class UsdcamRenderer:
             raise RuntimeError(f"usdcam renderer: {answer.get('error')}")
         return dict(answer.get("loaded", {}))
 
-    @property
-    def pid(self) -> int | None:
-        return self._process.pid if self._process is not None else None
-
     def cancel(self) -> None:
         self._cancelled.set()
         with self._starting:
@@ -431,12 +427,15 @@ class UsdcamRenderer:
             self._memory = None
 
 
-def worker_available(build_command: str = UsdcamRenderer.build_command) -> bool:
-    """Whether a UsdcamRenderer given no executable finds its worker: prebuilt beside the other native modules (an AppImage's), or built with ``build_command`` in a checkout."""
+def worker_available() -> bool:
+    """Whether a UsdcamRenderer given no executable finds its worker: prebuilt beside the other native modules (an AppImage's), or built with its ``build_command`` in a checkout."""
     native = prebuilt_native_dir()
     if native is not None:
         return (native / _WORKER / "bin" / _WORKER).is_file()
-    return has_project_root() and shutil.which(shlex.split(build_command)[0]) is not None
+    return (
+        has_project_root()
+        and shutil.which(shlex.split(UsdcamRenderer.build_command)[0]) is not None
+    )
 
 
 def _scene_directory() -> Path:
