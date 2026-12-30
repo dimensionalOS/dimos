@@ -52,7 +52,14 @@ from dimos.sim2.physics.interface import (
 )
 from dimos.sim2.protocols.devices import SimulatedRobotSpec
 from dimos.sim2.publication import PublicationRate, PublicationRateConfig
-from dimos.sim2.state import WORLD_ID, WORLD_PATH, changes_from, hashed_id, naming
+from dimos.sim2.state import (
+    NS_PER_SECOND,
+    WORLD_ID,
+    WORLD_PATH,
+    changes_from,
+    hashed_id,
+    naming,
+)
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.lfs import pull_usd_assets
@@ -329,10 +336,12 @@ class SimModule(Module):
     def _load(self) -> None:
         config = self.config
         if not math.isfinite(config.observation_hz) or not (
-            0 < config.observation_hz <= 1e9 / config.dt_ns
+            0 < config.observation_hz <= NS_PER_SECOND / config.dt_ns
         ):
             raise ValueError("truth rate must be positive and no faster than physics")
-        self._wall = WallClock(config.dt_ns, round(config.max_burst_seconds * 1e9), config.speed)
+        self._wall = WallClock(
+            config.dt_ns, round(config.max_burst_seconds * NS_PER_SECOND), config.speed
+        )
         self._model_revision = scene_revision(self._scene)
         self._backend.load(self._scene, config.dt_ns)
         if not set(config.joint_ids) <= set(self._backend.joint_ids):
@@ -453,7 +462,7 @@ class SimModule(Module):
             with self._status_lock:
                 self._status["dropped_observations"] += 1
             self._warn(_FALLING_BEHIND)
-        period = round(1e9 / self.config.observation_hz)
+        period = round(NS_PER_SECOND / self.config.observation_hz)
         self._next_sample_ns = (self._sim_ns // period + 1) * period
 
     def _make_room(self) -> None:
@@ -563,7 +572,7 @@ class SimModule(Module):
         """Fixed steps that never drop time; paced to wall time when pace_to_wall_time is set."""
         deadline = time.monotonic()
         report_at, report_sim_ns = deadline, self._sim_ns
-        step_s = self.config.dt_ns / 1e9
+        step_s = self.config.dt_ns / NS_PER_SECOND
         while not self._done.is_set():
             self._process_operations()
             now_ns = self._tick()
@@ -591,7 +600,7 @@ class SimModule(Module):
         now = time.monotonic()
         if now - report_at < self.config.real_time_window_s:
             return report_at, report_sim_ns
-        factor = (self._sim_ns - report_sim_ns) / 1e9 / (now - report_at)
+        factor = (self._sim_ns - report_sim_ns) / NS_PER_SECOND / (now - report_at)
         self._set_status(real_time_factor=factor)
         target = self.config.speed if self._on_wall_time else 1.0
         if factor < self.config.min_real_time_factor * target:

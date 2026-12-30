@@ -343,8 +343,8 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, falloff: tuple[float, flo
                 name=str(prim.GetPath()),
                 type=mujoco.mjtLightType.mjLIGHT_DIRECTIONAL,
                 dir=(0.0, 0.0, -1.0),
-                diffuse=np.zeros(3),
-                specular=np.zeros(3),
+                diffuse=np.zeros_like(color),
+                specular=np.zeros_like(color),
                 ambient=color * strength * float(light.GetDiffuseAttr().Get()),
                 castshadow=False,
             )

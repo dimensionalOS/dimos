@@ -22,8 +22,6 @@ The self-contained USD fixture carries all joints, actuators and sensors.
 
 from contextlib import ExitStack
 from pathlib import Path
-import time
-from types import SimpleNamespace
 import uuid
 
 import pytest
@@ -36,13 +34,12 @@ from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2._sim2_test_helpers import entity_ids
 from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.description import scene_revision
 from dimos.sim2.modules.sim import SimConfig, SimModule
 from dimos.sim2.physics.interface import capture as capture_state
 from dimos.sim2.physics.mujoco import MujocoBackend
-from dimos.sim2.state import hashed_id, naming
+from dimos.sim2.state import entity_paths, hashed_id, naming
 from dimos.utils.usd_utils.pxr import load_pxr
 
 # The physics step the backend fixture steps at (the simulator's default), which numbers its samples.
@@ -54,23 +51,6 @@ def publication_clock(mocker):
     clock = TestScheduler()
     mocker.patch("dimos.sim2.publication.monotonic", side_effect=lambda: clock.clock)
     return clock
-
-
-@pytest.fixture
-def wall_follows_steps(mocker):
-    """Puts SimModule's wall clock exactly ``module``'s sim time past a fixed date, as on a sim that keeps up, so hand-stepped tests are deterministic."""
-
-    def follow(module: SimModule) -> None:
-        mocker.patch(
-            "dimos.sim2.modules.sim.time",
-            SimpleNamespace(
-                time_ns=lambda: 1_700_000_000_000_000_000 + module._sim_ns,
-                monotonic=time.monotonic,
-                monotonic_ns=time.monotonic_ns,
-            ),
-        )
-
-    return follow
 
 
 @pytest.fixture
@@ -187,12 +167,12 @@ def motor_commands():
 
 @pytest.fixture
 def command(world, command_horizon_ns):
-    """A SimActions stamped as a sample (or its header), addressing joints by path; a bare header resolves them on the pushers world unmounted."""
+    """A SimActions stamped as a sample (or its header), addressing joints by path (NaN sets no target); a bare header resolves them on the pushers world unmounted."""
     unmounted: dict[str, int] = {}
 
     def joint_ids(names, state):
         if state is not None:
-            ids = entity_ids(state)
+            ids = {path: entity for entity, path in entity_paths(state).items()}
         else:
             if not unmounted:
                 backend = MujocoBackend()
@@ -211,15 +191,18 @@ def command(world, command_horizon_ns):
         kp=200.0,
         kd=20.0,
         effort=0.0,
+        velocities=None,
     ):
         state = sample if isinstance(sample, WorldState) else None
         header = sample.header if state is not None else sample
         ids = joint_ids(names, state)
         rows = [
             WorldJointCommand(
-                joint_id=joint, position=position, velocity=0.0, effort=effort, kp=kp, kd=kd
+                joint_id=joint, position=position, velocity=velocity, effort=effort, kp=kp, kd=kd
             )
-            for joint, position in zip(ids, positions, strict=True)
+            for joint, position, velocity in zip(
+                ids, positions, velocities or [0.0] * len(ids), strict=True
+            )
         ]
         return SimActions(
             header=SampleHeader(
