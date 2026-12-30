@@ -20,6 +20,8 @@ browser**. You never connect to the robot directly.
 2. **The broker bridges the session.** It sits between the robot and the
    operator, relaying video, the minimap, telemetry, and your commands. It also
    handles login and decides which operators may connect to which robots.
+   The robot's [command limits](#configuration) apply to every operator.
+   [Self-hosted relay tokens](/packages/dimos-web/docs/web/relay_hosting.md) are a separate access system.
 3. **You connect from the browser.** Open the console, pick your robot, and
    click **Connect**. The browser pulls the robot's video track and opens the
    command/telemetry data channels back to it.
@@ -120,8 +122,8 @@ The command bar exposes the robot's allow-listed actions:
 - **Stand / sit / recover**: `RecoveryStand`, `StandDown`, `Sit`, and `Damp`
   (relax the joints).
 - **Greetings / stretch**: `Hello`, `Stretch`.
-- **Acrobatics**: `FrontJump` and `FrontPounce`, only available when the robot
-  was launched with `--allow-acrobatics=true`.
+- **Acrobatics**: Both hosted Go2 blueprints allow `FrontJump` and `FrontPounce`
+  by default. Pass `--allow-acrobatics=false` to block them.
 - **Obstacle avoidance**: toggle the onboard avoidance layer on or off.
 - **Rage mode**: toggle the high-agility gait on or off.
 - **Head LED**: set the head light brightness.
@@ -195,7 +197,7 @@ module key, such as `--hostedstatsmodule.telemetry-hz=5`.
 | `cmd_stale_after_sec` | `0.5` | Drop `cmd_vel` older than this |
 | `max_linear_mps` / `max_angular_rps` | `1.5` / `2.0` | Robot-side clamp on operator drive |
 | `max_nav_goal_m` | `100.0` | Reject click-to-nav goals farther than this |
-| `allow_acrobatics` | `false` | Gate FrontJump / FrontPounce etc. |
+| `allow_acrobatics` | `false` | Both hosted Go2 blueprints override the module default to `true`. |
 | `damp_on_operator_lost` | `false` | Damp the robot when the operator link drops |
 
 `cameramuxmodule` (`CameraMuxModule`):
