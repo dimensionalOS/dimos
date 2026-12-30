@@ -39,8 +39,6 @@ from dimos.sim2.state import JOINT_WIDTH, Rows, named_world_state, validate_stat
 class PhysicsBackend(Protocol):
     body_ids: tuple[str, ...]
     joint_ids: tuple[str, ...]
-    driven_joint_ids: tuple[str, ...]
-    root_ids: tuple[str, ...]
 
     def load(
         self,
@@ -62,7 +60,6 @@ class PhysicsBackend(Protocol):
 
     def hold(self, joint_ids: tuple[str, ...]) -> None: ...
     def step(self) -> None: ...
-    def reset(self) -> None: ...
     def place(self, body_id: str, pose: tuple[float, ...]) -> None: ...
     def close(self) -> None: ...
     def interrupt(self) -> None:
@@ -84,13 +81,10 @@ def capture(
     header: SampleHeader,
     revision: int,
     joint_ids: tuple[str, ...] = (),
-    *,
-    acquired_at_wall_ns: int | None = None,
 ) -> WorldState:
-    """Live and stepped evaluators sample the same detached full state."""
+    """One detached full acquisition of ``backend``."""
     # Take one stamp for the state and any contacts measured on this step.
-    if acquired_at_wall_ns is None:
-        acquired_at_wall_ns = time.time_ns()
+    acquired_at_wall_ns = time.time_ns()
     joint_names = joint_ids or backend.joint_ids
     bodies = backend.read_bodies()
     joints = backend.read_joints(joint_names)

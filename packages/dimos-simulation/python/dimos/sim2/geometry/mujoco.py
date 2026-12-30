@@ -17,9 +17,7 @@
 
 from collections import Counter
 from importlib import import_module
-from importlib.util import find_spec
 from pathlib import Path
-import sys
 from typing import Any
 
 import mujoco
@@ -35,9 +33,6 @@ from dimos.utils.usd_utils.pxr import load_pxr, open_stage
 
 def register_usd_reader() -> None:
     """Load the optional native importer before asking MuJoCo to read a USD layer."""
-    # On Linux, MuJoCo's USD plugin crashes a Drake parser loaded after it, so load Drake first.
-    if sys.platform == "linux" and find_spec("pydrake") is not None:
-        import_module("pydrake.multibody.parsing")
     try:
         import_module("mujoco._usd")
     except ImportError as exc:
@@ -65,7 +60,6 @@ def build_scene(
     bind_names(spec, local)
     spec.option.timestep = dt_ns / 1e9
     spec.option.gravity = gravity_world
-    spec.compiler.fusestatic = False
     return spec
 
 
