@@ -31,6 +31,7 @@ from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.mujoco.names import resolve, resolved, short_names
 from dimos.sim2.physics.drives import usd_drives
 from dimos.sim2.projection import LAYOUT, property_row
+from dimos.sim2.state import WORLD, entity_id
 from dimos.utils.usd_utils.pxr import frame_name
 
 _SINGLE_DOF = (int(mujoco.mjtJoint.mjJNT_HINGE), int(mujoco.mjtJoint.mjJNT_SLIDE))
@@ -66,7 +67,7 @@ class Mounts:
             owners = [robot for robot in self._robots if joint.startswith(robot + "/")]
             if owners:
                 self._joint_owners[joint] = max(owners, key=len)
-        self.layout = property_row("world", LAYOUT, layout)
+        self.layout = property_row(WORLD, LAYOUT, layout)
         self.initial = {}
         for robot in simulated:
             for joint, (_, _, target) in usd_drives(
@@ -205,7 +206,7 @@ class Mounts:
             mujoco.mj_objectVelocity(model, data, mujoco.mjtObj.mjOBJ_XBODY, body, twist, 0)
             velocity = twist[[3, 4, 5, 0, 1, 2]]
             self._contacts[name] = property_row(
-                self._body_ids[body - 1],
+                entity_id(self._body_ids[body - 1]),
                 CONTACT_STATE,
                 {
                     "ts": stamp,

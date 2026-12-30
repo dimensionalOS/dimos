@@ -1,0 +1,12 @@
+package world_msgs;
+
+// Simulated ground truth for one scalar joint.
+struct JointState {
+    int64_t entity_id;
+    // rad or m
+    double position;
+    // rad/s or m/s
+    double velocity;
+    // N*m or N, actuator-applied
+    double effort;
+}

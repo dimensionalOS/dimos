@@ -29,16 +29,16 @@ import reactivex as rx
 from reactivex.testing import TestScheduler
 
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
-from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
-from dimos.msgs.raw.std_msgs.Header import Header
-from dimos.msgs.raw.std_msgs.Time import Time
+from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.modules.sim import SimModule
+from dimos.sim2.physics.interface import capture
 from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.state import entity_id, source_id
 
 
 @pytest.fixture
@@ -75,30 +75,15 @@ def backend(mujoco_usd, world):
 
 @pytest.fixture
 def poses(backend, world):
-    def capture(time_ns=0, epoch=0):
-        bodies = backend.read_bodies()
-        header = SampleHeader(
-            clock_id="test",
-            epoch=epoch,
-            time_ns=time_ns,
-            source_id="sim/observations",
-            frame_id="world",
-        )
-        joints = backend.read_joints(backend.joint_ids)
-        sec, nsec = divmod(time_ns, 1_000_000_000)
-        joints.header = Header(stamp=Time(sec=sec, nsec=nsec))
-        return WorldState(
-            header=header,
-            acquired_at_wall_ns=time_ns,
-            model_revision=scene_revision(world),
-            body_ids_length=len(bodies),
-            body_ids=list(backend.body_ids),
-            body_values_length=bodies.size,
-            body_values=bodies.ravel().tolist(),
-            joint_truth=joints,
-        )
+    revision = scene_revision(world)
 
-    return capture
+    def sample(time_ns=0, sequence=0):
+        header = SampleHeader(
+            time_ns=time_ns, source_id=source_id("sim/observations"), sequence=sequence
+        )
+        return capture(backend, header, revision, acquired_at_wall_ns=time_ns)
+
+    return sample
 
 
 @pytest.fixture
@@ -132,7 +117,7 @@ def make_sim(mujoco_usd, world, tmp_path, monkeypatch):
                     cleanup.callback(transport.subscribe(callback))
             sim = coordinator.get_instance(SimModule)
             if with_actions:
-                actions = coordinator.transports[("actions", ActionCommand)]
+                actions = coordinator.transports[("actions", SimActions)]
                 cleanup.callback(actions.stop)
                 return sim, actions
             return sim
@@ -152,19 +137,14 @@ def motor_commands():
     ):
         return [
             JointCommand(
-                joint_names_length=len(names),
-                joint_names=list(names),
-                interface_name=interface,
-                values_length=len(values),
-                values=list(values),
+                joint_id=entity_id(name),
+                position=position,
+                velocity=velocity,
+                kp=kp,
+                kd=kd,
+                effort=effort,
             )
-            for interface, values in (
-                ("position", positions),
-                ("velocity", [velocity] * len(names)),
-                ("kp", [kp] * len(names)),
-                ("kd", [kd] * len(names)),
-                ("effort", [effort] * len(names)),
-            )
+            for name, position in zip(names, positions, strict=True)
         ]
 
     return make
@@ -177,23 +157,23 @@ def command(motor_commands):
         names=("world/world/left_mount/cartesian_pusher/joints/slide_x",),
         positions=(0.2,),
         ttl=2.0,
+        velocity=0.0,
         kp=200.0,
         kd=20.0,
         effort=0.0,
     ):
-        return ActionCommand(
+        return SimActions(
             header=SampleHeader(
-                clock_id=header.clock_id,
-                epoch=header.epoch,
                 time_ns=header.time_ns,
-                source_id="test",
+                source_id=source_id("test"),
                 sequence=header.sequence,
             ),
-            based_on_time_ns=header.time_ns,
             apply_at_ns=header.time_ns,
-            valid_until_ns=header.time_ns + round(ttl * 1e9),
-            joint_commands_length=5,
-            joint_commands=motor_commands(names, positions, kp=kp, kd=kd, effort=effort),
+            duration_ns=round(ttl * 1e9),
+            joint_commands_length=len(names),
+            joint_commands=motor_commands(
+                names, positions, velocity=velocity, kp=kp, kd=kd, effort=effort
+            ),
         )
 
     return make
