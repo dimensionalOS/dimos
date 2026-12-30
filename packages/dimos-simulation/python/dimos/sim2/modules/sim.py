@@ -135,6 +135,8 @@ class SimModule(Module):
         self._publisher: threading.Thread | None = None
         # _sim_ns is sim time since start, which schedules steps and samples; _time_ns is the wall clock at the last capture or command check.
         self._time_ns = self._sim_ns = 0
+        # Seconds composing the scene from its providers; 0 for a scene given in the config.
+        self._compose_s = 0.0
         self._observations: Queue[WorldState | None] = Queue(self.config.observation_buffer)
         self._published: WorldState | None = None
         self._ready: Future[None] = Future()
@@ -198,10 +200,12 @@ class SimModule(Module):
         if self._done.is_set():
             return
         try:
+            started = time.monotonic()
             self._configure_backend(
                 [module.simulated_robot() for module in meeting(SimulatedRobotSpec, modules)]
             )
             self._scene = compose_scene(modules, self.config)
+            self._compose_s = time.monotonic() - started
             if not self._done.is_set():
                 self._start_physics()
         except Exception as error:
@@ -310,8 +314,16 @@ class SimModule(Module):
             0 < config.observation_hz <= NS_PER_SECOND / config.dt_ns
         ):
             raise ValueError("truth rate must be positive and no faster than physics")
+        started = time.monotonic()
         self._model_revision = scene_revision(self._scene)
+        hashed = time.monotonic()
         self._backend.load(self._scene, config.dt_ns)
+        logger.info(
+            "Simulation world built",
+            compose_s=round(self._compose_s, 3),
+            hash_s=round(hashed - started, 3),
+            load_s=round(time.monotonic() - hashed, 3),
+        )
         if not set(config.joint_ids) <= set(self._backend.joint_ids):
             raise ValueError("unknown exported joint")
         ids, _ = naming((*self._backend.body_ids, *self._backend.joint_ids))
