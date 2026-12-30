@@ -20,6 +20,7 @@ clocks are owned by the same module for both backends.
 """
 
 from collections.abc import Iterable, Sequence
+import contextlib
 from dataclasses import dataclass
 import json
 import math
@@ -219,7 +220,9 @@ class DimSimBackend:
             process.kill()
             process.wait()
             if process.stdin is not None:
-                process.stdin.close()
+                # A request the killed worker never read may still be buffered; closing flushes it into a dead pipe.
+                with contextlib.suppress(BrokenPipeError):
+                    process.stdin.close()
             if process.stdout is not None:
                 process.stdout.close()
 
