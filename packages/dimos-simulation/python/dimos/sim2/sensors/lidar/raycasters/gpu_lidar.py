@@ -197,8 +197,8 @@ class PackedPointCloud2(PointCloud2):
 class GpuLidarSweep(LidarSweep):
     """sim2's lidar sweep, cast whole on the GPU when its raycaster is a GpuRaySceneRaycaster and its pattern and returns have a GPU form (a pattern with ``turn``, ``steps`` and ``beams``; returns with a ReturnModel ``model``, or none); otherwise sim2's sweep, ray batch by ray batch. Lidars on one GPU scene each hold their own turn of directions on it."""
 
-    def open(self, raycaster: Raycaster) -> None:
-        super().open(raycaster)
+    def open(self, raycaster: Raycaster, step_ns: int) -> None:
+        super().open(raycaster, step_ns)
         self.gpu: Any = None
         # Duck-typed: the GPU form is checked for below.
         pattern: Any = self._pattern
@@ -240,12 +240,11 @@ class GpuLidarSweep(LidarSweep):
         positions, rotations, poses = [], [], []
         for interval in intervals:
             stamp = start + int(offsets[np.argmax(held == interval)])
-            state = next(
-                (held for held in reversed(self._history) if held.header.time_ns <= stamp), None
-            )
-            if state is None or stamp - state.header.time_ns > sensor.max_pose_gap_ns:
+            held = next((held for held in reversed(self._history) if held[0] <= stamp), None)
+            if held is None or stamp - held[0] > sensor.max_pose_gap_ns:
                 self._count("gaps")
                 return None
+            state = held[1]
             pose = pose_array(poses_by_id(state)[sensor.frame_id])
             positions.append(pose[:3])
             rotations.append(Rotation.from_quat(pose[3:]).as_matrix().ravel())

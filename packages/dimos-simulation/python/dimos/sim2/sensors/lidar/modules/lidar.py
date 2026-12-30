@@ -114,6 +114,13 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
         sensor = replace(self.config.sensor, frame_id=self.tf_frames[self.config.sensor.frame_id])
         self._sweep = self.sweep_type(sensor, self.count)
         self._publication_rate = PublicationRate(self, self.lidar.name, sensor.scan_hz)
+        # The simulator's step: configured, or read from the simulator once it is found.
+        self._step_ns = self.config.sim_step_ns
+
+    def _configure(self, modules: list[Any]) -> None:
+        if self._thread is None:
+            self._step_ns = self.config.simulator_step(modules)
+        super()._configure(modules)
 
     @rpc
     def build(self) -> None:
@@ -136,8 +143,10 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
         # Native scenes bake optical exclusions into their acceleration structures; MuJoCo's leaves out the casting body per ray.
         if sensor.frame_id not in excluded:
             excluded = (*excluded, sensor.frame_id)
+        if self._step_ns is None:
+            raise ValueError("the simulator's step is unknown: set sim_step_ns")
         self.raycaster = self.config.load_raycaster(factory, scene, excluded)
-        self._sweep.open(self.raycaster)
+        self._sweep.open(self.raycaster, self._step_ns)
 
     def measure(self, sample: WorldState) -> tuple[PointCloud2, PointCloud2 | None] | None:
         start = self._sweep.due(sample)

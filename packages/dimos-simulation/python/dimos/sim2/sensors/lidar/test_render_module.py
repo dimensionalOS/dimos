@@ -34,6 +34,7 @@ from dimos.sim2.description import compose_scene, scene_revision
 from dimos.sim2.modules.hardware import SimHardwareModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.lidar.config import LidarConfig
+from dimos.sim2.sensors.lidar.conftest import STEP_NS
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarDevice, SimLidarModule
 from dimos.sim2.sensors.lidar.modules.render_module import LidarRenderModule
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
@@ -94,10 +95,18 @@ def assert_same_cloud(actual, expected):
 
 def test_one_renderer_casts_each_lidars_sweep_as_a_lidar_of_its_own_does(world, poses, request):
     singles = {
-        side: SimLidarModule(scene=world, usd=world, sensor=sensor(side), raycaster=MujocoRaycaster)
+        side: SimLidarModule(
+            scene=world,
+            usd=world,
+            sensor=sensor(side),
+            raycaster=MujocoRaycaster,
+            sim_step_ns=STEP_NS,
+        )
         for side in ("left", "right")
     }
-    render = LidarRenderModule(raycaster=MujocoRaycaster, lidars=("left", "right"))
+    render = LidarRenderModule(
+        raycaster=MujocoRaycaster, lidars=("left", "right"), sim_step_ns=STEP_NS
+    )
     outputs = {side: (Recorder(), Recorder()) for side in singles}
     for side, (lidar, pointcloud) in outputs.items():
         render.add_lidar(sensor(side), lidar, pointcloud, side)
@@ -131,7 +140,7 @@ def test_one_renderer_casts_each_lidars_sweep_as_a_lidar_of_its_own_does(world, 
 
 
 def test_a_sweep_due_behind_a_queue_waits_and_a_newer_one_replaces_it(world, poses, request):
-    render = LidarRenderModule(raycaster=MujocoRaycaster, lidars=("left",))
+    render = LidarRenderModule(raycaster=MujocoRaycaster, lidars=("left",), sim_step_ns=STEP_NS)
     lidar, pointcloud = Recorder(), Recorder()
     render.add_lidar(sensor("left"), lidar, pointcloud, "left")
     render.open_sensor(world)
@@ -147,7 +156,7 @@ def test_a_sweep_due_behind_a_queue_waits_and_a_newer_one_replaces_it(world, pos
 
 
 def test_queued_sweep_cannot_cross_a_world_reset(world, poses, request):
-    render = LidarRenderModule(raycaster=MujocoRaycaster, lidars=("left",))
+    render = LidarRenderModule(raycaster=MujocoRaycaster, lidars=("left",), sim_step_ns=STEP_NS)
     request.addfinalizer(render.dispose)
     lidar = Recorder()
     render.add_lidar(sensor("left"), lidar, Recorder(), "left")
@@ -161,7 +170,9 @@ def test_queued_sweep_cannot_cross_a_world_reset(world, poses, request):
 
 
 def test_native_renderer_hides_only_the_casting_lidars_housing(world, request):
-    render = LidarRenderModule(raycaster=RaySceneRaycaster, lidars=("left", "right"))
+    render = LidarRenderModule(
+        raycaster=RaySceneRaycaster, lidars=("left", "right"), sim_step_ns=STEP_NS
+    )
     request.addfinalizer(render.dispose)
     request.addfinalizer(render.close_sensor)
     body = "world/world/right_mount/cartesian_pusher/base_link/carriage"
@@ -174,7 +185,9 @@ def test_native_renderer_hides_only_the_casting_lidars_housing(world, request):
 
 
 def test_lidars_leaving_out_different_bodies_get_a_scene_each(mujoco_usd, world, request):
-    render = LidarRenderModule(raycaster=MujocoRaycaster, lidars=("left", "right", "camera"))
+    render = LidarRenderModule(
+        raycaster=MujocoRaycaster, lidars=("left", "right", "camera"), sim_step_ns=STEP_NS
+    )
     request.addfinalizer(render.dispose)
     carriage = "world/world/right_mount/cartesian_pusher/base_link/carriage"
     camera = lidar_frame("left").replace("/lidar", "/camera")
@@ -216,7 +229,9 @@ def sent(device, port):
 def test_a_restarted_device_is_cast_with_its_new_sensor_on_its_new_outputs(
     world, poses, mocker, request
 ):
-    render = LidarRenderModule(scene=world, raycaster=MujocoRaycaster, lidars=("left",))
+    render = LidarRenderModule(
+        scene=world, raycaster=MujocoRaycaster, lidars=("left",), sim_step_ns=STEP_NS
+    )
     request.addfinalizer(render.dispose)
     device = fake_device(mocker, "left", sensor("left"))
     mocker.patch.object(render, "watch_modules")
@@ -267,7 +282,9 @@ def lidars(mujoco_usd, world, tmp_path, monkeypatch):
     blueprint = autoconnect(
         LidarScene.blueprint(instance_name="scene", usd=world),
         *devices,
-        LidarRenderModule.blueprint(raycaster=MujocoRaycaster, lidars=("left/left", "right/right")),
+        LidarRenderModule.blueprint(
+            raycaster=MujocoRaycaster, lidars=("left/left", "right/right"), sim_step_ns=STEP_NS
+        ),
     ).global_config(
         viewer="none",
         transport="zenoh",
@@ -310,7 +327,10 @@ def test_two_mounted_lidars_publish_their_own_sweeps_in_their_own_frames(lidars)
             observations.publish(
                 named_world_state(
                     WorldState(
-                        header=SampleHeader(time_ns=1_000_000_000 + tick * 5_000_000),
+                        header=SampleHeader(
+                            time_ns=1_000_000_000 + tick * 5_000_000,
+                            sequence=(1_000_000_000 + tick * 5_000_000) // STEP_NS,
+                        ),
                         timestamp=unix_time(3_000_000_000 + tick * 10_000_000),
                         model_revision=scene_revision(scene),
                     ),

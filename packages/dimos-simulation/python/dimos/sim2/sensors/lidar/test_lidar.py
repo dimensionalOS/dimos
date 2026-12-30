@@ -18,6 +18,7 @@ import pytest
 
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.sensors.lidar.config import LidarConfig
+from dimos.sim2.sensors.lidar.conftest import STEP_NS
 from dimos.sim2.sensors.lidar.modules.lidar import LidarModuleConfig, SimLidarModule
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
@@ -40,6 +41,7 @@ def lidar(world):
         usd=world,
         sensor=LidarConfig("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/lidar"),
         raycaster=MujocoRaycaster,
+        sim_step_ns=STEP_NS,
     )
     module.open_sensor(world)
     yield module
@@ -50,7 +52,7 @@ def lidar(world):
 def test_site_only_frame_is_rejected_at_open(lidar):
     sweep = LidarSweep(LidarConfig("site_only"), lambda _: None)
     with pytest.raises(ValueError, match="site_only.*rigid body"):
-        sweep.open(lidar.raycaster)
+        sweep.open(lidar.raycaster, STEP_NS)
 
 
 def test_scan_uses_timed_geometry_history_and_rejects_gap(poses, lidar):

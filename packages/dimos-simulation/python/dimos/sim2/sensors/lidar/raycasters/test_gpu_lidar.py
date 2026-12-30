@@ -27,6 +27,7 @@ from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.protocol.encode import cbor
 from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
 from dimos.sim2.sensors.lidar.config import LidarConfig
+from dimos.sim2.sensors.lidar.conftest import STEP_NS
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
 from dimos.sim2.sensors.lidar.modules.render_module import LidarRenderModule
 from dimos.sim2.sensors.lidar.raycasters import lidar_render, native
@@ -235,10 +236,12 @@ def test_the_gpu_renderer_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves
         max_range=100.0,
         publish_truth=False,
     )
-    gpu = LidarRenderModule(lidars=("lidar",), lidar_backend="gpu")
+    gpu = LidarRenderModule(lidars=("lidar",), lidar_backend="gpu", sim_step_ns=STEP_NS)
     sent = _Recorder()
     gpu.add_lidar(sensor, sent, _Recorder(), "lidar")
-    cpu = SimLidarModule(scene=world, usd=world, sensor=sensor, raycaster=RaySceneRaycaster)
+    cpu = SimLidarModule(
+        scene=world, usd=world, sensor=sensor, raycaster=RaySceneRaycaster, sim_step_ns=STEP_NS
+    )
     modules = (gpu, cpu)
     for module in modules:
         module.open_sensor(world)
@@ -305,9 +308,9 @@ def test_airy_keeps_every_firing_at_fractional_boundaries():
 def test_no_firings_skip_both_sweep_paths(mocker):
     sensor = LidarConfig("mount", pattern=partial(AiryScan, 100), scan_hz=100, publish_truth=False)
     sweep = GpuLidarSweep(sensor, lambda _: None)
-    sweep.open(mocker.Mock())
+    sweep.open(mocker.Mock(), STEP_NS)
     assert sweep.cast(900_000_000) is None
-    sweep.open(mocker.Mock(spec=GpuRaySceneRaycaster))
+    sweep.open(mocker.Mock(spec=GpuRaySceneRaycaster), STEP_NS)
     assert sweep.cast(900_000_000) is None
     sweep.gpu.sweep.assert_not_called()
 
@@ -315,7 +318,7 @@ def test_no_firings_skip_both_sweep_paths(mocker):
 def test_slow_scan_keeps_int64_until_acquisition_mapping(mocker):
     sensor = LidarConfig("mount", pattern=partial(AiryScan, 5), scan_hz=0.2, publish_truth=False)
     sweep = GpuLidarSweep(sensor, lambda _: None)
-    sweep.open(mocker.Mock(spec=GpuRaySceneRaycaster))
+    sweep.open(mocker.Mock(spec=GpuRaySceneRaycaster), STEP_NS)
     general = mocker.patch("dimos.sim2.sensors.lidar.sweep.LidarSweep.cast", return_value=None)
     assert sweep.cast(0) is None
     general.assert_called_once_with(0)
@@ -325,7 +328,7 @@ def test_slow_scan_keeps_int64_until_acquisition_mapping(mocker):
 def test_large_sweep_uses_motion_batches_when_it_exceeds_the_adapter_limit(mocker):
     sensor = LidarConfig("mount", pattern=partial(AiryScan, 1), scan_hz=1 / 3, publish_truth=False)
     sweep = GpuLidarSweep(sensor, lambda _: None)
-    sweep.open(mocker.Mock(spec=GpuRaySceneRaycaster))
+    sweep.open(mocker.Mock(spec=GpuRaySceneRaycaster), STEP_NS)
     sweep.gpu.max_sweep_rays = 65535 * 32
     general = mocker.patch("dimos.sim2.sensors.lidar.sweep.LidarSweep.cast", return_value=None)
     assert sweep.cast(0) is None
@@ -349,7 +352,7 @@ def test_packed_sweep_rejects_a_visible_mount(mocker):
     raycaster.check_excluded = partial(GpuRaySceneRaycaster.check_excluded, raycaster)
     sensor = LidarConfig("mount", pattern=partial(AiryScan, 1), publish_truth=False)
     with pytest.raises(ValueError, match="leave it out"):
-        GpuLidarSweep(sensor, lambda _: None).open(raycaster)
+        GpuLidarSweep(sensor, lambda _: None).open(raycaster, STEP_NS)
 
 
 def test_first_embree_download_has_a_writable_parent(tmp_path, mocker):

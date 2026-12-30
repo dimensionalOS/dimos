@@ -65,6 +65,8 @@ class LidarRenderModule(_PoseSensorModule):
         self._devices: dict[str, Any] = {}
         self._rebinds: set[str] = set()
         self._devices_lock = threading.Lock()
+        # The simulator's step: configured, or read from the simulator once it is found.
+        self._step_ns = self.config.sim_step_ns
 
     def _configure(self, modules: list[Any]) -> None:
         """Resolve the lidar devices from discovery after every device has started."""
@@ -72,6 +74,7 @@ class LidarRenderModule(_PoseSensorModule):
             return
         if not self.config.lidars or len(set(self.config.lidars)) != len(self.config.lidars):
             raise ValueError("a lidar renderer requires a nonempty list of unique lidar names")
+        self._step_ns = self.config.simulator_step(modules)
         self.register_disposable(Disposable(self._unbind_all))
         devices = {}
         for requested in self.config.lidars:
@@ -188,6 +191,9 @@ class LidarRenderModule(_PoseSensorModule):
             raise
 
     def _open_scene(self, scene: UsdModel, factory: Callable[[], Raycaster]) -> None:
+        step_ns = self._step_ns
+        if step_ns is None:
+            raise ValueError("the simulator's step is unknown: set sim_step_ns")
         # One scene per set of excluded bodies: lidars that leave out the same bodies (one robot's) share it.
         groups: dict[tuple[str, ...], list[LidarSweep]] = {}
         for sweep in self._sweeps.values():
@@ -209,9 +215,9 @@ class LidarRenderModule(_PoseSensorModule):
                 frame = sweep.sensor.frame_id
                 if isinstance(raycaster, RaySceneRaycaster) and frame in raycaster.seen_bodies:
                     # Hide only this lidar's housing. The other lidars still see it.
-                    sweep.open(load((*excluded, frame)))
+                    sweep.open(load((*excluded, frame)), step_ns)
                 else:
-                    sweep.open(raycaster)
+                    sweep.open(raycaster, step_ns)
                     shared = True
             if not shared:
                 self._raycasters.remove(raycaster)
