@@ -12,10 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A 160 ms host pause with fixed 2 ms MuJoCo steps. No device or model downloads."""
+"""A 160 ms host pause with fixed 2 ms MuJoCo steps, on the wall clock every stamp is. No device or model downloads."""
 
 from collections import deque
 from contextlib import ExitStack
+from itertools import pairwise
 
 import numpy as np
 import pytest
@@ -43,7 +44,6 @@ TOOL = "world/world/left_mount/cartesian_pusher/base_link/carriage/tool"
 def run_with_pause(sim, command, mocker):
     """Run the real pacing loop with a virtual host clock and drain its publisher queue."""
     clock = mocker.patch("dimos.sim2.modules.sim.time")
-    mocker.patch("dimos.sim2.physics.interface.time", clock)
     clock.monotonic.return_value = 0.0
     clock.time_ns.return_value = ORIGIN
     frames = []
@@ -54,7 +54,7 @@ def run_with_pause(sim, command, mocker):
         frames.append(WorldState.lcm_decode(state.lcm_encode()))
         if sim.status()["expired_targets"]:
             expirations.append(state.header.time_ns)
-        if state.header.time_ns >= 100 * MS or len(frames) >= 51:
+        if len(frames) >= 51:
             sim._done.set()
         # The wakeup after the 40 ms observation arrives 160 ms late.
         elapsed = round(delay * 1e9) + (160 * MS if len(frames) == 21 else 0)
@@ -65,24 +65,27 @@ def run_with_pause(sim, command, mocker):
     mocker.patch.object(Waker, "wait", lambda waker, seconds: wait(max(0.0, seconds)))
     sim._waker = Waker()
     # A header at the run's start: the command applies at once.
-    sim.submit(command(SampleHeader(), ttl=0.1))
+    sim.submit(command(SampleHeader(time_ns=ORIGIN), ttl=0.1))
     sim._run()
     status = sim.status()
     assert status["error"] == ""
     assert status["late_steps"] == 1
     assert status["accepted_commands"] == status["expired_targets"] == 1
-    assert expirations == [100 * MS]
-    assert [s.header.time_ns for s in frames] == list(range(0, 101 * MS, 2 * MS))
-    assert measured_ns(frames[0]) == ORIGIN
-    assert measured_ns(frames[21]) - measured_ns(frames[20]) == 162 * MS
+    # Physics takes every step, but the pause is in every stamp: the target's 100 ms of wall time ran out during it.
+    assert [s.header.sequence for s in frames] == list(range(51))
+    assert all(measured_ns(s) == s.header.time_ns for s in frames)
+    gaps = [b.header.time_ns - a.header.time_ns for a, b in pairwise(frames)]
+    assert gaps[20] == pytest.approx(162 * MS, abs=MS)
+    assert max(gaps[:20] + gaps[21:]) < 3 * MS
+    assert expirations[0] == frames[21].header.time_ns
     return frames
 
 
-async def test_host_pause_does_not_consume_a_scan_or_expire_a_target(
+async def test_a_host_pause_is_in_every_stamp_and_expires_a_target_on_wall_time(
     mujoco_usd, world, command, mocker
 ):
     with ExitStack() as cleanup:
-        # Its own clock from 0, paced to the virtual host clock.
+        # Fixed steps, paced to the virtual host clock.
         sim = SimModule(scene=world, backend=MujocoBackend, wall_time=False)
         cleanup.callback(sim.stop)
         sim._scene = world
@@ -118,20 +121,16 @@ async def test_host_pause_does_not_consume_a_scan_or_expire_a_target(
             await imu.handle_observations(state)
             await encoder.handle_observations(state)
             lidar.acquire(state)
-            if state.header.time_ns % (20 * MS) == 0:
-                stamp = measured_ns(state) / 1e9
-                assert transforms.get("world", f"{TOOL}/imu", stamp, 0.000001) is not None
+        for reading in imus:
+            assert transforms.get("world", f"{TOOL}/imu", reading.ts, 0.000001) is not None
 
-        for readings in (control_imus, control_joints):
-            assert [r.ts for r in readings] == [0, 0.02, 0.04, 0.06, 0.08, 0.1]
-        for readings in (imus, joints):
-            assert [r.ts for r in readings] == [
-                measured_ns(s) / NS_PER_SECOND for s in frames[::10]
-            ]
+        # Every reading carries its frame's wall-clock capture, so the pause is in them too, sim streams included.
+        expected = [(ORIGIN + ms * MS) / NS_PER_SECOND for ms in (0, 20, 40, 202, 220, 240)]
+        for readings in (imus, joints, control_imus, control_joints):
+            assert [r.ts for r in readings] == pytest.approx(expected, abs=1e-6)
         assert [r.position for r in joints] == [r.position for r in control_joints]
-        assert len(scans) == 1
-        assert scans[0].ts == imus[0].ts
-        assert np.ptp(scans[0].offset_times_u32()) > 240 * MS
+        # The pause left 160 ms of wall time without poses, so the sweep over it is dropped, not cast from stale ones.
+        assert scans == []
 
 
 def scan_window(*wall_ms):
