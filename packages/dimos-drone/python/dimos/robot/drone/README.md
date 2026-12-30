@@ -4,13 +4,35 @@ DJI drone integration via RosettaDrone MAVLink bridge, with visual servoing, aut
 
 ## Quick Start
 
+Start with `drone-basic` in [replay mode](#replay-mode) to view recorded video and MAVLink telemetry.
+Replay needs no drone or bridge. Commands cannot change the recording or simulate flight.
+The live DJI connection uses RosettaDrone to bridge MAVLink. These blueprints have no direct Tello driver.
+
+- **Source checkout.** `uv sync` includes `dimos-drone`, `dimos-web` and the Rerun viewer.
+- **`dimos` 0.0.16.post1 wheel.** Install `dimos[drone,web]==0.0.16.post1` and Git LFS for the recording.
+  The `drone` extra supplies `pymavlink`. The WebSocket dashboard needs `web` even with `--viewer none`.
+  The wheel already includes the Rerun viewer.
+
 ```bash
 # Replay mode (no hardware needed)
 dimos --replay run drone-basic
+```
 
+Agentic replay starts an LLM agent and needs [`OPENAI_API_KEY`](#environment).
+For the wheel, use `dimos[drone,web,agents,misc]==0.0.16.post1`. The `agents` extra supplies
+the LLM and speech libraries. The map skill imports `googlemaps` from `misc` even without a Maps key.
+
+```bash
 # Agentic mode with replay
 dimos --replay run drone-agentic
+```
 
+> [!WARNING]
+> Stop here for replay. The next block omits `--replay` and targets live hardware.
+> Before connecting hardware, read [Robot Safety](../../../../../../docs/platforms/safety/index.md)
+> and the [Safety Notes](#safety-notes), then review [RosettaDrone setup](#rosettadrone-setup-critical).
+
+```bash
 # Real drone — indoor (velocity-based odometry)
 dimos run drone-basic
 
@@ -52,7 +74,7 @@ Composes on top of `drone-basic`, adding autonomous capabilities:
 
 ## Installation
 
-### Python (included with DimOS)
+### Python (source checkout)
 From the repository root:
 ```bash
 uv sync
@@ -232,12 +254,16 @@ Replay data includes:
 - **2,148 video frames** (640×360 RGB, ~71s at 30fps)
 - **4,098 MAVLink telemetry frames** (~136s)
 
-Stored as `TimedSensorStorage` pickle files in `data/drone/`. Downloaded automatically on first use.
+The [video](dji_video_stream.py) and [telemetry](mavlink_connection.py) readers share one recording.
+If it isn't cached, the checkout downloads the [dataset](../../../../../../docs/installation/packages.md#datasets)
+directly. The 0.0.16.post1 wheel uses Git and Git LFS to fetch `data/.lfs/drone.tar.gz`.
 
 ```bash
 # Basic replay
 dimos --replay run drone-basic
+```
 
+```bash
 # Agentic replay (requires OPENAI_API_KEY)
 dimos --replay run drone-agentic
 ```
@@ -245,6 +271,10 @@ dimos --replay run drone-agentic
 ## Visualization
 
 ### Rerun Viewer (Recommended)
+
+> [!WARNING]
+> This example targets live hardware. To stay in [replay mode](#replay-mode), keep `--replay`.
+
 ```bash
 dimos --viewer rerun run drone-basic
 ```

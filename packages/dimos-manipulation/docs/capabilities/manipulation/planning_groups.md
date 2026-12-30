@@ -56,6 +56,13 @@ Pose planning targets pose-capable group IDs with `PoseStamped` values:
 result = manip.plan_to_poses({"left_arm": target_pose})
 ```
 
+For one synchronized plan, pass all targets in a single mapping to
+`plan_to_joints` or `plan_to_poses`. Compare the groups' `joint_names` first.
+If two groups share a joint, the RPC returns `INVALID_TARGET` and names the
+joint in `result.message`. The pose RPC requires a pose for each selected
+group and has no `auxiliary_groups` argument. On success, check
+`result.plan.group_ids` against the requested groups.
+
 After a successful planning call, preview and execution use the module's current
 stored plan:
 

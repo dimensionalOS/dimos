@@ -3,6 +3,23 @@
 18-DOF upper body (torso 4 + arm 7 + arm 7) over ROS 2 / FastDDS, holonomic
 chassis, head stereo + wrist cameras, chassis lidar, 2 IMUs.
 
+Try `r1pro-planar-preview` on your workstation. It uses a mock chassis and upper body.
+The first run needs Git and network access to fetch the [Galaxea URDF and meshes](config.py).
+
+- **Source checkout.** From the repository root, run `uv sync`, then `uv run dimos run r1pro-planar-preview`.
+- **`dimos` 0.0.16.post1 wheel.** In a separate environment, install `dimos[planning]==0.0.16.post1`
+  for RoboPlan and Viser with URDF support, then run `dimos run r1pro-planar-preview`.
+
+Open the Viser URL in the log. Select only `moving_base` and choose **Joint space**.
+Under **Joint Control**, adjust `r1pro/base_yaw`, then choose **Plan** and **Preview**.
+
+> [!WARNING]
+> Before powering on, read [Robot Safety](../../../../../../../docs/platforms/safety/index.md)
+> and [Galaxea R1 Pro Safety](../../../../../docs/platforms/safety/r1pro.md).
+
+The hardware setup below requires the onboard [ROS 2 Humble environment](#environment)
+and the separate `galaxea-dimos` driver.
+
 ## Robot-side setup
 
 Everything in this section runs **on the robot's onboard computer**, over ssh,
@@ -11,7 +28,7 @@ every R1 Pro.
 
 `galaxea-dimos` is Galaxea's own ROS 2 driver with local bug fixes applied; it
 is not part of dimos. `R1ProConnection` boots it, when it is not running, with
-[`vendor_setup.sh`](/packages/dimos-robots/python/dimos/robot/galaxea/r1pro/vendor_setup.sh): the standalone stack
+[`vendor_setup.sh`](vendor_setup.sh): the standalone stack
 (no `moca_adapter`, chassis gatekeeper on-robot) without the vendor head camera,
 wrist camera and Livox drivers. HDAS brings up CAN FD itself, so `~/canfd.sh` is not
 needed. Pick a vendor profile instead with
