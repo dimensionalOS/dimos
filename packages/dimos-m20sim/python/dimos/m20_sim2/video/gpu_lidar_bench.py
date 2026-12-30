@@ -218,7 +218,7 @@ def gpu_stage(
                 "sensor_pos": np.tile(origin, (batches, 1)),
                 "sensor_mat": np.tile(rotation.ravel(), (batches, 1)),
                 "poses": [poses] * batches,
-                "seed": (0, 0, sweep),
+                "seed": (0, sweep),
                 "range_std": 0.0,
                 "min_range": 0.0,
                 "max_range": math.inf,

@@ -25,9 +25,9 @@ from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.protocol.encode import cbor
+from dimos.sim2.conftest import STEP_NS
 from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
 from dimos.sim2.sensors.lidar.config import LidarConfig
-from dimos.sim2.sensors.lidar.conftest import STEP_NS
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
 from dimos.sim2.sensors.lidar.modules.render_module import LidarRenderModule
 from dimos.sim2.sensors.lidar.raycasters import lidar_render, native
@@ -172,7 +172,7 @@ def test_a_gpu_sweep_is_the_airys_rays_cast_from_each_pose(pushers):
             "sensor_pos": positions,
             "sensor_mat": rotations.reshape(2, 9),
             "poses": [poses, poses],
-            "seed": (0, 0, 0),
+            "seed": (0, 0),
             "range_std": 0.0,
             "min_range": 0.0,
             "max_range": math.inf,

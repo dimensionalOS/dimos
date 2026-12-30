@@ -18,7 +18,7 @@ import time
 from typing import Any, TypeAlias
 
 from dimos.msgs.raw.sensor_msgs.Joy import Joy as LCMJoy
-from dimos.types.timestamped import Timestamped, split_timestamp
+from dimos.types.timestamped import Timestamped
 
 # Types that can be converted to/from Joy
 JoyConvertable: TypeAlias = (
@@ -27,7 +27,8 @@ JoyConvertable: TypeAlias = (
 
 
 def sec_nsec(ts):  # type: ignore[no-untyped-def]
-    return list(split_timestamp(ts))
+    s = int(ts)
+    return [s, int((ts - s) * 1_000_000_000)]
 
 
 def _fields_of(source: Any) -> tuple[Any, ...]:

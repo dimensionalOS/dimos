@@ -24,9 +24,8 @@ from dimos.m20_sim2.blueprints.m20_sim2 import m20_twins
 from dimos.m20_sim2.scenes.modules.aic_loop import AicLoop
 from dimos.m20_sim2.sensors.modules.airy import M20AirySim, M20AirySimConfig
 from dimos.m20_sim2.sensors.modules.lidar_render import M20LidarRenderModule
-from dimos.sim2.conftest import backend, mujoco_usd, world  # noqa: F401
+from dimos.sim2.conftest import STEP_NS, backend, mujoco_usd, poses, world  # noqa: F401
 from dimos.sim2.sensors.lidar.airy import AiryScan
-from dimos.sim2.sensors.lidar.conftest import STEP_NS, poses  # noqa: F401
 from dimos.sim2.state import (
     body_ids,
     body_names,

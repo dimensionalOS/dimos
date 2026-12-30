@@ -17,8 +17,8 @@ from pydantic import ValidationError
 import pytest
 
 from dimos.msgs.world_msgs.WorldState import WorldState
+from dimos.sim2.conftest import STEP_NS
 from dimos.sim2.sensors.lidar.config import LidarConfig
-from dimos.sim2.sensors.lidar.conftest import STEP_NS
 from dimos.sim2.sensors.lidar.modules import lidar as lidar_module
 from dimos.sim2.sensors.lidar.modules.lidar import LidarModuleConfig, SimLidarModule
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import GpuRaySceneRaycaster

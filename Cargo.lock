@@ -3539,7 +3539,6 @@ dependencies = [
  "numpy",
  "pollster",
  "pyo3",
- "pyo3-build-config",
  "wgpu 31.0.1",
 ]
 
@@ -3549,7 +3548,6 @@ version = "0.1.0"
 dependencies = [
  "numpy",
  "pyo3",
- "pyo3-build-config",
 ]
 
 [[package]]

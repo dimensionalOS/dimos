@@ -26,6 +26,8 @@ from dimos.core.stream import Transport
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.devices import meeting
+from dimos.sim2.protocols.devices import SimulatedWorldSpec
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import GpuLidarSweep
@@ -33,6 +35,7 @@ from dimos.sim2.sensors.lidar.raycasters.lidar_render import RaycastConfig
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
 from dimos.sim2.sensors.poses import _PoseSensorModule
+from dimos.sim2.sensors.sampling import simulator_step
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -74,7 +77,9 @@ class LidarRenderModule(_PoseSensorModule):
             return
         if not self.config.lidars or len(set(self.config.lidars)) != len(self.config.lidars):
             raise ValueError("a lidar renderer requires a nonempty list of unique lidar names")
-        self._step_ns = self.config.simulator_step(modules)
+        self._step_ns = simulator_step(
+            self.config.sim_step_ns, meeting(SimulatedWorldSpec, modules)
+        )
         self.register_disposable(Disposable(self._unbind_all))
         devices = {}
         for requested in self.config.lidars:

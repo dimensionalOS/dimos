@@ -161,7 +161,8 @@ class RayScene:
         planes = self._plane_count
         self.poses = (
             body_pos,
-            body_mat.reshape(len(body_mat), -1),
+            # A scene of only static meshes has no bodies to pose.
+            body_mat.reshape(-1, 9),
             shape_pos[:planes],
             shape_mat[:planes],
             shape_pos[planes:],
