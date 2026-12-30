@@ -176,8 +176,13 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
         assert action.duration_ns == COMMAND_TTL_NS
     buffer = MultiTBuffer()
     buffer.receive_transform(*transforms)
-    # The scan and its TF come from the same observation, so their stamps match exactly.
-    assert buffer.get(TORSO, raw.frame_id, time_point=raw.ts, time_tolerance=0) is not None
+    # The scan start is interpolated between observations; TF is published on some of them, every edge of one from the same observation, so the chain is looked up exactly at the TF that held when the scan started.
+    lidar_stamps = [
+        transform.ts for transform in transforms if transform.child_frame_id == raw.frame_id
+    ]
+    held = max(stamp for stamp in lidar_stamps if stamp <= raw.ts)
+    assert any(stamp > raw.ts for stamp in lidar_stamps)
+    assert buffer.get(TORSO, raw.frame_id, time_point=held, time_tolerance=0) is not None
     parents = defaultdict(set)
     for transform in transforms:
         parents[transform.child_frame_id].add(transform.frame_id)
