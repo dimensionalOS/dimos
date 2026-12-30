@@ -276,14 +276,18 @@ def compare(
     from dimos.evals.compare import compare_repeats, compare_runs, save_answer
 
     between = Path("vs")
-    if len(runs) == 2:
-        runs.insert(1, between)
-    cut = runs.index(between) if runs.count(between) == 1 else 0
-    before, after = runs[:cut], runs[cut + 1 :]
+    if len(runs) == 2 and (between not in runs or between.is_dir()):
+        before, after = runs[:1], runs[1:]
+    else:
+        cut = runs.index(between) if runs.count(between) == 1 else 0
+        before, after = runs[:cut], runs[cut + 1 :]
     if not before or not after:
         raise typer.BadParameter("put vs between the runs before and the runs after the change")
     try:
-        report = compare_runs(*before, *after) if len(runs) == 3 else compare_repeats(before, after)
+        if len(before) == len(after) == 1:
+            report = compare_runs(before[0], after[0])
+        else:
+            report = compare_repeats(before, after)
     except (OSError, ValueError, KeyError) as error:
         needs = "Each folder needs the results.jsonl of a run."
         raise typer.BadParameter(f"{error}. {needs}") from error

@@ -78,7 +78,11 @@ def first_body_transform(recording: Store, body: str) -> Transform:
 
 
 def _body_transforms(
-    recording: Store, body: str, *, newest: bool = False
+    recording: Store,
+    body: str,
+    *,
+    newest: bool = False,
+    check_stamp: Callable[[float], None] | None = None,
 ) -> Iterator[tuple[float, Transform]]:
     bodies_asked_for.get([]).append(body)
     if "body_poses" not in recording.streams:
@@ -86,6 +90,8 @@ def _body_transforms(
     # In the order they were saved. If the clock is set back during a run, the timestamps are not.
     found = False
     for record in recording.streams.body_poses.order_by("id", desc=newest):
+        if check_stamp is not None:
+            check_stamp(record.ts)
         matched = False
         for transform in record.data.transforms:
             if transform.child_frame_id == body and is_finite_pose(
@@ -116,18 +122,25 @@ def lift_rise(recording: Store, body: str, by_m: float, grade: Callable[[Outcome
 
 
 def _measure_lift(recording: Store, body: str, by_m: float) -> tuple[float, Lift | None]:
-    poses = _body_transforms(recording, body)
-    previous, first = next(poses)
+    previous = -math.inf
+    timed = True
+
+    def check_stamp(stamp: float) -> None:
+        nonlocal previous, timed
+        # SQLite can return bytes for a timestamp written as a NumPy scalar.
+        if isinstance(stamp, (int, float)) and previous < stamp < math.inf:
+            previous = stamp
+        else:
+            timed = False
+
+    poses = _body_transforms(recording, body, check_stamp=check_stamp)
+    peak_ts, first = next(poses)
     start = peak = end = first.translation.z
-    peak_ts = previous
-    timed = math.isfinite(previous)
     count = 1
     for stamp, pose in poses:
         count += 1
         if pose.frame_id != first.frame_id:
             raise ValueError(f"Frame changed for {body!r}")
-        timed = timed and math.isfinite(stamp) and stamp > previous
-        previous = stamp
         end = pose.translation.z
         if end > peak:
             peak, peak_ts = end, stamp

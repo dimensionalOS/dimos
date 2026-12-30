@@ -34,6 +34,7 @@ from pathlib import Path
 import random
 import re
 import sqlite3
+import struct
 from typing import Any
 
 import numpy as np
@@ -110,8 +111,18 @@ class _Side:
     seen: set[str] = field(default_factory=set)  # every object with a reading
     start: dict[str, Transform] = field(default_factory=dict)  # just before the robot moved
     gap: str = ""  # why there is no start
+    moved: bool = False  # joint motion can be seen even without a start
     late: list[str] = field(default_factory=list)  # what moved after the robot stopped
     views: dict[str, NDArray[Any]] = field(default_factory=dict)  # each camera at the start
+
+    @property
+    def usable_start(self) -> dict[str, Transform]:
+        """An unknown operator answer can still show the start. A failed reading cannot."""
+        return {} if self.fix and self.outcome else self.start
+
+    def matches_start(self, usual: dict[str, Transform]) -> bool:
+        start = self.usable_start
+        return usual.keys() <= start.keys() and not _shifts(usual, start)
 
 
 def compare_runs(before: Path, after: Path) -> str:
@@ -178,7 +189,7 @@ def compare_repeats(before: list[Path], after: list[Path]) -> str:
     names = dict(zip(runs, _run_names(runs), strict=True))
     loaded = {run: _load(run) for run in sorted(runs)}  # named in another order, the same answer
     everywhere = [id_ for id_ in loaded[runs[0]] if all(id_ in cases for cases in loaded.values())]
-    changed = _changes(before[-1], after[0])
+    changed = _repeat_changes(before, after, names)
     if not everywhere:
         return f"{NO_CASE}\n{changed}"
     counted: list[dict[Path, bool | None]] = []  # for each case, whether a run passed it, if known
@@ -191,14 +202,14 @@ def compare_repeats(before: list[Path], after: list[Path]) -> str:
     for case_id in everywhere:
         sides = {run: _side(cases[case_id], repeated=True) for run, cases in loaded.items()}
         usual, why = _usual_start([*sides.values()])
-        if usual and not any(sides[run].start for run in before):
-            why = "no start was measured before the change"
+        if usual and not why and not any(sides[run].matches_start(usual) for run in before):
+            why = "no matching start was measured before the change"
             if all(sides[run].gap == STILL for run in before):
                 why = f"{STILL} before the change"
         if why:
             blind[why].append(case_id)
         # Not the robot's pass, unless the task takes no motion at all, as a question does.
-        moves = any((side.outcome or side.start) and side.gap != STILL for side in sides.values())
+        moves = any(side.moved for side in sides.values())
         passed: dict[Path, bool | None] = {}
         for run, side in sides.items():
             good, still = side.outcome == "passed", side.gap == STILL
@@ -245,12 +256,6 @@ def compare_repeats(before: list[Path], after: list[Path]) -> str:
     if look and len(counted) > 1:
         report.append(look)
     report.append(changed)
-    for when, repeats in (("Before", before), ("After", after)):
-        for one, other in pairwise(repeats):
-            if " -> " in (text := _changes(one, other)):
-                both, what = f"{names[one]} and {names[other]}", text.removeprefix("Changed: ")
-                report.append(f"{when} the change, {both} differ too: {what}")
-                break
     for title, whys in (("The setup could not be compared", blind), ("Left out", left)):
         report += [f"{title}: {why} ({_names(ids)})." for why, ids in whys.items()]
     others = dict.fromkeys(
@@ -304,19 +309,22 @@ def _judge(cases: list[dict[Path, bool | None]], before: list[Path]) -> tuple[st
 
 
 def _usual_start(sides: list[_Side]) -> tuple[dict[str, Transform], str]:
-    """Where each object started in most of the runs, or why there is no such place."""
+    """Where each object usually started and which positions remain uncertain."""
     # A robot that did nothing missed wherever the objects were.
-    sides = [side for side in sides if side.gap != STILL] or sides
-    # An unknown outcome need not hide a measured starting position.
-    starts = [side.start for side in sides if side.start and (not side.fix or not side.outcome)]
+    active = [side for side in sides if side.gap != STILL]
+    starts = [start for side in active if (start := side.usable_start)]
     if not starts:
-        unseen = "no object was seen before the robot moved" * any(side.seen for side in sides)
-        return {}, next((side.gap for side in sides if side.gap), unseen)
+        if gap := next((side.gap for side in active if side.gap), ""):
+            return {}, gap
+        if any(side.seen for side in active):
+            return {}, "no object was seen before the robot moved"
+        return {}, STILL if len(active) < len(sides) else ""
     usual: dict[str, Transform] = {}
-    for body in dict.fromkeys(chain(*starts, *(side.graded for side in sides))):
+    doubts = []
+    for body in dict.fromkeys(chain(*starts, *(side.graded for side in active))):
         places = [{body: start[body]} for start in starts if body in start]
         alike = [sum(not _shifts(place, other) for other in places) for place in places]
-        if 2 * max(alike, default=0) > len(sides):  # an unknown start is not at this place
+        if 2 * max(alike, default=0) > len(active):  # an unknown start is not at this place
             # If several places have as many, the names of the runs must not choose.
             usual |= max(
                 zip(alike, places, strict=True),
@@ -326,11 +334,14 @@ def _usual_start(sides: list[_Side]) -> tuple[dict[str, Transform], str]:
                     one[1][body].rotation.to_tuple(),
                 ),
             )[1]
-        elif 2 * len(places) > len(sides):
-            return {}, f"{body} started in different places"  # as if it was placed by hand
-        elif any(body in side.graded for side in sides):
-            return {}, f"few runs show where {body} started"
-    return usual, "" if usual else "no object was seen at the start of most runs"
+        elif 2 * len(places) > len(active):
+            doubts.append(f"{body} started in different places")
+        elif len(places) > 1 or any(body in side.graded for side in active):
+            # Only a one-off extra can be ignored when the setup is uncertain.
+            doubts.append(f"few runs show where {body} started")
+    if not usual and not doubts:
+        return {}, "no object was seen at the start of most runs"
+    return usual, _names(doubts)
 
 
 def _counts(was: list[bool], now: list[bool]) -> str:
@@ -363,8 +374,12 @@ def _run_names(runs: list[Path]) -> list[str]:
 
 def _file_name(before: list[Path], after: list[Path]) -> str:
     """The name of what is saved about these runs, also if other runs have the same names."""
-    sides = (" ".join(map(str, side)) for side in (before, after))
-    tag = hashlib.sha256("\n".join(sides).encode()).hexdigest()[:8]
+    # Keep existing pairs and their photos. Encode both lists so paths can contain separators.
+    if len(before) == len(after) == 1 and "\n" not in str(before[0]) + str(after[0]):
+        key = f"{before[0]}\n{after[0]}"
+    else:
+        key = json.dumps((before, after), default=str)
+    tag = hashlib.sha256(key.encode()).hexdigest()[:8]
     return f"{before[0].name}_{after[-1].name}_{tag}"
 
 
@@ -386,7 +401,25 @@ def _block(cases: dict[str, dict[str, list[str]]]) -> list[str]:
     return lines
 
 
-def _changes(*runs: Path) -> str:
+def _repeat_changes(before: list[Path], after: list[Path], names: dict[Path, str]) -> str:
+    """Compare neighboring saved settings, even across runs with no manifest."""
+    missing = [run for run in before + after if not (run / "manifest.json").exists()]
+    earlier, later = ([run for run in side if run not in missing] for side in (before, after))
+    lines = []
+    if missing:
+        lines.append(f"No manifest.json in {_names([names[run] for run in missing])}.")
+    for when, repeats in (("Before", earlier), ("After", later)):
+        for one, other in pairwise(repeats):
+            if " -> " in (text := _changes(one, other)):
+                both, what = f"{names[one]} and {names[other]}", text.removeprefix("Changed: ")
+                lines.append(f"{when} the change, {both} differ too: {what}")
+                break
+    if earlier and later and (changed := _changes(earlier[-1], later[0], report_same=not lines)):
+        lines.insert(0, changed)
+    return "\n".join(lines)
+
+
+def _changes(*runs: Path, report_same: bool = True) -> str:
     """What the two manifests say was changed."""
     if missing := [run.name for run in runs if not (run / "manifest.json").exists()]:
         return f"Changed: unknown, no manifest.json in {_names(missing)}."
@@ -409,11 +442,14 @@ def _changes(*runs: Path) -> str:
             cut = max(len(shared) - 20, *(shared.rfind(mark) + 1 for mark in "/:,{[("))
             changed.append(f"{key} {one[cut:].strip():.40} -> {other[cut:].strip():.40}")
     changed[4:] = [f"{len(changed) - 4} more in manifest.json"] * (len(changed) > 4)
+    warning = "Code had uncommitted changes, which are not compared." if dirty else ""
+    if not changed and not report_same:
+        return warning
     text = (
         f"Changed: {', '.join(changed) or 'nothing in the saved agent, its settings or the code'}."
     )
-    if dirty:
-        return f"{text} Code had uncommitted changes, which are not compared."
+    if warning:
+        return f"{text} {warning}"
     why = " Only the setup, an unsaved change or chance can explain a new result."
     return text if changed else text + why
 
@@ -442,8 +478,14 @@ def _began(run: Path, cases: dict[str, dict[str, Any]]) -> str:
     for case_id, row in cases.items():
         # A copied run has it here, and another benchmark where its results say.
         for path in (run / case_id / "trajectory.json", run / (row.get("trajectory") or case_id)):
-            if path.is_file() and (steps := json.loads(path.read_text())["steps"]):
-                return str(steps[0]["timestamp"])
+            if not path.is_file():
+                continue
+            try:
+                steps = json.loads(path.read_text()).get("steps")
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                continue  # a stopped run can leave the trajectory half written
+            if steps and (stamp := steps[0].get("timestamp")) is not None:
+                return str(stamp)
     return run.name[:19] if re.match(r"run-\d{8}-\d{6}", run.name) else ""
 
 
@@ -492,19 +534,22 @@ def _side(row: dict[str, Any], *, repeated: bool = False) -> _Side:
 
 def _read(store: SqliteStore, row: dict[str, Any], side: _Side, photos: bool) -> list[str]:
     """Add what the recording shows, and return why the score may not rest on it."""
-    records, states = (
-        list(store.streams[name]) if name in store.streams else []
-        for name in ("body_poses", JOINTS)
-    )
-    clock, ticks = _clock(records), _clock(states)
-    if apart := bool(records) and _set_back(states) and not _set_back(records):
-        # The objects have a clock of their own, as in a simulator, and nobody knows since when the
-        # other was wrong. So the joints cannot tell where the objects were as the robot moved.
-        states, ticks = [], ticks[:0]
-    both = sorted([*clock, *ticks]) or [math.nan]
-    side.gap, began, stopped, ended = _robot(states, ticks, both)
-    if apart:
-        side.gap = "the computer's clock was set back during the recording"
+    try:
+        records, states = (
+            list(store.streams[name]) if name in store.streams else []
+            for name in ("body_poses", JOINTS)
+        )
+        for record in chain(records, states):
+            _ = record.data  # SQLite may defer decoding the blob until first access.
+    except (KeyError, struct.error) as error:
+        raise ValueError("missing or truncated recording data") from error
+    clock = _clock(records)
+    ticks: Times | None = _clock(states)
+    if records and _set_back(states) and not _set_back(records):
+        # The joints still show motion, but cannot tell where the objects were when it happened.
+        ticks = None
+    both = sorted(clock if ticks is None else chain(clock, ticks)) or [math.nan]
+    side.gap, began, stopped, ended, side.moved = _robot(states, ticks, both)
     moved = math.nan if side.gap else began
     # Use the first quarter second as a fallback for cameras that start after the joints.
     if photos:
@@ -584,29 +629,38 @@ def _clock(records: list[Any]) -> Times:
     stamps = np.array([record.ts for record in records])
     if not records:
         return stamps
+    if stamps.dtype.kind not in "iuf" or not np.isfinite(stamps).all():
+        raise ValueError("invalid recording timestamp")
     steady = np.diff(stamps, prepend=stamps[0]).clip(min=0.0).cumsum()
     # Right at its latest, so that streams line up whether or not they saw the jump.
     return np.asarray(steady + (stamps - steady)[stamps.argmax()])
 
 
-def _robot(states: list[Any], clock: Times, both: list[float]) -> tuple[str, float, float, float]:
-    """Why its motion shows no start, until when it was still, its stop, and its last joint."""
+def _robot(
+    states: list[Any], clock: Times | None, both: list[float]
+) -> tuple[str, float, float, float, bool]:
+    """Why there is no start, when motion began and stopped, the last step and whether it moved."""
     unknown = f"robot joints were not recorded for over a second ({JOINTS})"
     names = {name for state in states for name in state.data.name}
     if not names:
-        return unknown, math.nan, math.inf, -math.inf
+        return unknown, math.nan, math.inf, -math.inf, False
     # From positions, because some drivers report no speeds.
     read = [dict(zip(state.data.name, state.data.position, strict=False)) for state in states]
     at = np.array([[joints.get(name, math.nan) for name in names] for joints in read])
     known = np.isfinite(at)
-    gap = max(np.diff(clock[joint], prepend=both[0], append=both[-1]).max() for joint in known.T)
     # A joint that is missing from a reading is where it was before.
     rows = np.where(known, np.arange(len(at))[:, None], known.argmax(axis=0))
     at = np.take_along_axis(at, np.maximum.accumulate(rows), axis=0)
-    ahead = np.searchsorted(clock, clock + MOVE_WINDOW_S).clip(max=len(clock) - 1)
-    swing = np.array([np.ptp(at[now : then + 1], axis=0) for now, then in enumerate(ahead)])
     rest = LiveEnvironmentConfig.model_fields["at_rest_rad_s"].default
     slow = rest * MOVE_WINDOW_S
+    span = np.ptp(at, axis=0)
+    moved = bool((span > slow).any())
+    if clock is None:
+        why = "the computer's clock was set back during the recording"
+        return why, math.nan, math.inf, -math.inf, moved
+    gap = max(np.diff(clock[joint], prepend=both[0], append=both[-1]).max() for joint in known.T)
+    ahead = np.searchsorted(clock, clock + MOVE_WINDOW_S).clip(max=len(clock) - 1)
+    swing = np.array([np.ptp(at[now : then + 1], axis=0) for now, then in enumerate(ahead)])
     moving = np.flatnonzero((swing > slow).any(axis=1))
 
     def last_motion(index: int) -> float:
@@ -622,13 +676,12 @@ def _robot(states: list[Any], clock: Times, both: list[float]) -> tuple[str, flo
         # From where the first window with motion begins. Even a small first step can lift a part.
         began, ended = clock[moving[0]], last_motion(moving[-1])
     if gap > SETTLE_S:
-        return unknown, began, math.inf, ended
-    span = np.ptp(at, axis=0)
+        return unknown, began, math.inf, ended, moved
     if (span <= slow).all():
-        return STILL, began, both[0], ended  # by then, what spawned in the air has landed
+        return STILL, began, both[0], ended, False  # by then, what spawned in the air has landed
     why = "the recording does not show when the robot began to move"
     if not moving.size:  # it crept, too slowly for any window to show
-        return why, began, math.inf, ended
+        return why, began, math.inf, ended, moved
     moves = np.split(moving, np.flatnonzero(np.diff(clock[moving]) > SETTLE_S) + 1)
     # A gripper that snaps shut as the part slips out is not the robot still working. After a rest,
     # one joint alone goes less than a tenth of the way it went in the run.
@@ -650,7 +703,7 @@ def _robot(states: list[Any], clock: Times, both: list[float]) -> tuple[str, flo
     # move then say so, and do report speeds.
     says_still = (speeds[0] <= rest) & (speeds > rest).any(axis=0)
     still = moving[0] or says_still[swing[0] > slow].all()
-    return "" if still else why, began, stopped, ended
+    return "" if still else why, began, stopped, ended, True
 
 
 def _look(store: SqliteStore, until: float, views: dict[str, NDArray[Any]]) -> None:

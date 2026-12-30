@@ -21,12 +21,16 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
+from contextlib import closing
 import json
 import math
 from pathlib import Path
 import random
+import sqlite3
 from typing import Any
 
+from click.testing import Result
+import numpy as np
 import pytest
 from typer.testing import CliRunner
 
@@ -38,6 +42,7 @@ from dimos.evals.compare import (
     _usual_start,
     compare_repeats,
     compare_runs,
+    save_answer,
 )
 from dimos.evals.test_compare import (  # noqa: F401
     _cube,
@@ -52,6 +57,23 @@ from dimos.evals.types import OperatorAnswer
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+
+UNCERTAIN = "? Cannot tell yet: better by more than chance, but the setup could not be compared."
+
+
+def invoke(*args: Path | str) -> Result:
+    return CliRunner().invoke(app, ["evals", "compare", *map(str, args)])
+
+
+def _saved_report(before: list[Path], after: list[Path]) -> str:
+    result = invoke(*before, "vs", *after)
+    assert result.exit_code == 0, result.stderr or result.exception
+    (path,) = after[-1].parent.glob("compare/*.json")
+    saved = json.loads(path.read_text())
+    assert saved["report"] == result.stdout.rstrip()
+    lines = result.stdout.splitlines()
+    assert saved["answer"] == (" ".join(lines[:2]) if lines[0].startswith("BEFORE") else lines[0])
+    return result.stdout
 
 
 @pytest.fixture
@@ -232,6 +254,62 @@ def test_nobody_knows_the_setup_if_the_robot_never_moved_before(runs) -> None:
     assert "? Cannot tell yet: better by more than chance, but" in said
 
 
+@pytest.fixture
+def lifts(evaluate, record) -> tuple[list[Path], list[Path]]:
+    still = record({"cube": _cube(0.0)["cube"][:1] * 2}, joints=lambda now: [0.5])
+    lifted = record(_cube(0.08))
+    return [evaluate(a=(lift, still)) for _ in range(4)], [
+        evaluate(a=(lift, lifted)) for _ in range(5)
+    ]
+
+
+@pytest.mark.parametrize("extra", ["plate", "unknown-plate", "lost", "outlier"])
+def test_a_lift_needs_a_matching_baseline(lifts, evaluate, record, extra: str) -> None:
+    before, after = lifts
+    if extra == "lost":
+        run = evaluate(a=(lift, record(_cube(0.0), seen=lambda body, now: now < 6)))
+    elif extra == "outlier":
+        run = evaluate(a=(lift, record(_cube(0.0, 0.47))))
+    else:
+        plate = record({"plate": _cube(0.0)["cube"][:1] * 2})
+        grade = lift if extra == "plate" else lambda outcome: OperatorAnswer.UNKNOWN
+        run = evaluate(a=(grade, plate))
+    said = _saved_report([*before, run], after)
+    assert UNCERTAIN in said
+    assert "0 of 4 passed before, 5 of 5 after" in said and f"Left out: {run.name}," in said
+
+
+@pytest.mark.parametrize("damage", ["truncated", "missing"])
+def test_an_unknown_answer_only_supplies_a_readable_start(
+    lifts, evaluate, record, damage: str
+) -> None:
+    before, after = lifts
+    path = record(_cube(0.0))
+    before.append(evaluate(a=(lambda outcome: OperatorAnswer.UNKNOWN, path)))
+    assert "? Better by more than chance." in _saved_report(before, after)
+    # Leave the index intact but truncate or displace one pose blob.
+    with closing(sqlite3.connect(path)) as db, db:
+        change = "data=substr(data,1,12)" if damage == "truncated" else "id=-id"
+        assert db.execute(f"UPDATE body_poses_blob SET {change} WHERE id=35").rowcount == 1
+    said = _saved_report(before, after)
+    assert UNCERTAIN in said
+    assert "not measured, the operator couldn't tell" in said
+
+
+@pytest.mark.parametrize("misses", ["m", "m m m"], ids=["pair", "group"])
+def test_a_lift_with_an_unusable_clock_keeps_its_grade(evaluate, record, runs, misses: str) -> None:
+    before = runs(misses)
+    path = record(_cube(0.08))
+    with closing(sqlite3.connect(path)) as db, db:
+        # SQLite stores this NumPy scalar as bytes, even in a REAL column.
+        db.execute("UPDATE body_poses SET ts = ? WHERE id = 35", (np.float32(3.4),))
+    passed = evaluate(a=(lift, path))
+    row = json.loads((passed / "results.jsonl").read_text())
+    assert (row["score"], row["passed"], row["lift"]["peak_ts"]) == (1.0, True, None)
+    said = _saved_report(before, [passed])
+    assert "? Cannot tell yet" in said and "recording cannot be read" in said
+
+
 def test_a_robot_that_did_nothing_missed(runs) -> None:
     lines = compare_repeats(runs("p p p"), runs("i i i")).splitlines()
     assert "? Worse by more than chance. 3 of 3 passed before, 0 of 3 after." in lines[0]
@@ -281,6 +359,75 @@ def test_the_robot_need_not_move_to_answer_a_question(evaluate, record) -> None:
     said = compare_repeats(*([evaluate(a=answer) for _ in range(3)] for answer in (wrong, right)))
     assert "but the setup could not be compared. 0 of 3 passed before, 3 of 3 after." in said
     assert "Left out" not in said and "in these misses" not in said
+
+
+@pytest.mark.parametrize("extra", ["stopped", "startup", "missing", "gap"])
+def test_a_gap_is_not_motion(evaluate, record, runs, extra: str) -> None:
+    cube = {"cube": _cube(0.0)["cube"][:1] * 2}
+    quiet = record(cube, joints=lambda now: [0.5])
+    before = [evaluate(a=(lambda outcome: OperatorAnswer.NO, quiet)) for _ in range(5)]
+    after = [evaluate(a=(lambda outcome: OperatorAnswer.WITHOUT_HELP, quiet)) for _ in range(5)]
+    if extra == "stopped":
+        before.extend(runs("."))
+    elif extra == "startup":
+        before.append(evaluate(a=(lambda outcome: OperatorAnswer.NO, None)))
+    else:
+        path = record(cube, joints=lambda now: [0.5] if extra == "gap" and now < 3 else None)
+        before.append(evaluate(a=(lambda outcome: 0.0, path)))
+    said = _saved_report(before, after)
+    misses = 5 if extra in ("stopped", "startup") else 6
+    assert f"{UNCERTAIN} 0 of {misses} passed before, 5 of 5 after." in said
+    assert "in these misses" not in said
+    # Even without a tracker, measured joint motion rules out credit for a stationary pass.
+    moving = evaluate(a=(lambda outcome: 0.0, record({})))
+    assert "No case has results that count on both sides" in compare_repeats(
+        [*before, moving], after
+    )
+
+
+@pytest.mark.parametrize(
+    ("joints", "counts"),
+    [("reset", "No case has results that count on both sides"), ("missing", "5 of 5 after")],
+)
+def test_joint_motion_does_not_need_a_shared_clock(
+    evaluate, record, joints: str, counts: str
+) -> None:
+    if joints == "reset":
+        miss = record(_cube(0.0), joint_stamp=lambda now: now + 0.6 * (now < 6.5))
+    else:
+        miss = record(_cube(0.0), joints=lambda now: None)
+    still = record({"cube": _cube(0.0)["cube"][:1] * 2}, joints=lambda now: [0.5])
+    before = [evaluate(a=(lambda outcome: 0.0, miss)) for _ in range(5)]
+    after = [evaluate(a=(lambda outcome: 1.0, still)) for _ in range(5)]
+    assert counts in _saved_report(before, after).splitlines()[0]
+
+
+@pytest.mark.parametrize(("trays", "extra"), [(3, ""), (4, ""), (5, "stopped"), (5, "startup")])
+def test_a_recurring_tray_matters_even_without_a_majority(
+    evaluate, record, runs, trays: int, extra: str
+) -> None:
+    path = record(_cube(0.0) | {"tray": _cube(0.0, 0.8)["cube"]})
+    before = [evaluate(a=(lift, path)) for _ in range(trays)]
+    after = runs("p p p p")
+    if extra == "stopped":
+        before.extend(runs("."))
+    elif extra == "startup":
+        after.append(evaluate(a=(lift, None)))
+    said = _saved_report(before, after)
+    assert UNCERTAIN in said and "few runs show where tray started" in said
+
+
+def test_an_inconsistent_tray_does_not_hide_a_moved_cube(evaluate, record) -> None:
+    def place(rise: float, tray: float, cube: float = 0.45) -> Path:
+        bodies = {"tray": _cube(0.0, tray)["cube"][:1] * 2} | _cube(rise, cube)
+        return evaluate(a=(lift, record(bodies)))
+
+    before = [place(0.0, 0.6) for _ in range(3)]
+    after = [place(0.08, 0.66), place(0.08, 0.66), place(0.08, 0.66, 0.47)]
+    said = _saved_report(before, after)
+    assert "0 of 3 passed before, 2 of 2 after." in said and "This can be chance" in said
+    assert "tray started in different places" in said
+    assert "cube started 20.0 mm from the usual place" in said
 
 
 def test_the_usual_place_is_that_of_most_runs(evaluate, record, runs) -> None:
@@ -338,10 +485,64 @@ def test_twenty_runs_of_each_are_sorted_at_random(monkeypatch) -> None:
         assert _judge([dict(reversed(passed.items()))], before)[1] == why
 
 
-def test_cli_compares_several_runs(runs) -> None:
-    def invoke(*args: Path | str) -> Any:
-        return CliRunner().invoke(app, ["evals", "compare", *map(str, args)])
+@pytest.mark.parametrize("missing", [1, 2, 3, 4])
+def test_settings_across_a_missing_manifest(runs, missing: int) -> None:
+    before, after = runs("m m m"), runs("p p p")
+    for index, run in enumerate(before + after):
+        if index == missing:
+            (run / "manifest.json").rename(run / "missing.json")
+        else:
+            _save(run, grip_force=10 if index < missing else 30)
+    said = _saved_report(before, after)
+    assert "grip_force 10 -> 30" in said and "Changed: nothing" not in said
 
+
+def test_a_stopped_run_can_still_show_when_it_began(runs) -> None:
+    older = runs("m " * 6)
+    newer = runs("p " * 6 + ".")
+    said = _saved_report(newer, older)
+    assert said.startswith("BEFORE is newer.") and "? Worse by more than chance." in said
+
+
+@pytest.mark.parametrize(
+    ("end", "why"), [(".", "not run"), ("p", "not measured, an error stopped it: write failed")]
+)
+def test_an_interrupted_trajectory_is_not_a_result(runs, end: str, why: str) -> None:
+    before, after = runs(f"m m m {end}"), runs("p p p")
+    stopped = before[-1]
+    if end == "p":
+        _edit(stopped, error="write failed", passed=False, score=0.0)
+    (stopped / "a/trajectory.json").write_text('{"steps":[')
+    assert f"Left out: {stopped.name}, {why} (a)." in _saved_report(before, after)
+    (stopped / "results.jsonl").write_text("{\n")
+    bad = invoke(*before, "vs", *after)
+    assert bad.exit_code == 2 and "results.jsonl" in bad.stderr
+
+
+@pytest.mark.parametrize("name", ["vs", "./vs"])
+def test_vs_can_name_either_folder_in_a_pair(runs, monkeypatch, name: str) -> None:
+    one, two = runs("m p")
+    monkeypatch.chdir(one.parent)
+    folder = one.rename("vs")
+    for left, right in ((name, two), (two, name)):
+        pair = invoke(left, right)
+        assert pair.exit_code == 0, pair.stderr
+        assert pair.stdout.rstrip() == compare_runs(Path(left), Path(right))
+    assert "put vs between" in invoke(folder, "vs", two, "vs", two).stderr
+
+
+def test_saved_run_lists_keep_path_and_group_boundaries(tmp_path: Path) -> None:
+    a, b, c, d, e = (tmp_path / name for name in "abcde")
+    joined = Path(f"{b} {c}")
+    groups = [([a, b, c], [d, e]), ([a, joined], [d, e]), ([a, c, b], [d, e])]
+    groups += [([a], [b, c, d, e]), ([a], [joined, d, e])]
+    for index, (before, after) in enumerate(groups):
+        save_answer(before, after, str(index))
+    saved = [json.loads(path.read_text()) for path in tmp_path.glob("compare/*.json")]
+    assert sorted(item["answer"] for item in saved) == ["0", "1", "2", "3", "4"]
+
+
+def test_cli_compares_several_runs(runs) -> None:
     before, after = runs("m m m"), runs("p p p")
     assert invoke(before[0], "vs", after[0]).stdout.rstrip() == compare_runs(before[0], after[0])
     said = invoke(*before, "vs", *after).stdout.rstrip()

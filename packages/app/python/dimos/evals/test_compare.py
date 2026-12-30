@@ -317,6 +317,42 @@ def test_lift_needs_two_readings_and_a_single_grade(
 
 
 @pytest.mark.parametrize(
+    ("stamp", "body", "height", "peak_ts"),
+    [
+        pytest.param(1.0, "plate", 0.5, 2.0, id="ordered-plate"),
+        pytest.param(np.float32(1), "cube", 0.12, None, id="sqlite-blob"),
+        pytest.param(3.0, "plate", 0.5, None, id="reversed-plate"),
+        pytest.param(3.0, "cube", math.nan, None, id="reversed-nan"),
+    ],
+)
+def test_lift_peak_time_depends_on_the_whole_pose_stream(
+    tmp_path: Path,
+    evaluate: Callable[..., Path],
+    stamp: float,
+    body: str,
+    height: float,
+    peak_ts: float | None,
+) -> None:
+    path = tmp_path / "memory.db"
+    with SqliteStore(path=path) as store:
+        poses = store.stream("body_poses", TFMessage)
+        for ts, name, z in (
+            (0.0, "cube", 0.1),
+            (stamp, body, height),
+            (2.0, "cube", 0.22),
+            (4.0, "cube", 0.17),
+        ):
+            pose = Transform(Vector3(0.0, 0.0, z), child_frame_id=name, ts=float(ts))
+            poses.append(TFMessage(pose), ts=ts)
+
+    row = json.loads((evaluate(cube=(lift, path)) / "results.jsonl").read_text())
+    assert (row["score"], row["passed"], row["error"]) == (1.0, True, "")
+    assert row["lift"]["peak_m"] == pytest.approx(0.12)
+    assert row["lift"]["end_m"] == pytest.approx(0.07)
+    assert row["lift"]["peak_ts"] == peak_ts
+
+
+@pytest.mark.parametrize(
     "sample",
     [
         b"broken",
