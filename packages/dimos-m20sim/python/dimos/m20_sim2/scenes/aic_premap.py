@@ -17,13 +17,14 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 import shutil
 import tempfile
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.spatial.transform import Rotation
 
 from dimos.m20_sim2.scenes.aic_locations import AIC_LOCATIONS_FILE, Location, load_aic_locations
 from dimos.m20_sim2.scenes.modules.aic_loop import AIC_LOOP_DIR, AIC_WALK
@@ -40,7 +41,8 @@ from dimos.robot.deeprobotics.m20 import constants
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
 from dimos.simulation.m20_sim.world import STAND_HEIGHT as M20_STAND_HEIGHT
 from dimos.simulation.sensors.airy.lidar import DIM_TARGET_RANGE_M as AIRY_DIM_RANGE_M
-from dimos.utils.data import get_generated_data_dir
+from dimos.simulation.sensors.airy.pattern import AZIMUTH_STEPS, BEAMS, AiryPattern
+from dimos.utils.data import get_data, get_generated_data_dir
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -52,6 +54,19 @@ AIC_PREMAP = f"{AIC_LOOP_DIR}_premap.db"
 SQLITE_SIDECARS = ("-wal", "-shm", "-journal")
 
 
+def airy_elevation_deg() -> tuple[float, float]:
+    """The lowest and highest elevations (deg over the body's horizon) the M20's two Airys see: a sweep's beams turned by each lidar's mount."""
+    beams = AiryPattern().directions(0, BEAMS * AZIMUTH_STEPS)
+    up = np.concatenate(
+        [
+            Rotation.from_euler("xyz", mount).apply(beams)[:, 2]
+            for mount in (constants.FRONT_LIDAR_RPY, constants.REAR_LIDAR_RPY)
+        ]
+    )
+    low, high = np.degrees(np.arcsin([up.min(), up.max()]))
+    return float(low), float(high)
+
+
 @dataclass(frozen=True)
 class MappingConfig:
     """How the scene is mapped: from every ``spacing_m`` of the walk at ``height_m`` over it, rays every ``step_deg`` out to ``range_m``, kept one point per ``voxel_m``; the defaults are the M20's Airys."""
@@ -61,7 +76,7 @@ class MappingConfig:
     height_m: float = M20_STAND_HEIGHT + constants.FRONT_LIDAR_XYZ_M[2]
     # About the Airy's beam spacing (deg).
     step_deg: float = 1.0
-    elevation_deg: tuple[float, float] = (-60.0, 60.0)
+    elevation_deg: tuple[float, float] = field(default_factory=airy_elevation_deg)
     range_m: float = AIRY_DIM_RANGE_M
     # One point kept per voxel of the nav stack's map, on its grid: 0.1 m points binned into its 0.08 m cells left empty columns and doubled cells on slopes, which the MLS planner read as edges.
     voxel_m: float = constants.VOXEL_SIZE_M
@@ -168,7 +183,12 @@ def build_aic_premap(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--trajectory", type=Path, default=AIC_WALK)
+    parser.add_argument(
+        "--trajectory",
+        type=Path,
+        default=None,
+        help=f"the walk to map from (default: {AIC_WALK} in dimos's data folder)",
+    )
     parser.add_argument("--out", type=Path, default=None)
     parser.add_argument(
         "--locations",
@@ -183,7 +203,10 @@ def main() -> None:
         "AIC premap built",
         out=str(out),
         **build_aic_premap(
-            scene, args.trajectory.expanduser(), out, load_aic_locations(args.locations).locations
+            scene,
+            args.trajectory.expanduser() if args.trajectory else get_data(AIC_WALK),
+            out,
+            load_aic_locations(args.locations).locations,
         ),
     )
 
