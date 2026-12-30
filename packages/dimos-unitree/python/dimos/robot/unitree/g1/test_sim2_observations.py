@@ -176,7 +176,8 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
         assert action.duration_ns == COMMAND_TTL_NS
     buffer = MultiTBuffer()
     buffer.receive_transform(*transforms)
-    assert buffer.get(TORSO, raw.frame_id, time_point=raw.ts, time_tolerance=0.1) is not None
+    # The scan and its TF come from the same observation, so their stamps match exactly.
+    assert buffer.get(TORSO, raw.frame_id, time_point=raw.ts, time_tolerance=0) is not None
     parents = defaultdict(set)
     for transform in transforms:
         parents[transform.child_frame_id].add(transform.frame_id)
