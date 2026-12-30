@@ -1,11 +1,12 @@
 package world_msgs;
 
-// Joint targets and simulator-specific commands for a simulated world, with when they apply.
+// Joint targets and simulator-specific commands on the simulation clock.
 struct SimActions {
+    // time_ns is the observation time. source_id and sequence identify the action producer's sample.
     SampleHeader header;
-    // When these targets start applying, on the sim clock, nanoseconds
+    // Scheduled start in simulation nanoseconds
     int64_t apply_at_ns;
-    // How long they apply, nanoseconds
+    // How long the targets apply, in nanoseconds from apply_at_ns
     int64_t duration_ns;
     int32_t joint_commands_length;
     JointCommand joint_commands[joint_commands_length];

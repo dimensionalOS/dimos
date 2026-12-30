@@ -34,6 +34,7 @@ from dimos.msgs.raw.world_msgs.WorldState import WorldState
 
 MEASURED_SEC, MEASURED_NSEC = 1_800_000_000, 123_456_789
 TIME_NS = 2_500_000_000
+STEP_NS = 2_000_000
 WORLD, BASE, HIP, THIGH = 0, 7, 8, 9
 
 
@@ -42,15 +43,8 @@ def first_8_bytes_of_sha256(data: bytes) -> int:
 
 
 SOURCE_ID = first_8_bytes_of_sha256(b"mujoco")
+CONTROLLER_ID = first_8_bytes_of_sha256(b"controller")
 MODEL_REVISION = first_8_bytes_of_sha256(b"<mujoco model='go2'/>")
-
-
-def sample_header(sequence: int) -> SampleHeader:
-    return SampleHeader(
-        time_ns=TIME_NS,
-        source_id=SOURCE_ID,
-        sequence=sequence,
-    )
 
 
 def observation(entity_id: int, key: str, value: object) -> CborObservation:
@@ -75,7 +69,7 @@ def complete_world_state() -> WorldState:
         observation(WORLD, "gravity", [0.0, 0.0, -9.81]),
     ]
     return WorldState(
-        header=sample_header(sequence=42),
+        header=SampleHeader(time_ns=TIME_NS, source_id=SOURCE_ID, sequence=42),
         timestamp=Time(sec=MEASURED_SEC, nsec=MEASURED_NSEC),
         model_revision=MODEL_REVISION,
         incremental=False,
@@ -92,8 +86,8 @@ def complete_world_state() -> WorldState:
 def sim_actions() -> SimActions:
     base_velocity = cbor2.dumps([0.4, 0.0, 0.1])
     return SimActions(
-        header=sample_header(sequence=7),
-        apply_at_ns=TIME_NS + 2_000_000,
+        header=SampleHeader(time_ns=TIME_NS, source_id=CONTROLLER_ID, sequence=7),
+        apply_at_ns=TIME_NS + STEP_NS,
         duration_ns=20_000_000,
         joint_commands_length=2,
         joint_commands=[
@@ -151,13 +145,21 @@ def test_complete_world_state_round_trips_with_ids_and_names() -> None:
 
 def test_incremental_world_state_with_one_joint_round_trips() -> None:
     change = WorldState(
-        header=sample_header(sequence=43),
+        timestamp=Time(sec=MEASURED_SEC, nsec=MEASURED_NSEC + STEP_NS),
+        header=SampleHeader(time_ns=TIME_NS + STEP_NS, source_id=SOURCE_ID, sequence=43),
+        model_revision=MODEL_REVISION,
         incremental=True,
         base_sequence=42,
         joints_length=1,
         joints=[JointState(entity_id=THIGH, position=-0.6, velocity=1.4, effort=-11.0)],
     )
     received = WorldState.lcm_decode(change.lcm_encode())
+    assert (received.header.source_id, received.model_revision) == (SOURCE_ID, MODEL_REVISION)
+    assert (received.header.time_ns, received.header.sequence) == (TIME_NS + STEP_NS, 43)
+    assert (received.timestamp.sec, received.timestamp.nsec) == (
+        MEASURED_SEC,
+        MEASURED_NSEC + STEP_NS,
+    )
     assert (received.incremental, received.base_sequence) == (True, 42)
     assert (received.bodies, received.cbor_observations) == ([], [])
     (thigh,) = received.joints
@@ -173,8 +175,9 @@ def test_sim_actions_round_trips_with_ids() -> None:
     sent = sim_actions()
     received = SimActions.lcm_decode(sent.lcm_encode())
 
-    assert (received.header.source_id, received.header.sequence) == (SOURCE_ID, 7)
-    assert (received.apply_at_ns, received.duration_ns) == (TIME_NS + 2_000_000, 20_000_000)
+    assert (received.header.source_id, received.header.sequence) == (CONTROLLER_ID, 7)
+    assert received.header.time_ns == TIME_NS
+    assert (received.apply_at_ns, received.duration_ns) == (TIME_NS + STEP_NS, 20_000_000)
     hip, thigh = received.joint_commands
     assert (hip.joint_id, hip.position, hip.velocity, hip.effort, hip.kp, hip.kd) == (
         HIP,
