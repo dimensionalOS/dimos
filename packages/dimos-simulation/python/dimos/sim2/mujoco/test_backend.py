@@ -34,10 +34,10 @@ from dimos.core.coordination.blueprints import ChoiceAtom, autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mounts
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
-from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SimActions import SimActions
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.sim2.description import compose_usds, scene_revision
@@ -57,11 +57,10 @@ from dimos.sim2.projection import (
 from dimos.sim2.scene import LOGISTICS, TOY, layer_file, scene_usd, usd_layer
 from dimos.sim2.state import (
     LINEAR_ACCELERATION,
-    WORLD_PATH,
     body_rows,
     entity_paths,
     hashed_id,
-    random_clock_id,
+    measured_ns,
 )
 from dimos.utils.usd_utils.frames import usd_frame_names, usd_with_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace
@@ -114,7 +113,6 @@ class Stepped(MujocoBackend):
         super().__init__()
         self.wall_origin_ns: int | None = None
         self._revision = scene_revision(scene)
-        self._clock = random_clock_id()
         self._sequence = 0
         self.configure_mounts(list(simulated), object_contact_rates or {})
         self.load(scene, STEP_NS)
@@ -123,11 +121,9 @@ class Stepped(MujocoBackend):
         """One complete acquisition, stamped on the given wall origin when there is one."""
         self._sequence += 1
         header = SampleHeader(
-            clock_id=self._clock,
             time_ns=round(self.data.time * 1e9),
             source_id=hashed_id("eval"),
             sequence=self._sequence,
-            frame_id=WORLD_PATH,
         )
         if self.wall_origin_ns is None:
             return capture(self, header, self._revision)
@@ -378,10 +374,10 @@ def test_the_world_usd_is_served_while_physics_is_still_compiling(
     compiling, compiled = threading.Event(), threading.Event()
 
     class _StillCompiling(MujocoBackend):
-        def load(self, scene, dt_ns, gravity_world=(0.0, 0.0, -9.81)):
+        def load(self, scene, dt_ns):
             compiling.set()
             compiled.wait()
-            super().load(scene, dt_ns, gravity_world)
+            super().load(scene, dt_ns)
 
     monkeypatch.setattr(sim_protocol, "compose_scene", lambda *_: world)
     sim_module = SimModule(backend=_StillCompiling)
@@ -440,7 +436,7 @@ def test_held_free_base_needs_an_accepted_action_before_stepping(world, robot_mo
         assert backend.data.ctrl[backend.model.actuator("dog/neck").id] == 0.0
         target = JointTargets("dog", ("neck",), effort=(0.5,))
         packet = reader.action(target, valid_for_ns=5 * module.config.dt_ns)
-        packet.valid_until_ns = packet.apply_at_ns
+        packet.duration_ns = 0
         module.submit(packet)
         module._apply_commands()
         module._step()
@@ -472,7 +468,7 @@ def test_wall_corrections_never_shift_action_time_or_renew_old_sensor_packets(
         backend.advance(1)
         after = backend.frame()
         reader.apply(after)
-        assert reader.ts == after.acquired_at_wall_ns == clock.return_value
+        assert reader.ts == measured_ns(after) == clock.return_value
         assert after.header.time_ns - before.header.time_ns == round(backend.timestep * 1e9)
         assert (
             reader.action(JointTargets("dog", ("neck",), effort=(0.5,)), valid_for_ns=1).apply_at_ns
@@ -521,8 +517,8 @@ def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to
     assert crate.acceleration == pytest.approx(np.zeros(6), abs=1e-2)
 
     target = JointTargets("dog", ("neck",), effort=(0.5,))
-    packet = ActionCommand.lcm_decode(seen.action(target, valid_for_ns=1).lcm_encode())
-    assert packet.based_on_time_ns == round(data.time * 1e9)
+    packet = SimActions.lcm_decode(seen.action(target, valid_for_ns=1).lcm_encode())
+    assert packet.apply_at_ns == round(data.time * 1e9)
     joint_commands, cbor_commands = named_action(packet, entity_paths(backend.frame()))
     assert list(joint_commands[0].joint_names) == ["dog/neck"]
     backend.apply_action(joint_commands, cbor_commands)
@@ -581,7 +577,7 @@ def test_contact_sampling_preserves_trajectory_and_measures_current_capture(worl
             mujoco.mj_step(observed.model, observed.data)
             baseline.frame()
             state = observed.frame()
-            assert state.acquired_at_wall_ns == 1_000_000_000 + state.header.time_ns
+            assert measured_ns(state) == 1_000_000_000 + state.header.time_ns
             mirror.apply(state)
             np.testing.assert_array_equal(observed.data.qpos, baseline.data.qpos)
             np.testing.assert_array_equal(observed.data.qvel, baseline.data.qvel)

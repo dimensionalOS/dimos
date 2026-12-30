@@ -16,9 +16,11 @@
 
 from collections.abc import Callable, Sequence
 from hashlib import sha256
+import math
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from pydantic import Field
 
 from dimos.core.module import Module, ModuleConfig
@@ -26,7 +28,7 @@ from dimos.core.module_events import ModuleEvent
 from dimos.core.rpc_client import RPCClient
 from dimos.hardware.hardware_file_client import fetch_hardware_files
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.constants import ID_BYTES
+from dimos.sim2.constants import ID_BYTES, STANDARD_GRAVITY
 from dimos.sim2.devices import meeting
 from dimos.sim2.protocols.devices import HardwareSpec
 from dimos.sim2.scene import check_same_units, check_spawn_fits, layer_file, overlay_usds
@@ -155,6 +157,33 @@ def materialize_scene(scene: UsdModel) -> UsdModel:
     """The scene as a file in the cache, its relative files resolved from where the scene came from."""
     root = str(scene.source_path.resolve().parent) if scene.source_path else ""
     return UsdModel.from_file(layer_file(resolve_usd_assets(scene.usd, root), "scene"))
+
+
+def scene_gravity(scene: UsdModel) -> tuple[float, float, float]:
+    """The world's gravity in m/s², from the scene's UsdPhysics Scene prim (standard gravity, down, when it has none)."""
+    pxr = load_pxr()
+    root = scene.source_path.parent if scene.source_path else None
+    stage = pxr.Usd.Stage.Open(layer_from(pxr, scene.usd, "gravity", root))
+    physics_scene = next((p for p in stage.Traverse() if p.IsA(pxr.UsdPhysics.Scene)), None)
+    if physics_scene is None:
+        return STANDARD_GRAVITY
+    return prim_gravity(pxr, stage, pxr.UsdPhysics.Scene(physics_scene))
+
+
+def prim_gravity(pxr: Any, stage: Any, gravity: Any) -> tuple[float, float, float]:
+    """The m/s² gravity of ``gravity`` (anything with UsdPhysics Scene's gravity attributes), with UsdPhysics' defaults: down the up axis, at standard gravity; a stage without unit metadata is z-up meters, as sim2's world is."""
+    direction = np.asarray(gravity.GetGravityDirectionAttr().Get() or (0.0, 0.0, 0.0), float)
+    if not direction.any():
+        y_up = stage.HasAuthoredMetadata("upAxis") and pxr.UsdGeom.GetStageUpAxis(stage) == "Y"
+        direction = -np.asarray(pxr.Gf.Vec3d.YAxis() if y_up else pxr.Gf.Vec3d.ZAxis())
+    magnitude = gravity.GetGravityMagnitudeAttr().Get()
+    if magnitude is None or not math.isfinite(magnitude) or magnitude < 0:
+        meters = float(np.linalg.norm(STANDARD_GRAVITY))
+    else:
+        authored = stage.HasAuthoredMetadata("metersPerUnit")
+        meters = float(magnitude) * (pxr.UsdGeom.GetStageMetersPerUnit(stage) if authored else 1.0)
+    x, y, z = direction / np.linalg.norm(direction) * meters
+    return float(x), float(y), float(z)
 
 
 def joint_paths(scene: UsdModel) -> dict[str, str]:

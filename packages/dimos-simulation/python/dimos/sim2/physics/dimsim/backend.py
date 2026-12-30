@@ -35,7 +35,7 @@ from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
-from dimos.sim2.constants import STANDARD_GRAVITY
+from dimos.sim2.description import scene_gravity
 from dimos.sim2.devices import SimulatedRobot, validate
 from dimos.sim2.mujoco.names import short_names
 from dimos.sim2.physics.dimsim.scene import PURPOSES, stage_bodies
@@ -112,12 +112,7 @@ class DimSimBackend:
         self._devices = mounts
         self._robots = tuple(mounts)
 
-    def load(
-        self,
-        scene: UsdModel,
-        dt_ns: int,
-        gravity_world: tuple[float, float, float] = STANDARD_GRAVITY,
-    ) -> None:
+    def load(self, scene: UsdModel, dt_ns: int) -> None:
         if self._world is not None:
             raise RuntimeError("DimSim already loaded")
         self._pxr = pxr = load_pxr()
@@ -164,7 +159,7 @@ class DimSimBackend:
         self._init = dict(
             op="init",
             timestep=dt_ns / 1e9,
-            gravity=gravity_world,
+            gravity=scene_gravity(scene),
             controller=self._controller.model_dump(),
             bodies=bodies,
             meshes=meshes,
@@ -351,7 +346,7 @@ class DimSimBackend:
             effort=[0.0] * count,
         )
 
-    def read_cbor_observations(self, acquired_at_wall_ns: int) -> list[NamedCbor]:
+    def read_cbor_observations(self, wall_ns: int) -> list[NamedCbor]:
         if self._layout is None:
             return []
         return [self._layout]

@@ -19,8 +19,8 @@ import mujoco
 import numpy as np
 import pytest
 
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.physics.mujoco import MujocoBackend
@@ -463,7 +463,12 @@ def test_optical_frame_offset_under_an_articulated_housing_is_preserved(mujoco_u
         renderer.load(scene, (config,))
         original = renderer.render(sample, ("optical",))["optical"][1]
         assert original[30, 40] == pytest.approx(1.6, abs=1e-4)
-        sample.body_values[2] += 0.2
+        rows[0, 2] += 0.2
+        sample = named_world_state(
+            WorldState(header=SampleHeader(), model_revision=scene_revision(scene)),
+            list(backend.body_ids),
+            rows,
+        )
         moved = renderer.render(sample, ("optical",))["optical"][1]
         assert moved[30, 40] == pytest.approx(1.4, abs=1e-4)
         assert original[30, 40] == pytest.approx(1.6, abs=1e-4)

@@ -25,15 +25,17 @@ from reactivex.disposable import Disposable
 from dimos.core.core import rpc
 from dimos.core.module_events import ModuleEvent
 from dimos.core.stream import Transport
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.camera.config import CameraConfig, CameraRenderer
 from dimos.sim2.sensors.poses import PoseSensorConfig, _PoseSensorModule
 from dimos.sim2.sensors.sampling import Acquisition
+from dimos.sim2.state import measured_ns
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -221,7 +223,7 @@ class CameraRenderModule(_PoseSensorModule):
         )
         if not due:
             return
-        stamp = sample.acquired_at_wall_ns / 1e9
+        stamp = measured_ns(sample) / NS_PER_SECOND
         due = self._fresh(due, stamp)
         if not due:
             return

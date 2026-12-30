@@ -1,12 +1,10 @@
 package world_msgs;
 
-// Optional entity property. entity_id is a body or joint id, or 0 for the world.
-// (entity_id, key) is unique within a snapshot. key identifies the property;
-// producers and consumers agree its payload format. value is one CBOR item.
-// Unknown optional keys may be ignored. This is data, not a command or clock signal.
+// One property of an entity, named by key, with one CBOR item as its value.
 struct CborObservation {
-    // 0 is the world
+    // The entity it describes; 0 is the world
     int64_t entity_id;
+    // Which property, which also says how value is laid out
     string key;
     int32_t value_length;
     byte value[value_length];
