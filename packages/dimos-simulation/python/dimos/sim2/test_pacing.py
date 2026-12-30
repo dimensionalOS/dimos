@@ -20,7 +20,6 @@ import pytest
 from dimos.sim2.pacing import Waker, WallClock
 
 DT = 2_000_000
-WALL = 1_700_000_000_000_000_000
 
 
 class FakeClock:
@@ -30,38 +29,31 @@ class FakeClock:
     def monotonic_ns(self) -> int:
         return 5_000_000_000 + self.elapsed_ns
 
-    def time_ns(self) -> int:
-        return WALL + self.elapsed_ns
-
 
 def clock(speed=1.0, max_burst_ns=100_000_000):
     fake = FakeClock()
-    return fake, WallClock(DT, max_burst_ns, speed, fake.monotonic_ns, fake.time_ns)
+    return fake, WallClock(DT, max_burst_ns, speed, fake.monotonic_ns)
 
 
-def test_stamps_start_at_wall_time_and_steps_catch_up_to_it():
+def test_steps_catch_up_to_wall_time():
     fake, wall = clock()
     wall.rebase(0)
-    assert wall.start_ns == WALL
     assert wall.steps_due(0) == 0
     assert wall.wait_s(0) == pytest.approx(0.002)
     fake.elapsed_ns = 7_000_000
     assert wall.steps_due(0) == 3
-    assert not wall.rebased()
-    assert wall.start_ns + 3 * DT <= fake.time_ns()
+    assert not wall.fell_behind()
     assert wall.wait_s(3 * DT) == pytest.approx(0.001)
 
 
-def test_a_world_far_behind_drops_the_excess_and_is_rebased_onto_wall_time_before_its_burst():
+def test_a_world_far_behind_drops_the_excess_and_runs_only_a_max_burst():
     fake, wall = clock(max_burst_ns=10_000_000)
     wall.rebase(0)
     fake.elapsed_ns = 1_000_000_000
     assert wall.steps_due(0) == 5
     assert wall.dropped_ns == 1_000_000_000 - 5 * DT
-    # Already rebased as the burst starts: it covers only the last 10 ms, so its first stamp is 10 ms ago.
-    assert wall.rebased()
-    assert wall.start_ns == fake.time_ns() - 5 * DT
-    assert not wall.rebased()
+    assert wall.fell_behind()
+    assert not wall.fell_behind()
     assert wall.steps_due(5 * DT) == 0
 
 
@@ -71,28 +63,15 @@ def test_a_rebase_after_a_pause_counts_no_sim_time_for_it():
     fake.elapsed_ns = 3_000_000_000
     wall.rebase(0)
     assert wall.steps_due(0) == 0
-    assert wall.start_ns == fake.time_ns()
+    assert wall.dropped_ns == 0
 
 
-def test_stamps_stay_on_the_step_grid_and_never_go_backwards():
-    fake, wall = clock()
-    fake.elapsed_ns = 1_234_567
-    wall.rebase(0)
-    assert wall.start_ns % DT == 0
-    before = wall.start_ns
-    fake.elapsed_ns -= 1_000_000
-    wall.rebase(0)
-    assert wall.start_ns == before
-
-
-def test_slower_speed_runs_the_world_slower_so_its_stamps_fall_behind_wall_time():
+def test_slower_speed_runs_the_world_slower_than_wall_time():
     fake, wall = clock(speed=0.5)
     wall.rebase(0)
     fake.elapsed_ns = 40_000_000
-    steps = wall.steps_due(0)
-    assert steps == 10
-    assert not wall.rebased()
-    assert fake.time_ns() - (wall.start_ns + steps * DT) == 20_000_000
+    assert wall.steps_due(0) == 10
+    assert not wall.fell_behind()
 
 
 def test_invalid_settings_are_refused():

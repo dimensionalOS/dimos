@@ -15,6 +15,7 @@
 from itertools import pairwise
 from queue import Queue
 import threading
+import time
 
 import cbor2
 import pytest
@@ -57,7 +58,7 @@ def ticks() -> Queue[WorldState]:
 def make_sim(make_sim, ticks):
     def deploy(**settings):
         settings.setdefault("on_observations", ticks.put)
-        # Its own clock: on wall time a slow machine drops sim time that a command's schedule counts on.
+        # Fixed steps: on wall time a slow machine drops sim time that a command's sim-time effect counts on.
         settings.setdefault("wall_time", False)
         return make_sim(**settings)
 
@@ -260,11 +261,10 @@ def run_on_virtual_wall_time(world, mocker, advance, passes=12, **settings):
     now_ns = [5_000_000_000]
     clock = mocker.patch("dimos.sim2.modules.sim.time")
     clock.monotonic.side_effect = lambda: now_ns[0] / 1e9
+    clock.time_ns.side_effect = lambda: now_ns[0]
     mocker.patch(
         "dimos.sim2.modules.sim.WallClock",
-        lambda dt_ns, max_burst_ns, speed: WallClock(
-            dt_ns, max_burst_ns, speed, lambda: now_ns[0], lambda: now_ns[0]
-        ),
+        lambda dt_ns, max_burst_ns, speed: WallClock(dt_ns, max_burst_ns, speed, lambda: now_ns[0]),
     )
     sim = SimModule(scene=world, backend=MujocoBackend, **settings)
     sim._scene = world
@@ -304,8 +304,8 @@ def test_a_step_is_published_before_the_loop_sleeps_to_the_next(mujoco_usd, worl
     assert all(published == stamp for published, stamp in seen)
 
 
-def test_repeated_rebases_still_publish_every_burst(mujoco_usd, world, mocker):
-    # Every sleep overshoots by 3 steps with a 1-step burst, so every pass drops time and rebases.
+def test_dropping_time_every_pass_still_publishes_every_burst(mujoco_usd, world, mocker):
+    # Every sleep overshoots by 3 steps with a 1-step burst, so every pass drops time.
     sim, seen, _ = run_on_virtual_wall_time(
         world, mocker, lambda seconds: seconds + 0.006, observation_hz=200, max_burst_seconds=0
     )
@@ -333,6 +333,7 @@ def test_time_spent_serving_a_request_is_not_slept_again(mujoco_usd, world, mock
     # A virtual clock: a request arrives 20 ms into a 100 ms step and takes 30 ms to serve.
     clock = mocker.patch("dimos.sim2.modules.sim.time")
     clock.monotonic.return_value = 0.0
+    clock.time_ns.return_value = 0
     sim = SimModule(
         scene=world, backend=MujocoBackend, wall_time=False, dt_ns=100_000_000, observation_hz=10
     )
@@ -364,12 +365,12 @@ def test_time_spent_serving_a_request_is_not_slept_again(mujoco_usd, world, mock
     assert waits == pytest.approx([0.1, 0.05])
 
 
-def test_pacing_off_runs_its_own_clock_even_with_wall_time_on(make_sim, until):
+def test_pacing_off_never_drops_time_and_still_stamps_the_wall_clock(make_sim, until):
+    started_ns = time.time_ns()
     sim = make_sim(wall_time=True, pace_to_wall_time=False)
     until(lambda: sim.status()["sim_time_ns"] > 0)
     status = sim.status()
-    # On its own clock a stamp is the sim time itself; on wall time it would be a wall-clock date.
-    assert status["time_ns"] == status["sim_time_ns"]
+    assert started_ns <= status["time_ns"] <= time.time_ns()
     assert status["dropped_ns"] == 0
 
 

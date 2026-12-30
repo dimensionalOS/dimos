@@ -114,8 +114,8 @@ class SimModule(Module):
     until replaced or expired; expiry returns each joint to its authored drive,
     which holds still (a position servo at the measured position, a velocity servo at zero).
 
-    On wall time (the default) its stamps are wall time: a step's stamp is when it happened, and a world too slow
-    to keep up drops time rather than falling behind.
+    Every stamp is the wall clock: a step's stamp is when it happened. On wall time (the default) a world too slow
+    to keep up drops sim time rather than falling behind.
     """
 
     config: SimConfig
@@ -483,7 +483,7 @@ class SimModule(Module):
     def _run_on_wall_time(self, waker: Waker) -> None:
         """Each pass catches the world up to wall time, at most a max burst of it, then sleeps to the next step."""
         self._wall.rebase(self._sim_ns)
-        self._time_ns = self._wall.start_ns + self._sim_ns
+        self._tick()
         self._set_status()
         # The start state is the first acquisition, so readiness never waits a (slow-speed) step for it.
         self._sample_truth()
@@ -491,16 +491,14 @@ class SimModule(Module):
         while not self._done.is_set():
             self._process_operations()
             steps = self._wall.steps_due(self._sim_ns)
-            if self._wall.rebased():
-                # Before the burst, so commands that expired in the dropped time stay expired.
-                self._time_ns = self._wall.start_ns + self._sim_ns
-                # The burst's first step is sampled, then the rebased stamps' boundaries, so rebases never starve observers.
-                self._next_sample_ns = self._time_ns
+            if self._wall.fell_behind():
+                # The burst's first step is sampled, so dropping time never starves observers.
+                self._next_sample_ns = self._sim_ns
                 with self._status_lock:
                     self._status["late_steps"] += 1
                 self._set_status(dropped_ns=self._wall.dropped_ns)
                 self._warn(
-                    "Simulation fell behind wall time; dropped time and rebased its stamps",
+                    "Simulation fell behind wall time; dropped sim time to catch up",
                     dropped_ns=self._wall.dropped_ns,
                 )
             for _ in range(steps):
@@ -518,7 +516,7 @@ class SimModule(Module):
             waker.wait(self._wall.wait_s(self._sim_ns))
 
     def _run_on_own_clock(self, waker: Waker) -> None:
-        """Fixed steps on a clock from 0, never dropping time; paced to wall time when pace_to_wall_time is set."""
+        """Fixed steps that never drop time; paced to wall time when pace_to_wall_time is set."""
         deadline = time.monotonic()
         report_at, report_sim_ns = deadline, self._sim_ns
         step_s = self.config.dt_ns / 1e9
