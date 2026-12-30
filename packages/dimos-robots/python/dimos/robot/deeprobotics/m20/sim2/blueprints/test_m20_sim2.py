@@ -70,7 +70,7 @@ def test_its_build_step_builds_the_usdcam_worker_before_any_camera_starts(mocker
         (call,) = run.call_args_list
         assert call.args[0] == shlex.split(UsdcamRenderer.build_command)
         # The cameras' load then starts the worker the build step built, compiling nothing.
-        assert atom.kwargs["renderer"]()._executable() == "/built/sim2_usdcam"
+        assert atom.kwargs["renderer"]().build() == "/built/sim2_usdcam"
         assert run.call_count == 1
     finally:
         module.stop()

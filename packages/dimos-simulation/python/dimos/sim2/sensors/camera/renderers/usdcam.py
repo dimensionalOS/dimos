@@ -180,7 +180,7 @@ class UsdcamRenderer:
             "cache_max_gb": self.cache_max_gb,
             "pipelined": self.pipelined,
         }
-        executable = self._executable()
+        executable = self.build()
         try:
             # An inherited descriptor needs no named shared memory and disappears with both processes.
             with tempfile.TemporaryFile() as pixels:
@@ -420,11 +420,8 @@ class UsdcamRenderer:
                 if value is not None:
                     prim.CreateAttribute(name, kind, custom=True).Set(value)
 
-    def build(self) -> None:
-        """Build the worker now, in its module's build step (``dimos --build-native run`` included), so no camera waits on the compile once the run starts."""
-        self._executable()
-
-    def _executable(self) -> str:
+    def build(self) -> str:
+        """The worker's path, built if need be: its module's build step calls it (``dimos --build-native run`` included), so no camera waits on the compile once the run starts."""
         if self.executable is not None:
             return self.executable
         native = prebuilt_native_dir()
