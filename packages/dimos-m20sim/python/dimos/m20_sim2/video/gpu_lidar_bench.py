@@ -31,6 +31,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.core.global_config import global_config
 from dimos.core.transport_factory import make_transport
+from dimos.m20_sim2.modules.controller import M20ControllerSimConfig
 from dimos.m20_sim2.video.record import load_recording
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.world_msgs.WorldState import WorldState
@@ -63,8 +64,8 @@ class GpuLidarBenchConfig(BaseModel):
     robot: str = "robot_open/"
     # The AiryScan thinnings timed: every step, then every other.
     keep_every: list[int] = [1, 2]
-    # Pose batches a sweep: the motion rate (50 Hz) over the sweep rate (10 Hz).
-    batches: int = 5
+    # Pose batches a sweep: the controller's step rate over the sweep rate, as the twin casts.
+    batches: int = round(M20ControllerSimConfig.model_fields["rate_hz"].default / airy.FRAME_RATE)
     # Sweeps timed per case: enough that one slow sweep moves the mean little.
     sweeps: int = 20
     # Recording states the parity casts from, spread over the recording.
