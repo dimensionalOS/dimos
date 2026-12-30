@@ -17,13 +17,14 @@
 
 Only WorldMirror handles packet ordering, keyframes and recovery. The layout
 names a robot's root row and its scalar joint rows in the complete packet.
-Those row indices stay local to the observation; actions use canonical names.
+Those row indices stay local to the observation; actions use the corresponding wire IDs.
 """
 
 import asyncio
 from collections.abc import AsyncIterator, Callable
 from copy import copy
 from dataclasses import dataclass, field
+import math
 from threading import RLock
 from typing import Any, TypeVar
 import uuid
@@ -32,22 +33,29 @@ import cbor2
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
-from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
+from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.sensors.sampling import Acquisition
-from dimos.sim2.state import WorldMirror, body_rows
+from dimos.sim2.state import (
+    WORLD,
+    WorldMirror,
+    body_rows,
+    entity_id,
+    entity_paths,
+    source_id,
+    wall_time_ns,
+)
 from dimos.types.timestamped import Timestamped
 
-WORLD = 0
 ROBOT = "robot"
 ODOM_FRAME = "odom_frame"
 LAYOUT = "hardware_layout"
 
 
-def property_row(entity: str, key: str, value: Any) -> CborObservation:
+def property_row(entity: int, key: str, value: Any) -> CborObservation:
     raw = cbor2.dumps(value)
     return CborObservation(entity_id=entity, key=key, value=raw, value_length=len(raw))
 
@@ -58,7 +66,7 @@ T = TypeVar("T", bound=Timestamped)
 def public_measurement(sample: WorldState, measurement: T) -> T:
     """Relabel a reading without changing the cached control sample or redrawing noise."""
     public = copy(measurement)
-    public.ts = sample.acquired_at_wall_ns / 1e9
+    public.ts = wall_time_ns(sample) / 1e9
     return public
 
 
@@ -96,9 +104,9 @@ class DeviceState:
         self._joint_indices: dict[int, int] = {}
         self._members: dict[str, list[int]] = {}
         self._paths: dict[str, str] = {}
-        self._owners: dict[str, int] = {}
+        self._owners: dict[int, int] = {}
         self._layout: bytes | None = None
-        self._last: dict[tuple[str, str], bytes] = {}
+        self._last: dict[tuple[int, str], bytes] = {}
         self._sequence = 0
         self._source = uuid.uuid4().hex
 
@@ -116,7 +124,8 @@ class DeviceState:
         self._body_indices.clear()
         self._joint_indices.clear()
         self._members.clear()
-        self._owners = {"world": WORLD}
+        self._owners = {WORLD: WORLD}
+        paths = entity_paths(packet)
         self._paths.clear()
         self._last.clear()
         for name, body, joint_ids, robot, odom in cbor2.loads(layout):
@@ -127,11 +136,11 @@ class DeviceState:
             if odom is not None:
                 entry.cbor[ODOM_FRAME] = odom
             self.entities[i] = entry
-            self.ids[name] = self._owners[packet.body_ids[body]] = i
+            self.ids[name] = self._owners[packet.bodies[body].entity_id] = i
             self._body_indices[i] = body
             self._members[name] = []
             for joint in joint_ids:
-                canonical = packet.joint_truth.name[joint]
+                canonical = paths[packet.joints[joint].entity_id]
                 path = (
                     canonical
                     if robot and canonical.startswith(f"{name}/")
@@ -154,17 +163,21 @@ class DeviceState:
             packet = self._mirrored.apply(message)
             if packet is None:
                 return
-            props = {(it.entity_id, it.key): bytes(it.value) for it in packet.cbor_observations}
-            layout = props.pop(("world", LAYOUT))
+            props = {
+                (it.entity_id, it.key): bytes(it.value)
+                for it in packet.cbor_observations
+                if it.key != "path"
+            }
+            layout = props.pop((WORLD, LAYOUT))
             if (
                 previous is None
                 or layout != self._layout
                 or previous.model_revision != packet.model_revision
-                or previous.body_ids != packet.body_ids
-                or previous.joint_truth.name != packet.joint_truth.name
+                or [b.entity_id for b in previous.bodies] != [b.entity_id for b in packet.bodies]
+                or [j.entity_id for j in previous.joints] != [j.entity_id for j in packet.joints]
             ):
                 self._index(packet, layout)
-            stamp = packet.acquired_at_wall_ns
+            stamp = wall_time_ns(packet)
             self.time = stamp / 1e9
             self.ts = stamp
             self.frame = packet.header.sequence + 1
@@ -178,10 +191,9 @@ class DeviceState:
                     row[13:],
                     stamp,
                 )
-            joints = packet.joint_truth
-            values = np.column_stack((joints.position, joints.velocity, joints.effort))
             for i, index in self._joint_indices.items():
-                self.entities[i].joint = values[index]
+                joint = packet.joints[index]
+                self.entities[i].joint = np.array((joint.position, joint.velocity, joint.effort))
             self.received = []
             for owner, key in self._last.keys() - props.keys():
                 if owner in self._owners:
@@ -198,7 +210,10 @@ class DeviceState:
             waiters = [
                 future
                 for future, timer in self._waiters.items()
-                if timer is None or h.epoch != timer.epoch or h.time_ns >= timer.next_ns
+                if timer is None
+                or timer.is_rewind(h)
+                or h.source_id != timer.source_id
+                or h.time_ns >= timer.next_ns
             ]
             for future in waiters:
                 del self._waiters[future]
@@ -251,7 +266,7 @@ class DeviceState:
         while True:
             yield await self._next(timer)
 
-    def action(self, target: "JointTargets", *, valid_for_ns: int = 100_000_000) -> ActionCommand:
+    def action(self, target: "JointTargets", *, duration_ns: int = 100_000_000) -> SimActions:
         """Schedule measured-device control on the current simulation clock."""
         with self.lock:
             state = self._mirrored.current
@@ -261,18 +276,14 @@ class DeviceState:
             self._sequence += 1
             names = [self._paths[f"{target.entity}/{name}"] for name in target.names]
             rows = interfaces(target, names)
-            return ActionCommand(
+            return SimActions(
                 header=SampleHeader(
-                    clock_id=h.clock_id,
-                    epoch=h.epoch,
                     time_ns=h.time_ns,
-                    source_id=f"{target.entity}/{self._source}",
+                    source_id=source_id(f"{target.entity}/{self._source}"),
                     sequence=self._sequence,
-                    frame_id=target.entity,
                 ),
-                based_on_time_ns=h.time_ns,
                 apply_at_ns=h.time_ns,
-                valid_until_ns=h.time_ns + valid_for_ns,
+                duration_ns=duration_ns,
                 joint_commands_length=len(rows),
                 joint_commands=rows,
             )
@@ -280,7 +291,7 @@ class DeviceState:
 
 @dataclass(frozen=True)
 class JointTargets:
-    """Device-local, before resolving a mount's named joints into ROS interfaces."""
+    """Device-local, before resolving a mount's named joints into command IDs."""
 
     entity: str
     names: tuple[str, ...]
@@ -292,19 +303,21 @@ class JointTargets:
 
 
 def interfaces(target: JointTargets, names: list[str]) -> list[JointCommand]:
-    rows = []
-    for field_name in ("position", "velocity", "effort", "kp", "kd"):
-        values = getattr(target, field_name)
-        if values is not None:
-            if len(values) != len(names) or not np.isfinite(values).all():
+    fields = ("position", "velocity", "effort", "kp", "kd")
+    values = {}
+    for field_name in fields:
+        data = getattr(target, field_name)
+        if data is not None:
+            if len(data) != len(names) or not np.isfinite(data).all():
                 raise ValueError(f"{field_name} requires one finite value per joint")
-            rows.append(
-                JointCommand(
-                    interface_name=field_name,
-                    joint_names_length=len(names),
-                    joint_names=names,
-                    values_length=len(names),
-                    values=list(values),
-                )
-            )
-    return rows
+            values[field_name] = data
+    return [
+        JointCommand(
+            joint_id=entity_id(name),
+            **{
+                field_name: values[field_name][i] if field_name in values else math.nan
+                for field_name in fields
+            },
+        )
+        for i, name in enumerate(names)
+    ]
