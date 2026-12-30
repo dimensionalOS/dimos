@@ -32,7 +32,13 @@ from dimos.hardware.hardware_files import HARDWARE_USD
 from dimos.msgs.files.File import File
 from dimos.msgs.std_msgs.String import String
 from dimos.utils.logging_config import setup_logger
-from dimos.utils.usd_utils.assets import URL_PATTERN, asset_hash, is_asset_hash, rename_assets
+from dimos.utils.usd_utils.assets import (
+    URL_PATTERN,
+    asset_hash,
+    is_asset_hash,
+    names_files,
+    rename_assets,
+)
 from dimos.utils.usd_utils.pxr import Layer, Pxr, load_pxr
 
 logger = setup_logger()
@@ -305,7 +311,9 @@ def _link(tree: Path, uri: str, stored: Path) -> Path:
 
 def _named_by(uri: str, stored: Path) -> dict[str, str | None]:
     pxr = load_pxr()
-    if pxr.Sdf.FileFormat.FindByExtension(Path(uri).suffix[1:]) is None:
+    if pxr.Sdf.FileFormat.FindByExtension(Path(uri).suffix[1:]) is None or not names_files(
+        pxr, str(stored)
+    ):
         return {}
     directory = posixpath.dirname(uri)
     named: dict[str, str | None] = {}
