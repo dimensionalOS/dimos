@@ -31,10 +31,11 @@ So: treat the API as uniform, but pick a backend whose semantics match the task.
 
 dimOS uses **Zenoh** by default. It carries typed messages between modules without a ROS 2 installation. The LCM binary encoding of a message is independent of the transport. For example, a camera frame can use that encoding over Zenoh.
 
-* To connect to a ROS 2 graph, bind the streams you need to [`ROSTransport`](#using-transports-with-blueprints). This requires `rclpy`. ROS 2 is not a global `--transport` option.
+* To connect to a ROS 2 graph, bind the streams you need to [`ROSTransport`](#using-transports-with-blueprints). This requires `rclpy`.
+* For a [Cyclone DDS topic](#dds-transport) with an `IdlStruct` message, use `DDSTransport` on that stream. See [Installing the DDS transport](/packages/dimos-core/docs/usage/transports/dds.md).
 * To work with an existing LCM multicast system, select `lcm`. UDP multicast is best-effort.
 
-At the CLI level, you can select the stream transport globally with:
+The global `--transport` option (`DIMOS_TRANSPORT`) selects the default stream and RPC backend, either `zenoh` or `lcm`. It leaves explicit ROS 2 and DDS stream bindings in place.
 
 ```bash
 dimos --transport=lcm run unitree-go2
@@ -66,10 +67,10 @@ Reaching off the machine is opt-in
 
 Every one of these unpins the listener back to zenoh's all-interfaces default.
 
-`--domain-id office2` (or `DIMOS_DOMAIN_ID=office2`; legacy `--zenoh-domain` / `ZENOH_DOMAIN`
+On `main`, `--domain-id office2` (or `DIMOS_DOMAIN_ID=office2`; legacy `--zenoh-domain` / `ZENOH_DOMAIN`
 are accepted as aliases) isolates streams and RPCs across transports: Zenoh prefixes keys under
 `dimos-domains/office2/`, LCM hashes non-empty domains into 5000 deterministic UDP multicast ports
-(`12700..17699`), and DDS hashes them into integer domains `1..101`. When unset, dimOS
+(`12700..17699`), and [DDS](#dds-transport) maps them to integer domains. When unset, dimOS
 deterministically derives a default domain ID from the machine ID and workspace directory (Git
 repo/worktree root, or cwd outside Git), and reads a workspace root `.env` from subdirectories as
 well. Sibling checkouts/worktrees and separate machines are isolated by default on Zenoh (and
@@ -171,14 +172,24 @@ We’ll go through these layers top-down.
 
 See [Blueprints](/packages/dimos-core/docs/usage/blueprints.md) for the blueprint API.
 
-Zenoh is the default and does not require ROS 2. To publish selected streams to ROS 2, use
-`.transports()` on the blueprint. For example, the
+In the blueprint's `.transports()` mapping, bind `(stream_name, msg_type)` to
+`ROSTransport(topic, msg_type)`. Use the stream name after remapping and the
+dimOS message type. All ports with that key share the binding. An `In` can
+subscribe to the ROS 2 topic and an `Out` can publish to it. For example, the
 [`unitree-go2-ros` blueprint](/packages/dimos-unitree/python/dimos/robot/unitree/go2/blueprints/smart/unitree_go2_ros.py)
 uses `ROSTransport` for `lidar`, `global_map`, `odom` and `color_image` so you can view
 those topics in RViz2. Other streams keep their existing transports.
 
 Use a local ROS 2 installation with `rclpy` built for the
-[same Python version as dimOS](/docs/requirements.md#hardware).
+[same Python version as dimOS](/docs/requirements.md#hardware). Check that the matching
+ROS message is importable. For `("color_image", Image)`, dimOS looks up
+`sensor_msgs.msg.Image`.
+
+If an input stays quiet, check the ROS 2 publisher's QoS. `ROSTransport`
+subscriptions request `RELIABLE`, which a `BEST_EFFORT` publisher cannot offer.
+Set the publisher to `RELIABLE` if possible. `ROSTransport` has no `qos`
+argument. To keep the publisher on `BEST_EFFORT`, subscribe directly with
+`DimosROS` using `ROSTopic(topic, msg_type, qos=profile)` and a `BEST_EFFORT` profile.
 
 ## Using transports with modules
 
@@ -385,7 +396,12 @@ See [Zenoh](#zenoh) for backend selection, connection settings, and per-topic Qo
 
 ### DDS Transport
 
-For network communication, DDS uses the Data Distribution Service (DDS) protocol:
+For Data Distribution Service (DDS), match the domain of the other participant.
+In dimOS 0.0.16.post1, DDS defaults to domain `0`. On `main`, `DDSConfig`
+derives its default from `global_config.domain_id` at construction. An empty
+ID maps to `0`, decimal IDs `0` through `101` without leading zeros map directly,
+and other IDs hash to `1..101`. To pin one stream, pass the integer explicitly,
+e.g. `DDSTransport("sensors/temperature", SensorReading, domain_id=7)`.
 
 ```python skip session=dds_demo ansi=false
 from dataclasses import dataclass
