@@ -27,7 +27,7 @@ from dimos.m20_sim2.modules.robot import (
     M20BodyConfig,
     m20_sim_usd,
 )
-from dimos.m20_sim2.sensors.modules.cameras import m20_camera
+from dimos.m20_sim2.sensors.modules.cameras import CALIBRATION_DIR, m20_camera
 from dimos.robot.deeprobotics.m20 import constants
 from dimos.sim2.sensors.camera.config import USD_CAMERA
 from dimos.sim2.sensors.camera.modules.camera import CameraModuleConfig
@@ -112,7 +112,11 @@ def test_each_camera_twin_looks_out_of_its_mount_down_its_usd_cameras_minus_z():
     usd = M20BodyConfig().usd
     for camera in (M20_MOUNTS.front_camera, M20_MOUNTS.rear_camera):
         mount = usd_frame_pose(usd.usd, camera.frame, usd.asset_root)
-        twin = CameraModuleConfig(sensor=m20_camera(64, 36, 10, CAMERA_OPTICAL[camera.name]))
+        twin = CameraModuleConfig(
+            sensor=m20_camera(
+                CALIBRATION_DIR / f"{camera.name}.yaml", 64, 36, 10, CAMERA_OPTICAL[camera.name]
+            )
+        )
         lens, optical = (
             mount @ usd_frame_pose(twin.usd.usd, twin.tf_frames_local[role], twin.usd.asset_root)
             for role in (USD_CAMERA, CAMERA_OPTICAL[camera.name])

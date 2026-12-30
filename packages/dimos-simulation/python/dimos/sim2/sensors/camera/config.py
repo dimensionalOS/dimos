@@ -40,6 +40,8 @@ MOUNT_FROM_USD: dict[str, NDArray[np.float64]] = {
     ).as_matrix()
     @ USD_FROM_OPTICAL.T,
 }
+# The number of coefficients each CameraInfo distortion model has.
+_DISTORTION_COEFFICIENTS = {"plumb_bob": 5, "equidistant": 4}
 # The tf role of each camera device's USD Camera prim, the frame its renderer draws from.
 USD_CAMERA = "usd_camera"
 
@@ -59,6 +61,9 @@ class CameraConfig:
     # The principal point: the centre of a 320 x 240 image; change it with the size or to the real camera's calibration.
     cx: float = 160
     cy: float = 120
+    # CameraInfo's lens model (ROS names): "plumb_bob" (k1 k2 p1 p2 k3) or "equidistant" (a fisheye's k1..k4); none by default, set them to the real camera's calibration.
+    distortion_model: str = "plumb_bob"
+    distortion: tuple[float, ...] = (0.0, 0.0, 0.0, 0.0, 0.0)
     # Nearest depth published, in metres (0: every return): raise it to the real sensor's minimum range.
     min_depth_m: float = 0.0
     # Accept every finite float32 depth while keeping the blueprint JSON-serializable.
@@ -84,6 +89,11 @@ class CameraConfig:
             map(math.isfinite, (self.fx, self.fy, self.cx, self.cy, self.hz))
         ):
             raise ValueError("invalid camera intrinsics/rate")
+        if len(self.distortion) != _DISTORTION_COEFFICIENTS.get(self.distortion_model):
+            raise ValueError(
+                f"camera distortion is one of {_DISTORTION_COEFFICIENTS} (model: coefficients), "
+                f"got {self.distortion_model} with {len(self.distortion)}"
+            )
         if self.mount_axes not in MOUNT_FROM_USD:
             raise ValueError(f"mount_axes is one of {sorted(MOUNT_FROM_USD)}")
         if self.frame_id == USD_CAMERA:
@@ -104,7 +114,8 @@ class CameraRenderer(Protocol):
     (looks down -Z, +Y up). Results are keyed by camera frame ID: RGB uint8 (H, W, 3), optical-axis
     depth float32 (H, W) in metres. Arrays must survive subsequent render calls.
     An image a camera does not have is not read: a renderer may leave it empty.
-    Unsupported projections must fail at load, never silently change intrinsics.
+    Unsupported projections must fail at load, never silently change intrinsics;
+    a renderer without lens distortion draws the pinhole of the same intrinsics.
     """
 
     def load(self, scene: UsdModel, cameras: tuple[CameraConfig, ...]) -> None: ...

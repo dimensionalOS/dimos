@@ -27,8 +27,14 @@ from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParse
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.hardware.hardware_module import Mounts
-from dimos.m20_sim2.sensors.modules.cameras import M20CameraSim, M20H264EncoderSim, m20_camera
+from dimos.m20_sim2.sensors.modules.cameras import (
+    CALIBRATION_DIR,
+    M20CameraSim,
+    M20H264EncoderSim,
+    m20_camera,
+)
 from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
@@ -55,7 +61,7 @@ def test_a_frame_older_than_the_camera_period_is_still_published(tmp_path, monke
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     world = UsdModel.from_file(Path(description.__file__).parent / "fixtures" / "pushers.usda")
-    camera = m20_camera(64, 36, hz=10, frame_id="view")
+    camera = m20_camera(CALIBRATION_DIR / "front_camera.yaml", 64, 36, hz=10, frame_id="view")
     blueprint = (
         autoconnect(
             CameraScene.blueprint(instance_name="scene", usd=world),
@@ -167,9 +173,21 @@ def test_h264_twin_sends_decodable_frames_at_its_bitrate_with_a_keyframe_a_secon
         )
 
 
+def test_m20_camera_takes_the_real_cameras_fisheye_calibration_at_its_size():
+    calibration = CALIBRATION_DIR / "rear_camera.yaml"
+    real = CameraInfo.from_yaml(str(calibration))
+    camera = m20_camera(calibration, real.width // 3, real.height // 3, 10, "rear_camera_optical")
+    assert (camera.fx, camera.cx, camera.fy, camera.cy) == pytest.approx(
+        (real.K[0] / 3, real.K[2] / 3, real.K[4] / 3, real.K[5] / 3)
+    )
+    assert (camera.distortion_model, camera.distortion) == ("equidistant", tuple(real.D))
+
+
 def test_m20_camera_rejects_a_size_h264_cannot_encode():
     with pytest.raises(ValueError, match="even"):
-        m20_camera(63, 36, hz=10, frame_id="front_camera_optical")
+        m20_camera(
+            CALIBRATION_DIR / "front_camera.yaml", 63, 36, hz=10, frame_id="front_camera_optical"
+        )
 
 
 def test_buffered_h264_packets_keep_their_own_frames_stamps_and_flush_on_stop(mocker):

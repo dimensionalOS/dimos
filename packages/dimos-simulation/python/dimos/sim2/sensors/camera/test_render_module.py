@@ -462,6 +462,23 @@ def test_age_limit_applies_before_and_after_a_render(mocker, deploy, times, rend
     assert module.statistics()["acquisitions"] == 0
 
 
+def test_camera_info_carries_the_cameras_lens_distortion(mocker, deploy):
+    fisheye = CameraConfig(
+        "a",
+        hz=10,
+        stamp_tolerance=NEVER,
+        distortion_model="equidistant",
+        distortion=(0.04, -0.016, 0.0, 0.0),
+    )
+    device = fake_device(mocker, "a", camera=fisheye)
+    module, discovery, ready = deploy({"rpc/a": device}, ("a",))
+    discovery.send("module_started", "a")
+    assert ready.wait()
+    module.acquire(sample_at(0))
+    (info,) = sent(device, "camera_info")
+    assert (info.distortion_model, list(info.D)) == ("equidistant", [0.04, -0.016, 0.0, 0.0])
+
+
 def started_device(mocker, renderer_name, **config):
     """A camera device started beside a renderer deployed as ``renderer_name``, which is a mock that has started."""
     device = SimCameraModule(

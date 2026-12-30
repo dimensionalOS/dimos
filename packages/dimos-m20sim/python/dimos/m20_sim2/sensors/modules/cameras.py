@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from fractions import Fraction
 import math
+from pathlib import Path
 import threading
 from typing import Any
 
@@ -29,9 +30,8 @@ from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.m20_sim2.constants import VIDEO_RATE_DENOMINATOR
 from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
+from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image
-from dimos.robot.deeprobotics.m20.camera import M20CameraRelayConfig
-from dimos.robot.deeprobotics.m20.constants import FOCAL_REFERENCE_WIDTH_PX
 from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.modules.camera import _SimCameraDevice
@@ -40,29 +40,35 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 
-def m20_camera(width: int, height: int, hz: float, frame_id: str) -> CameraConfig:
-    """A color camera with the real M20 cameras' focal length (M20CameraRelay's, given at 1280 px wide) at ``width``, its optical frame ``frame_id``, mounted on a camera frame (x forward, z up)."""
+def m20_camera(
+    calibration: Path, width: int, height: int, hz: float, frame_id: str
+) -> CameraConfig:
+    """A color camera with a real M20 camera's ``calibration`` (a ROS camera_calibration YAML) scaled to ``width`` x ``height``, its optical frame ``frame_id``, mounted on a camera frame (x forward, z up)."""
     # Its frames go to H.264 as yuv420p, which halves both dimensions for color.
     if width % 2 or height % 2:
         raise ValueError(f"an M20 camera's size must be even for H.264, got {width}x{height}")
-    focal = (
-        M20CameraRelayConfig.model_fields["focal_length_1280_px"].default
-        * width
-        / FOCAL_REFERENCE_WIDTH_PX
-    )
+    lens = CameraInfo.from_yaml(str(calibration), frame_id)
+    across, down = width / lens.width, height / lens.height
     return CameraConfig(
         frame_id,
         hz=hz,
         width=width,
         height=height,
-        fx=focal,
-        fy=focal,
-        cx=width / 2,
-        cy=height / 2,
+        fx=float(lens.K[0]) * across,
+        fy=float(lens.K[4]) * down,
+        cx=float(lens.K[2]) * across,
+        cy=float(lens.K[5]) * down,
+        # An equidistant (fisheye) model's coefficients act on angles, so they hold at any size.
+        distortion_model=lens.distortion_model,
+        distortion=tuple(map(float, lens.D)),
         depth=False,
         # Any image is published, however long its render took, stamped when it was acquired: a renderer slower than hz sends fewer frames, never none (the render module's input keeps only the latest pose, so a busy renderer drops the stale ones).
         stamp_tolerance=math.inf,
     )
+
+
+# The real cameras' calibrations, one ``<topic>.yaml`` each (``front_camera``, ``rear_camera``).
+CALIBRATION_DIR = Path(__file__).parent.parent / "calibration"
 
 
 class M20CameraSim(_SimCameraDevice):
