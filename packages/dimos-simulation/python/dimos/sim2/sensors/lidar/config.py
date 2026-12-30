@@ -48,7 +48,11 @@ class RangeResponse(Protocol):
 
 @dataclass(frozen=True)
 class UniformScan:
+    """A plain test pattern: rays evenly round a turn, cycling through a few elevations."""
+
+    # Rays a sweep: more draws a denser cloud at more cost a cast.
     rays_per_scan: int = 720
+    # The elevations (radians) the rays cycle through.
     elevations: tuple[float, ...] = (-0.65, -0.3, 0.0, 0.15)
 
     def rays(

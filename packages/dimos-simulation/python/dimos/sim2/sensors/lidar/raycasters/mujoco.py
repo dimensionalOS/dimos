@@ -23,6 +23,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.geometry.optical import build_optical_scene
 from dimos.sim2.geometry.query import MujocoGeometry
+from dimos.sim2.sensors.lidar.constants import SPACE_DIMENSIONS
 from dimos.simulation.sim_world.body import SCENE_VISUAL_GROUP
 
 
@@ -44,7 +45,11 @@ class MujocoRaycaster:
         directions: NDArray[np.float64],
         exclude_body: str | None = None,
     ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-        if origins.shape != directions.shape or origins.ndim != 2 or origins.shape[1] != 3:
+        if (
+            origins.shape != directions.shape
+            or origins.ndim != 2
+            or origins.shape[1] != SPACE_DIMENSIONS
+        ):
             raise ValueError("ray origins and directions must be matching N x 3 arrays")
         distances = np.empty(len(directions))
         hit = np.empty(len(directions), dtype=np.int32)
