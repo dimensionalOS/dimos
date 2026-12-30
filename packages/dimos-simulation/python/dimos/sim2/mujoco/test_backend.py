@@ -34,6 +34,7 @@ from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mounts
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
@@ -51,7 +52,6 @@ from dimos.sim2.projection import (
     DeviceState,
     Entity,
     JointTargets,
-    named_interfaces,
 )
 from dimos.sim2.scene import LOGISTICS, TOY, layer_file, scene_usd, usd_layer
 from dimos.sim2.state import (
@@ -146,7 +146,18 @@ class Stepped(MujocoBackend):
                 f"{target.entity}/{name}" if f"{target.entity}/{name}" in self._drives else name
                 for name in target.names
             ]
-            self.apply_action(named_interfaces(target, names), [])
+            commands = [
+                JointCommand(
+                    interface_name=interface,
+                    joint_names_length=len(names),
+                    joint_names=names,
+                    values_length=len(values),
+                    values=list(values),
+                )
+                for interface in ("position", "velocity", "effort", "kp", "kd")
+                if (values := getattr(target, interface)) is not None
+            ]
+            self.apply_action(commands, [])
         for _ in range(steps):
             start = float(self.data.time)
             self._integrate()
