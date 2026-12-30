@@ -83,6 +83,28 @@ def test_scene_revision_changes_when_a_file_it_references_changes(tmp_path):
     assert scene_revision(first) == scene_revision(_room(tmp_path / "again", "box"))
 
 
+def _two_parts(directory, first: str, second: str) -> UsdModel:
+    directory.mkdir(parents=True)
+    for name, part in (("left.usda", first), ("right.usda", second)):
+        (directory / name).write_text(
+            f'#usda 1.0\n(defaultPrim = "{part}")\ndef Cube "{part}" {{}}\n'
+        )
+    room = directory / "room.usda"
+    room.write_text(
+        '#usda 1.0\n(defaultPrim = "world")\ndef Xform "world" {\n'
+        '    def "left" (prepend references = @left.usda@) {}\n'
+        '    def "right" (prepend references = @right.usda@) {}\n}\n'
+    )
+    return UsdModel.from_file(room)
+
+
+def test_scene_revision_changes_when_two_files_swap_contents(tmp_path):
+    pytest.importorskip("pxr")
+    before = _two_parts(tmp_path / "before", "box", "crate")
+    swapped = _two_parts(tmp_path / "swapped", "crate", "box")
+    assert scene_revision(before) != scene_revision(swapped)
+
+
 def test_a_scene_from_a_relative_path_resolves_its_files_beside_it(tmp_path, monkeypatch):
     pytest.importorskip("pxr")
     _room(tmp_path / "fixtures", "box")

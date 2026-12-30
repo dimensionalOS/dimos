@@ -99,23 +99,27 @@ def compose_usds(described: Sequence[tuple[str, str | None]]) -> UsdModel:
 
 
 def scene_revision(scene: UsdModel) -> int:
-    """The scene's WorldState.model_revision: the first 8 bytes of its canonical USD's sha256, as a big-endian signed int64."""
-    # Public asset names, not paths, since physics and a renderer may fetch the same files into different host caches.
-    root = scene.source_path.parent if scene.source_path else None
-    canonical, _ = publish_usd_assets(scene.usd, root)
-    revision = sha256(canonical.encode())
-    # And every file it reaches by content, as a dependency can change under the same name.
-    for digest in sorted(_dependency_digests(materialize_scene(scene))):
-        revision.update(digest)
+    """The scene's WorldState.model_revision: the first 8 bytes of a sha256 over its canonical USD and every file it reaches, as a big-endian signed int64."""
+    revision = sha256()
+    _hash_layer(revision, scene.usd, scene.source_path.parent if scene.source_path else None, set())
     return int.from_bytes(revision.digest()[:ID_BYTES], "big", signed=True)
 
 
-def _dependency_digests(scene: UsdModel) -> list[bytes]:
-    pxr = load_pxr()
-    root = str(scene.source_path)
-    layers, assets, _ = pxr.UsdUtils.ComputeAllDependencies(root)
-    paths = [layer.realPath for layer in layers if layer.realPath != root] + list(assets)
-    return [sha256(Path(path).read_bytes()).digest() for path in paths if Path(path).is_file()]
+def _hash_layer(revision: Any, usd: str, root: Path | None, seen: set[Path]) -> None:
+    """Hash the layer with public asset names, not paths (physics and a renderer may fetch the same files into different host caches), then each file under its name, as a file can change under the same name."""
+    canonical, public = publish_usd_assets(usd, root)
+    revision.update(canonical.encode())
+    for name, named_as in sorted(public.items()):
+        path = Path(root or "") / named_as
+        revision.update(name.encode())
+        if path in seen or not path.is_file():
+            continue
+        seen.add(path)
+        if path.suffix in (".usd", ".usda", ".usdc"):
+            layer = load_pxr().Sdf.Layer.FindOrOpen(str(path))
+            _hash_layer(revision, layer.ExportToString(), path.parent, seen)
+        else:
+            revision.update(sha256(path.read_bytes()).digest())
 
 
 def materialize_scene(scene: UsdModel) -> UsdModel:
