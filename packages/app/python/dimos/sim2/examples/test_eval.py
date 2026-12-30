@@ -45,6 +45,9 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.self_hosted
 
+# Every action and every settling observation advances simulated time by this much.
+_STEP_NS = 100_000_000
+
 
 # The two fixtures of the sim2 conftest.py, which a test of another package does not see.
 @pytest.fixture(scope="session")
@@ -107,7 +110,7 @@ class PushEnvironment(Environment):
         state = sim.inspect.call_with_timeout(_remaining(deadline))
         sample = state.header
         slide = entity_ids(state)["world/world/left_mount/cartesian_pusher/joints/slide_x"]
-        end_ns = sample.time_ns + 100_000_000
+        end_ns = sample.time_ns + _STEP_NS
         sim.submit.call_with_timeout(
             _remaining(deadline),
             SimActions(
@@ -117,7 +120,7 @@ class PushEnvironment(Environment):
                     sequence=sample.sequence,
                 ),
                 apply_at_ns=sample.time_ns,
-                duration_ns=end_ns + 100_000_000 - sample.time_ns,
+                duration_ns=end_ns + _STEP_NS - sample.time_ns,
                 joint_commands_length=1,
                 joint_commands=[
                     JointCommand(
@@ -158,8 +161,8 @@ class PushEnvironment(Environment):
         observed = len(self._rows)
         try:
             start = sim.inspect.call_with_timeout(_remaining(deadline)).header.time_ns
-            for elapsed in range(0, duration, 100_000_000):
-                end = start + min(elapsed + 100_000_000, duration)
+            for elapsed in range(0, duration, _STEP_NS):
+                end = start + min(elapsed + _STEP_NS, duration)
                 self._observe_until(sim, end, deadline=deadline)
         except TimeoutError:
             # The budget ends the observation; a case that never saw the world settle has no outcome to grade.
@@ -173,13 +176,19 @@ class PushEnvironment(Environment):
 
 
 def box_in_goal(outcome: Outcome) -> float:
-    """Require the box to stay on the floor inside the target for the last .5 seconds, seen at 5 distinct times."""
+    """Require the box to stay on the floor inside the target for the last .5 seconds, seen every step of it."""
     with np.load(outcome.artifacts["oracle"]) as data:
         rows = data["box"]
         if not len(rows):
             return 0.0
-        tail = rows[rows[:, 0] >= rows[-1, 0] - 0.5]
-        if len(np.unique(tail[:, 0])) < 5:
+        times = rows[:, 0]
+        window_start = times[-1] - 0.5
+        if times[0] > window_start:
+            return 0.0
+        # From the last reading at or before the window's start, so the readings span all of it.
+        tail = rows[np.searchsorted(times, window_start, side="right") - 1 :]
+        # A reading lands up to one step late, so a gap of two steps means a step went unseen.
+        if np.diff(tail[:, 0]).max() >= 2 * _STEP_NS / 1e9:
             return 0.0
         return float(
             np.all(
@@ -250,6 +259,22 @@ def test_settling_propagates_physics_failures(tmp_path, world, mocker):
     with pytest.raises(RuntimeError, match="solver failure"):
         environment.settle(1.0)
     assert not environment._rows
+
+
+def test_goal_needs_readings_across_the_whole_window(tmp_path):
+    oracle = tmp_path / "oracle.npz"
+    outcome = Outcome(
+        trajectory=TrajectoryBuilder("", name="none", model="none").build(""),
+        artifacts={"oracle": oracle},
+    )
+    in_goal = [0.5, 0.0, 0.05]
+    spread = [[step / 10, *in_goal] for step in range(10)]
+    np.savez(oracle, box=np.asarray(spread))
+    assert box_in_goal(outcome) == 1.0
+    # Readings bunched after a stall leave most of the window unseen.
+    bunched = [[0.0, *in_goal]] + [[0.9 + step / 100, *in_goal] for step in range(5)]
+    np.savez(oracle, box=np.asarray(bunched))
+    assert box_in_goal(outcome) == 0.0
 
 
 def test_actual_physical_outcome_grades_push_and_noop_differently(
