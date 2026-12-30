@@ -523,7 +523,7 @@ def test_office_ceiling_panels_and_recessed_lights_share_one_renderer(poses, wor
 _FALLOFF = MujocoRenderSettings().light_falloff
 
 
-def test_a_dome_image_light_gives_every_other_light_a_photometric_intensity():
+def test_a_dome_image_light_gives_every_other_light_a_photometric_intensity(mujoco_usd):
     from dimos.sim2.sensors.camera.renderers.mujoco_native import _load_lights
 
     pxr = load_pxr()
@@ -556,7 +556,9 @@ def test_a_dome_image_light_gives_every_other_light_a_photometric_intensity():
     assert all(light.intensity == 0 for light in classic.lights)
 
 
-def test_a_normalized_or_zero_angle_sun_is_lit_by_its_strength_and_a_dark_dome_adds_no_image_light():
+def test_a_normalized_or_zero_angle_sun_is_lit_by_its_strength_and_a_dark_dome_adds_no_image_light(
+    mujoco_usd,
+):
     from dimos.sim2.sensors.camera.renderers.mujoco_native import _load_lights
 
     pxr = load_pxr()
