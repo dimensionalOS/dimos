@@ -92,12 +92,13 @@ def after(ticks):
 
 
 @pytest.fixture
-def started(mujoco_usd, world, mocker):
+def started(mujoco_usd, world, mocker, command_horizon_ns):
     """Start SimModules in this process, outside a blueprint, with their streams replaced by mocks."""
     mocker.patch.object(Module, "start")
     made: list[SimModule] = []
 
     def start(backend_type=MujocoBackend, **settings) -> SimModule:
+        settings.setdefault("max_command_horizon_ns", command_horizon_ns)
         module = SimModule(backend=backend_type, **{"scene": world, **settings})
         for stream in ("actions", "observations", "changes", "epoch"):
             mocker.patch.object(module, stream)
@@ -823,7 +824,8 @@ def test_a_flood_of_commands_is_rejected_at_the_door(mocker):
 
 def test_a_warning_logs_again_only_when_its_reason_changes(started, mocker, command):
     warning = mocker.patch("dimos.sim2.modules.sim.logger.warning")
-    module = started()
+    # Unpaced fixed steps: a request is served at the top of every step, right before that step takes the commands.
+    module = started(wall_time=False, pace_to_wall_time=False)
     good = command(module.inspect())
     empty = command(module.inspect())
     empty.header.sequence = good.header.sequence + 1
