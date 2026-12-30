@@ -14,6 +14,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+import os
 
 import mujoco
 import numpy as np
@@ -36,17 +37,6 @@ pytestmark = pytest.mark.self_hosted
 def view(frame: str, **fields) -> CameraConfig:
     """A camera stamped ``frame`` (a pusher's optical body), drawn from its USD Camera prim ``view``."""
     return CameraConfig(frame, usd_frame_id=f"{frame}/view", **fields)
-
-
-@pytest.fixture
-def native_renderer(mujoco_usd):
-    """The in-process Filament renderer; its ``mujoco.mjrf`` comes with MuJoCo 4, as ``mujoco._usd`` does."""
-    native = pytest.importorskip(
-        "dimos.sim2.sensors.camera.renderers.mujoco_native", exc_type=ImportError
-    )
-    renderer = native._NativeMujocoRenderer()
-    yield renderer
-    renderer.close()
 
 
 @pytest.fixture
@@ -261,13 +251,15 @@ def test_sensor_thread_can_capture_rgbd_and_close_without_a_main_thread_event_lo
                 world,
                 (view("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"),),
             )
-            process = renderer._process
+            pid = renderer.pid
             rgb, depth = renderer.render(
                 sample, ("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera",)
             )["world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"]
         finally:
             renderer.close()
-        assert process.poll() == 0
+        # close() waited for the render process to exit.
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
         assert rgb.std() > 5
         assert np.count_nonzero(depth > 0) > 100
 
@@ -404,9 +396,7 @@ def test_cancel_stops_native_render_process_and_allows_reloading(world, poses):
             world,
             (view("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"),),
         )
-        process = renderer._process
         renderer.cancel()
-        process.wait()
         with pytest.raises(RuntimeError, match="closed"):
             renderer.render(
                 poses(), ("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera",)
@@ -551,31 +541,25 @@ def lit_scene(light: str) -> UsdModel:
     """)
 
 
-def test_an_orthographic_usd_camera_is_refused_at_load(native_renderer):
+def test_an_orthographic_usd_camera_is_refused_at_load(make_renderer):
     scene = lit_scene("")
     stage_text = scene.usd.replace(
         'def Camera "view" {', 'def Camera "view" {\n token projection = "orthographic"'
     )
     camera = CameraConfig("optical", usd_frame_id="world/camera/view")
-    with pytest.raises(ValueError, match="orthographic"):
-        native_renderer._load_geometry(UsdModel.from_layer(stage_text), (camera,))
+    with pytest.raises(RuntimeError, match="orthographic"):
+        make_renderer((camera,), UsdModel.from_layer(stage_text))
 
 
-def test_lights_a_render_cannot_use_never_stop_it(native_renderer):
+def test_lights_a_render_cannot_use_never_stop_it(make_renderer):
     # MuJoCo has no cylinder light: a hidden one and a depth-only camera's scene both still load.
     hidden = lit_scene('def CylinderLight "tube" {\n token visibility = "invisible"\n }')
-    native_renderer._load_geometry(
-        hidden, (CameraConfig("optical", usd_frame_id="world/camera/view"),)
-    )
-    native_renderer.close()
+    make_renderer((CameraConfig("optical", usd_frame_id="world/camera/view"),), hidden)
     shown = lit_scene('def CylinderLight "tube" {}')
     depth_only = CameraConfig("optical", usd_frame_id="world/camera/view", color=False)
-    native_renderer._load_geometry(shown, (depth_only,))
-    native_renderer.close()
-    with pytest.raises(ValueError, match="CylinderLight"):
-        native_renderer._load_geometry(
-            shown, (CameraConfig("optical", usd_frame_id="world/camera/view"),)
-        )
+    make_renderer((depth_only,), shown)
+    with pytest.raises(RuntimeError, match="CylinderLight"):
+        make_renderer((CameraConfig("optical", usd_frame_id="world/camera/view"),), shown)
 
 
 def test_a_scene_with_its_own_dark_light_gets_no_camera_headlight(mujoco_usd):
