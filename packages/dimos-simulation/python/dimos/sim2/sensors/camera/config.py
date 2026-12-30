@@ -119,6 +119,7 @@ class CameraRenderer(Protocol):
     Unsupported projections must fail at load, never silently change intrinsics;
     a renderer without lens distortion draws the pinhole of the same intrinsics
     (its render module's camera_info then says so: CameraRenderConfig.draws_distortion).
+    A renderer may also have ``build()``, which its render module calls in its build step, before start.
     """
 
     def load(self, scene: UsdModel, cameras: tuple[CameraConfig, ...]) -> None: ...

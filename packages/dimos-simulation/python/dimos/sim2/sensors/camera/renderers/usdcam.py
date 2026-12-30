@@ -17,6 +17,7 @@
 from collections.abc import Mapping
 import contextlib
 from dataclasses import dataclass, field
+import functools
 import hashlib
 import json
 import mmap
@@ -414,6 +415,10 @@ class UsdcamRenderer:
                 if value is not None:
                     prim.CreateAttribute(name, kind, custom=True).Set(value)
 
+    def build(self) -> None:
+        """Build the worker now, in its module's build step (``dimos --build-native run`` included), so no camera waits on the compile once the run starts."""
+        self._executable()
+
     def _executable(self) -> str:
         if self.executable is not None:
             return self.executable
@@ -423,24 +428,7 @@ class UsdcamRenderer:
             if not prebuilt.is_file():
                 raise FileNotFoundError(f"no prebuilt {_WORKER} at {prebuilt}")
             return str(prebuilt)
-        command = shlex.split(self.build_command)
-        if not has_project_root() or shutil.which(command[0]) is None:
-            raise FileNotFoundError(
-                f"{_WORKER} is not built: give UsdcamRenderer(executable=...) or run it in a checkout with "
-                f"{command[0]} ({self.build_command})"
-            )
-        built = subprocess.run(
-            command, cwd=get_project_root(), stdout=subprocess.PIPE, check=True, text=True
-        )
-        for line in built.stdout.splitlines():
-            message = json.loads(line) if line.startswith("{") else {}
-            if (
-                message.get("reason") == "compiler-artifact"
-                and message["target"]["name"] == _WORKER
-            ):
-                if message.get("executable"):
-                    return str(message["executable"])
-        raise FileNotFoundError(f"{self.build_command!r} built no {_WORKER}")
+        return _built_worker(self.build_command)
 
     def _ask(self, request: dict[str, Any]) -> dict[str, Any]:
         """The worker's answer to ``request``, waiting until it answers or exits (``cancel`` ends it)."""
@@ -488,6 +476,26 @@ class UsdcamRenderer:
         if self._memory is not None:
             self._memory.close()
             self._memory = None
+
+
+@functools.cache
+def _built_worker(build_command: str) -> str:
+    """The worker ``build_command`` builds, built once a process: the build step's build serves every later load."""
+    command = shlex.split(build_command)
+    if not has_project_root() or shutil.which(command[0]) is None:
+        raise FileNotFoundError(
+            f"{_WORKER} is not built: give UsdcamRenderer(executable=...) or run it in a checkout with "
+            f"{command[0]} ({build_command})"
+        )
+    built = subprocess.run(
+        command, cwd=get_project_root(), stdout=subprocess.PIPE, check=True, text=True
+    )
+    for line in built.stdout.splitlines():
+        message = json.loads(line) if line.startswith("{") else {}
+        if message.get("reason") == "compiler-artifact" and message["target"]["name"] == _WORKER:
+            if message.get("executable"):
+                return str(message["executable"])
+    raise FileNotFoundError(f"{build_command!r} built no {_WORKER}")
 
 
 def worker_available() -> bool:

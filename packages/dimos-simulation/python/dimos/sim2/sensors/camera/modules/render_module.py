@@ -225,6 +225,13 @@ class CameraRenderModule(_PoseSensorModule):
         with self._stats_lock:
             self._stats["error"] = repr(error)
 
+    @rpc
+    def build(self) -> None:
+        super().build()
+        # A renderer whose worker is compiled (usdcam's) builds it here, before start, not when its cameras first load.
+        if (build := getattr(self.config.renderer(), "build", None)) is not None:
+            build()
+
     def open_sensor(self, scene: UsdModel) -> None:
         self.renderer = self.config.renderer()
         if self._done.is_set():
