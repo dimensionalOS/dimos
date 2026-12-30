@@ -196,6 +196,17 @@ Suite = Sequence[EvalCase]
 
 
 @dataclass(frozen=True, kw_only=True)
+class Lift:
+    """Recorded rises from the first valid height, in metres. Full credit is at by_m."""
+
+    body: str
+    by_m: float
+    peak_m: float
+    end_m: float
+    peak_ts: float | None  # recording seconds at the first peak, if the clock was reliable
+
+
+@dataclass(frozen=True, kw_only=True)
 class EvalResult:
     case_id: str
     score: float = 0.0
@@ -222,3 +233,4 @@ class EvalResult:
     recording: str | None = ""
     attached: bool = False  # to a robot that ran before, so its recording covers more than the case
     graded_bodies: tuple[str, ...] = ()  # body poses the grader asked for, found or not
+    lift: Lift | None = None

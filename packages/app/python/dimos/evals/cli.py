@@ -103,6 +103,15 @@ def load_agent(module: str, overrides: Iterable[str] = ()) -> EvalSubject:
     return agent_class(module)(**agent_kwargs(overrides))
 
 
+def _lift_value(value: float, full: float, digits: int = 1) -> str:
+    """Show extra precision when a near miss would round to full credit."""
+    rounded = round(value, digits)
+    if value < full and rounded == round(full, digits):
+        precise = f"{value:g}"
+        return str(value) if precise == f"{full:g}" else precise
+    return f"{rounded or 0.0:.{digits}f}"
+
+
 @app.command("run")
 def run(
     suite: str = typer.Argument(
@@ -167,10 +176,21 @@ def run(
         status = "ERROR" if result.error else ("PASS" if result.passed else "fail")
         if result.operator_answer == OperatorAnswer.WITH_HELP:
             status = "HELPED"
+        lift = result.lift if not result.passed and not result.error else None
+        score = _lift_value(result.score, 1.0, 2) if lift else f"{result.score:.2f}"
         detail = result.error or (
-            f"score={result.score:.2f} steps={result.steps} answer={result.final_answer[:60]!r}"
+            f"score={score} steps={result.steps} answer={result.final_answer[:60]!r}"
         )
         typer.echo(f"{status:6} {result.case_id:30} {detail} ({result.duration_s:.1f}s)")
+        if lift:
+            when = f" at {lift.peak_ts} s" if lift.peak_ts is not None else ""
+            full = lift.by_m * 1000
+            peak = _lift_value(lift.peak_m * 1000, full)
+            end = _lift_value(lift.end_m * 1000, full)
+            typer.echo(
+                f"       Recorded rise of {lift.body}: peak {peak} mm{when}, "
+                f"end {end} mm, full credit {full} mm"
+            )
     summary = summarize(results)
     operator = ""
     if summary.helped or summary.unknown:

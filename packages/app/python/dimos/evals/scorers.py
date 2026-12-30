@@ -32,7 +32,7 @@ from typing import TypeVar
 
 import numpy as np
 
-from dimos.evals.environments.lib.recorded_poses import first_body_transform, last_body_transform
+from dimos.evals.environments.lib.recorded_poses import last_body_transform, lift_rise
 from dimos.evals.types import OperatorAnswer, Outcome, recording
 from dimos.utils.prompt import ask
 
@@ -177,11 +177,10 @@ def lifted(body: str, *, by_m: float) -> Callable[[Outcome], float]:
     def grade(outcome: Outcome) -> float:
         with recording(outcome) as store:
             try:
-                start = first_body_transform(store, body).translation.z
-                end = last_body_transform(store, body).translation.z
+                rise = lift_rise(store, body, by_m, grade)
             except LookupError:
                 return 0.0
-        return min(max((end - start) / by_m, 0.0), 1.0)
+        return min(max(rise / by_m, 0.0), 1.0)
 
     return grade
 

@@ -36,6 +36,17 @@ Every runner invocation writes one `~/.local/state/dimos/evals/run-*/` directory
 | `<case_id>/trajectory.json` | the run in Harbor's [ATIF](https://www.harborframework.com/docs/agents/trajectory-format) format
 | `<case_id>/raw/NNN-request.json`, `NNN-response.json` | the exact payload sent to and received from the provider for every call |
 
+For a case graded by `lifted`, a miss also prints the body's recorded peak and final rise.
+If the peak was 66 mm and the final rise was 0 mm, inspect the frames around the peak and
+after it. A peak of 0 mm means no rise was recorded. Neither reading tells you why.
+
+The optional `lift` field in `results.jsonl` records both passes and misses. For `body`,
+`peak_m` and `end_m` are heights in metres relative to the first valid pose. Only the final
+rise earns credit, with full credit at `by_m`. The case sets its own pass threshold.
+`peak_ts` is the first peak's recording timestamp in seconds, or null if the clock was
+unreliable. A shared recording, a compound grade or fewer than two valid poses gives no
+lift detail.
+
 To generate deterministic image questions from recordings, see
 [Visual Question Answering](/packages/app/docs/usage/vqa.md).
 
@@ -603,20 +614,12 @@ environment only launches `dimos --simulation mujoco --record run <blueprint>
 <modules>` headless; `MUJOCOSIMMODULE__HEADLESS=false` in the shell opens the viewer on
 Linux. Manipulation graders need ground-truth object poses:
 `tracked_bodies` names free bodies in the MJCF, and the simulator publishes
-`world -> <body>` on its own `body_poses` stream, kept off `tf`. `first_body_transform`
-and `last_body_transform` read them back from the recording:
+`world -> <body>` on its own `body_poses` stream, kept off `tf`. The `lifted` scorer
+reads the recorded poses in the order they were saved.
 
 ```python session=evals ansi=false no-result
-from dimos.evals.environments.lib.recorded_poses import first_body_transform, last_body_transform
 from dimos.evals.environments.mujoco_sim import MujocoEnvironment
-
-
-def lifted_red_cube(o):
-    with recording(o) as store:
-        start = first_body_transform(store, "red_cube").translation.z
-        end = last_body_transform(store, "red_cube").translation.z
-    return min(max((end - start) / 0.05, 0.0), 1.0)
-
+from dimos.evals.scorers import lifted
 
 lift_red_cube = EvalCase(
     id="lift_red_cube",
@@ -626,7 +629,7 @@ lift_red_cube = EvalCase(
         disable=("rerun-bridge-module",),
         tracked_bodies=("red_cube", "blue_cube", "orange_cylinder"),
     ),
-    grade=lifted_red_cube,
+    grade=lifted("red_cube", by_m=0.05),
     timeout_s=600.0,
 )
 ```

@@ -16,11 +16,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
 from contextvars import ContextVar
+from dataclasses import dataclass
 import math
+import sqlite3
+import struct
 from typing import TYPE_CHECKING, Any, cast
 
+from dimos.evals.types import Lift
+
 if TYPE_CHECKING:
+    from dimos.evals.types import OperatorAnswer, Outcome
     from dimos.memory.store.base import Store
     from dimos.memory.stream import Stream
     from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -31,6 +38,17 @@ if TYPE_CHECKING:
 # Every body a grader asks for, found or not. Scorers turn a missing one into a 0, the score of a
 # miss, so the runner keeps the names to tell the two apart.
 bodies_asked_for: ContextVar[list[str]] = ContextVar("bodies_asked_for")
+
+
+@dataclass
+class LiftReading:
+    """Only the case's own scorer may report a lift, never part of a compound grade."""
+
+    grade: Callable[[Outcome], float | OperatorAnswer]
+    lift: Lift | None = None
+
+
+lift_reading: ContextVar[LiftReading | None] = ContextVar("lift_reading", default=None)
 
 
 def is_finite_pose(position: Vector3, rotation: Quaternion) -> bool:
@@ -51,23 +69,75 @@ def last_pose(odometry: Stream[Any]) -> Any:
 
 def last_body_transform(recording: Store, body: str) -> Transform:
     """The newest ``world -> body`` transform in the recording."""
-    return _body_transform(recording, body, newest=True)
+    return next(_body_transforms(recording, body, newest=True))[1]
 
 
 def first_body_transform(recording: Store, body: str) -> Transform:
     """The oldest ``world -> body`` transform in the recording."""
-    return _body_transform(recording, body, newest=False)
+    return next(_body_transforms(recording, body))[1]
 
 
-def _body_transform(recording: Store, body: str, *, newest: bool) -> Transform:
+def _body_transforms(
+    recording: Store, body: str, *, newest: bool = False
+) -> Iterator[tuple[float, Transform]]:
     bodies_asked_for.get([]).append(body)
     if "body_poses" not in recording.streams:
         raise LookupError("No body_poses recorded")
     # In the order they were saved. If the clock is set back during a run, the timestamps are not.
+    found = False
     for record in recording.streams.body_poses.order_by("id", desc=newest):
+        matched = False
         for transform in record.data.transforms:
             if transform.child_frame_id == body and is_finite_pose(
                 transform.translation, transform.rotation
             ):
-                return cast("Transform", transform)
-    raise LookupError(f"No pose for body {body!r}; is it in tracked_bodies?")
+                if matched:
+                    raise ValueError(f"Multiple poses for {body!r} in one message")
+                found = matched = True
+                yield record.ts, cast("Transform", transform)
+    if not found:
+        raise LookupError(f"No pose for body {body!r}; is it in tracked_bodies?")
+
+
+def lift_rise(recording: Store, body: str, by_m: float, grade: Callable[[Outcome], float]) -> float:
+    """Final rise for scoring. Only a direct lift grade can describe the whole case."""
+    reading = lift_reading.get()
+    if reading is not None and reading.grade is grade:
+        try:
+            rise, reading.lift = _measure_lift(recording, body, by_m)
+        except (KeyError, ValueError, struct.error, RuntimeError, sqlite3.DatabaseError):
+            # A damaged or ambiguous middle row need not affect the endpoints.
+            # Fall back to the original lookups, preserving their errors too.
+            reading.lift = None
+        else:
+            return rise
+    start = first_body_transform(recording, body).translation.z
+    return last_body_transform(recording, body).translation.z - start
+
+
+def _measure_lift(recording: Store, body: str, by_m: float) -> tuple[float, Lift | None]:
+    poses = _body_transforms(recording, body)
+    previous, first = next(poses)
+    start = peak = end = first.translation.z
+    peak_ts = previous
+    timed = math.isfinite(previous)
+    count = 1
+    for stamp, pose in poses:
+        count += 1
+        if pose.frame_id != first.frame_id:
+            raise ValueError(f"Frame changed for {body!r}")
+        timed = timed and math.isfinite(stamp) and stamp > previous
+        previous = stamp
+        end = pose.translation.z
+        if end > peak:
+            peak, peak_ts = end, stamp
+    rise = end - start
+    if count < 2 or by_m <= 0 or not all(map(math.isfinite, (by_m, peak - start, rise))):
+        return rise, None
+    return rise, Lift(
+        body=body,
+        by_m=float(by_m),
+        peak_m=peak - start,
+        end_m=rise,
+        peak_ts=peak_ts if timed else None,
+    )

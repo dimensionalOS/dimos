@@ -44,6 +44,7 @@ from dimos.evals.compare import (
     compare_runs,
 )
 from dimos.evals.environments.base import Environment, EnvironmentConfig
+from dimos.evals.environments.lib.benchmark_scenes import GradeSpec, grade_from_spec
 from dimos.evals.environments.lib.recorded_poses import bodies_asked_for
 from dimos.evals.runner import EvalRunner
 from dimos.evals.scorers import human, hung_tool, lifted, opened_door
@@ -251,6 +252,97 @@ def _cube(rise_m: float, start_x: float = 0.45) -> Bodies:
 lift = lifted("cube", by_m=0.05)
 
 
+def test_run_reports_peak_and_final_rise_on_a_miss(
+    tmp_path: Path, record: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first two misses score zero. Only the second shows the cube rising."""
+    fell = record(_cube(-0.03))
+    rose = record(_cube(0.066), way=lambda t: float(5 <= t < 6), stamp=lambda t: 100.25 + t)
+    part = record(_cube(0.03))
+    near = record(_cube(0.04998))
+    slight_drop = record(_cube(-0.00002))
+    grade = grade_from_spec(GradeSpec(type="lifted", body="cube", by_m=0.08))
+    cases = [
+        EvalCase(id="fell", inputs="?", environment=Recorded(fell), grade=lift),
+        EvalCase(id="rose", inputs="?", environment=Recorded(rose), grade=lift),
+        EvalCase(id="part", inputs="?", environment=Recorded(part), grade=grade, threshold=0.3),
+        EvalCase(id="short", inputs="?", environment=Recorded(near), grade=lift),
+        EvalCase(id="settled", inputs="?", environment=Recorded(slight_drop), grade=lift),
+    ]
+    monkeypatch.setattr("dimos.evals.suites.examples.SUITE", cases)
+    monkeypatch.setattr("dimos.evals.runner.EvalRunner", partial(EvalRunner, out_dir=tmp_path))
+    result = CliRunner().invoke(
+        app, ["evals", "run", "dimos.evals.suites.examples", "--agent", __name__]
+    )
+    assert result.exit_code == 0, result.output
+    saved = next(tmp_path.glob("run-*/results.jsonl"))
+    first, second, third, short, settled = map(json.loads, saved.read_text().splitlines())
+    assert first["score"] == second["score"] == 0.0
+    assert not first["passed"] and not second["passed"]
+    assert first["lift"]["peak_m"] == 0.0
+    assert first["lift"]["end_m"] == pytest.approx(-0.03)
+    assert second["lift"] == {
+        "body": "cube",
+        "by_m": 0.05,
+        "peak_m": pytest.approx(0.066),
+        "end_m": 0.0,
+        "peak_ts": 105.25,
+    }
+    assert third["passed"] and third["score"] == pytest.approx(0.375)
+    assert third["lift"]["by_m"] == 0.08
+    assert third["lift"]["end_m"] == pytest.approx(0.03)
+    assert not short["passed"] and short["score"] == pytest.approx(0.9996)
+    assert settled["lift"]["end_m"] == pytest.approx(-0.00002)
+    assert result.stdout.count("cube: peak") == 4
+    assert "cube: peak 66.0 mm at 105.25 s, end 0.0 mm, full credit 50.0 mm" in result.stdout
+    assert "score=0.9996 " in result.stdout and "end 49.98 mm, full credit 50.0 mm" in result.stdout
+    assert result.stdout.count("end 0.0 mm") == 2
+
+
+def test_lift_needs_two_readings_and_a_single_grade(
+    evaluate: Callable[..., Path], record: Callable[..., Path]
+) -> None:
+    missing = record({})
+    single = record(_cube(0.1), seen=lambda body, now: now == 5.0)
+    both = record(_cube(0.1) | {"cup": _cube(0.0)["cube"]})
+    cup = lifted("cup", by_m=0.05)
+    run = evaluate(
+        missing=(lift, missing),
+        single=(lift, single),
+        combined=(lambda outcome: min(lift(outcome), cup(outcome)), both),
+    )
+    rows = list(map(json.loads, (run / "results.jsonl").read_text().splitlines()))
+    assert [row["graded_bodies"] for row in rows] == [["cube"], ["cube"], ["cube", "cup"]]
+    assert all(not row["error"] and row["score"] == 0.0 and row.get("lift") is None for row in rows)
+
+
+@pytest.mark.parametrize(
+    "sample",
+    [
+        b"broken",
+        TFMessage(
+            Transform(Vector3(0.0, 0.0, 2.0), child_frame_id="cube"),
+            Transform(child_frame_id="cube"),
+        ).lcm_encode(),
+        None,
+    ],
+    ids=["unreadable", "ambiguous", "malformed-tags"],
+)
+def test_a_bad_intermediate_pose_does_not_change_the_lift_grade(
+    evaluate: Callable[..., Path], record: Callable[..., Path], sample: bytes | None
+) -> None:
+    # Keep the damaged row outside the first and last 256 poses read for grading.
+    path = record(_cube(0.06), seconds=60)
+    with closing(sqlite3.connect(path)) as store, store:
+        if sample is None:
+            store.execute("UPDATE body_poses SET tags = x'ff' WHERE id = 300")
+        else:
+            store.execute("UPDATE body_poses_blob SET data = ? WHERE id = 300", (sample,))
+    row = json.loads((evaluate(cube=(lift, path)) / "results.jsonl").read_text())
+    assert row["passed"] and row["score"] == 1.0 and not row["error"]
+    assert row.get("lift") is None
+
+
 def told(before: Path, after: Path) -> list[str]:
     """The lines of the report."""
     return [line.strip() for line in compare_runs(before, after).splitlines()]
@@ -416,6 +508,7 @@ def test_a_recording_that_covers_other_cases_does_not_show_a_start(evaluate, rec
     """An attached simulator keeps one recording for every case run on it."""
     attached = partial(evaluate, False, True)
     before, after = (attached(cube=(lift, record(_cube(rise)))) for rise in (0.06, 0.0))
+    assert json.loads((after / "results.jsonl").read_text()).get("lift") is None
     lines = told(before, after)
     assert lines[1] == "broke: 1"
     assert "Later run: its recording covers more than this case (attach=True)" in lines
