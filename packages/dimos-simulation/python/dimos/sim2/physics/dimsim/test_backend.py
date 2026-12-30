@@ -30,7 +30,7 @@ from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.description import compose_usds, sensor_model
+from dimos.sim2.description import compose_usds
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.physics.dimsim.backend import DimSimBackend
 from dimos.sim2.physics.interface import PhysicsBackend, capture, named_action
@@ -43,6 +43,22 @@ FIXTURES = Path(__file__).with_name("fixtures")
 BOT = "dimsim_room/spawns/go2"
 CRATE = "dimsim_room/Props/crate"
 pytest.importorskip("pxr")
+
+
+# A sensor that is one rigid frame under its root.
+_IMU = """#usda 1.0
+(
+    defaultPrim = "imu"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+def Xform "imu"
+{
+    def Xform "sensor" (prepend apiSchemas = ["PhysicsRigidBodyAPI"])
+    {
+    }
+}
+"""
 
 
 @pytest.fixture
@@ -74,7 +90,7 @@ def drive(backend: PhysicsBackend, *values: float) -> None:
 
 def test_geometry_free_imu_tracks_turning_base(room: UsdModel) -> None:
     mount = BOT + "/bot/Geometry/base"
-    imu = usd_under_namespace(sensor_model("imu", "sensor").usd, mount)
+    imu = usd_under_namespace(_IMU, mount)
     scene = compose_usds([(room.usd, None), (imu, mount)])
     backend = DimSimBackend(robots=(BOT,))
     backend.load(scene, 20_000_000)
