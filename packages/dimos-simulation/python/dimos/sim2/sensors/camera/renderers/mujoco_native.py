@@ -310,13 +310,17 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, dome_lux: float) -> None:
 
     This adapter uses the classic renderer's RGB light strengths; it is not a
     photometric renderer. Light transforms remain attached to their rigid body.
-    A dome of intensity 1 also lights as an image-based light of ``dome_lux`` (0: ambient only).
+    A dome of intensity 1 also lights as an image-based light of ``dome_lux`` (0: ambient only);
+    with one, every other light is photometric too, its USD radiance converted to lux or
+    candela at the same rate as the dome's (a dome of radiance 1 lights a floor with pi of it).
     """
     pxr = load_pxr()
     root = scene.source_path.parent if scene.source_path else None
     stage = pxr.Usd.Stage.Open(layer_from(pxr, scene.usd, "camera lights", root))
     names = {path.lstrip("/"): frame for frame, path in world_frame_prims(stage).items()}
     transforms = pxr.UsdGeom.XformCache()
+    # Each light's photometric strength per unit of the dome's, for when a dome turns the scene photometric.
+    photometric: dict[str, float] = {}
     for prim in stage.Traverse():
         if not prim.HasAPI(pxr.UsdLux.LightAPI):
             continue
@@ -393,6 +397,14 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, dome_lux: float) -> None:
                 x = transform.TransformDir(pxr.Gf.Vec3d(1, 0, 0))
                 y = transform.TransformDir(pxr.Gf.Vec3d(0, 1, 0))
                 strength *= area * pxr.Gf.Cross(x, y).GetLength()
+        # Radiance times the emitter's solid angle (a sun) or projected area (a bulb); a panel's strength already has its area.
+        emitter = strength * float(light.GetDiffuseAttr().Get()) * float(np.max(color))
+        if directional:
+            half_angle = math.radians(float(pxr.UsdLux.DistantLight(prim).GetAngleAttr().Get())) / 2
+            emitter *= 2 * math.pi * (1 - math.cos(half_angle))
+        elif not panel and not light.GetNormalizeAttr().Get():
+            emitter *= math.pi * float(pxr.UsdLux.SphereLight(prim).GetRadiusAttr().Get()) ** 2
+        photometric[str(prim.GetPath())] = emitter / math.pi
         shadow = pxr.UsdLux.ShadowAPI(prim)
         casts_shadow = shadow.GetShadowEnableAttr().Get() if shadow else True
         kind = (
@@ -413,6 +425,13 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, dome_lux: float) -> None:
             attenuation=(1, 0, 1) if not directional else (1, 0, 0),
             castshadow=bool(casts_shadow),
         )
+    if any(light.type == mujoco.mjtLightType.mjLIGHT_IMAGE for light in spec.lights):
+        # A dome's image light turns Filament photometric, which darkens zero-intensity lights and scales diffuse (kept as hue) by intensity.
+        for light in spec.lights:
+            brightness = float(np.max(light.diffuse))
+            if light.name in photometric and brightness > 0:
+                light.intensity = dome_lux * photometric[light.name]
+                light.diffuse = np.asarray(light.diffuse) / brightness
 
 
 def _serve(connection_fd: int, pixels_fd: int) -> None:

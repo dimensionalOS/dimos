@@ -19,6 +19,8 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 from pathlib import Path
+import shutil
+import tempfile
 
 import numpy as np
 from numpy.typing import NDArray
@@ -44,7 +46,8 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 AIC_MAP_NAME = "aic_loop1"
-AIC_PREMAP = "m20_sim2/aic_loop1_premap.db"
+# Named after the scene's versioned folder, so a rebuilt scene of a new version needs its own premap.
+AIC_PREMAP = f"{AIC_LOOP_DIR}_premap.db"
 # The files SQLite keeps beside a database, named by appending these to its path.
 SQLITE_SIDECARS = ("-wal", "-shm", "-journal")
 
@@ -112,8 +115,21 @@ def write_premap(out: Path, points: NDArray[np.float32], locations: dict[str, Lo
     """A premap of ``points`` and ``locations`` at ``out``, written beside it first, so a failed write leaves the last good map."""
     frame = named_map_frame(AIC_MAP_NAME)
     out.parent.mkdir(parents=True, exist_ok=True)
-    building = out.with_name(f"{out.name}.building")
-    _remove_db(building)
+    # a folder of its own per build, so builds running at once never touch each other's files
+    staging = Path(tempfile.mkdtemp(prefix=f"{out.name}.building-", dir=out.parent))
+    try:
+        _write_and_publish(staging / out.name, out, points, locations, frame)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def _write_and_publish(
+    building: Path,
+    out: Path,
+    points: NDArray[np.float32],
+    locations: dict[str, Location],
+    frame: str,
+) -> None:
     with SqliteStore(path=str(building)) as store:
         cloud = PointCloud2.from_numpy(points, frame_id=frame, timestamp=0.0)
         store.stream(stream_key(map_cloud_stream(AIC_MAP_NAME)), PointCloud2).append(cloud, ts=0.0)

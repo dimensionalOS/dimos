@@ -286,15 +286,18 @@ def _limited_threads(threads: int) -> Iterator[None]:
         return
     import open3d as o3d
 
-    set_max_threads = getattr(o3d.utility, "set_max_threads", None)
-    previous = o3d.utility.get_max_threads() if set_max_threads is not None else None
-    if set_max_threads is not None:
-        set_max_threads(threads)
+    # older Open3D builds have no thread-limit API; only cap (and restore) when both halves exist
+    has_thread_limit = hasattr(o3d.utility, "set_max_threads") and hasattr(
+        o3d.utility, "get_max_threads"
+    )
+    previous = o3d.utility.get_max_threads() if has_thread_limit else None
+    if has_thread_limit:
+        o3d.utility.set_max_threads(threads)
     runtime = _openmp_runtime()
     if runtime is not None:
         runtime.omp_set_num_threads(threads)
     try:
         yield
     finally:
-        if set_max_threads is not None:
-            set_max_threads(previous)
+        if has_thread_limit:
+            o3d.utility.set_max_threads(previous)

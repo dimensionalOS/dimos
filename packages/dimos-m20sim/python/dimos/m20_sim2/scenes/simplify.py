@@ -271,7 +271,10 @@ def _merge_visuals(stage: Usd.Stage, root: Sdf.Path, cell_m: float) -> int:
         if mesh.GetOrientationAttr().Get() == UsdGeom.Tokens.leftHanded:
             starts = np.r_[0, np.cumsum(counts)[:-1]]
             indices = np.concatenate(
-                [indices[a : a + n][::-1] for a, n in zip(starts, counts, strict=True)]
+                [
+                    indices[start : start + count][::-1]
+                    for start, count in zip(starts, counts, strict=True)
+                ]
             )
         world = (
             np.asarray(xforms.GetLocalToWorldTransform(prim), dtype=np.float64) @ root_from_world
@@ -291,17 +294,24 @@ def _merge_visuals(stage: Usd.Stage, root: Sdf.Path, cell_m: float) -> int:
             stage.RemovePrim(path)
     holder = root.AppendChild("SimMerged")
     UsdGeom.Scope.Define(stage, holder)
-    for n, ((material_path, _, _), parts) in enumerate(sorted(groups.items())):
-        offsets = np.cumsum([0] + [len(p) for p, _, _ in parts[:-1]])
-        mesh = UsdGeom.Mesh.Define(stage, holder.AppendChild(f"m{n:05d}"))
+    for group_index, ((material_path, _, _), parts) in enumerate(sorted(groups.items())):
+        offsets = np.cumsum([0] + [len(part_points) for part_points, _, _ in parts[:-1]])
+        mesh = UsdGeom.Mesh.Define(stage, holder.AppendChild(f"m{group_index:05d}"))
         mesh.CreatePointsAttr(
-            Vt.Vec3fArray.FromNumpy(np.concatenate([p for p, _, _ in parts]).astype(np.float32))
+            Vt.Vec3fArray.FromNumpy(
+                np.concatenate([part_points for part_points, _, _ in parts]).astype(np.float32)
+            )
         )
         mesh.CreateFaceVertexCountsAttr(
-            np.concatenate([c for _, c, _ in parts]).astype(np.int32).tolist()
+            np.concatenate([part_counts for _, part_counts, _ in parts]).astype(np.int32).tolist()
         )
         mesh.CreateFaceVertexIndicesAttr(
-            np.concatenate([i + o for (_, _, i), o in zip(parts, offsets, strict=True)])
+            np.concatenate(
+                [
+                    part_indices + offset
+                    for (_, _, part_indices), offset in zip(parts, offsets, strict=True)
+                ]
+            )
             .astype(np.int32)
             .tolist()
         )

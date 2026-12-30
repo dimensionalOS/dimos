@@ -501,6 +501,38 @@ def test_office_ceiling_panels_and_recessed_lights_share_one_renderer(poses, wor
     assert rgb.std() > 1.0
 
 
+def test_a_dome_image_light_gives_every_other_light_a_photometric_intensity():
+    from dimos.sim2.sensors.camera.renderers.mujoco_native import _load_lights
+
+    pxr = load_pxr()
+    stage = pxr.Usd.Stage.CreateInMemory()
+    pxr.UsdLux.DomeLight.Define(stage, "/world/sky")
+    bulb = pxr.UsdLux.SphereLight.Define(stage, "/world/bulb")
+    bulb.GetIntensityAttr().Set(4.0)
+    bulb.GetRadiusAttr().Set(0.5)
+    sun = pxr.UsdLux.DistantLight.Define(stage, "/world/sun")
+    sun.GetIntensityAttr().Set(10_000.0)
+    sun.GetAngleAttr().Set(1.0)
+    scene = UsdModel.from_layer(stage.GetRootLayer().ExportToString())
+    lit = mujoco.MjSpec()
+    _load_lights(lit, scene, dome_lux=30_000.0)
+    lights = {light.name: light for light in lit.lights}
+    # Filament goes photometric once any light has intensity, so the bulb and the sun must not go dark.
+    # A dome of radiance 1 gives a floor 30000 lux, so radiance converts at 30000 / pi:
+    # the bulb's candela is that times its projected area, the sun's lux that times its solid angle.
+    per_radiance = 30_000.0 / np.pi
+    assert lights["/world/bulb"].intensity == pytest.approx(per_radiance * 4.0 * np.pi * 0.25)
+    sun_solid_angle = 2 * np.pi * (1 - np.cos(np.radians(0.5)))
+    assert lights["/world/sun"].intensity == pytest.approx(
+        per_radiance * 10_000.0 * sun_solid_angle
+    )
+    np.testing.assert_allclose(lights["/world/bulb"].diffuse, [1, 1, 1])
+    # with no image light the scene stays classic: every intensity is zero, so Filament's fallback lights it
+    classic = mujoco.MjSpec()
+    _load_lights(classic, scene, dome_lux=0.0)
+    assert all(light.intensity == 0 for light in classic.lights)
+
+
 def test_cancellation_while_launching_reaps_the_child(world, mocker):
     renderer = MujocoRenderer()
     process = mocker.Mock()

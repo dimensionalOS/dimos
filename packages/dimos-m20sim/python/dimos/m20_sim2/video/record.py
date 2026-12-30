@@ -103,6 +103,14 @@ def save_recording(out: Path, recording: dict[str, Any]) -> None:
     os.replace(temporary, out)
 
 
+def start_streaming(out: Path, world_usd: str, hz: float) -> BinaryIO:
+    """Begin a recording at ``out``: an older run's archive there is removed (it would hide this run's streamed files), the world USD and rate written beside it, and its states file opened."""
+    out.unlink(missing_ok=True)
+    Path(f"{out}.usd").write_text(world_usd)
+    Path(f"{out}.meta.json").write_text(json.dumps({"hz": hz}))
+    return open(f"{out}.states", "wb")
+
+
 def load_recording(out: Path) -> dict[str, Any]:
     """A recording: its npz, or, for a run stopped before writing it, the world USD and states streamed beside it as they came (``<out>.usd``, ``<out>.states``)."""
     if out.exists():
@@ -221,7 +229,8 @@ def wait_for_goal_end(over: Queue[tuple[int, int, int] | None], stamp: Time) -> 
         if ended is None:
             return None
         status, sec, nsec = ended
-        if (sec, nsec) == (stamp.sec, stamp.nsec):
+        # go_to's stamp is rounded to the ns and nav_status echoes it truncated: one ns apart at most
+        if abs((sec - stamp.sec) * 1_000_000_000 + nsec - stamp.nsec) <= 1:
             return status
 
 
@@ -324,9 +333,7 @@ def main() -> None:
     sim: Any = app.SimModule
     world_usd = sim.get_world_usd()
     # streamed as they come, so a run stopped hard keeps what it recorded (load_recording reads them back)
-    Path(f"{args.out}.usd").write_text(world_usd)
-    Path(f"{args.out}.meta.json").write_text(json.dumps({"hz": args.hz}))
-    streamed = open(f"{args.out}.states", "wb")
+    streamed = start_streaming(Path(args.out), world_usd, args.hz)
     lock = threading.Lock()
     states: list[bytes] = []
     commands: list[tuple[int, float, float]] = []

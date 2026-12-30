@@ -809,6 +809,8 @@ def test_a_silent_lidar_does_not_stop_the_attempts(module):
 def test_a_thread_capped_align_puts_open3ds_thread_limit_back():
     import open3d as o3d
 
+    if not (hasattr(o3d.utility, "get_max_threads") and hasattr(o3d.utility, "set_max_threads")):
+        pytest.skip("this Open3D build has no thread-limit API")
     rng = np.random.default_rng(0)
     room = PointCloud2.from_numpy(_room(rng)).pointcloud
     relocalizer = CloudRelocalizer(room, MID360.model_copy(update={"threads": 1}))
