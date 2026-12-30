@@ -21,17 +21,18 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
-from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
+from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.description import compose_usds, sensor_model
+from dimos.sim2.description import compose_usds, scene_revision, sensor_model
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.physics.dimsim.backend import DimSimBackend
 from dimos.sim2.physics.interface import PhysicsBackend, capture
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import LAYOUT, DeviceState, JointTargets
+from dimos.sim2.state import body_values, entity_id, source_id, wall_time_ns
 from dimos.utils.usd_utils.layers import usd_under_namespace
 
 FIXTURES = Path(__file__).with_name("fixtures")
@@ -57,14 +58,18 @@ def backend(room: UsdModel) -> Iterator[PhysicsBackend]:
 
 
 def drive(backend: PhysicsBackend, *values: float) -> None:
-    command = JointCommand(
-        joint_names_length=3,
-        joint_names=list(backend.joint_ids),
-        interface_name="velocity",
-        values_length=3,
-        values=list(values),
-    )
-    backend.apply_action([command], [])
+    commands = [
+        JointCommand(
+            joint_id=entity_id(name),
+            velocity=value,
+            position=math.nan,
+            effort=math.nan,
+            kp=math.nan,
+            kd=math.nan,
+        )
+        for name, value in zip(backend.joint_ids, values, strict=True)
+    ]
+    backend.apply_action(commands, [])
 
 
 def test_geometry_free_imu_tracks_turning_base(room: UsdModel) -> None:
@@ -77,7 +82,7 @@ def test_geometry_free_imu_tracks_turning_base(room: UsdModel) -> None:
         drive(backend, 0.3, 0, 1.0)
         for _ in range(10):
             backend.step()
-        rows = backend.read_bodies()
+        rows = body_values(backend.read_bodies())
         base = rows[backend.body_ids.index(mount)]
         sensor = rows[backend.body_ids.index(mount + "/imu/sensor")]
         assert base[12] > 0.5
@@ -88,24 +93,26 @@ def test_geometry_free_imu_tracks_turning_base(room: UsdModel) -> None:
 
 def test_push_hold_and_restore(backend: PhysicsBackend) -> None:
     index = backend.body_ids.index(CRATE)
-    initial = backend.read_bodies()
+    initial = body_values(backend.read_bodies())
     assert initial[index, :3] == pytest.approx([1.5, 0, 0.2])
     drive(backend, 1, 0, 0)
     for _ in range(100):
         backend.step()
-    state = backend.read_bodies()
+    state = body_values(backend.read_bodies())
     assert state[index, 0] > 1.6
     assert initial[index, 0] == 1.5
     joints = backend.read_joints(backend.joint_ids)
-    assert joints.position[0] > 0.6
-    assert 0 < joints.velocity[0] <= 1.00001
+    assert joints[0].position > 0.6
+    assert 0 < joints[0].velocity <= 1.00001
     backend.hold(backend.joint_ids)
     for _ in range(500):
         backend.step()
-    assert backend.read_bodies()[index, 7:13] == pytest.approx(np.zeros(6), abs=1e-3)
-    assert backend.read_joints(backend.joint_ids).velocity == pytest.approx([0, 0, 0], abs=0.001)
+    assert body_values(backend.read_bodies())[index, 7:13] == pytest.approx(np.zeros(6), abs=1e-3)
+    assert [joint.velocity for joint in backend.read_joints(backend.joint_ids)] == pytest.approx(
+        [0, 0, 0], abs=0.001
+    )
     backend.reset()
-    np.testing.assert_array_equal(initial, backend.read_bodies())
+    np.testing.assert_array_equal(initial, body_values(backend.read_bodies()))
 
 
 def test_unwrapped_yaw_and_wall(backend: PhysicsBackend) -> None:
@@ -113,13 +120,13 @@ def test_unwrapped_yaw_and_wall(backend: PhysicsBackend) -> None:
     for _ in range(170):
         backend.step()
     joints = backend.read_joints(backend.joint_ids)
-    assert joints.position[2] > 2 * math.pi
-    assert joints.velocity[2] == pytest.approx(2, abs=0.001)
+    assert joints[2].position > 2 * math.pi
+    assert joints[2].velocity == pytest.approx(2, abs=0.001)
     backend.reset()
     drive(backend, 0, 1, 0)
     for _ in range(250):
         backend.step()
-    assert backend.read_joints(backend.joint_ids).position[1] == pytest.approx(2.75, abs=0.06)
+    assert backend.read_joints(backend.joint_ids)[1].position == pytest.approx(2.75, abs=0.06)
 
 
 def test_turning_at_a_wall_keeps_the_box_outside_it(backend: PhysicsBackend) -> None:
@@ -129,7 +136,7 @@ def test_turning_at_a_wall_keeps_the_box_outside_it(backend: PhysicsBackend) -> 
     drive(backend, 0, 0, math.pi / 4)
     for _ in range(50):
         backend.step()
-        _, y, yaw = backend.read_joints(backend.joint_ids).position
+        _, y, yaw = (joint.position for joint in backend.read_joints(backend.joint_ids))
         assert y + 0.2 * (abs(math.cos(yaw)) + abs(math.sin(yaw))) <= 3.0
     assert yaw > 0
 
@@ -138,14 +145,16 @@ def test_invalid_action_is_atomic(backend: PhysicsBackend) -> None:
     with pytest.raises(ValueError, match="nonfinite"):
         drive(backend, 1, float("nan"), 0)
     backend.step()
-    assert backend.read_joints(backend.joint_ids).velocity == pytest.approx([0, 0, 0], abs=0.001)
+    assert [joint.velocity for joint in backend.read_joints(backend.joint_ids)] == pytest.approx(
+        [0, 0, 0], abs=0.001
+    )
 
 
 def test_first_step_after_placement_sees_the_new_collider(backend: PhysicsBackend) -> None:
     backend.place(CRATE, (0.41, 0, 0.2, 0, 0, 0, 1))
     drive(backend, 1, 0, 0)
     backend.step()
-    assert backend.read_joints(backend.joint_ids).position[0] < 0.011
+    assert backend.read_joints(backend.joint_ids)[0].position < 0.011
 
 
 def test_place_and_configured_gravity() -> None:
@@ -154,7 +163,7 @@ def test_place_and_configured_gravity() -> None:
         backend.load(UsdModel.from_file(FIXTURES / "room.usda"), 10_000_000, (0, 0, -1.62))
         backend.place(CRATE, (0, 0, 2, 0, 0, 0, 1))
         backend.step()
-        body = backend.read_bodies()[backend.body_ids.index(CRATE)]
+        body = body_values(backend.read_bodies())[backend.body_ids.index(CRATE)]
         assert body[2] < 2
         assert body[15] == pytest.approx(-1.62, abs=0.001)
     finally:
@@ -173,22 +182,20 @@ def test_one_mounted_velocity_command_works_through_both_engines(kind, room: Usd
         reader = DeviceState()
 
         def sample(i: int):
-            header = SampleHeader(
-                clock_id="test", time_ns=i * 2_000_000, sequence=i, source_id="sim"
-            )
-            packet = capture(engine, header, "fixture")
+            header = SampleHeader(time_ns=i * 2_000_000, sequence=i, source_id=source_id("sim"))
+            packet = capture(engine, header, scene_revision(room))
             reader.apply(WorldState.lcm_decode(packet.lcm_encode()))
-            assert reader.ts == packet.acquired_at_wall_ns > 0
-            assert [row.key for row in packet.cbor_observations] == [LAYOUT]
+            assert reader.ts == wall_time_ns(packet) > 0
+            assert {row.key for row in packet.cbor_observations} == {"path", LAYOUT}
             return reader.joints(BOT)
 
         names, before = sample(0)
         assert names == ["x", "y", "yaw"]
         target = JointTargets(BOT, tuple(names), velocity=(0.5, 0.0, 0.0))
-        action = ActionCommand.lcm_decode(
-            reader.action(target, valid_for_ns=500_000_000).lcm_encode()
-        )
-        assert action.joint_commands[0].joint_names == [f"{BOT}/{n}" for n in names]
+        action = SimActions.lcm_decode(reader.action(target, duration_ns=500_000_000).lcm_encode())
+        assert [row.joint_id for row in action.joint_commands] == [
+            entity_id(f"{BOT}/{n}") for n in names
+        ]
         engine.apply_action(action.joint_commands, action.cbor_commands)
         for _ in range(200):
             engine.step()
