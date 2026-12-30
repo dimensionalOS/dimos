@@ -45,11 +45,11 @@ logger = setup_logger()
 # How far (m) the Airy sees a dim (reference-reflectivity) target.
 AIRY_DIM_RANGE_M = float(AIRY_RETURNS.detection_range(AIRY_RETURNS.reference_reflectivity))
 
-# The aic_loop1 recording's dataset folder in dimos's data folder (get_data), which the scene and its walk come from.
+# The aic_loop1 recording's dataset folder in dimos's data folder (get_data), which the walk comes from.
 AIC_LOOP_DATASET = Path("lite_recorder/aic_loop1")
-# The recording's sim scene checkpoint: the live scene (sim_live/live) at version 3831 (2026-12-29: the sidewalk crack fix, the moon light and 22 street lamps, each lamp pole with its collider), every layer and asset its scene.usda names copied as they were, with MANIFEST.json (each file's sha256, one sha256 over them: 5aa1ff8a61c3...). Same frame as the earlier v3189 and v3692 checkpoints.
-AIC_LOOP_SOURCE = AIC_LOOP_DATASET / "checkpoints" / "aic_loop1_v3831" / "scene.usda"
-AIC_LOOP_DIR = "m20_sim2/aic_loop1_v3831"
+# The recording's sim scene checkpoint, published (bin/data-push) at version 3966 (2026-12-30: Jeff's bench and planter edits, looks published alongside it), every layer and asset its scene.usda names copied as they were. Same frame as the earlier v3189, v3692 and v3831 checkpoints.
+AIC_LOOP_SOURCE = Path("6f4909e1a7f0607fd05c898782e82962/aic_loop1_v3966") / "scene.usda"
+AIC_LOOP_DIR = "m20_sim2/aic_loop1_v3966"
 # The recording's walk around the block (its camera's poses, in the scene's frame): the scene is kept along it, and mapped from it.
 AIC_WALK = AIC_LOOP_DATASET / "sim_live" / "traj.npz"
 
