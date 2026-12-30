@@ -33,6 +33,7 @@ from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import In
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.constants import STARTUP_LOG_DECIMALS
 from dimos.sim2.description import SceneConfig, compose_scene, when_scene_modules_started
 from dimos.sim2.devices import meeting
 from dimos.sim2.protocols.devices import SimulatedWorldSpec
@@ -178,8 +179,8 @@ class _PoseSensorModule(Module, ABC):
             logger.info(
                 "Simulated sensor opened",
                 sensor=self.config.instance_name or type(self).__name__,
-                scene_s=round(self._scene_s, 3),
-                open_s=round(time.monotonic() - started, 3),
+                scene_s=round(self._scene_s, STARTUP_LOG_DECIMALS),
+                open_s=round(time.monotonic() - started, STARTUP_LOG_DECIMALS),
             )
             try:
                 if self._done.is_set():

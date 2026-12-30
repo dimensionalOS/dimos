@@ -40,7 +40,7 @@ from scipy.spatial.transform import Rotation
 from dimos.core.native_module import prebuilt_native_dir
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.constants import RGB_BYTES
+from dimos.sim2.constants import RGB_BYTES, STARTUP_LOG_DECIMALS
 from dimos.sim2.description import scene_revision
 from dimos.sim2.sensors.camera.config import (
     LOOK_NAMESPACE,
@@ -219,9 +219,9 @@ class UsdcamRenderer:
             logger.info(
                 "usdcam loaded the scene",
                 usd=str(usd),
-                stage_s=round(staged - started, 3),
-                hash_s=round(hashed - staged, 3),
-                worker_s=round(time.monotonic() - hashed, 3),
+                stage_s=round(staged - started, STARTUP_LOG_DECIMALS),
+                hash_s=round(hashed - staged, STARTUP_LOG_DECIMALS),
+                worker_s=round(time.monotonic() - hashed, STARTUP_LOG_DECIMALS),
                 **loaded,
             )
         except BaseException:
