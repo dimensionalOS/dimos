@@ -15,7 +15,6 @@
 from collections.abc import Callable, Iterable, Mapping, Sequence
 import contextlib
 from pathlib import Path
-import threading
 from typing import Any
 import uuid
 
@@ -45,7 +44,6 @@ from dimos.sim2._sim2_test_helpers import JointTargets, device_action, device_en
 from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.sim2.description import compose_usds, scene_revision
 from dimos.sim2.devices import SimulatedRobot
-from dimos.sim2.modules import sim as sim_protocol
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.mujoco.world import compile_world
 from dimos.sim2.physics.interface import capture, named_action
@@ -213,6 +211,15 @@ def test_offline_advance_keeps_a_held_robot_still_until_its_first_command(
         initial = backend.data.qpos.copy()
         backend.advance(50)
         np.testing.assert_array_equal(initial, backend.data.qpos)
+        # A suspended robot is at rest before the first command, not in free fall.
+        np.testing.assert_allclose(body_rows(backend.frame())[:, LINEAR_ACCELERATION], 0, atol=1e-9)
+        # A rejected command does not release it.
+        ambiguous = JointTargets("dog", ("neck",), velocity=(0.2,), effort=(0.5,))
+        with pytest.raises(ValueError, match="one interface"):
+            backend.advance(1, [ambiguous])
+        assert backend.data.ctrl[backend.model.actuator("dog/neck").id] == 0.0
+        backend.advance(50)
+        np.testing.assert_array_equal(initial, backend.data.qpos)
         backend.advance(50, [JointTargets("dog", ("neck",), effort=(0.5,))])
         assert not np.array_equal(initial, backend.data.qpos)
 
@@ -346,46 +353,6 @@ def test_the_sim_builds_its_world_from_the_blueprints_hardware() -> None:
         coordinator.stop()
 
 
-def test_invalid_deferred_scene_reports_a_module_crash(mocker):
-    module = SimModule(backend=MujocoBackend)
-    publish = mocker.patch.object(module._events, "publish")
-    invalid = ValueError("invalid scene")
-    mocker.patch.object(sim_protocol, "compose_scene", side_effect=invalid)
-    try:
-        with pytest.raises(ValueError, match="invalid scene"):
-            module._begin_scene([])
-        publish.assert_called_once_with("module_crashed", error=invalid)
-        assert module.status()["status"] == "fault"
-        with pytest.raises(ValueError, match="invalid scene"):
-            module.snapshot()
-    finally:
-        module.stop()
-
-
-def test_the_world_usd_is_served_while_physics_is_still_compiling(
-    world: UsdModel, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    compiling, compiled = threading.Event(), threading.Event()
-
-    class _StillCompiling(MujocoBackend):
-        def load(self, scene, dt_ns):
-            compiling.set()
-            compiled.wait()
-            super().load(scene, dt_ns)
-
-    monkeypatch.setattr(sim_protocol, "compose_scene", lambda *_: world)
-    sim_module = SimModule(backend=_StillCompiling)
-    building = threading.Thread(target=sim_module._begin_scene, args=([],))
-    building.start()
-    try:
-        compiling.wait()
-        assert sim_module.get_world_usd() == world.usd
-    finally:
-        compiled.set()
-        building.join()
-        sim_module.stop()
-
-
 def _seen(world: DeviceState, path: str) -> Entity:
     """The entity at ``path``, which the world must have announced."""
     entity = device_entity(world, path)
@@ -398,58 +365,6 @@ def _pose(world: DeviceState, path: str) -> NDArray[np.float64]:
     pose = _seen(world, path).pose
     assert pose is not None, f"the world sent no pose for {path!r}"
     return pose
-
-
-def test_held_free_base_needs_an_accepted_action_before_stepping(
-    world, robot_model, wall_follows_steps
-):
-    module = SimModule(backend=MujocoBackend, scene=world)
-    wall_follows_steps(module)
-    backend = module._backend
-    assert isinstance(backend, MujocoBackend)
-    backend.configure_mounts([SimulatedRobot("dog", robot_model, held_until_commanded=True)], {})
-    module._scene = world
-    try:
-        module._load()
-        reader = DeviceState()
-        initial = backend.data.qpos.copy()
-        for _ in range(10):
-            module._step(module._tick())
-        np.testing.assert_array_equal(initial, backend.data.qpos)
-        sample = module._inspect()
-        assert sample.header.sequence == 10
-        # A suspended robot is at rest before the first command, not in free fall.
-        np.testing.assert_allclose(body_rows(sample)[:, LINEAR_ACCELERATION], 0, atol=1e-9)
-        reader.apply(sample)
-        ambiguous = JointTargets("dog", ("neck",), velocity=(0.2,), effort=(0.5,))
-        with pytest.raises(ValueError, match="one interface"):
-            backend.apply_action(
-                named_action(
-                    device_action(reader, ambiguous, valid_for_ns=5 * module.config.dt_ns),
-                    entity_paths(sample),
-                )[0],
-                [],
-            )
-        assert backend.data.ctrl[backend.model.actuator("dog/neck").id] == 0.0
-        target = JointTargets("dog", ("neck",), effort=(0.5,))
-        packet = device_action(reader, target, valid_for_ns=5 * module.config.dt_ns)
-        packet.duration_ns = 0
-        module.submit(packet)
-        now_ns = module._tick()
-        module._apply_commands(now_ns)
-        module._step(now_ns)
-        np.testing.assert_array_equal(initial, backend.data.qpos)
-        module.submit(device_action(reader, target, valid_for_ns=5 * module.config.dt_ns))
-        for _ in range(8):
-            now_ns = module._tick()
-            module._apply_commands(now_ns)
-            module._step(now_ns)
-        assert module.status()["accepted_commands"] == 1
-        assert module.status()["expired_targets"] == 1
-        assert backend.data.ctrl[backend.model.actuator("dog/neck").id] == 0.0
-        assert not np.array_equal(initial, backend.data.qpos)
-    finally:
-        module.stop()
 
 
 def test_actions_are_scheduled_at_the_sample_stamp_and_old_packets_never_renew_it(

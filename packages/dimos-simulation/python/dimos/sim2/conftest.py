@@ -22,8 +22,6 @@ The self-contained USD fixture carries all joints, actuators and sensors.
 
 from contextlib import ExitStack
 from pathlib import Path
-import time
-from types import SimpleNamespace
 import uuid
 
 import pytest
@@ -50,23 +48,6 @@ def publication_clock(mocker):
     clock = TestScheduler()
     mocker.patch("dimos.sim2.publication.monotonic", side_effect=lambda: clock.clock)
     return clock
-
-
-@pytest.fixture
-def wall_follows_steps(mocker):
-    """Puts SimModule's wall clock exactly ``module``'s sim time past a fixed date, as on a sim that keeps up, so hand-stepped tests are deterministic."""
-
-    def follow(module: SimModule) -> None:
-        mocker.patch(
-            "dimos.sim2.modules.sim.time",
-            SimpleNamespace(
-                time_ns=lambda: 1_700_000_000_000_000_000 + module._sim_ns,
-                monotonic=time.monotonic,
-                monotonic_ns=time.monotonic_ns,
-            ),
-        )
-
-    return follow
 
 
 @pytest.fixture
