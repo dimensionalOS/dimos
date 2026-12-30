@@ -41,6 +41,7 @@ from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2._sim2_test_helpers import JointTargets, device_action, device_entity, device_joints
 from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.sim2.description import compose_usds, scene_revision
 from dimos.sim2.devices import SimulatedRobot
@@ -53,7 +54,6 @@ from dimos.sim2.projection import (
     ROBOT,
     DeviceState,
     Entity,
-    JointTargets,
 )
 from dimos.sim2.scene import LOGISTICS, TOY, layer_file, scene_usd, usd_layer
 from dimos.sim2.state import (
@@ -289,7 +289,7 @@ def test_a_backend_runs_the_usd_it_was_given_and_reports_a_robot_at_its_base(
     assert int(backend.model.body_rootid[base.id]) == base.id
     mirror = DeviceState()
     mirror.apply(backend.frame())
-    dog = mirror.entity("dog")
+    dog = device_entity(mirror, "dog")
     assert dog is not None and dog.pose is not None
     assert dog.pose[:3] == pytest.approx(backend.data.xpos[base.id], abs=1e-6)
     assert dog.pose[:3] == pytest.approx([TOY_BASE[0], TOY_BASE[1], mount + TOY_BASE[2]], abs=1e-6)
@@ -341,7 +341,7 @@ def test_the_sim_builds_its_world_from_the_blueprints_hardware() -> None:
         mirror = DeviceState()
         mirror.apply(sim_module.snapshot())
         # A robot's id is its namespace, the tf frame of the mount it sits on (its name).
-        assert mirror.entity("dog") is not None
+        assert device_entity(mirror, "dog") is not None
     finally:
         coordinator.stop()
 
@@ -388,7 +388,7 @@ def test_the_world_usd_is_served_while_physics_is_still_compiling(
 
 def _seen(world: DeviceState, path: str) -> Entity:
     """The entity at ``path``, which the world must have announced."""
-    entity = world.entity(path)
+    entity = device_entity(world, path)
     assert entity is not None, f"the world announced no {path!r}"
     return entity
 
@@ -425,21 +425,21 @@ def test_held_free_base_needs_an_accepted_action_before_stepping(
         with pytest.raises(ValueError, match="one interface"):
             backend.apply_action(
                 named_action(
-                    reader.action(ambiguous, valid_for_ns=5 * module.config.dt_ns),
+                    device_action(reader, ambiguous, valid_for_ns=5 * module.config.dt_ns),
                     entity_paths(sample),
                 )[0],
                 [],
             )
         assert backend.data.ctrl[backend.model.actuator("dog/neck").id] == 0.0
         target = JointTargets("dog", ("neck",), effort=(0.5,))
-        packet = reader.action(target, valid_for_ns=5 * module.config.dt_ns)
+        packet = device_action(reader, target, valid_for_ns=5 * module.config.dt_ns)
         packet.duration_ns = 0
         module.submit(packet)
         now_ns = module._tick()
         module._apply_commands(now_ns)
         module._step(now_ns)
         np.testing.assert_array_equal(initial, backend.data.qpos)
-        module.submit(reader.action(target, valid_for_ns=5 * module.config.dt_ns))
+        module.submit(device_action(reader, target, valid_for_ns=5 * module.config.dt_ns))
         for _ in range(8):
             now_ns = module._tick()
             module._apply_commands(now_ns)
@@ -467,7 +467,9 @@ def test_actions_are_scheduled_at_the_sample_stamp_and_old_packets_never_renew_i
         assert reader.ts == measured_ns(after) == after.header.time_ns
         assert after.header.time_ns - before.header.time_ns == round(backend.timestep * 1e9)
         assert (
-            reader.action(JointTargets("dog", ("neck",), effort=(0.5,)), valid_for_ns=1).apply_at_ns
+            device_action(
+                reader, JointTargets("dog", ("neck",), effort=(0.5,)), valid_for_ns=1
+            ).apply_at_ns
             == after.header.time_ns
         )
         # An old packet arriving late never renews the reader's stamp.
@@ -484,7 +486,7 @@ def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to
     seen.apply(WorldState.lcm_decode(backend.frame().lcm_encode()))
     dog = _seen(seen, "dog")
     assert dog.cbor[ROBOT] is True
-    assert seen.joints("dog")[0] == ["neck"]
+    assert device_joints(seen, "dog")[0] == ["neck"]
     assert _pose(seen, "crate")[:3] == pytest.approx([0, 2, 0.5])
     assert seen.time == pytest.approx(7.0)
 
@@ -512,7 +514,7 @@ def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to
     assert crate.acceleration == pytest.approx(np.zeros(6), abs=1e-2)
 
     target = JointTargets("dog", ("neck",), effort=(0.5,))
-    packet = SimActions.lcm_decode(seen.action(target, valid_for_ns=1).lcm_encode())
+    packet = SimActions.lcm_decode(device_action(seen, target, valid_for_ns=1).lcm_encode())
     assert packet.apply_at_ns == backend.wall_origin_ns + round(data.time * 1e9)
     joint_commands, cbor_commands = named_action(packet, entity_paths(backend.frame()))
     assert list(joint_commands[0].joint_names) == ["dog/neck"]
@@ -552,7 +554,7 @@ def test_a_motor_command_drives_a_servo_with_its_own_gains(robot_model: UsdModel
     actuator = backend.model.actuator("dog/neck").id
     assert backend.model.actuator_gainprm[actuator, 0] == 0.05
     assert tuple(backend.model.actuator_biasprm[actuator, 1:3]) == (-0.05, -0.005)
-    assert published.joints("dog")[1][0, 0] == pytest.approx(0.5, abs=0.02)
+    assert device_joints(published, "dog")[1][0, 0] == pytest.approx(0.5, abs=0.02)
 
 
 @pytest.mark.parametrize("selector", ["crate", "cr*", "*"])
@@ -575,7 +577,7 @@ def test_scene_object_contacts_measure_support_independent_of_robot(
             np.testing.assert_array_equal(watched.data.qvel, plain.data.qvel)
             # Sampling contacts works on a scratch copy, so it never disturbs the solver's warm start.
             np.testing.assert_array_equal(watched.data.qacc_warmstart, plain.data.qacc_warmstart)
-            crate = mirror.entity("crate")
+            crate = device_entity(mirror, "crate")
             assert crate is not None
             snapshot = ContactSnapshot.model_validate(crate.cbor[CONTACT_STATE])
             assert snapshot.entity == "crate"
@@ -603,7 +605,7 @@ def test_scene_object_contacts_measure_support_independent_of_robot(
         watched.data.qpos[crate_height] += 1
         watched.advance(20)
         mirror.apply(watched.frame())
-        crate = mirror.entity("crate")
+        crate = device_entity(mirror, "crate")
         assert crate is not None
         lifted = ContactSnapshot.model_validate(crate.cbor[CONTACT_STATE])
         assert lifted.ts > snapshot.ts and lifted.contacts == ()

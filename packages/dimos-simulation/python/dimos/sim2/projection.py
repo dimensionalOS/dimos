@@ -17,28 +17,23 @@
 
 Only WorldMirror handles packet ordering, keyframes and recovery. The layout
 names a robot's root row and its scalar joint rows in the complete packet.
-Those row indices stay local to the observation; actions address the packet's joint ids.
+Those row indices stay local to the observation.
 """
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-import math
 from threading import RLock
 from typing import Any
-import uuid
 
 import cbor2
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.cbor import NamedCbor
+from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import (
-    JOINT_WIDTH,
     PATH,
     WORLD_ID,
     WORLD_PATH,
@@ -46,7 +41,6 @@ from dimos.sim2.state import (
     body_ids,
     body_rows,
     entity_paths,
-    hashed_id,
     joint_ids,
     joint_rows,
     measured_ns,
@@ -88,14 +82,10 @@ class DeviceState:
         self._listeners: list[Callable[[DeviceState], None]] = []
         self._body_indices: dict[int, int] = {}
         self._joint_indices: dict[int, int] = {}
-        self._members: dict[str, list[int]] = {}
-        self._joint_ids: dict[str, int] = {}
         self._owners: dict[int, int] = {}
         self._layout: bytes | None = None
         self._names: dict[tuple[int, str], bytes] = {}
         self._last: dict[tuple[int, str], bytes] = {}
-        self._sequence = 0
-        self._source = uuid.uuid4().hex
 
     def subscribe(self, stream: Any, snapshot: Callable[[], WorldState]) -> Callable[[], None]:
         self._mirrored = WorldMirror(snapshot)
@@ -110,9 +100,7 @@ class DeviceState:
         self.ids = {WORLD_PATH: WORLD}
         self._body_indices.clear()
         self._joint_indices.clear()
-        self._members.clear()
         self._owners = {WORLD_ID: WORLD}
-        self._joint_ids.clear()
         self._last.clear()
         paths = entity_paths(packet)
         bodies, joints = body_ids(packet), joint_ids(packet)
@@ -124,7 +112,6 @@ class DeviceState:
             self.entities[body_entity] = entry
             self.ids[name] = self._owners[bodies[body]] = body_entity
             self._body_indices[body_entity] = body
-            self._members[name] = []
             for joint in joint_rows_of_body:
                 canonical = paths[joints[joint]]
                 path = (
@@ -136,11 +123,9 @@ class DeviceState:
                     joint_entity = len(self.entities)
                     self.entities[joint_entity] = Entity(path)
                     self.ids[path] = joint_entity
-                    self._joint_ids[path] = joints[joint]
                     self._joint_indices[joint_entity] = joint
                 # A joint owns its own properties, as validate_state accepts.
                 self._owners[joints[joint]] = self.ids[path]
-                self._members[name].append(self.ids[path])
         self._layout = layout
 
     def apply(self, message: WorldState) -> None:
@@ -169,7 +154,7 @@ class DeviceState:
                 self._index(packet, layout)
                 self._names = names
             stamp = measured_ns(packet)
-            self.time = stamp / 1e9
+            self.time = stamp / NS_PER_SECOND
             self.ts = stamp
             self.frame = packet.header.sequence + 1
             rows = body_rows(packet)
@@ -206,71 +191,7 @@ class DeviceState:
             sample = self._mirrored.current
             return sample is not None and timer.due(sample.header)
 
-    def entity(self, path: str) -> Entity | None:
-        with self.lock:
-            return self.entities.get(self.ids.get(path, -1))
-
-    def joints(self, robot: str) -> tuple[list[str], NDArray[np.float64]]:
-        with self.lock:
-            members = [self.entities[entity] for entity in self._members.get(robot, ())]
-            return [item.path.removeprefix(f"{robot}/") for item in members], np.asarray(
-                [item.joint for item in members], dtype=np.float64
-            ).reshape(-1, JOINT_WIDTH)
-
-    def action(self, target: "JointTargets", *, valid_for_ns: int) -> SimActions:
-        """Schedule measured-device control at the current sample's stamp (the sim's wall clock), applied for ``valid_for_ns`` (the caller's control period)."""
-        with self.lock:
-            state = self._mirrored.current
-            if state is None:
-                raise RuntimeError("joint commands need a complete acquisition")
-            header = state.header
-            self._sequence += 1
-            joints = [self._joint_ids[f"{target.entity}/{name}"] for name in target.names]
-            rows = joint_commands(joints, target)
-            return SimActions(
-                header=SampleHeader(
-                    time_ns=header.time_ns,
-                    source_id=hashed_id(f"{target.entity}/{self._source}"),
-                    sequence=self._sequence,
-                ),
-                apply_at_ns=header.time_ns,
-                duration_ns=valid_for_ns,
-                joint_commands_length=len(rows),
-                joint_commands=rows,
-            )
-
     def restart(self) -> None:
         """Start over with the simulator's next run, which numbers its packets again."""
         with self.lock:
             self._mirrored.restart()
-
-
-@dataclass(frozen=True)
-class JointTargets:
-    """Device-local, before resolving a mount's named joints into their entity ids."""
-
-    entity: str
-    names: tuple[str, ...]
-    position: tuple[float, ...] | None = None
-    velocity: tuple[float, ...] | None = None
-    effort: tuple[float, ...] | None = None
-    kp: tuple[float, ...] | None = None
-    kd: tuple[float, ...] | None = None
-
-
-def joint_commands(joints: list[int], target: JointTargets) -> list[JointCommand]:
-    """One JointCommand per joint of ``joints`` (``target.names`` resolved), NaN where ``target`` sets nothing."""
-    columns = {}
-    for field_name in ("position", "velocity", "effort", "kp", "kd"):
-        values = getattr(target, field_name)
-        if values is None:
-            values = [math.nan] * len(joints)
-        elif len(values) != len(joints) or not np.isfinite(values).all():
-            raise ValueError(f"{field_name} requires one finite value per joint")
-        columns[field_name] = values
-    return [
-        JointCommand(
-            joint_id=joint, **{name: float(values[row]) for name, values in columns.items()}
-        )
-        for row, joint in enumerate(joints)
-    ]

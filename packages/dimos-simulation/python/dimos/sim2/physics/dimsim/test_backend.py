@@ -31,12 +31,13 @@ from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2._sim2_test_helpers import JointTargets, device_action, device_joints
 from dimos.sim2.description import compose_usds
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.physics.dimsim.backend import DimSimBackend, DimSimControllerConfig
 from dimos.sim2.physics.interface import PhysicsBackend, capture, named_action
 from dimos.sim2.physics.mujoco import MujocoBackend
-from dimos.sim2.projection import LAYOUT, DeviceState, JointTargets
+from dimos.sim2.projection import LAYOUT, DeviceState
 from dimos.sim2.state import PATH, entity_paths, hashed_id, measured_ns
 from dimos.utils.usd_utils.layers import usd_under_namespace
 
@@ -212,7 +213,7 @@ def test_one_mounted_velocity_command_works_through_both_engines(
             assert reader.ts == measured_ns(packet) > 0
             assert [row.key for row in packet.cbor_observations if row.key != PATH] == [LAYOUT]
             paths.update(entity_paths(packet))
-            return reader.joints(BOT)
+            return device_joints(reader, BOT)
 
         paths: dict[int, str] = {}
 
@@ -220,7 +221,9 @@ def test_one_mounted_velocity_command_works_through_both_engines(
         # A mounted robot names its joints by frame; DimSim's configured robot by path under the robot.
         assert [name.rsplit("/", 1)[-1] for name in names] == ["x", "y", "yaw"]
         target = JointTargets(BOT, tuple(names), velocity=(0.5, 0.0, 0.0))
-        action = SimActions.lcm_decode(reader.action(target, valid_for_ns=500_000_000).lcm_encode())
+        action = SimActions.lcm_decode(
+            device_action(reader, target, valid_for_ns=500_000_000).lcm_encode()
+        )
         joint_commands, cbor_commands = named_action(action, paths)
         assert joint_commands[0].joint_names == [f"{BOT}/{n}" for n in names]
         engine.apply_action(joint_commands, cbor_commands)

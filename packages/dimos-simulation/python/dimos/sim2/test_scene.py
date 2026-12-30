@@ -27,6 +27,7 @@ pytest.importorskip("pxr")
 
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2 import scene
+from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.description import compose_usds
 from dimos.sim2.modules.scene import SimScene, SimSceneConfig
 from dimos.sim2.projection import DeviceState
@@ -434,7 +435,7 @@ def test_viewer_pose_samples_only_declared_scene_objects_and_repeats_still_ones(
     assert len(poses) == 1
     pose = poses[0]
     assert (pose.frame_id, pose.child_frame_id) == ("room", "room/desk")
-    assert pose.ts == world.ts / 1e9 == 0.95
+    assert pose.ts == world.ts / NS_PER_SECOND == 0.95
     assert pose.translation.x == 0.2 and pose.rotation.z == 0.6 and pose.rotation.w == 0.8
     world.apply(acquisition(1.08, bodies, robots=("desk",)))
     assert not sim._object_transforms(world)
