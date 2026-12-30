@@ -29,7 +29,7 @@ from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.JointState import JointState
 from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
-from dimos.msgs.world_msgs.WorldState import WorldState
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
 
 MEASURED_SEC, MEASURED_NSEC = 1_800_000_000, 123_456_789
 TIME_NS = 2_500_000_000
@@ -168,35 +168,6 @@ def test_incremental_world_state_with_one_joint_round_trips() -> None:
         1.4,
         -11.0,
     )
-
-
-def test_rows_match_the_generated_decoder() -> None:
-    encoded = complete_world_state().lcm_encode()
-    decoded = WorldState.lcm_decode(encoded)
-    bodies, joints = WorldState.rows(encoded)
-
-    (base,) = decoded.bodies
-    (row,) = bodies
-    pose, velocity, acceleration = base.pose, base.velocity, base.acceleration
-    expected = [base.entity_id, pose.position.x, pose.position.y, pose.position.z]
-    expected += [pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w]
-    for twist in (velocity, acceleration):
-        expected += [twist.linear.x, twist.linear.y, twist.linear.z]
-        expected += [twist.angular.x, twist.angular.y, twist.angular.z]
-    flat = [row["entity_id"]]
-    flat += [row["pose"]["position"][axis] for axis in "xyz"]
-    flat += [row["pose"]["orientation"][axis] for axis in "xyzw"]
-    for twist in ("velocity", "acceleration"):
-        flat += [row[twist][part][axis] for part in ("linear", "angular") for axis in "xyz"]
-    assert flat == expected
-    assert [tuple(joint) for joint in joints.tolist()] == [
-        (j.entity_id, j.position, j.velocity, j.effort) for j in decoded.joints
-    ]
-
-
-def test_rows_of_an_empty_world_state_are_empty() -> None:
-    bodies, joints = WorldState.rows(WorldState(header=sample_header(sequence=0)).lcm_encode())
-    assert (len(bodies), len(joints)) == (0, 0)
 
 
 def test_action_command_round_trips_with_ids() -> None:
