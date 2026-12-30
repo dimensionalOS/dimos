@@ -24,6 +24,7 @@ import time
 from typing import Any
 
 import numpy as np
+from reactivex.disposable import Disposable
 
 from dimos.control.components import make_humanoid_joints
 from dimos.control.task import CoordinatorState, JointStateSnapshot, SensorStateSnapshot
@@ -40,12 +41,13 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.modules.sim2_scene import desk_model
 from dimos.sim2.description import SceneConfig, joint_paths
-from dimos.sim2.state import entity_id, source_id
+from dimos.sim2.state import EntityIds, source_id
 from dimos.utils.data import LfsPath
 from dimos.utils.logging_config import setup_logger
 
@@ -70,6 +72,7 @@ class G1PolicyConfig(SceneConfig):
 
 class G1PolicyModule(Module):
     config: G1PolicyConfig
+    observations: In[WorldState]  # Joint addressing only. GR00T receives the two sensors below.
     # Only physics-time measurements can set the command validity window.
     sim_imu: In[Imu]
     sim_joint_state: In[JointState]
@@ -82,6 +85,7 @@ class G1PolicyModule(Module):
         self._lock = threading.RLock()
         self._velocity = np.zeros(3)
         self._until = 0.0
+        self._entities = EntityIds()
         self._identity = -1
         self._last_action: SimActions | None = None
         self._joints: dict[int, JointState] = {}
@@ -103,7 +107,6 @@ class G1PolicyModule(Module):
             raise ValueError("G1PolicyModule requires its robot USD for joint names and limits")
         paths = joint_paths(scene)
         self._joint_paths = tuple(paths[name] for name in JOINTS)
-        self._joint_ids = tuple(entity_id(path) for path in self._joint_paths)
         joints = {joint.name: joint for joint in scene.joints}
         self._lower = np.array([joints[n].lower for n in JOINTS], dtype=float)
         self._upper = np.array([joints[n].upper for n in JOINTS], dtype=float)
@@ -131,11 +134,16 @@ class G1PolicyModule(Module):
         with self._lock:
             self._arm_targets[index - 15] = position
 
-    async def handle_sim_joint_state(self, sample: JointState) -> None:
-        self._receive(sample)
+    @rpc
+    def start(self) -> None:
+        super().start()
+        # The async latest-only mailbox can overwrite a still-unpaired acquisition.
+        self.register_disposable(Disposable(self.sim_joint_state.subscribe(self._receive)))
+        self.register_disposable(Disposable(self.sim_imu.subscribe(self._receive)))
 
-    async def handle_sim_imu(self, sample: Imu) -> None:
-        self._receive(sample)
+    async def handle_observations(self, sample: WorldState) -> None:
+        with self._lock:
+            self._entities.learn(sample)
 
     def _control_time(self, stamp: float) -> int | None:
         if not math.isfinite(stamp) or stamp < 0:
@@ -151,9 +159,11 @@ class G1PolicyModule(Module):
         if identity is None:
             return
         with self._lock:
-            if identity < self._identity:
-                return
-            if identity == self._identity:
+            # A newer IMU can arrive before the encoder for the previous tick.
+            # Keep each tick until we act on it or its command would expire.
+            newest = max(identity, max(self._imus, default=-1), max(self._joints, default=-1))
+            cutoff = max(self._identity, newest - self.config.command_ttl_ns)
+            if identity <= cutoff:
                 return
             if isinstance(sample, JointState):
                 self._joints[identity] = sample
@@ -170,9 +180,9 @@ class G1PolicyModule(Module):
                 action = self.compute(self._joints.pop(identity), self._imus.pop(identity))
                 if action is not None:
                     self.actions.publish(action)
-            # Bounded join; old samples can never satisfy a later boundary.
-            self._joints = {k: v for k, v in self._joints.items() if k >= identity}
-            self._imus = {k: v for k, v in self._imus.items() if k >= identity}
+            cutoff = max(cutoff, self._identity)
+            self._joints = {k: v for k, v in self._joints.items() if k > cutoff}
+            self._imus = {k: v for k, v in self._imus.items() if k > cutoff}
 
     def compute(self, joints: JointState, imu: Imu) -> SimActions | None:
         with self._lock:
@@ -185,6 +195,9 @@ class G1PolicyModule(Module):
                 return None
             if identity == self._identity:
                 return self._last_action
+            if not self._entities.by_path:
+                return None
+            joint_ids = [self._entities.by_path[path] for path in self._joint_paths]
             now = identity / 1e9
             velocity = self._velocity if time.monotonic() < self._until else np.zeros(3)
             self._task.set_velocity_command(
@@ -240,7 +253,7 @@ class G1PolicyModule(Module):
                 ),
                 apply_at_ns=identity,
                 duration_ns=self.config.command_ttl_ns,
-                joint_commands_length=len(self._joint_ids),
+                joint_commands_length=len(joint_ids),
                 joint_commands=[
                     JointCommand(
                         joint_id=joint_id,
@@ -251,7 +264,7 @@ class G1PolicyModule(Module):
                         kd=kd,
                     )
                     for joint_id, position, kp, kd in zip(
-                        self._joint_ids, positions, G1_GROOT_KP, G1_GROOT_KD, strict=True
+                        joint_ids, positions, G1_GROOT_KP, G1_GROOT_KD, strict=True
                     )
                 ],
             )
@@ -270,5 +283,5 @@ class G1PolicyModule(Module):
 
     @rpc
     def stop(self) -> None:
-        self._task.stop()
         super().stop()
+        self._task.stop()

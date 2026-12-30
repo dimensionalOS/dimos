@@ -28,7 +28,7 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.sim2.geometry.poses import pose_array
 from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
 from dimos.sim2.sensors.sampling import Acquisition
-from dimos.sim2.state import entity_id, wall_time_ns
+from dimos.sim2.state import EntityIds, wall_time_ns
 
 
 def _scan_timing(
@@ -91,7 +91,7 @@ class LidarSweep:
             raise ValueError("invalid lidar timing/range model")
         # Its frame_id is the lidar's tf frame.
         self.sensor = sensor
-        self._frame = entity_id(sensor.frame_id)
+        self._entities = EntityIds()
         self._count = count
         self._pattern = sensor.pattern()
         self._response = sensor.response() if sensor.response is not None else None
@@ -104,7 +104,9 @@ class LidarSweep:
 
     def sensor_pose(self, sample: WorldState) -> NDArray[np.float64]:
         """Get the mounting body's pose without decoding names for every firing interval."""
-        body = next(b for b in sample.bodies if b.entity_id == self._frame)
+        self._entities.learn(sample)
+        frame = self._entities.by_path[self.sensor.frame_id]
+        body = next(b for b in sample.bodies if b.entity_id == frame)
         return pose_array(body.pose)
 
     def open(self, raycaster: Raycaster) -> None:

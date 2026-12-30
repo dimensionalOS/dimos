@@ -21,11 +21,9 @@ from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
 from dimos.sim2.state import entity_id
 
-pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.
-
 
 @pytest.fixture
-def lidar(world):
+def lidar(mujoco_usd, world):
     module = SimLidarModule(
         scene=world,
         usd=world,
@@ -38,16 +36,17 @@ def lidar(world):
     module.dispose()
 
 
-def test_site_only_frame_is_rejected_at_open(lidar):
+def test_site_only_frame_is_rejected_at_open(mocker):
     sweep = LidarSweep(LidarConfig("site_only"), lambda _: None)
     with pytest.raises(ValueError, match="site_only.*rigid body"):
-        sweep.open(lidar.raycaster)
+        sweep.open(mocker.Mock(body_ids=("base",)))
 
 
-def test_scan_uses_timed_geometry_history_and_rejects_gap(poses, lidar):
+@pytest.mark.self_hosted
+def test_scan_uses_timed_geometry_history_and_rejects_gap(numbered_poses, lidar):
     scans = []
     for tick in range(51):
-        sample = lidar.measure(poses(tick * 2_000_000, sequence=tick))
+        sample = lidar.measure(numbered_poses(tick * 2_000_000, sequence=tick))
         if sample is not None:
             scans.append(sample)
     assert len(scans) == 1
@@ -58,11 +57,12 @@ def test_scan_uses_timed_geometry_history_and_rejects_gap(poses, lidar):
     assert world_cloud.frame_id == "world"
     assert len(world_cloud) == len(cloud)
     assert np.ptp(cloud.offset_times_u32()) > 80_000_000
-    assert lidar.measure(poses(300_000_000, sequence=51)) is None
-    assert lidar.measure(poses(0, sequence=52)) is None
+    assert lidar.measure(numbered_poses(300_000_000, sequence=51)) is None
+    assert lidar.measure(numbered_poses(0, sequence=52)) is None
     assert lidar.statistics()["gaps"] >= 2
 
 
+@pytest.mark.self_hosted
 def test_raw_scan_retains_motion_while_world_hits_use_each_firing_pose(poses, lidar):
     frame = entity_id(lidar.config.sensor.frame_id)
     for tick in range(51):

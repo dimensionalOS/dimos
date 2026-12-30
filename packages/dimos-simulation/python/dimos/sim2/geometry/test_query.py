@@ -24,7 +24,8 @@ from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.geometry.query import MujocoGeometry
-from dimos.sim2.state import entity_id, model_revision
+from dimos.sim2.projection import property_row
+from dimos.sim2.state import model_revision
 
 
 def test_typed_pose_rows_follow_numeric_ids_instead_of_wire_order():
@@ -34,15 +35,19 @@ def test_typed_pose_rows_follow_numeric_ids_instead_of_wire_order():
     revision = model_revision("test")
     geometry = MujocoGeometry(model, revision)
     bodies = [
-        BodyState(
-            entity_id=entity_id(name), pose=Pose(position=Point(x=x), orientation=Quaternion(w=1))
-        )
-        for name, x in (("right", 2.0), ("left", 1.0))
+        BodyState(entity_id=identity, pose=Pose(position=Point(x=x), orientation=Quaternion(w=1)))
+        for identity, x in ((17, 2.0), (3, 1.0))
     ]
-    state = WorldState(model_revision=revision, bodies_length=len(bodies), bodies=bodies)
+    state = WorldState(
+        model_revision=revision,
+        bodies_length=len(bodies),
+        bodies=bodies,
+        cbor_observations_length=2,
+        cbor_observations=[property_row(3, "path", "left"), property_row(17, "path", "right")],
+    )
     geometry.set_poses(WorldState.lcm_decode(state.lcm_encode()))
     np.testing.assert_array_equal(geometry.data.mocap_pos[:, 0], [1.0, 2.0])
-    bodies[0].entity_id = entity_id("other")
+    bodies[0].entity_id = 4
     with pytest.raises(ValueError, match="resolved scene"):
         geometry.set_poses(state)
 

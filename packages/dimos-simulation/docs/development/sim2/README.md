@@ -133,7 +133,8 @@ CBOR properties carry optional data such as hardware layouts and contacts.
   A joint reports ground-truth position, velocity and actuator effort.
 * `header` identifies the producer, its sequence and simulation time in
   nanoseconds. Sampling at a lower rate can skip physics steps. Entity IDs
-  stay stable within a source and model revision.
+  stay stable within a source and model revision. Readers resolve paths from
+  the published table and use those IDs for commands.
 * `publish_changes=True` additionally enables `changes` for subscribers that
   benefit from sparse updates. Subscribe only to that topic on a constrained
   link. It uses the same schema with an explicit base sequence. The publisher

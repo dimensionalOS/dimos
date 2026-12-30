@@ -28,6 +28,7 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -46,6 +47,7 @@ from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.interface import capture
 from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.projection import property_row
 from dimos.sim2.sensors.camera.modules.camera import SimCameraModule
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
 from dimos.sim2.state import entity_paths, source_id, wall_time_ns
@@ -232,3 +234,39 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
         assert np.ptp(floor[:, 0]) > 4
         assert np.ptp(floor[:, 1]) > 4
         assert np.median(raw.points_f32()[:, 2]) > 0
+
+
+@pytest.mark.parametrize("imu_first", [True, False])
+def test_g1_pairs_out_of_order_samples_only_within_the_command_window(request, mocker, imu_first):
+    policy = G1PolicyModule()
+    request.addfinalizer(policy.dispose)
+    compute = mocker.patch.object(policy, "compute", return_value=None)
+    first, second = (Imu, JointState) if imu_first else (JointState, Imu)
+    policy._receive(first(ts=0.02))
+    policy._receive(first(ts=0.04))
+    policy._receive(second(ts=0.02))
+    policy._receive(second(ts=0.04))
+    assert [(j.ts, i.ts) for (j, i), _ in compute.call_args_list] == [(0.02, 0.02), (0.04, 0.04)]
+    policy._receive(first(ts=0.06))
+    policy._receive(first(ts=0.16))
+    policy._receive(second(ts=0.06))
+    assert compute.call_count == 2
+
+
+async def test_g1_addresses_actions_with_the_simulators_joint_ids(request):
+    policy = G1PolicyModule()
+    request.addfinalizer(policy.stop)
+    policy.build()
+    paths = policy._joint_paths
+    joints = JointState(
+        ts=0.02, name=list(paths), position=[0.0] * len(paths), velocity=[0.0] * len(paths)
+    )
+    imu = Imu(ts=0.02)
+    assert policy.compute(joints, imu) is None
+    ids = list(range(1, len(paths) + 1))
+    table = [property_row(i, "path", path) for i, path in zip(ids, paths, strict=True)]
+    await policy.handle_observations(
+        WorldState(cbor_observations_length=len(table), cbor_observations=table[::-1])
+    )
+    action = policy.compute(joints, imu)
+    assert [cmd.joint_id for cmd in action.joint_commands] == ids
