@@ -36,6 +36,7 @@ from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.constants import NS_PER_SECOND
 import dimos.sim2.description
 from dimos.sim2.modules.sim import SimConfig, SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
@@ -49,7 +50,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.self_hosted
 
 # The physics step; an observation's header sequence counts these, so it is the observation's sim time.
-_PHYSICS_STEP_NS = 2_000_000
+_PHYSICS_STEP_NS = SimConfig.model_fields["dt_ns"].default
 # Every action and every settling observation advances simulated time by this much.
 _STEP_NS = 100_000_000
 # A push target lasts as long as the simulator accepts, so no host stall can expire it before its physics steps run; the next action replaces it.
@@ -174,7 +175,7 @@ class PushEnvironment(Environment):
                 raise TimeoutError("simulation observation budget exhausted")
             observation = cast("WorldState", self._observation)
         pose = poses_by_id(observation)["world/world/box_mount/box/box"].position
-        sim_time = observation.header.sequence * _PHYSICS_STEP_NS / 1e9
+        sim_time = observation.header.sequence * _PHYSICS_STEP_NS / NS_PER_SECOND
         self._rows.append([sim_time, pose.x, pose.y, pose.z])
 
     def settle(self, budget_s: float) -> None:
@@ -184,10 +185,9 @@ class PushEnvironment(Environment):
             raise RuntimeError("environment not started")
         # Observe only: the subject's last target is never renewed.
         sim = self._sim
-        # One wall deadline bounds the whole wait, even if physics stops advancing; an infinite budget
-        # (this test's cases) waits until the target sim time is reached.
+        # One wall deadline bounds the wait even if physics stalls; an infinite budget waits for the target sim time.
         deadline = math.inf if math.isinf(budget_s) else monotonic() + budget_s
-        duration = round(min(budget_s, 1.0) * 1e9)
+        duration = round(min(budget_s, 1.0) * NS_PER_SECOND)
         observed = len(self._rows)
         try:
             start = sim.inspect.call_with_timeout(_remaining(deadline)).header.sequence
@@ -218,7 +218,7 @@ def box_in_goal(outcome: Outcome) -> float:
         # From the last reading at or before the window's start, so the readings span all of it.
         tail = rows[np.searchsorted(times, window_start, side="right") - 1 :]
         # Times are sim time: a reading lands up to one step late, so a gap of two steps means a step went unseen.
-        if np.diff(tail[:, 0]).max() >= 2 * _STEP_NS / 1e9:
+        if np.diff(tail[:, 0]).max() >= 2 * _STEP_NS / NS_PER_SECOND:
             return 0.0
         return float(
             np.all(
