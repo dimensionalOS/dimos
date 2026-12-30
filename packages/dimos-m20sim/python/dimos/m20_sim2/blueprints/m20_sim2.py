@@ -280,6 +280,8 @@ def m20_sim2_in(
     battery: SimBatteryConfig | None = None,
     cameras: bool = False,
     extra: Iterable[Blueprint] = (),
+    # a relocalization match every Nth Airy sweep, ~1 s at 10 Hz as on the robot: lower corrects drift sooner, higher spares CPU
+    relocalization_every_sweeps: int = 10,
 ) -> MetaBlueprint:
     """The M20's twins on ``spawn`` in ``scene`` with the robot's navigation stack, relocalization against ``premap`` and the patrol orchestrator, on the robot's frames: world (the planners' and the premap's), map (odometry, its start at the spawn point), the body under the spawn point's name."""
     base_frame = f"{spawn.name}/{constants.BASE_FRAME}"
@@ -311,7 +313,7 @@ def m20_sim2_in(
             real.m20_relocalization(
                 "deskewed_cloud",
                 attempt_after_frames=list(_lidar_frames(spawn)),
-                attempt_every_sweeps=constants.RELOCALIZATION_EVERY_SWEEPS,
+                attempt_every_sweeps=relocalization_every_sweeps,
             ),
             {
                 PremapModule: {
