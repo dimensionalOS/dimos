@@ -20,7 +20,6 @@ A backend names bodies and joints by path; capture gives them the ids a WorldSta
 
 from collections.abc import Mapping
 import math
-import time
 from typing import Protocol, runtime_checkable
 
 import numpy as np
@@ -80,19 +79,17 @@ def capture(
     revision: int,
     joint_ids: tuple[str, ...] = (),
 ) -> WorldState:
-    """One detached full acquisition of ``backend``."""
-    # Take one stamp for the state and any contacts measured on this step.
-    wall_ns = time.time_ns()
+    """One detached full acquisition of ``backend``, stamped with its header's wall-clock time."""
     joint_names = joint_ids or backend.joint_ids
     bodies = backend.read_bodies()
     joints = backend.read_joints(joint_names)
     sample = named_world_state(
-        WorldState(timestamp=unix_time(wall_ns), header=header, model_revision=revision),
+        WorldState(timestamp=unix_time(header.time_ns), header=header, model_revision=revision),
         backend.body_ids,
         bodies,
         joint_names,
         np.column_stack((joints.position, joints.velocity, joints.effort)).reshape(-1, JOINT_WIDTH),
-        backend.read_cbor_observations(wall_ns),
+        backend.read_cbor_observations(header.time_ns),
         entities=(*backend.body_ids, *backend.joint_ids),
     )
     validate_state(sample)

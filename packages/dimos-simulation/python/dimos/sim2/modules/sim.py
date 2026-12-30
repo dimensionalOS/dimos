@@ -62,7 +62,7 @@ class SimConfig(SceneConfig):
     backend: Callable[[], PhysicsBackend]
     # The physics step; smaller is more accurate and stable but costs more per simulated second.
     dt_ns: PositiveInt = 2_000_000
-    # Off, physics runs as fast as it can instead of at the wall clock's pace.
+    # Off, physics runs as fast as it can instead of at the wall clock's pace; stamps are the wall clock either way.
     pace_to_wall_time: bool = True
     # How often the whole world's state is published; lower it to save bandwidth.
     observation_hz: float = 500
@@ -124,7 +124,8 @@ class SimModule(Module):
         self._first_sample = threading.Event()
         self._physics: threading.Thread | None = None
         self._publisher: threading.Thread | None = None
-        self._time_ns = 0
+        # _sim_ns is sim time since start, which schedules steps and samples; every stamp (_time_ns) is the wall clock.
+        self._time_ns = self._sim_ns = 0
         self._epoch = 0
         self._observations: Queue[WorldState | None] = Queue(self.config.observation_buffer)
         self._published: WorldState | None = None
@@ -143,6 +144,7 @@ class SimModule(Module):
             "rejected_commands": 0,
             "late_steps": 0,
             "time_ns": 0,
+            "sim_time_ns": 0,
             "accepted_commands": 0,
             "late_commands": 0,
             "expired_targets": 0,
@@ -303,6 +305,7 @@ class SimModule(Module):
         ids, _ = naming((*self._backend.body_ids, *self._backend.joint_ids))
         self._paths = {WORLD_ID: WORLD_PATH, **{entity: path for path, entity in ids.items()}}
         self._joint_paths = {ids[path]: path for path in self._backend.joint_ids}
+        self._tick()
         self._set_status(status="running")
         self._ready.set_result(None)
 
@@ -311,7 +314,7 @@ class SimModule(Module):
         header = SampleHeader(
             time_ns=self._time_ns,
             source_id=hashed_id("sim/observations"),
-            sequence=self._time_ns // self.config.dt_ns,
+            sequence=self._sim_ns // self.config.dt_ns,
         )
         return capture(self._backend, header, self._model_revision, self.config.joint_ids)
 
@@ -382,16 +385,21 @@ class SimModule(Module):
                 self._status["expired_targets"] += len(expired)
             self._warn("Simulation joint targets expired; holding still", joints=expired)
         self._backend.step()
-        self._time_ns += self.config.dt_ns
+        self._sim_ns += self.config.dt_ns
+        self._tick()
         with self._status_lock:
-            self._status.update(time_ns=self._time_ns)
+            self._status.update(time_ns=self._time_ns, sim_time_ns=self._sim_ns)
+
+    def _tick(self) -> None:
+        # The wall clock, kept strictly increasing so a clock step back never reorders stamps.
+        self._time_ns = max(time.time_ns(), self._time_ns + 1)
 
     def _set_status(self, **fields: Any) -> None:
         with self._status_lock:
-            self._status.update(fields, time_ns=self._time_ns)
+            self._status.update(fields, time_ns=self._time_ns, sim_time_ns=self._sim_ns)
 
     def _sample_truth(self) -> None:
-        if self._time_ns < self._next_sample_ns:
+        if self._sim_ns < self._next_sample_ns:
             return
         sample = self._inspect()
         try:
@@ -404,7 +412,7 @@ class SimModule(Module):
                 self._status["dropped_observations"] += 1
             self._warn("Simulation publication is falling behind; dropping observations")
         period = round(1e9 / self.config.observation_hz)
-        self._next_sample_ns = (self._time_ns // period + 1) * period
+        self._next_sample_ns = (self._sim_ns // period + 1) * period
 
     def _make_room(self) -> None:
         try:
@@ -422,7 +430,7 @@ class SimModule(Module):
         try:
             self._load()
             deadline = time.monotonic()
-            report_at, report_time_ns = deadline, self._time_ns
+            report_at, report_sim_ns = deadline, self._sim_ns
             step_s = self.config.dt_ns / 1e9
             while not self._done.is_set():
                 self._process_operations()
@@ -431,11 +439,11 @@ class SimModule(Module):
                 self._step()
                 now = time.monotonic()
                 if now - report_at >= self.config.real_time_window_s:
-                    factor = (self._time_ns - report_time_ns) / 1e9 / (now - report_at)
+                    factor = (self._sim_ns - report_sim_ns) / 1e9 / (now - report_at)
                     self._set_status(real_time_factor=factor)
                     if factor < self.config.min_real_time_factor:
                         self._warn("Simulation is running below real time", real_time_factor=factor)
-                    report_at, report_time_ns = now, self._time_ns
+                    report_at, report_sim_ns = now, self._sim_ns
                 if self.config.pace_to_wall_time:
                     deadline += step_s
                     delay = deadline - now

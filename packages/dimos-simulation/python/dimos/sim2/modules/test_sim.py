@@ -74,13 +74,14 @@ def until(ticks):
 
 
 @pytest.fixture
-def stepped(mujoco_usd, world):
+def stepped(mujoco_usd, world, wall_follows_steps):
     """A loaded SimModule that only moves when the test steps it, so no command expires while a slow machine catches up."""
     made: list[SimModule] = []
 
     def load(backend_type=MujocoBackend, **settings) -> SimModule:
         module = SimModule(backend=backend_type, scene=world, **settings)
         module._scene = world
+        wall_follows_steps(module)
         module._load()
         made.append(module)
         return module
@@ -114,8 +115,8 @@ def extensions(state: WorldState) -> list[CborObservation]:
 
 def test_physics_advances_without_any_controller(make_sim, until):
     sim = make_sim()
-    start = sim.inspect().header.time_ns
-    until(lambda: sim.status()["time_ns"] >= start + 100_000_000)
+    start = sim.status()["sim_time_ns"]
+    until(lambda: sim.status()["sim_time_ns"] >= start + 100_000_000)
     assert sim.status()["status"] == "running"
     assert sim.status()["accepted_commands"] == 0
 
@@ -148,16 +149,16 @@ def test_delayed_valid_action_applies_without_rewinding_or_waiting(stepped, comm
 
 def test_nondivisible_export_rate_has_no_rounding_drift(stepped):
     sim = stepped(observation_hz=200)
-    stamps = []
+    steps = []
     for _ in range(20):
         sim._sample_truth()
         while not sim._observations.empty():
             sample = sim._observations.get_nowait()
             assert sample is not None
-            stamps.append(sample.header.time_ns)
+            steps.append(sample.header.sequence)
         sim._step()
     # Each sample is the first 2 ms step at or after a 5 ms mark.
-    assert [b - a for a, b in pairwise(stamps)] == [6_000_000, 4_000_000] * 3 + [6_000_000]
+    assert [b - a for a, b in pairwise(steps)] == [3, 2] * 3 + [3]
 
 
 def test_source_limit_preserves_existing_controllers_and_replay_protection(stepped, command):
