@@ -153,9 +153,11 @@ def test_h264_twin_sends_decodable_frames_at_its_bitrate_with_a_keyframe_a_secon
     # IDR (5) with its SPS (7) and PPS (8) on the first frame and then once a second
     keyframes = [i for i, packet in enumerate(packets) if {5, 7, 8} <= _nal_types(packet)]
     assert keyframes == [0, 10, 20]
-    # frames get a share of the 12.5 kB a frame that 1 Mb/s at 10 fps allows (this easy pan needs less), not ~20 bytes
+    # frames get a share of the ~4 kB a frame the scaled rate allows (this easy pan needs less), not ~20 bytes
     assert np.median([len(packet) for packet in packets]) > 500
-    assert sum(map(len, packets)) * 8 / 2.5 < 1.25 * scaled_bitrate_bps(640, 360)
+    assert sum(map(len, packets)) * 8 / 2.5 < 1.25 * scaled_bitrate_bps(
+        640, 360, encoder.config.fps
+    )
     # a viewer joining at the second keyframe decodes from there
     for start in (0, 10):
         decoder = av.CodecContext.create("h264", "r")

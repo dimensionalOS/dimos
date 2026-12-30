@@ -78,16 +78,16 @@ class M20CameraSim(_SimCameraDevice):
     color_image: Out[Image]
 
 
-def scaled_bitrate_bps(width: int, height: int) -> int:
-    """The real M20 encoder's bitrate (its driver's default bitrate at its default size, 4 Mb/s at 720p) scaled by pixel count to a ``width`` x ``height`` stream."""
+def scaled_bitrate_bps(width: int, height: int, fps: float) -> int:
+    """The real M20 encoder's bitrate (its driver's default bitrate at its default size and rate, 4 Mb/s at 720p30) scaled by pixels a second to a ``width`` x ``height`` stream at ``fps``, so each frame gets the bits the real one's does."""
     real = RockchipH264CamerasConfig.model_fields
     real_bitrate_bps: int = real["bitrate_bps"].default
-    real_pixels: int = real["width"].default * real["height"].default
-    return round(real_bitrate_bps * width * height / real_pixels)
+    real_pixel_rate: float = real["width"].default * real["height"].default * real["fps"].default
+    return round(real_bitrate_bps * width * height * fps / real_pixel_rate)
 
 
 class M20H264EncoderSimConfig(ModuleConfig):
-    # The stream's bitrate; None: the real encoder's for the frames' size (scaled_bitrate_bps). Set it to match a real stream of another size or quality.
+    # The stream's bitrate; None: the real encoder's for the frames' size and rate (scaled_bitrate_bps). Set it to match a real stream of another size or quality.
     bitrate_bps: int | None = Field(default=None, gt=0)
     # The real encoder's bps-max: its rate may peak at this share of the bitrate.
     peak_bitrate_ratio: float = Field(default=1.25, ge=1.0)
@@ -124,7 +124,9 @@ class M20H264EncoderSim(Module):
         codec = av.CodecContext.create("libx264", "w")
         codec.width, codec.height = image.width, image.height
         codec.pix_fmt = "yuv420p"
-        bitrate_bps = self.config.bitrate_bps or scaled_bitrate_bps(image.width, image.height)
+        bitrate_bps = self.config.bitrate_bps or scaled_bitrate_bps(
+            image.width, image.height, self.config.fps
+        )
         codec.bit_rate = bitrate_bps
         codec.gop_size = self.config.gop or max(1, round(self.config.fps))
         # Nanoseconds, the unit of the frames' stamps, so each pts is its frame's time.
