@@ -46,6 +46,7 @@ from dimos.sim2.state import (
 
 WORLD = 0
 ROBOT = "robot"
+# A cbor list with one [name, body row index, is robot] per body.
 LAYOUT = "hardware_layout"
 
 
@@ -92,7 +93,7 @@ class DeviceState:
         self._owners = {WORLD_ID: WORLD}
         self._last.clear()
         bodies = body_ids(packet)
-        for name, body, _joints_of_body, robot in cbor2.loads(layout):
+        for name, body, robot in cbor2.loads(layout):
             body_entity = len(self.entities)
             entry = Entity(name)
             if robot:
@@ -114,7 +115,7 @@ class DeviceState:
                 # A producer that sends no layout marks no robot, so each body is its own entity.
                 paths = entity_paths(packet)
                 layout = cbor2.dumps(
-                    [[paths[body], row, [], False] for row, body in enumerate(body_ids(packet))]
+                    [[paths[body], row, False] for row, body in enumerate(body_ids(packet))]
                 )
             names = {key: props.pop(key) for key in [key for key in props if key[1] == PATH]}
             if (

@@ -45,6 +45,7 @@ def lidar(world, mujoco_usd):
         raycaster=MujocoRaycaster,
         sim_step_ns=STEP_NS,
     )
+    module.build()
     module.open_sensor(world)
     yield module
     module.close_sensor()
@@ -77,6 +78,7 @@ def test_auto_lidar_falls_back_to_mujoco_when_the_gpu_fails_and_embree_is_missin
         sim_step_ns=STEP_NS,
     )
     try:
+        module.build()
         module.open_sensor(world)
         assert isinstance(module.raycaster, MujocoRaycaster)
     finally:

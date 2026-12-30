@@ -111,6 +111,7 @@ def test_one_renderer_casts_each_lidars_sweep_as_a_lidar_of_its_own_does(world, 
     for side, (lidar, pointcloud) in outputs.items():
         render.add_lidar(sensor(side), lidar, pointcloud, side)
     for module in (*singles.values(), render):
+        module.build()
         module.open_sensor(world)
         request.addfinalizer(module.dispose)
         request.addfinalizer(module.close_sensor)
@@ -144,6 +145,7 @@ def test_a_sweep_due_behind_a_queue_waits_and_a_newer_one_replaces_it(world, pos
     render = LidarRenderModule(raycaster=MujocoRaycaster, lidars=("left",), sim_step_ns=STEP_NS)
     lidar, pointcloud = Recorder(), Recorder()
     render.add_lidar(sensor("left"), lidar, pointcloud, "left")
+    render.build()
     render.open_sensor(world)
     request.addfinalizer(render.dispose)
     request.addfinalizer(render.close_sensor)
@@ -161,6 +163,7 @@ def test_queued_sweep_cannot_cross_a_world_reset(world, poses, request):
     request.addfinalizer(render.dispose)
     lidar = Recorder()
     render.add_lidar(sensor("left"), lidar, Recorder(), "left")
+    render.build()
     render.open_sensor(world)
     request.addfinalizer(render.close_sensor)
     for tick in range(51):
@@ -170,19 +173,36 @@ def test_queued_sweep_cannot_cross_a_world_reset(world, poses, request):
     assert not lidar.messages
 
 
-def test_native_renderer_hides_only_the_casting_lidars_housing(world, mujoco_usd, request):
+def native_sweeps(world, poses, request, configs):
+    """The first sweep of each of ``configs``, all cast on one native renderer."""
     render = LidarRenderModule(
-        raycaster=RaySceneRaycaster, lidars=("left", "right"), sim_step_ns=STEP_NS
+        raycaster=RaySceneRaycaster,
+        lidars=tuple(config.frame_id for config in configs),
+        sim_step_ns=STEP_NS,
     )
     request.addfinalizer(render.dispose)
-    request.addfinalizer(render.close_sensor)
-    body = "world/world/right_mount/cartesian_pusher/base_link/carriage"
-    other = lidar_frame("left")
-    for frame in (body, other):
-        render.add_lidar(LidarConfig(frame), Recorder(), Recorder(), frame)
+    clouds = {config.frame_id: Recorder() for config in configs}
+    for config in configs:
+        render.add_lidar(config, clouds[config.frame_id], Recorder(), config.frame_id)
+    render.build()
     render.open_sensor(world)
-    assert body not in render._sweeps[body].raycaster.seen_bodies
-    assert body in render._sweeps[other].raycaster.seen_bodies
+    request.addfinalizer(render.close_sensor)
+    for tick in range(51):
+        render.acquire(moving(poses, tick))
+    return {frame: recorder.messages[0] for frame, recorder in clouds.items()}
+
+
+def test_native_renderer_hides_only_the_casting_lidars_housing(world, poses, request):
+    carriage = "world/world/right_mount/cartesian_pusher/base_link/carriage"
+    # Mounted on that carriage, so its housing is in this lidar's view.
+    mounted = LidarConfig(lidar_frame("right"))
+    shared = native_sweeps(world, poses, request, [LidarConfig(carriage), mounted])
+    (alone,) = native_sweeps(world, poses, request, [mounted]).values()
+    (blind,) = native_sweeps(
+        world, poses, request, [replace(mounted, excluded_bodies=(carriage,))]
+    ).values()
+    assert_same_cloud(shared[mounted.frame_id], alone)
+    assert len(blind.points_f32()) < len(alone.points_f32())
 
 
 def test_lidars_leaving_out_different_bodies_get_a_scene_each(mujoco_usd, world, request):
@@ -200,6 +220,7 @@ def test_lidars_leaving_out_different_bodies_get_a_scene_each(mujoco_usd, world,
         render.add_lidar(config, Recorder(), Recorder(), config.frame_id)
     with pytest.raises(ValueError, match="duplicate lidar frame"):
         render.add_lidar(sensor("left"), Recorder(), Recorder(), "again")
+    render.build()
     render.open_sensor(world)
     request.addfinalizer(render.close_sensor)
     assert render.statistics()["scene_loads"] == 2
@@ -238,6 +259,7 @@ def test_a_restarted_device_is_cast_with_its_new_sensor_on_its_new_outputs(
     mocker.patch.object(render, "watch_modules")
     mocker.patch.object(render, "_start_sensor")
     render._configure([device])
+    render.build()
     render.open_sensor(world)
     request.addfinalizer(render.close_sensor)
     faster = replace(sensor("left"), scan_hz=20, publish_truth=False)

@@ -245,6 +245,7 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
             sim_step_ns=2_000_000,
         )
         cleanup.callback(lidar.dispose)
+        lidar.build()
         lidar.open_sensor(scene)
         cleanup.callback(lidar.close_sensor)
         for tick in range(51):

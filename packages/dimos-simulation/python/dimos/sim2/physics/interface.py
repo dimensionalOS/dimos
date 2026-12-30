@@ -32,10 +32,8 @@ from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.devices import SimulatedRobot
-from dimos.sim2.projection import LAYOUT, property_row
 from dimos.sim2.state import (
     JOINT_WIDTH,
-    WORLD_PATH,
     Rows,
     named_world_state,
     unix_time,
@@ -79,31 +77,6 @@ class MountedBackend(Protocol):
     def configure_mounts(
         self, devices: list[SimulatedRobot], object_contact_rates: Mapping[str, float]
     ) -> None: ...
-
-
-# One entity of the layout row: its name, body index, joints by name, and whether it is a robot.
-LayoutEntity = tuple[str, int, list[str], bool]
-
-
-class JointLayout:
-    """The world's layout row for each joint selection a backend publishes, each entity's joints given by their index in that selection."""
-
-    def __init__(self, entities: list[LayoutEntity]) -> None:
-        self._entities = entities
-        self._rows: dict[tuple[str, ...], NamedCbor] = {}
-
-    def row(self, joint_ids: tuple[str, ...]) -> NamedCbor:
-        if joint_ids not in self._rows:
-            index = {joint: position for position, joint in enumerate(joint_ids)}
-            self._rows[joint_ids] = property_row(
-                WORLD_PATH,
-                LAYOUT,
-                [
-                    [name, body, [index[joint] for joint in joints if joint in index], robot]
-                    for name, body, joints, robot in self._entities
-                ],
-            )
-        return self._rows[joint_ids]
 
 
 def capture(

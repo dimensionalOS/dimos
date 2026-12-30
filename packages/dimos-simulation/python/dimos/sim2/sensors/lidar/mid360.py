@@ -16,11 +16,13 @@
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import ClassVar
 
 import numpy as np
 from numpy.typing import NDArray
 
 from dimos.sim2.constants import NS_PER_SECOND
+from dimos.sim2.sensors.lidar.config import NativeBackend
 from dimos.sim2.sensors.lidar.returns import LidarReturns
 from dimos.simulation.sensors.lidar import ReturnModel
 from dimos.simulation.sensors.mid360.lidar import RETURNS
@@ -32,6 +34,9 @@ FIRING_PERIOD_NS = round(NS_PER_SECOND / POINT_RATE)
 
 class Mid360Scan:
     """The four-channel sweep of a fitted pattern (``calibration``, a Mid360Pattern .npz): every firing over a span of time, keeping every ``downsample``-th group of four; range noise and dropout are Mid360Returns'."""
+
+    # Its non-repeating pattern has no whole-sweep GPU form, and cast ray batch by ray batch on the GPU it was measured slower than on Embree.
+    auto_backend: ClassVar[NativeBackend] = "embree"
 
     def __init__(self, calibration: Path, downsample: int = 10) -> None:
         if downsample < 1:

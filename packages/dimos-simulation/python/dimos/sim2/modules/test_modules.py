@@ -22,8 +22,9 @@ pytest.importorskip("pxr")
 
 from dimos.core.coordination.module_coordinator import _connect_module_refs
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2._sim2_test_helpers import start_scene
 from dimos.sim2.modules.scene import Logistics, SimScene, SimSceneConfig
-from dimos.sim2.projection import LAYOUT, DeviceState
+from dimos.sim2.projection import LAYOUT
 from dimos.sim2.scene import SpawnMounts, scene_usd
 from dimos.sim2.test_projection import acquisition
 
@@ -72,15 +73,16 @@ def test_scene_object_poses_are_relative_to_a_moved_scene_root(
 
     room = _Room(object_pose_rate_hz=25)
     request.addfinalizer(room.stop)
-    world = DeviceState()
+    observations, poses = start_scene(room)
     # Physics reports the desk where the USD puts it in the world: 1 m along the root's turned x.
     sample = acquisition(1.0, {name: (5, 1, 0, 0, 0, 0.70710678, 0.70710678)})
     if "/" in name:
         # Without a layout, the entity is the body's full path.
         sample.cbor_observations = [prop for prop in sample.cbor_observations if prop.key != LAYOUT]
         sample.cbor_observations_length = len(sample.cbor_observations)
-    world.apply(sample)
-    (pose,) = room._object_transforms(world)
+    observations.publish(sample)
+    (published,) = poses.sent
+    (pose,) = published.transforms
     assert (pose.frame_id, pose.child_frame_id) == ("room", "room/desk")
     assert pose.translation.x == pytest.approx(1) and pose.translation.y == pytest.approx(0)
     assert pose.rotation.w == pytest.approx(1)

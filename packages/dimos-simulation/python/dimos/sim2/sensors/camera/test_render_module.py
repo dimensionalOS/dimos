@@ -44,6 +44,7 @@ from dimos.sim2.modules.sim import SimConfig
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.modules.camera import (
+    CompressedCameraModuleConfig,
     SimCameraModule,
     SimColorCameraModule,
     SimCompressedCameraModule,
@@ -248,7 +249,9 @@ def test_compressed_camera_sends_jpeg_color_beside_a_raw_camera(cameras, tmp_pat
     assert decoded.shape == COLOR_SHAPE and decoded.data.std() > 5
     # JPEG cannot carry metric depth: it stays raw.
     assert depth.shape == DEPTH_SHAPE and depth.data.dtype == np.float32
-    assert cameras.get_instance(device_name("right")).jpeg_quality() == 75
+    assert cameras.get_instance(device_name("right")).jpeg_quality() == (
+        CompressedCameraModuleConfig.model_fields["jpeg_quality"].default
+    )
     assert cameras.get_instance(device_name("left")).jpeg_quality() is None
 
 
