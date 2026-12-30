@@ -26,13 +26,13 @@ pytest.importorskip("pxr")
 
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2 import scene
+from dimos.sim2._sim2_test_helpers import TOY
 from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.description import compose_usds
 from dimos.sim2.modules.scene import SimScene, SimSceneConfig
 from dimos.sim2.projection import DeviceState
 from dimos.sim2.scene import (
     LOGISTICS,
-    TOY,
     SpawnMounts,
     overlay_usds,
     scene_usd,

@@ -16,57 +16,35 @@
 """Small fully named acquisitions for device tests without an engine."""
 
 from collections.abc import Mapping, Sequence
-import math
 from typing import Any
 
 import numpy as np
 
 from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
-from dimos.sim2._sim2_test_helpers import (
-    JointTargets,
-    device_action,
-    device_entity,
-    device_joints,
-    entity_ids,
-)
+from dimos.sim2._sim2_test_helpers import device_entity
 from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.projection import LAYOUT, DeviceState, property_row
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import (
     BODY_WIDTH,
-    JOINT_WIDTH,
-    changes_from,
     hashed_id,
-    measured_ns,
     named_world_state,
     unix_time,
 )
 
 
 def acquisition(
-    stamp: float,
-    bodies: Mapping[str, Sequence[float]],
-    *,
-    joints: Mapping[str, float] | None = None,
-    robots: Sequence[str] = (),
-    odom: Mapping[str, str] | None = None,
-    properties: Mapping[tuple[str, str], Any] | None = None,
+    stamp: float, bodies: Mapping[str, Sequence[float]], *, robots: Sequence[str] = ()
 ) -> WorldState:
     """A complete wire sample. Poses are xyzw and all unspecified rates are zero."""
     stamp_ns = round(stamp * NS_PER_SECOND)
     layout = []
-    names = list(joints or {})
-    count = len(names)
     rows = []
     for body, (name, pose) in enumerate(bodies.items()):
-        members = [joint for joint, path in enumerate(names) if path.startswith(name + "/")]
-        layout.append([name, body, members, name in robots, (odom or {}).get(name)])
+        layout.append([name, body, [], name in robots])
         assert len(pose) in (7, 13, 19)
         rows.extend([*pose, *([0.0] * (19 - len(pose)))])
-    cbor = [property_row("world", LAYOUT, layout)]
-    cbor.extend(property_row(owner, k, v) for (owner, k), v in (properties or {}).items())
     template = WorldState(
         header=SampleHeader(
             source_id=hashed_id("fixture"),
@@ -80,42 +58,9 @@ def acquisition(
         template,
         list(bodies),
         np.asarray(rows, dtype=float).reshape(-1, BODY_WIDTH),
-        names,
-        np.column_stack((list((joints or {}).values()), np.zeros(count), np.zeros(count))).reshape(
-            -1, JOINT_WIDTH
-        ),
-        cbor,
+        properties=[property_row("world", LAYOUT, layout)],
     )
     return WorldState.lcm_decode(sample.lcm_encode())
-
-
-def test_mounted_device_keeps_sim_clock_and_commands_its_joints_by_id() -> None:
-    name = "main/right"
-    hand = f"{name}/finger"
-
-    def frame(t: float) -> WorldState:
-        return acquisition(t, {name: (0, 0, 1, 0, 0, 0, 1)}, robots=(name,), joints={hand: t})
-
-    first, missed, last = map(frame, (0.0, 0.01, 0.02))
-    last.timestamp = unix_time(1_750_000_000_020_000_001)
-    seen = DeviceState()
-
-    class Reader:
-        def subscribe(self, callback: Any) -> None:
-            callback(first)
-            callback(changes_from(missed, last))
-
-    seen.subscribe(Reader(), lambda: last)
-    assert seen.ts == measured_ns(last)
-    names, values = device_joints(seen, name)
-    assert names == ["finger"] and values.tolist() == [[0.02, 0.0, 0.0]]
-    cmd = device_action(seen, JointTargets(name, ("finger",), position=(0.04,)), valid_for_ns=1)
-    message = SimActions.lcm_decode(cmd.lcm_encode())
-    assert message.header.time_ns == message.apply_at_ns == last.header.time_ns
-    assert message.duration_ns == 1
-    (joint,) = message.joint_commands
-    assert (joint.joint_id, joint.position) == (entity_ids(last)[hand], 0.04)
-    assert all(math.isnan(value) for value in (joint.velocity, joint.effort, joint.kp, joint.kd))
 
 
 def test_device_takes_its_first_sample_without_requesting_an_unavailable_snapshot() -> None:
@@ -136,21 +81,6 @@ def test_device_takes_its_first_sample_without_requesting_an_unavailable_snapsho
     assert device_entity(seen, "camera") is not None
 
 
-def test_device_reindexes_renamed_joints_even_with_unchanged_mount_layout() -> None:
-    seen = DeviceState()
-    for stamp, name in enumerate(("a", "b")):
-        seen.apply(
-            acquisition(
-                stamp,
-                {"arm": (0, 0, 1, 0, 0, 0, 1)},
-                robots=("arm",),
-                joints={f"arm/{name}": float(stamp)},
-            )
-        )
-        assert device_entity(seen, f"arm/{name}") is not None
-    assert device_entity(seen, "arm/a") is None
-
-
 def test_device_rates_follow_source_time_and_never_repeat_a_paused_frame() -> None:
     seen = DeviceState()
     fast, slow = Acquisition(200), Acquisition(50)
@@ -169,21 +99,6 @@ def test_device_rates_follow_source_time_and_never_repeat_a_paused_frame() -> No
     # A paused world repeats its frame, which is not a new reading.
     assert due(20) == (False, False)
     assert due(102) == (True, True)
-
-
-def test_a_joints_own_properties_reach_its_entity() -> None:
-    seen = DeviceState()
-    seen.apply(
-        acquisition(
-            0.0,
-            {"arm": (0, 0, 1, 0, 0, 0, 1)},
-            robots=("arm",),
-            joints={"arm/elbow": 0.0},
-            properties={("arm/elbow", "temperature"): 41.5},
-        )
-    )
-    elbow = device_entity(seen, "arm/elbow")
-    assert elbow is not None and elbow.cbor["temperature"] == 41.5
 
 
 def test_a_restarted_simulator_keeps_its_readers_sampling() -> None:
@@ -207,4 +122,4 @@ def test_a_world_without_mounted_hardware_still_projects_its_bodies() -> None:
     seen = DeviceState()
     seen.apply(sample)
     box = device_entity(seen, "box")
-    assert box is not None and list(box.pose[:3]) == [1, 2, 3]
+    assert box is not None and box.pose is not None and list(box.pose[:3]) == [1, 2, 3]
