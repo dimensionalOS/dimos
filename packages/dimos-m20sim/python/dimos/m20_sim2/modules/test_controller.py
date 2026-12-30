@@ -16,25 +16,48 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
 
+from dimos.core.stream import Stream, Transport
 from dimos.m20_sim2.battery import SimBatteryConfig
 from dimos.m20_sim2.modules import controller
 from dimos.m20_sim2.modules.controller import JOINT_NAMES, M20ControllerSim
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.Imu import Imu
-from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.world_msgs.WorldState import WorldState
+from dimos.robot.deeprobotics.m20 import constants
+from dimos.sim2.constants import NS_PER_SECOND
+from dimos.sim2.state import (
+    BODY_WIDTH,
+    JOINT_FIELDS,
+    JOINT_WIDTH,
+    ORIENTATION,
+    POSITION,
+    entity_ids,
+    hashed_id,
+    named_world_state,
+    unix_time,
+)
 from dimos.simulation.m20_policy_sim import config as real, runner as runner_module
 
 NOW = 1_700_000_000_000_000_000
-# The test world's charger (x, y).
+# The wall time the test world's sim clock starts at, before every reading here.
+SIM_START = NOW - 1_000_000_000
+# The test world's charger (x, y), and a spot away from it.
 CHARGER = (5.0, 0.0)
+AWAY = (0.0, 0.0)
+# The M20's joints as a world names them.
+WORLD_JOINTS = [f"robot_open/{name}" for name in JOINT_NAMES]
 # The wheels' (robot order) and the legs' indices as basic_stair's network orders them: hipx x4, hipy x4, knee x4.
 WHEELS = [3, 7, 11, 15]
 LEGS_BY_TYPE = [0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14]
@@ -47,9 +70,10 @@ STAIR_KD = [3.0, 3.0, 3.0, 0.6] * 4
 
 
 class FakeSession:
-    """onnxruntime's session for one frames runner: it keeps each input and answers ``action``."""
+    """onnxruntime's session for one frames runner: it keeps the policy it opened and each input, and answers ``action``."""
 
     def __init__(self, path: str, providers: list[str]) -> None:
+        self.path = path
         self.inputs: list[np.ndarray] = []
         self.action = np.zeros(16, np.float32)
 
@@ -61,21 +85,77 @@ class FakeSession:
         return [self.action[None]]
 
 
+class Dropped(Transport[Any]):
+    """A transport that sends nowhere, for the twin's tf."""
+
+    def start(self) -> None:
+        pass
+
+    def stop(self) -> None:
+        pass
+
+    def broadcast(self, selfstream: Stream[Any] | None, value: Any) -> None:
+        pass
+
+    def subscribe(self, callback: Any, selfstream: Any = None) -> Any:
+        return lambda: None
+
+
 @pytest.fixture
-def twin(tmp_path, monkeypatch):
-    monkeypatch.setattr(runner_module.ort, "InferenceSession", FakeSession)
+def sessions(monkeypatch) -> list[FakeSession]:
+    """Every policy session the twin opens, newest last."""
+    opened: list[FakeSession] = []
+
+    def open_session(path: str, providers: list[str]) -> FakeSession:
+        opened.append(FakeSession(path, providers))
+        return opened[-1]
+
+    monkeypatch.setattr(runner_module.ort, "InferenceSession", open_session)
+    return opened
+
+
+@pytest.fixture
+def twin(tmp_path, sessions):
     (tmp_path / "policy_m20_5.onnx").write_bytes(b"")
     module = M20ControllerSim(policy_dir=tmp_path, battery=SimBatteryConfig(charger_xy=CHARGER))
-    module._policy = module._runner()
-    module._world_names = tuple(f"robot_open/{name}" for name in JOINT_NAMES)
-    # The ids a world would give those joints, as its readings name them.
-    module._world_ids = tuple(range(1, len(JOINT_NAMES) + 1))
+    module.tf.transport = Dropped()
+    module.build()
     yield module
     module.dispose()
 
 
-def session(twin: M20ControllerSim) -> FakeSession:
-    return twin._policy.session
+def session(sessions: list[FakeSession]) -> FakeSession:
+    (opened,) = sessions
+    return opened
+
+
+def observe(
+    twin: M20ControllerSim,
+    stamp_ns: int,
+    position: np.ndarray = STAIR_DEFAULT,
+    velocity: np.ndarray | None = None,
+    where: tuple[float, float] = AWAY,
+) -> WorldState:
+    """A world sample stamped ``stamp_ns`` holding the M20's joints and its body at ``where``, handed to the twin."""
+    joints = np.zeros((len(WORLD_JOINTS), JOINT_WIDTH))
+    joints[:, JOINT_FIELDS.index("position")] = position
+    joints[:, JOINT_FIELDS.index("velocity")] = np.zeros(16) if velocity is None else velocity
+    body = np.zeros((1, BODY_WIDTH))
+    body[0, POSITION] = (*where, 0.0)
+    body[0, ORIENTATION] = (0.0, 0.0, 0.0, 1.0)
+    sample = named_world_state(
+        WorldState(
+            header=SampleHeader(time_ns=stamp_ns - SIM_START, source_id=hashed_id("test")),
+            timestamp=unix_time(stamp_ns),
+            model_revision=hashed_id("test"),
+        ),
+        [twin.tf_frames[constants.BASE_FRAME]],
+        body,
+        WORLD_JOINTS,
+        joints,
+    )
+    asyncio.run(twin.handle_observations(sample))
+    return sample
 
 
 def readings(
@@ -85,19 +165,20 @@ def readings(
     velocity: np.ndarray | None = None,
     orientation: Quaternion | None = None,
     gyro: Vector3 | None = None,
-) -> None:
-    ts = stamp_ns / 1e9
-    twin._joints = JointState(
-        ts=ts,
-        name=list(JOINT_NAMES),
-        position=list(position),
-        velocity=list(np.zeros(16) if velocity is None else velocity),
-    )
-    twin._imu = Imu(
+) -> WorldState:
+    """The M20's joints (in a world sample) and its IMU, both stamped ``stamp_ns``, handed to the twin."""
+    sample = observe(twin, stamp_ns, position, velocity)
+    imu = Imu(
         orientation=orientation or Quaternion(0, 0, 0, 1),
         angular_velocity=gyro or Vector3(0, 0, 0),
-        ts=ts,
+        ts=stamp_ns / NS_PER_SECOND,
     )
+    asyncio.run(twin.handle_imu(imu))
+    return sample
+
+
+def command(twin: M20ControllerSim) -> list[float]:
+    return twin.status()["command"]
 
 
 def rows(action) -> dict[str, list[float]]:
@@ -111,16 +192,15 @@ def drive(twin: M20ControllerSim, monkeypatch, vx: float, wz: float = 0.0) -> No
     twin.move(Twist(linear=Vector3(vx, 0.0, 0.0), angular=Vector3(0.0, 0.0, wz)))
 
 
-def test_it_drives_on_the_real_controller_s_navigation_gait_and_policy(twin):
+def test_it_drives_on_the_real_controller_s_navigation_gait_and_policy(twin, sessions):
     # standup()'s navigation_terrain "stairs" is gait 0x3003, basic_stair's, policy_m20_5.onnx at 50 Hz
     assert twin.config.gait == 0x3003
-    assert twin._runner_name == "basic_stair"
-    assert twin._policy.spec["policy"] == "policy_m20_5.onnx"
+    assert real.runner_for_gait(real.load_config(rl_deploy=False), 0x3003) == "basic_stair"
+    assert Path(session(sessions).path).name == "policy_m20_5.onnx"
     assert twin.config.rate_hz == 50.0
-    assert twin._policy.policy_dt == pytest.approx(0.02)
 
 
-def test_the_observation_is_the_real_controller_s_frame(twin, monkeypatch):
+def test_the_observation_is_the_real_controller_s_frame(twin, monkeypatch, sessions):
     rng = np.random.default_rng(3)
     joint_positions = STAIR_DEFAULT + rng.normal(0, 0.1, 16)
     joint_velocities = rng.normal(0, 2.0, 16)
@@ -136,7 +216,7 @@ def test_the_observation_is_the_real_controller_s_frame(twin, monkeypatch):
         Vector3(0.3, -0.2, 0.1),
     )
     twin.act(NOW)
-    (obs,) = session(twin).inputs
+    (obs,) = session(sessions).inputs
     frame = obs[:53]
     # rl_deploy's basic_stair frame: gyro x 0.25, gravity, command (wz x 0.25), legs' angles off default and speeds x 0.05, wheel speeds x 0.05, last action
     gravity = [0.0, -math.sin(roll), -math.cos(roll)]
@@ -160,20 +240,20 @@ def test_the_observation_is_the_real_controller_s_frame(twin, monkeypatch):
     np.testing.assert_array_equal(history[4], frame)
 
 
-def test_the_command_ramps_as_the_real_controller_s(twin, monkeypatch):
+def test_the_command_ramps_as_the_real_controller_s(twin, monkeypatch, sessions):
     drive(twin, monkeypatch, 0.6)
     for step_index in range(12):
         readings(twin, NOW + step_index)
         twin.act(NOW + step_index)
     # the frame's command block follows gyro and gravity
-    vx = [float(obs[6]) for obs in session(twin).inputs]
+    vx = [float(obs[6]) for obs in session(sessions).inputs]
     # 0.04 of the axis a step toward 0.3, x 2 m/s: 0.08, 0.16, ... 0.6 after 8 steps, then held
     np.testing.assert_allclose(vx, [min(0.08 * (k + 1), 0.6) for k in range(12)], atol=1e-6)
 
 
-def test_the_action_maps_to_the_real_controller_s_motor_targets(twin):
+def test_the_action_maps_to_the_real_controller_s_motor_targets(twin, sessions):
     action = np.linspace(-0.4, 0.4, 16).astype(np.float32)
-    session(twin).action = action
+    session(sessions).action = action
     readings(twin, NOW)
     targets = rows(twin.act(NOW))
     position, velocity = np.array(targets["position"]), np.array(targets["velocity"])
@@ -192,8 +272,8 @@ def test_the_action_maps_to_the_real_controller_s_motor_targets(twin):
     assert (kp[WHEELS] == twin.config.zero_command["hold_kp"]).all()
 
 
-def test_driving_the_wheels_are_velocity_only(twin, monkeypatch):
-    session(twin).action = np.full(16, 0.1, np.float32)
+def test_driving_the_wheels_are_velocity_only(twin, monkeypatch, sessions):
+    session(sessions).action = np.full(16, 0.1, np.float32)
     drive(twin, monkeypatch, 0.6)
     readings(twin, NOW)
     targets = rows(twin.act(NOW))
@@ -227,12 +307,12 @@ def test_the_robot_config_limits_every_runner_s_command_as_config_load_does():
     assert all("command_limit" not in r for r in vendor["runners"].values())
 
 
-def test_stale_readings_hold_the_legs_and_stop_the_wheels(twin):
+def test_stale_readings_hold_the_legs_and_stop_the_wheels(twin, sessions):
     readings(twin, NOW - 10_000_000)
     stepped = rows(twin.act(NOW))
     late = NOW + round(2 * twin.config.reading_timeout_s * 1e9)
     held = rows(twin.act(late))
-    assert len(session(twin).inputs) == 1
+    assert len(session(sessions).inputs) == 1
     assert np.array(held["position"])[LEGS_BY_TYPE].tolist() == (
         np.array(stepped["position"])[LEGS_BY_TYPE].tolist()
     )
@@ -245,9 +325,10 @@ def test_no_step_before_any_reading(twin):
 
 
 def test_fresh_readings_step_onto_the_world_joints(twin):
-    readings(twin, NOW - 10_000_000)
+    sample = readings(twin, NOW - 10_000_000)
     action = twin.act(NOW)
-    assert [row.joint_id for row in action.joint_commands] == list(twin._world_ids)
+    ids = entity_ids(sample)
+    assert [row.joint_id for row in action.joint_commands] == [ids[name] for name in WORLD_JOINTS]
     # applied from the readings' stamp, valid for its TTL past now
     assert abs(action.apply_at_ns - (NOW - 10_000_000)) < 1_000
     assert action.apply_at_ns + action.duration_ns == NOW + round(twin.config.command_ttl_s * 1e9)
@@ -255,9 +336,9 @@ def test_fresh_readings_step_onto_the_world_joints(twin):
 
 def test_a_cmd_vel_is_clamped_and_a_non_finite_one_is_zero(twin, monkeypatch):
     drive(twin, monkeypatch, 9.0, 0.5)
-    assert twin._command.tolist() == [twin.config.cmd_vel_limits[0], 0.0, 0.5]
+    assert command(twin) == [twin.config.cmd_vel_limits[0], 0.0, 0.5]
     drive(twin, monkeypatch, math.nan)
-    assert twin._command.tolist() == [0.0, 0.0, 0.0]
+    assert command(twin) == [0.0, 0.0, 0.0]
 
 
 def test_commands_are_stamped_and_scheduled_on_the_wall_clock(twin):
@@ -268,35 +349,35 @@ def test_commands_are_stamped_and_scheduled_on_the_wall_clock(twin):
 
 
 def test_docked_it_drops_cmd_vel_as_the_real_controller_does(twin, monkeypatch):
-    twin._where = CHARGER
+    observe(twin, NOW, where=CHARGER)
     twin.dock()
     drive(twin, monkeypatch, 0.6)
-    assert not twin._command.any()
+    assert not any(command(twin))
     twin.undock()
     drive(twin, monkeypatch, 0.6)
-    assert twin._command[0] == pytest.approx(0.6)
+    assert command(twin)[0] == pytest.approx(0.6)
 
 
 def test_lying_it_stops_and_drops_cmd_vel_until_it_stands(twin, monkeypatch):
     drive(twin, monkeypatch, 0.6)
     assert twin.liedown()
-    assert not twin._command.any()
+    assert not any(command(twin))
     drive(twin, monkeypatch, 0.6)
-    assert not twin._command.any()
+    assert not any(command(twin))
     assert twin.status()["lying"]
     assert twin.standup()
     drive(twin, monkeypatch, 0.6)
-    assert twin._command[0] == pytest.approx(0.6)
+    assert command(twin)[0] == pytest.approx(0.6)
 
 
 def test_undocking_after_resting_on_the_charger_walks_again(twin, monkeypatch):
     # a depleted robot lies down on the charger, charges, then undocks: undock() stands it, as the real one's does
-    twin._where = CHARGER
+    observe(twin, NOW, where=CHARGER)
     assert twin.liedown()
     twin.dock()
     twin.undock()
     drive(twin, monkeypatch, 0.6)
-    assert twin._command[0] == pytest.approx(0.6)
+    assert command(twin)[0] == pytest.approx(0.6)
 
 
 @pytest.mark.skipif(
@@ -307,11 +388,21 @@ def test_undocking_after_resting_on_the_charger_walks_again(twin, monkeypatch):
 def test_the_twin_s_steps_are_the_rust_controller_s_golden_steps(monkeypatch):
     """golden.json's basic_stair steps (the Rust controller's tests/golden.rs checks its runner against them) through the twin."""
     steps = json.loads((real.policy_dir() / "golden.json").read_text())["basic_stair"]
+    policy_inputs: list[np.ndarray] = []
+
+    class RecordingSession(runner_module.ort.InferenceSession):
+        """The real policy session, keeping each observation it is given."""
+
+        def run(self, names, feed, *args, **kwargs):
+            (observation,) = feed.values()
+            policy_inputs.append(observation[0].copy())
+            return super().run(names, feed, *args, **kwargs)
+
+    monkeypatch.setattr(runner_module.ort, "InferenceSession", RecordingSession)
     twin = M20ControllerSim()
     try:
-        twin._policy = twin._runner()
-        twin._world_names = tuple(f"robot_open/{name}" for name in JOINT_NAMES)
-        twin._world_ids = tuple(range(1, len(JOINT_NAMES) + 1))
+        twin.tf.transport = Dropped()
+        twin.build()
         # golden.json gives axes: the twin's cmd_vel normalization is tested above
         axes = iter(np.array(step["axes"]) for step in steps)
         monkeypatch.setattr(real, "real_steer_axes", lambda cfg, gait, command: next(axes))
@@ -319,17 +410,17 @@ def test_the_twin_s_steps_are_the_rust_controller_s_golden_steps(monkeypatch):
         twin.move(Twist(linear=Vector3(0.5, 0, 0)))
         for step_index, step in enumerate(steps):
             scalar, *vector = step["quat"]
-            twin._joints = JointState(
-                ts=NOW / 1e9, name=list(JOINT_NAMES), position=step["q"], velocity=step["dq"]
-            )
-            twin._imu = Imu(
+            observe(twin, NOW, np.array(step["q"]), np.array(step["dq"]))
+            imu = Imu(
                 orientation=Quaternion(*vector, scalar),
                 angular_velocity=Vector3(*step["gyro"]),
                 linear_acceleration=Vector3(*step["accel"]),
-                ts=NOW / 1e9,
+                ts=NOW / NS_PER_SECOND,
             )
+            asyncio.run(twin.handle_imu(imu))
             targets = rows(twin.act(NOW + step_index))
-            np.testing.assert_allclose(twin._policy.last_frame, step["frame"], atol=1e-5)
+            frame = policy_inputs[-1][: len(step["frame"])]
+            np.testing.assert_allclose(frame, step["frame"], atol=1e-5)
             np.testing.assert_allclose(
                 np.array(targets["position"])[LEGS_BY_TYPE],
                 np.array(step["target_q"])[LEGS_BY_TYPE],
