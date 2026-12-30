@@ -314,6 +314,24 @@ def test_dropping_time_every_pass_still_publishes_every_burst(mujoco_usd, world,
     assert all(published == stamp for published, stamp in seen[1:])
 
 
+def test_dropping_time_every_pass_publishes_no_faster_than_observation_hz(
+    mujoco_usd, world, mocker
+):
+    # Every pass drops time, and each pass is far shorter than a 10 Hz observation period.
+    sim, seen, _ = run_on_virtual_wall_time(
+        world,
+        mocker,
+        lambda seconds: seconds + 0.006,
+        passes=60,
+        observation_hz=10,
+        max_burst_seconds=0,
+    )
+    assert sim.status()["dropped_ns"] > 0
+    published = sorted({stamp for stamp, _ in seen})
+    elapsed_s = (seen[-1][1] - seen[0][1]) / 1e9
+    assert 1 < len(published) <= elapsed_s * sim.config.observation_hz + 1
+
+
 def test_a_request_wake_between_steps_does_not_read_as_running_slow(mujoco_usd, world, mocker):
     # Every other sleep ends halfway, as a request's wake does: the world is then half a step behind its schedule.
     halves = iter([1, 0.5] * 50)

@@ -166,6 +166,8 @@ class SimModule(Module):
         self._sequences: dict[str, int] = {}
         self._expires: dict[str, int] = {}
         self._next_sample_ns = 0
+        # Monotonic seconds of the last acquisition, so a forced one after dropped time keeps to observation_hz.
+        self._sampled_at = -math.inf
         self._next_warning: dict[str, float] = {}
         # On wall time, sim time runs at speed times the wall clock, and so does the expected publication rate.
         self._publication_rate = PublicationRate(
@@ -432,6 +434,7 @@ class SimModule(Module):
         if self._sim_ns < self._next_sample_ns:
             return
         sample = self._inspect()
+        self._sampled_at = time.monotonic()
         try:
             self._observations.put_nowait(sample)
         except Full:
@@ -495,8 +498,11 @@ class SimModule(Module):
             self._process_operations()
             steps = self._wall.steps_due(self._sim_ns)
             if self._wall.fell_behind():
-                # The burst's first step is sampled, so dropping time never starves observers.
-                self._next_sample_ns = self._sim_ns
+                # The burst's first step is sampled, so dropping time never starves observers, at most at observation_hz.
+                if time.monotonic() - self._sampled_at >= 1 / (
+                    self.config.observation_hz * self.config.speed
+                ):
+                    self._next_sample_ns = self._sim_ns
                 with self._status_lock:
                     self._status["late_steps"] += 1
                 self._set_status(dropped_ns=self._wall.dropped_ns)
@@ -511,6 +517,9 @@ class SimModule(Module):
                 self._step()
                 # After the step, so a step's state is published before the loop sleeps to the next one.
                 self._sample_truth()
+                # A stop during the step leaves queued requests for the shutdown to reject.
+                if self._done.is_set():
+                    break
                 # Requests are served between steps, not after a whole burst.
                 self._process_operations()
             if steps:
