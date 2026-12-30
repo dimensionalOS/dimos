@@ -17,13 +17,14 @@
 import math
 
 from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.sim2.constants import NS_PER_SECOND
 
 
 class Acquisition:
     def __init__(self, hz: float) -> None:
         if not math.isfinite(hz) or hz <= 0:
             raise ValueError("sensor rate must be finite and positive")
-        self.period_ns = round(1e9 / hz)
+        self.period_ns = round(NS_PER_SECOND / hz)
         self.last_ns = -1
         self.next_ns = 0
 

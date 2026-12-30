@@ -698,12 +698,32 @@ def test_the_world_usd_names_its_assets_by_absolute_path(tmp_path, monkeypatch):
 
 
 def test_a_flood_of_commands_is_rejected_at_the_door(mocker):
+    warning = mocker.patch("dimos.sim2.modules.sim.logger.warning")
     module = SimModule(backend=MujocoBackend, max_arriving_commands=2)
     flood = mocker.Mock()
     for _ in range(5):
         module.submit(flood)
     assert module.status()["rejected_commands"] == 3
     assert module.status()["last_rejection"] == "too many commands arriving at once"
+    # One warning for the flood; its repeats only count.
+    warning.assert_called_once_with(
+        "Simulation command rejected", reason="too many commands arriving at once"
+    )
+    assert module.status()["repeated_warnings"] == 2
+    module.stop()
+
+
+def test_a_warning_logs_again_only_when_its_reason_changes(mocker):
+    warning = mocker.patch("dimos.sim2.modules.sim.logger.warning")
+    module = SimModule(backend=MujocoBackend)
+    for reason in ("stale", "stale", "unknown joint", "stale", "stale"):
+        module._warn("Simulation command rejected", reason, reason=reason)
+    assert [call.kwargs["reason"] for call in warning.call_args_list] == [
+        "stale",
+        "unknown joint",
+        "stale",
+    ]
+    assert module.status()["repeated_warnings"] == 2
     module.stop()
 
 
