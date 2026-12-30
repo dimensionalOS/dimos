@@ -127,7 +127,6 @@ def usd_with_mjc_servos(usd: str, root: Path | str | None = None) -> str:
         if prim.GetTypeName() == "MjcActuator"
         and (targets := prim.GetRelationship("mjc:target").GetTargets())
     }
-    changed = False
     for prim in list(stage.Traverse()):
         if not prim.IsA(pxr.UsdPhysics.Joint) or frame_path(prim) not in drives:
             continue
@@ -149,5 +148,4 @@ def usd_with_mjc_servos(usd: str, root: Path | str | None = None) -> str:
                 actuator.CreateAttribute(
                     f"mjc:forceRange:{suffix}", pxr.Sdf.ValueTypeNames.Double
                 ).Set(sign * float(maximum.Get()))
-        changed = True
-    return str(layer.ExportToString()) if changed else usd
+    return str(layer.ExportToString())
