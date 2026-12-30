@@ -289,7 +289,6 @@ and edit the filenames in `work/workspace.json` before the first review.
 ```sh skip
 dimos real2sim workspace survey work --views 8
 dimos real2sim tools --workspace work
-dimos real2sim run work --task "Model the workshop, including the open tray and each loose part. Test insertion and release."
 ```
 
 For `run`, install the agent alongside the same tools with
@@ -299,6 +298,10 @@ Node 24 or 26 and npm 11.10 or later. Run `dimos agent version` in the
 activated environment to install the locked Node dependencies and build
 the agent before working offline. Configure a model capable of reading
 images and using tools. Python wheels include both guides for other clients.
+
+```sh skip
+dimos real2sim run work --task "Model the workshop, including the open tray and each loose part. Test insertion and release."
+```
 
 The runner calls
 `dimos agent run --profile general --cwd …` twice, with separate conversation
@@ -500,8 +503,10 @@ For example, a window consists of several emitters. `relight` renders a
 fixed contribution and one basis per group, fits their powers jointly,
 then measures the result in the actual camera. The unmodified baseline
 competes with all refinements. Read `selected.lights.json` for rank,
-trials, exposures and raw errors. Set `UsdLux.ShadowAPI` explicitly
-on lights that cast shadows. Write a sibling layer to retain the assets.
+trials, exposures and raw errors. Lights cast shadows by default. Use
+`UsdLux.ShadowAPI` to disable them per light. For `relight` and `fit-pose`,
+extract textured USDZ files with their assets first. Provide the entry
+layer as input and write a sibling layer to retain the assets.
 
 ```sh skip
 dimos real2sim relight survey/capture survey/photos.json textured.usda lights.json selected.usda
@@ -532,7 +537,8 @@ and uncertainty. A passing result says nothing about a particular grasp,
 robot motion or real-world stability. Test at least one planted failure.
 
 `pack` flattens layers and references, localizes the assets, compiles the
-result, and writes a USDZ with an ASCII first entry. Use `--physics
+result, and writes a USDZ with an ASCII first entry. Keep textures and
+other files to be copied inside the source scene directory. Use `--physics
 measured.usda` to overlay a stronger layer before packing. Author measured
 mass and inertia on the rigid prim and bind a physics material with
 `physics:dynamicFriction` to contacts. Inspect `mass_kg` and

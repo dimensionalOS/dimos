@@ -99,8 +99,8 @@ def mounts(stage: Any, view: Data, floor: float) -> None:
     camera.CreateFocalLengthAttr(20.0)
     camera.CreateHorizontalApertureAttr(20 * w / fx)
     camera.CreateVerticalApertureAttr(20 * h / fx)
-    camera.CreateHorizontalApertureOffsetAttr(20 * (cx - w / 2) / fx)
-    camera.CreateVerticalApertureOffsetAttr(20 * (h / 2 - cy) / fx)
+    camera.CreateHorizontalApertureOffsetAttr(20 * (w / 2 - cx) / fx)
+    camera.CreateVerticalApertureOffsetAttr(20 * (cy - h / 2) / fx)
     settings = UsdRender.Settings.Define(stage, "/world/preview")
     settings.CreateResolutionAttr(Gf.Vec2i(w, h))
     settings.CreateCameraRel().SetTargets([camera.GetPath()])
@@ -366,7 +366,7 @@ def author(data: Data, survey: Path, folder: Path, textures: Path | None, errors
     photos = json.loads((survey / "photos.json").read_bytes())
     fit = photos["fit"]
     mounts(stage, photos["views"][fit[(len(fit) - 1) // 2]], data["floor"]["center_m"][2])
-    selected = [*fit[::3], fit[-1]]
+    selected = [*fit[:-1:3], fit[-1]]
     table = data["bench"]
     x1, x2 = table["x"]
     y1, y2 = table["y"]

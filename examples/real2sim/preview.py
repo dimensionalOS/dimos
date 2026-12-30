@@ -44,8 +44,8 @@ def review_camera(
         height=int(height),
         fx=float(fx),
         fy=float(fy),
-        cx=float(width / 2 + camera.GetHorizontalApertureOffsetAttr().Get() * fx / focal),
-        cy=float(height / 2 - camera.GetVerticalApertureOffsetAttr().Get() * fy / focal),
+        cx=float(width / 2 - camera.GetHorizontalApertureOffsetAttr().Get() * fx / focal),
+        cy=float(height / 2 + camera.GetVerticalApertureOffsetAttr().Get() * fy / focal),
     )
     mount = stage.GetPrimAtPath("/world/review")
     world_matrix = np.array(

@@ -50,7 +50,7 @@ def _errors() -> Iterator[None]:
 def guide(reviewer: bool = False) -> None:
     """Print the same installed reconstruction instructions the DimOS agent uses."""
     name = "review.txt" if reviewer else "author.txt"
-    path = resources.files("dimos.real2sim").joinpath("guides", name)
+    path = resources.files("dimos.real2sim").joinpath("guides").joinpath(name)
     typer.echo(path.read_text(encoding="utf-8"), nl=False)
 
 

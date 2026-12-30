@@ -61,9 +61,9 @@ def describe(predicted: np.ndarray, reference: np.ndarray, mask: np.ndarray) -> 
         observed=int(observed.sum()),
         paired=int(paired.sum()),
         missing=int((observed & ~paired).sum()),
-        median_signed_mm=float(np.median(error)),
-        median_abs_mm=float(np.median(np.abs(error))),
-        p95_abs_mm=float(np.percentile(np.abs(error), 95)),
+        median_signed_mm=float(np.median(error)) if error.size else None,
+        median_abs_mm=float(np.median(np.abs(error))) if error.size else None,
+        p95_abs_mm=float(np.percentile(np.abs(error), 95)) if error.size else None,
         within_20_mm=int((np.abs(error) <= 20).sum()),
     )
 
@@ -85,16 +85,20 @@ def evaluate(run: Path, rays: Path) -> Report:
         item: Report = {}
         for i, key in enumerate(NAMES, 1):
             a, b = (labels == i) & valid, (ids == i) & valid
-            assert a.any() and b.any(), (name, key)
+            union = int((a | b).sum())
             front, back = edge(a), edge(b)
-            discrepancy = np.concatenate([distance(front, back), distance(back, front)])
-            errors[key].append(discrepancy)
+            discrepancy = None
+            if front.any() and back.any():
+                discrepancy = np.concatenate([distance(front, back), distance(back, front)])
+                errors[key].append(discrepancy)
             item[key] = dict(
-                iou=int((a & b).sum()) / int((a | b).sum()),
+                iou=int((a & b).sum()) / union if union else None,
                 reference_pixels=int(a.sum()),
                 rendered_pixels=int(b.sum()),
-                boundary_mean_px=float(discrepancy.mean()),
-                boundary_p95_px=float(np.percentile(discrepancy, 95)),
+                boundary_mean_px=float(discrepancy.mean()) if discrepancy is not None else None,
+                boundary_p95_px=float(np.percentile(discrepancy, 95))
+                if discrepancy is not None
+                else None,
                 depth=describe(rendered, depth, a),
             )
         results[name] = dict(
@@ -103,22 +107,31 @@ def evaluate(run: Path, rays: Path) -> Report:
             selected_lidar=describe(measured, depth, (measured > 0) & valid),
         )
     for key in NAMES:
-        e = np.concatenate(errors[key])
+        boundary = np.concatenate(errors[key]) if errors[key] else None
+        scores_by_view = [r["objects"][key]["iou"] for r in results.values()]
+        ious = [value for value in scores_by_view if value is not None]
         summary[key] = dict(
-            mean_iou=float(np.mean([r["objects"][key]["iou"] for r in results.values()])),
-            boundary_mean_px=float(e.mean()),
-            boundary_p95_px=float(np.percentile(e, 95)),
+            mean_iou=float(np.mean(ious)) if ious else None,
+            boundary_mean_px=float(boundary.mean()) if boundary is not None else None,
+            boundary_p95_px=float(np.percentile(boundary, 95)) if boundary is not None else None,
         )
     for kind in ["dense", "selected_lidar"]:
         rows = [r[kind] for r in results.values()]
         total = {
             k: sum(r[k] for r in rows) for k in ("observed", "paired", "missing", "within_20_mm")
         }
+        paired = [r for r in rows if r["paired"]]
         summary[kind] = dict(
             **total,
-            within_20_mm_per_observation=total["within_20_mm"] / total["observed"],
-            median_of_frame_medians_mm=float(np.median([r["median_abs_mm"] for r in rows])),
-            median_of_frame_p95_mm=float(np.median([r["p95_abs_mm"] for r in rows])),
+            within_20_mm_per_observation=total["within_20_mm"] / total["observed"]
+            if total["observed"]
+            else None,
+            median_of_frame_medians_mm=float(np.median([r["median_abs_mm"] for r in paired]))
+            if paired
+            else None,
+            median_of_frame_p95_mm=float(np.median([r["p95_abs_mm"] for r in paired]))
+            if paired
+            else None,
         )
     return dict(scene_revision=scores["scene_revision"], summary=summary, views=results)
 
@@ -131,6 +144,6 @@ if __name__ == "__main__":
     args = cli.parse_args()
     measured = evaluate(args.run, args.rays)
     with args.output.open("x") as stream:
-        json.dump(measured, stream, indent=2)
+        json.dump(measured, stream, indent=2, allow_nan=False)
         stream.write("\n")
     print(json.dumps(measured["summary"], indent=2))
