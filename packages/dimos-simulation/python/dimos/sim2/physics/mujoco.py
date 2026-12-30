@@ -76,7 +76,6 @@ class MujocoBackend:
         dt_ns: int,
         gravity_world: tuple[float, float, float] = STANDARD_GRAVITY,
     ) -> None:
-        self.usd = scene.usd
         if scene.source_path is not None and not scene.source_path.is_absolute():
             # Absolute, so a cached copy of the layer still finds the files beside the scene.
             scene = UsdModel.from_layer(scene.usd, scene.source_path.absolute())
