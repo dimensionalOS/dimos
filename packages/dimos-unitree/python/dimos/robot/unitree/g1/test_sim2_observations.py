@@ -104,8 +104,8 @@ def g1_measurements(deployed_g1):
             ("joint_state", JointState),
             ("tf", TFMessage),
         ):
-            # Four modules publish TF at 50 Hz: keep the scan start through renderer startup and the first map.
-            samples[topic] = deque(maxlen=1000 if topic == "tf" else 100)
+            # TF keeps every message, so the scan's start stays findable however long startup takes.
+            samples[topic] = deque() if topic == "tf" else deque(maxlen=100)
             transport = deployed_g1.transports[(topic, message)]
             cleanup.callback(transport.stop)
             cleanup.callback(transport.subscribe(samples[topic].append))
