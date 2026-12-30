@@ -42,13 +42,14 @@ logger = setup_logger()
 
 
 def m20_camera(
-    calibration: Path, width: int, height: int, hz: float, frame_id: str
+    calibration: Path, width: int | None, height: int | None, hz: float, frame_id: str
 ) -> CameraConfig:
-    """A color camera with a real M20 camera's ``calibration`` (a ROS camera_calibration YAML) scaled to ``width`` x ``height``, its optical frame ``frame_id``, mounted on a camera frame (x forward, z up)."""
+    """A color camera with a real M20 camera's ``calibration`` (a ROS camera_calibration YAML) scaled to ``width`` x ``height`` (None: the calibration's own size), its optical frame ``frame_id``, mounted on a camera frame (x forward, z up)."""
+    lens = CameraInfo.from_yaml(str(calibration), frame_id)
+    width, height = width or lens.width, height or lens.height
     # Its frames go to H.264 as yuv420p, which halves both dimensions for color.
     if width % 2 or height % 2:
         raise ValueError(f"an M20 camera's size must be even for H.264, got {width}x{height}")
-    lens = CameraInfo.from_yaml(str(calibration), frame_id)
     across, down = width / lens.width, height / lens.height
     return CameraConfig(
         frame_id,
@@ -95,8 +96,8 @@ class M20H264EncoderSimConfig(ModuleConfig):
     fps: float = Field(default=10.0, gt=0)
     # Frames per keyframe; None: one keyframe a second, as the real one's gop 30 at 30 fps.
     gop: int | None = Field(default=None, ge=1)
-    # Encoder threads (0: the codec's own choice; libx264 starts 1.5 per core, mostly idle at this size and rate).
-    threads: int = Field(default=1, ge=0)
+    # Encoder threads (0: the codec's own choice, 1.5 per core, which a 1080p stream needs to keep up; set 1 for a small stream, where they idle).
+    threads: int = Field(default=0, ge=0)
     # libx264's speed preset: a slower one makes smaller packets for the same quality, at more CPU per frame.
     preset: str = "veryfast"
     # libx264's tuning: zerolatency sends each frame's packet as it is encoded, as a live stream needs; "" for none.
