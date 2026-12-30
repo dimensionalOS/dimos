@@ -2,8 +2,12 @@ package world_msgs;
 
 // Targets for one command interface, one value per joint id.
 struct JointCommand {
-    // "position", "velocity", "effort", ...
-    string interface_name;
+    const int8_t POSITION = 0;
+    const int8_t VELOCITY = 1;
+    const int8_t EFFORT = 2;
+
+    // Which quantity values are targets for: POSITION, VELOCITY or EFFORT above
+    int8_t interface;
     int32_t joint_ids_length;
     int64_t joint_ids[joint_ids_length];
     int32_t values_length;
