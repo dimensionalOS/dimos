@@ -52,7 +52,7 @@ def view(frame: str, **fields) -> CameraConfig:
 
 
 @pytest.fixture
-def make_renderer(world):
+def make_renderer(world, mujoco_usd):
     with ExitStack() as cleanup:
 
         def load(cameras, scene=world):
@@ -595,7 +595,7 @@ def test_a_normalized_or_zero_angle_sun_is_lit_by_its_strength_and_a_dark_dome_a
     assert all(light.intensity == 0 for light in dark.lights)
 
 
-def test_a_cancelled_renderer_launches_no_worker_until_closed(world):
+def test_a_cancelled_renderer_launches_no_worker_until_closed(world, mujoco_usd):
     renderer = MujocoRenderer()
     cameras = (view("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"),)
     try:

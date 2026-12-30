@@ -37,7 +37,7 @@ pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.
 
 
 @pytest.fixture
-def lidar(world):
+def lidar(world, mujoco_usd):
     module = SimLidarModule(
         scene=world,
         usd=world,
@@ -64,7 +64,9 @@ class _UncompilableGpu(GpuRaySceneRaycaster):
         """Nothing was loaded."""
 
 
-def test_auto_lidar_falls_back_to_mujoco_when_the_gpu_fails_and_embree_is_missing(world, mocker):
+def test_auto_lidar_falls_back_to_mujoco_when_the_gpu_fails_and_embree_is_missing(
+    world, mujoco_usd, mocker
+):
     mocker.patch.object(lidar_module, "ray_scene_native", side_effect=ImportError("no Embree"))
     module = SimLidarModule(
         scene=world,

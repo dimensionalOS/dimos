@@ -63,7 +63,7 @@ def moon(world: UsdModel) -> UsdModel:
 
 
 @pytest.fixture
-def deployed_world(mujoco_usd, world, tmp_path, monkeypatch):
+def deployed_world(mujoco_usd, world, tmp_path, monkeypatch, command_horizon_ns):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     imu = SimImuModule.attach(SensorScene.mounts.imu, sensor=ImuConfig("imu")).remappings(
@@ -77,7 +77,12 @@ def deployed_world(mujoco_usd, world, tmp_path, monkeypatch):
     )
     blueprint = autoconnect(
         SensorScene.blueprint(usd=moon(world), instance_name="scene"),
-        SimModule.blueprint(backend=MujocoBackend, joint_ids=(_JOINT,)),
+        SimModule.blueprint(
+            backend=MujocoBackend,
+            joint_ids=(_JOINT,),
+            # The command fixture's commands last this long; the default horizon would refuse them.
+            max_command_horizon_ns=command_horizon_ns,
+        ),
         imu,
         camera,
         lidar,

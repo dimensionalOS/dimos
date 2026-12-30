@@ -170,7 +170,7 @@ def test_queued_sweep_cannot_cross_a_world_reset(world, poses, request):
     assert not lidar.messages
 
 
-def test_native_renderer_hides_only_the_casting_lidars_housing(world, request):
+def test_native_renderer_hides_only_the_casting_lidars_housing(world, mujoco_usd, request):
     render = LidarRenderModule(
         raycaster=RaySceneRaycaster, lidars=("left", "right"), sim_step_ns=STEP_NS
     )
