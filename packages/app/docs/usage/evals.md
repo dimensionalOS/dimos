@@ -1,3 +1,7 @@
+---
+description: "Run and grade dimOS agent eval suites with dimos evals or EvalRunner, starting from offline SQLite replay datasets, blind ablations, or simulation."
+---
+
 # Evals
 
 ## Terminology

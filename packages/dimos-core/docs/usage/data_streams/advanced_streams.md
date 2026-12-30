@@ -1,3 +1,7 @@
+---
+description: "Handle fast sensors and slow subscribers with backpressure(), periodic latest-value control updates, and synchronous getter_hot() or getter_cold() reads."
+---
+
 # Advanced Stream Handling
 
 > **Prerequisite:** Read [ReactiveX Fundamentals](/packages/dimos-core/docs/usage/data_streams/reactivex.md) first for Observable basics.

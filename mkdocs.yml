@@ -120,6 +120,7 @@ plugins:
   - minify:
       minify_html: true
   # retired usage/sensor_streams/ guides moved to usage/data_streams/
+  # plus other moved/replaced guides and route aliases
   - redirects:
       redirect_maps:
         usage/sensor_streams/index.md: usage/data_streams/index.md
@@ -128,3 +129,13 @@ plugins:
         usage/sensor_streams/reactivex.md: usage/data_streams/reactivex.md
         usage/sensor_streams/storage_replay.md: usage/data_streams/storage_replay.md
         usage/sensor_streams/temporal_alignment.md: usage/data_streams/temporal_alignment.md
+        # route aliases for platform and safety pages
+        robots/unitree-go2.md: platforms/quadruped/go2/index.md
+        platforms/safety/galaxea-r1-pro.md: platforms/safety/r1pro.md
+        # web guides moved from usage/ to web/ (da5f4d50c3)
+        usage/web_sdk.md: web/web_sdk.md
+        usage/relay_hosting.md: web/relay_hosting.md
+        # Go2 relocalization guide replaced by permanent-map guide (0ed5c31220)
+        capabilities/navigation/relocalization.md: capabilities/navigation/go2/index.md
+        # Mintlify welcome page replaced by root index.md (39868cc6f6)
+        introduction.md: index.md

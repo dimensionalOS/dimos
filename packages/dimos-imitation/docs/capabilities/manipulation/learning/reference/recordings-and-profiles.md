@@ -1,3 +1,7 @@
+---
+description: "An imitation recording needs schema.json and an MCAP or SQLite payload. Learn how CollectionProfile declares stream alignment and how LeRobot names features."
+---
+
 # Recordings and profiles
 
 ## Recording directory
