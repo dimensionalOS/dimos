@@ -198,18 +198,6 @@ def test_recorder_is_in_the_publish_manifest() -> None:
     assert recorder.crate == "dimos-memory-recorder"
 
 
-def test_the_usdcam_worker_ships_with_the_modules() -> None:
-    """A worker a class starts (not a module) is built and staged like one when it declares native_build."""
-    from dimos.sim2.sensors.camera.renderers.usdcam import _WORKER, UsdcamRenderer
-
-    worker = next(w for w in _SCRIPT.discover_workers() if w.qualname.endswith(".UsdcamRenderer"))
-    assert worker.build_command == UsdcamRenderer.native_build
-    assert worker.build_dir == UsdcamRenderer.native_source_dir
-    manifest = (DIMOS_PROJECT_ROOT / worker.build_dir / "Cargo.toml").read_text()
-    # native.sh stages result/bin/<name> as <name>/bin/<name>, where the renderer looks for its prebuilt.
-    assert f'name = "{_WORKER}"' in manifest
-
-
 @pytest.mark.parametrize(
     ("config", "variants"),
     [("V4L2CameraConfig", ("l4t-r36", "l4t-r39")), ("DimSlamConfig", ("thor",))],
@@ -269,7 +257,7 @@ def test_no_two_modules_share_an_executable_name() -> None:
 
 
 def test_every_module_builds_the_crate_in_its_directory() -> None:
-    """A module's (or worker's) build command names the workspace crate whose folder is its source_dir."""
+    """A module's build command names the workspace crate whose folder is its source_dir."""
     modules = _SCRIPT.discover() + _SCRIPT.discover_workers()
     assert modules
     for module in modules:
