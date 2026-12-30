@@ -201,10 +201,10 @@ def _clip_mesh(
     face_of = np.repeat(np.arange(len(counts)), counts)
     keep_face = np.ones(len(counts), dtype=bool)
     np.logical_and.at(keep_face, face_of, inside[indices])
-    if not keep_face.any() or len(np.unique(indices[keep_face[face_of]])) < MESH_MIN_POINTS:
-        return False
     keep_corner = keep_face[face_of]
     used = np.unique(indices[keep_corner])
+    if not keep_face.any() or len(used) < MESH_MIN_POINTS:
+        return False
     remap = np.full(len(points), -1, dtype=np.int64)
     remap[used] = np.arange(len(used))
     mesh.GetPointsAttr().Set(Vt.Vec3fArray.FromNumpy(points[used].astype(np.float32)))
@@ -323,10 +323,7 @@ def _objects_with_colliders(stage: Any, depth: int) -> set[str]:
         return objects
     for prim in stage.Traverse():
         if prim.HasAPI(UsdPhysics.CollisionAPI) and prim.GetPath().pathElementCount > depth:
-            path = prim.GetPath()
-            while path.pathElementCount > depth:
-                path = path.GetParentPath()
-            objects.add(str(path))
+            objects.add(_object_of(prim, depth))
     return objects
 
 

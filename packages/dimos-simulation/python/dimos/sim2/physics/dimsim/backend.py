@@ -38,7 +38,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.description import scene_gravity
 from dimos.sim2.mujoco.names import short_names
-from dimos.sim2.physics.dimsim.scene import PURPOSES, stage_bodies
+from dimos.sim2.physics.dimsim.scene import PURPOSES, authored_mass, stage_bodies
 from dimos.sim2.projection import LAYOUT, property_row
 from dimos.sim2.state import (
     ANGULAR_ACCELERATION,
@@ -111,7 +111,7 @@ class DimSimBackend:
         # A mount role need not be the underlying prim path.
         mounts = {name: path for path, name in self._frames.items()}
         paths = {name: mounts.get(name, name) for name in self._robots}
-        bodies, meshes = stage_bodies(pxr, self._stage, exclude=paths.values())
+        bodies, meshes = stage_bodies(pxr, self._stage, self._frames, exclude=paths.values())
         robots = {name: self._robot(name, path) for name, path in paths.items()}
         self._servos = {name: s for name, (s, _) in robots.items()}
         self._mounts = self._mounted_frames()
@@ -526,11 +526,7 @@ def _pose(pxr: Any, prim: Any) -> tuple[float, ...]:
 
 
 def _robot_mass(pxr: Any, prims: Iterable[Any]) -> float:
-    total = 0.0
-    for prim in prims:
-        attribute = pxr.UsdPhysics.MassAPI(prim).GetMassAttr()
-        if attribute and attribute.HasAuthoredValue():
-            total += float(attribute.Get() or 0.0)
+    total = authored_mass(pxr, prims)
     if total <= 0:
         raise ValueError(
             "a dimsim robot pushes what it walks into as hard as its mass, and this one has none in its USD"

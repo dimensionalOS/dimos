@@ -36,13 +36,14 @@ from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+
+# The sim2 conftest.py fixtures, which a test of another package does not see.
+from dimos.sim2.conftest import mujoco_usd, world  # noqa: F401
 from dimos.sim2.constants import NS_PER_SECOND
-import dimos.sim2.description
 from dimos.sim2.modules.sim import SimConfig, SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.lidar.body_poses import poses_by_id
 from dimos.sim2.state import entity_ids, hashed_id
-from dimos.utils.usd_utils.pxr import load_pxr
 
 if TYPE_CHECKING:
     from dimos.core.rpc_client import ModuleProxy
@@ -55,21 +56,6 @@ _PHYSICS_STEP_NS = SimConfig.model_fields["dt_ns"].default
 _STEP_NS = 100_000_000
 # A push target lasts as long as the simulator accepts, so no host stall can expire it before its physics steps run; the next action replaces it.
 _TARGET_LIFETIME_NS = SimConfig.model_fields["max_command_horizon_ns"].default
-
-
-# The two fixtures of the sim2 conftest.py, which a test of another package does not see.
-@pytest.fixture(scope="session")
-def mujoco_usd() -> None:
-    """Only native scene compilation needs this optional MuJoCo extension, loaded through load_pxr (after Drake)."""
-    pytest.importorskip("pxr")
-    load_pxr()
-    pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
-
-
-@pytest.fixture
-def world() -> UsdModel:
-    fixtures = Path(dimos.sim2.description.__file__).parent / "fixtures"
-    return UsdModel.from_file(fixtures / "pushers.usda")
 
 
 class PushEvalConfig(EnvironmentConfig):

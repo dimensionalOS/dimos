@@ -150,25 +150,31 @@ class LidarSweep:
             self._count("gaps")
         return timing
 
+    def held(self, stamp: int) -> WorldState | None:
+        """The latest sample at or before ``stamp`` (simulation ns); None, counted as a gap, when there is none recent enough."""
+        entry = next((entry for entry in reversed(self._history) if entry[0] <= stamp), None)
+        if entry is None or stamp - entry[0] > self.sensor.max_pose_gap_ns:
+            self._count("gaps")
+            return None
+        return entry[1]
+
     def cast(self, start: int) -> tuple[PointCloud2, PointCloud2 | None] | None:
         """The sweep from ``start`` (simulation ns): its points in the lidar's frame, and their world-frame truth, stamped on the wall clock; None on a pose gap."""
         sensor = self.sensor
-        duration = round(1e9 / sensor.scan_hz)
-        directions, offsets, lines = self._pattern.rays(start, duration)
+        directions, offsets, lines = self._pattern.rays(start, self._sampling.period_ns)
         if not offsets.size:
             return None
         # Piecewise-held geometry at a bounded physical sample interval; each point keeps its actual acquisition time, never scan-publication time.
         interval = round(1e9 / sensor.motion_hz)
         buckets = offsets // interval
         raw_points, world_points, times, channels = [], [], [], []
-        for bucket in np.unique(buckets):
-            indices = np.flatnonzero(buckets == bucket)
+        # Each bucket's rays, in firing order.
+        order = np.argsort(buckets, kind="stable")
+        for indices in np.split(order, np.flatnonzero(np.diff(buckets[order])) + 1):
             stamp = start + int(offsets[indices[0]])
-            entry = next((entry for entry in reversed(self._history) if entry[0] <= stamp), None)
-            if entry is None or stamp - entry[0] > sensor.max_pose_gap_ns:
-                self._count("gaps")
+            state = self.held(stamp)
+            if state is None:
                 return None
-            state = entry[1]
             self.raycaster.set_poses(state)
             pose = pose_array(poses_by_id(state)[sensor.frame_id])
             rotation = Rotation.from_quat(pose[3:]).as_matrix()

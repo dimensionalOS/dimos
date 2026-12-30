@@ -12,22 +12,21 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The M20 cameras' sim twin: each camera rendered by sim2's camera renderer and sent as H.264, as the real ones are. The real ``RockchipH264Cameras`` publishes ``front_camera`` / ``rear_camera`` (H.264 ``CompressedVideo``) and their ``*_camera_info``. Here each camera is sim2's color camera on its M20 mount (``camera_info`` straight onto ``<mount>_info``), its frames encoded by an ``M20H264EncoderSim`` onto ``<mount>``."""
+"""The M20 cameras' sim twin: each camera rendered by sim2's camera renderer and sent as H.264, as the real ones are. The real ``RockchipH264Cameras`` publishes ``front_camera`` / ``rear_camera`` (H.264 ``CompressedVideo``) and their ``*_camera_info``. Here each camera is sim2's color camera on its M20 mount, publishing ``<mount>`` and ``<mount>_info``: its renderer, ``M20CameraRenderModule``, draws its frames and sends them H.264-encoded on its outputs."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from fractions import Fraction
 import math
 from pathlib import Path
 import threading
-from typing import Any
+from typing import Any, cast
 
 import av
-from pydantic import Field
+from pydantic import BaseModel, Field
 
-from dimos.core.core import rpc
-from dimos.core.module import Module, ModuleConfig
-from dimos.core.stream import In, Out
+from dimos.core.stream import Out, Transport
 from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264CamerasConfig
 from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
@@ -35,7 +34,11 @@ from dimos.msgs.sensor_msgs.Image import Image
 from dimos.robot.deeprobotics.m20.sim2.constants import VIDEO_RATE_DENOMINATOR
 from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.sensors.camera.config import CameraConfig
-from dimos.sim2.sensors.camera.modules.camera import _SimCameraDevice
+from dimos.sim2.sensors.camera.modules.camera import CameraModuleConfig, _SimCameraDevice
+from dimos.sim2.sensors.camera.modules.render_module import (
+    CameraRenderConfig,
+    CameraRenderModule,
+)
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -73,10 +76,15 @@ def m20_camera(
 CALIBRATION_DIR = Path(__file__).parent.parent / "calibration"
 
 
-class M20CameraSim(_SimCameraDevice):
-    """A color camera on an M20 camera mount; give it ``sensor=m20_camera(...)``. Its frames leave raw, for the encoder (sim2 has raw RGB-D and JPEG color devices, not raw color alone)."""
+class M20CameraSimConfig(CameraModuleConfig):
+    renderer_name: str = "M20CameraRenderModule"
 
-    color_image: Out[Image]
+
+class M20CameraSim(_SimCameraDevice):
+    """A color camera on an M20 camera mount; give it ``sensor=m20_camera(...)``. Its color leaves as H.264, which its renderer (``M20CameraRenderModule``) encodes."""
+
+    config: M20CameraSimConfig
+    color_image: Out[CompressedVideo]
 
 
 def scaled_bitrate_bps(width: int, height: int, fps: float) -> int:
@@ -87,13 +95,11 @@ def scaled_bitrate_bps(width: int, height: int, fps: float) -> int:
     return round(real_bitrate_bps * width * height * fps / real_pixel_rate)
 
 
-class M20H264EncoderSimConfig(ModuleConfig):
+class H264Settings(BaseModel):
     # The stream's bitrate; None: the real encoder's for the frames' size and rate (scaled_bitrate_bps). Set it to match a real stream of another size or quality.
     bitrate_bps: int | None = Field(default=None, gt=0)
     # The real encoder's bps-max: its rate may peak at this share of the bitrate.
     peak_bitrate_ratio: float = Field(default=1.25, ge=1.0)
-    # The frames' rate (the camera's hz): rate control gives each frame the bitrate / fps.
-    fps: float = Field(default=10.0, gt=0)
     # Frames per keyframe; None: one keyframe a second, as the real one's gop 30 at 30 fps.
     gop: int | None = Field(default=None, ge=1)
     # Encoder threads (0: the codec's own choice, 1.5 per core, which a 1080p stream needs to keep up; set 1 for a small stream, where they idle).
@@ -104,16 +110,11 @@ class M20H264EncoderSimConfig(ModuleConfig):
     tune: str = "zerolatency"
 
 
-class M20H264EncoderSim(Module):
-    """Raw frames in (``image``), H.264 packets out (``video``), as the Rockchip encoder sends them."""
+class H264Stream:
+    """One camera's frames to H.264 packets at ``fps`` (rate control gives each frame the bitrate / fps), as the Rockchip encoder sends them."""
 
-    config: M20H264EncoderSimConfig
-    image: In[Image]
-    video: Out[CompressedVideo]
-
-    def __init__(self, **kwargs: Any) -> None:
-        super().__init__(**kwargs)
-        self._lock = threading.Lock()
+    def __init__(self, settings: H264Settings, fps: float) -> None:
+        self._settings, self._fps = settings, fps
         self._codec: Any = None
         # Each frame still in the encoder, by pts: its stamp and frame_id, as its packet may leave on a later frame.
         self._pending: dict[int, tuple[float, str]] = {}
@@ -122,60 +123,148 @@ class M20H264EncoderSim(Module):
         self._last_pts: int
 
     def _open(self, image: Image) -> Any:
+        settings = self._settings
         codec = av.CodecContext.create("libx264", "w")
         codec.width, codec.height = image.width, image.height
         codec.pix_fmt = "yuv420p"
-        bitrate_bps = self.config.bitrate_bps or scaled_bitrate_bps(
-            image.width, image.height, self.config.fps
+        bitrate_bps = settings.bitrate_bps or scaled_bitrate_bps(
+            image.width, image.height, self._fps
         )
         codec.bit_rate = bitrate_bps
-        codec.gop_size = self.config.gop or max(1, round(self.config.fps))
+        codec.gop_size = settings.gop or max(1, round(self._fps))
         # Nanoseconds, the unit of the frames' stamps, so each pts is its frame's time.
         codec.time_base = Fraction(1, NS_PER_SECOND)
         # Without it libx264 takes the rate as 1 / time_base (1e9 fps) and gives each frame almost no bits.
-        codec.framerate = Fraction(self.config.fps).limit_denominator(VIDEO_RATE_DENOMINATOR)
-        codec.thread_count = self.config.threads
+        codec.framerate = Fraction(self._fps).limit_denominator(VIDEO_RATE_DENOMINATOR)
+        codec.thread_count = settings.threads
         # repeat-headers lets a viewer that joins late decode; maxrate/bufsize hold the real encoder's near-constant rate, peaking at bps-max over a second.
-        peak = str(round(bitrate_bps * self.config.peak_bitrate_ratio))
+        peak = str(round(bitrate_bps * settings.peak_bitrate_ratio))
         options = {
-            "preset": self.config.preset,
+            "preset": settings.preset,
             "repeat-headers": "1",
             "maxrate": peak,
             "bufsize": peak,
         }
-        codec.options = {**options, "tune": self.config.tune} if self.config.tune else options
+        codec.options = {**options, "tune": settings.tune} if settings.tune else options
         self._start_ts, self._last_pts = image.ts, -1
         return codec
 
-    def _publish(self, packets: Any) -> None:
+    def _packets(self, packets: Any) -> list[CompressedVideo]:
+        sent = []
         for packet in packets:
             ts, frame_id = self._pending.pop(packet.pts)
-            self.video.publish(
-                CompressedVideo(bytes(packet), format="h264", frame_id=frame_id, ts=ts)
-            )
+            sent.append(CompressedVideo(bytes(packet), format="h264", frame_id=frame_id, ts=ts))
+        return sent
 
-    def _flush(self) -> None:
-        if self._codec is not None:
-            self._publish(self._codec.encode(None))
-            self._codec = None
+    def flush(self) -> list[CompressedVideo]:
+        """The packets of every frame still in the encoder; the next frame opens a new stream."""
+        if self._codec is None:
+            return []
+        packets = self._packets(self._codec.encode(None))
+        self._codec = None
+        return packets
 
-    async def handle_image(self, image: Image) -> None:
-        with self._lock:
-            if self._codec is None or (self._codec.width, self._codec.height) != (
-                image.width,
-                image.height,
-            ):
-                self._flush()
-                self._codec = self._open(image)
-            frame = av.VideoFrame.from_ndarray(image.to_rgb().as_numpy(), format="rgb24")
-            # A frame stamped no later than the last still gets a later pts, as the encoder needs.
-            frame.pts = max(self._last_pts + 1, round((image.ts - self._start_ts) * NS_PER_SECOND))
-            self._last_pts = frame.pts
-            self._pending[frame.pts] = (image.ts, image.frame_id)
-            self._publish(self._codec.encode(frame))
+    def encode(self, image: Image) -> list[CompressedVideo]:
+        """The packets ``image`` lets out: its own, or (with lookahead) earlier frames'."""
+        sent = []
+        if self._codec is None or (self._codec.width, self._codec.height) != (
+            image.width,
+            image.height,
+        ):
+            sent = self.flush()
+            self._codec = self._open(image)
+        frame = av.VideoFrame.from_ndarray(image.to_rgb().as_numpy(), format="rgb24")
+        # A frame stamped no later than the last still gets a later pts, as the encoder needs.
+        frame.pts = max(self._last_pts + 1, round((image.ts - self._start_ts) * NS_PER_SECOND))
+        self._last_pts = frame.pts
+        self._pending[frame.pts] = (image.ts, image.frame_id)
+        return sent + self._packets(self._codec.encode(frame))
 
-    @rpc
+
+class _H264Output:
+    """A camera's color output that sends its frames as H.264, encoded on a thread of its own so the next render need not wait; a frame still waiting when a newer one comes is dropped (``dropped`` is called)."""
+
+    def __init__(
+        self,
+        transport: Transport[CompressedVideo],
+        stream: H264Stream,
+        dropped: Callable[[], None],
+        failed: Callable[[Exception], None],
+    ) -> None:
+        self._transport, self._stream = transport, stream
+        self._dropped, self._failed = dropped, failed
+        self._waiting: Image | None = None
+        self._stopping = False
+        self._ready = threading.Condition()
+        self._thread = threading.Thread(target=self._run, name="m20-h264", daemon=True)
+        self._thread.start()
+
+    def publish(self, image: Image) -> None:
+        with self._ready:
+            if self._waiting is not None:
+                self._dropped()
+            self._waiting = image
+            self._ready.notify()
+
+    def _run(self) -> None:
+        while True:
+            with self._ready:
+                while self._waiting is None and not self._stopping:
+                    self._ready.wait()
+                image, self._waiting = self._waiting, None
+            try:
+                # Stopping, every frame sent: what the encoder still holds goes out last.
+                packets = self._stream.flush() if image is None else self._stream.encode(image)
+                for packet in packets:
+                    self._transport.publish(packet)
+            except Exception as error:
+                self._failed(error)
+            if image is None:
+                return
+
     def stop(self) -> None:
-        with self._lock:
-            self._flush()
-        super().stop()
+        with self._ready:
+            self._stopping = True
+            self._ready.notify()
+        self._thread.join()
+        self._transport.stop()
+
+
+class M20CameraRenderConfig(CameraRenderConfig):
+    # The Rockchip encoder's settings, which both cameras' streams share; each stream's rate is its camera's.
+    h264: H264Settings = H264Settings()
+
+
+class M20CameraRenderModule(CameraRenderModule):
+    """sim2's camera renderer sending each M20 camera twin's color as H.264 on the twin's own output, as the real ``RockchipH264Cameras`` does: no raw frames leave it."""
+
+    config: M20CameraRenderConfig
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._stats["dropped_encodes"] = 0
+
+    def _bind(self, device_name: str, device: Any) -> None:
+        super()._bind(device_name, device)
+        with self._bindings_lock:
+            # A stop while binding may have dropped it already.
+            frame = self._frames.get(device_name)
+            if frame is None:
+                return
+            color, depth, info = self._outputs[frame]
+            if color is not None:
+                stream = H264Stream(self.config.h264, self._cameras[frame].hz)
+                encoded = _H264Output(
+                    color, stream, lambda: self.count("dropped_encodes"), self._send_failed
+                )
+                # Published to and stopped as the transport it wraps.
+                self._outputs[frame] = (cast("Transport[Any]", encoded), depth, info)
+
+    def _send_failed(self, error: Exception) -> None:
+        """An encoded frame not sent, logged once per new error."""
+        with self._stats_lock:
+            repeated = self._stats["error"] == repr(error)
+            self._stats["error"] = repr(error)
+            self._stats["publish_errors"] += 1
+        if not repeated:
+            logger.error("Camera frame not sent", error=repr(error))

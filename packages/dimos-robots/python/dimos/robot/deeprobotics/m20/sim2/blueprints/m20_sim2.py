@@ -64,8 +64,8 @@ from dimos.robot.deeprobotics.m20.sim2.scenes.modules.aic_loop import AIC_LOOP_L
 from dimos.robot.deeprobotics.m20.sim2.sensors.modules.airy import M20AirySim, M20AirySimConfig
 from dimos.robot.deeprobotics.m20.sim2.sensors.modules.cameras import (
     CALIBRATION_DIR,
+    M20CameraRenderModule,
     M20CameraSim,
-    M20H264EncoderSim,
     m20_camera,
 )
 from dimos.robot.deeprobotics.m20.sim2.sensors.modules.lidar_render import M20LidarRenderModule
@@ -74,7 +74,6 @@ from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.devices import SIM_STREAMS, on_mount
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
-from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer, MujocoRenderSettings
 from dimos.sim2.sensors.camera.renderers.usdcam import (
     UsdcamRenderer,
@@ -163,9 +162,8 @@ class M20CamerasConfig(BaseModel):
 def m20_cameras(
     spawn: Mount, environment: str | None = None, config: M20CamerasConfig | None = None
 ) -> MetaBlueprint:
-    """Both camera twins on ``spawn``'s M20 onto the topics the real ones use (``<mount>``, ``<mount>_info``), their renderer and encoders. The ``CameraRenderer`` choice draws them with usdcam (``environment``, the scene's textured original, in place of its own) or MuJoCo Filament (the scene as physics has it)."""
+    """Both camera twins on ``spawn``'s M20 onto the topics the real ones use (``<mount>``, ``<mount>_info``) and their renderer, which sends their frames as H.264. The ``CameraRenderer`` choice draws them with usdcam (``environment``, the scene's textured original, in place of its own) or MuJoCo Filament (the scene as physics has it)."""
     config = config or M20CamerasConfig()
-    raws = {topic: f"_{topic}_raw" for topic in CAMERA_MOUNTS}
     names = tuple(
         f"{spawn.name}/{mount.name}/{M20CameraSim.name}" for mount in CAMERA_MOUNTS.values()
     )
@@ -185,12 +183,12 @@ def m20_cameras(
                     tf_hz=config.hz,
                 ).remappings(
                     [
-                        (M20CameraSim, "color_image", raws[topic]),
+                        (M20CameraSim, "color_image", topic),
                         (M20CameraSim, "camera_info", f"{topic}_info"),
                     ]
                 ),
                 mount,
-                shared={raws[topic], f"{topic}_info"},
+                shared={topic, f"{topic}_info"},
             )
             for topic, mount in CAMERA_MOUNTS.items()
         )
@@ -200,14 +198,14 @@ def m20_cameras(
         on_mount(
             cameras.solidify(),
             spawn,
-            shared={*raws.values(), *(f"{name}_info" for name in raws)},
+            shared={*CAMERA_MOUNTS, *(f"{topic}_info" for topic in CAMERA_MOUNTS)},
         ),
         ChoiceAtom(
             name="CameraRenderer",
             # MuJoCo Filament where usdcam's worker is neither prebuilt beside the native modules nor buildable here.
             default="usdcam" if usdcam_worker_available() else "mujoco",
             choices={
-                "usdcam": CameraRenderModule.blueprint(
+                "usdcam": M20CameraRenderModule.blueprint(
                     renderer=partial(
                         UsdcamRenderer,
                         environment=environment,
@@ -220,19 +218,13 @@ def m20_cameras(
                     # usdcam draws the calibration's fisheye, so camera_info carries it as the real driver's does
                     draws_distortion=True,
                 ),
-                "mujoco": CameraRenderModule.blueprint(
+                "mujoco": M20CameraRenderModule.blueprint(
                     renderer=partial(
                         MujocoRenderer, MujocoRenderSettings(dome_lux=config.dome_lux)
                     ),
                     cameras=names,
                 ),
             },
-        ),
-        *(
-            M20H264EncoderSim.blueprint(instance_name=f"{name}_encoder", fps=config.hz).remappings(
-                [(M20H264EncoderSim, "image", raw), (M20H264EncoderSim, "video", name)]
-            )
-            for name, raw in raws.items()
         ),
     )
 
