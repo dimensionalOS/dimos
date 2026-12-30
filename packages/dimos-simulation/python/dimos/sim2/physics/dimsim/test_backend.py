@@ -17,12 +17,11 @@
 from collections.abc import Iterator
 import math
 from pathlib import Path
-import subprocess
-import sys
 import threading
 
 import cbor2
 import numpy as np
+import psutil
 from pydantic import ValidationError
 import pytest
 
@@ -303,15 +302,19 @@ def test_layout_lists_free_props_by_short_name_without_robots() -> None:
         backend.close()
 
 
-def test_interrupt_unblocks_a_call_waiting_on_a_stalled_worker() -> None:
+def loaded_with_worker() -> tuple[DimSimBackend, psutil.Process]:
+    """A loaded room, with the worker process its load started."""
+    before = {child.pid for child in psutil.Process().children()}
     backend = DimSimBackend()
-    # A worker that reads requests and never replies.
-    backend._world = subprocess.Popen(
-        [sys.executable, "-c", "import sys; sys.stdin.read()"],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        text=True,
-    )
+    backend.load(UsdModel.from_file(FIXTURES / "room.usda"), 20_000_000)
+    (worker,) = [child for child in psutil.Process().children() if child.pid not in before]
+    return backend, worker
+
+
+def test_interrupt_unblocks_a_call_waiting_on_a_stalled_worker() -> None:
+    backend, worker = loaded_with_worker()
+    # A stopped worker reads requests and never replies.
+    worker.suspend()
     failures: list[BaseException] = []
 
     def call() -> None:
@@ -329,11 +332,9 @@ def test_interrupt_unblocks_a_call_waiting_on_a_stalled_worker() -> None:
 
 
 def test_close_after_a_request_to_a_dead_worker_does_not_raise() -> None:
-    backend = DimSimBackend()
-    backend._world = subprocess.Popen(
-        [sys.executable, "-c", "pass"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
-    )
-    backend._world.wait()
+    backend, worker = loaded_with_worker()
+    worker.kill()
+    worker.wait()
     # The request stays buffered, as the worker is gone before it is flushed.
     with pytest.raises(RuntimeError, match="DimSim exited"):
         backend.step()

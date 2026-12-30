@@ -73,11 +73,6 @@ class DimSimControllerConfig(BaseModel):
 
     # The gap kept from obstacles; larger snags less, smaller hugs walls closer.
     offset_m: float = Field(default=0.05, ge=0)
-    # The tallest step a robot climbs, and the narrowest tread it needs to land on.
-    max_step_height_m: float = Field(default=0.25, ge=0)
-    min_step_width_m: float = Field(default=0.15, ge=0)
-    # How far down a robot snaps back to the ground after a step or a slope.
-    ground_snap_m: float = Field(default=0.5, ge=0)
     # The steepest slope a robot climbs.
     max_slope_deg: float = Field(default=45, ge=0, le=90)
     # The largest piece of a turn checked for collisions at once; smaller catches thinner obstacles.
@@ -435,8 +430,6 @@ class DimSimBackend:
             "halfExtents": ((high - low) / 2).tolist(),
             "center": ((high + low) / 2).tolist(),
             "mass": _robot_mass(pxr, prims),
-            # With an anchored root, only x, y and yaw are published, so the world keeps its height.
-            "planar": True,
         }
         return servos, box
 
