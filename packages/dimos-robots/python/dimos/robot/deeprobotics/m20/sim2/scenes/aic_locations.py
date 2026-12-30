@@ -22,7 +22,7 @@ from pathlib import Path
 import sys
 
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
-from dimos.robot.deeprobotics.m20.sim2.scenes.simplify import Spawn
+from dimos.robot.deeprobotics.m20.sim2.scenes.spawn import Spawn
 
 if sys.version_info >= (3, 11):
     import tomllib

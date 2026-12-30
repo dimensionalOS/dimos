@@ -36,22 +36,11 @@ from dimos.robot.deeprobotics.m20.sim2.constants import (
     SRGB_OFFSET,
 )
 from dimos.robot.deeprobotics.m20.sim2.scenes.colliders import ColliderPolicy, simplify_colliders
+from dimos.robot.deeprobotics.m20.sim2.scenes.spawn import Spawn
 from dimos.simulation.sim_world.body import COLLISION_GROUP
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
-
-
-@dataclass(frozen=True)
-class Spawn:
-    """A spawn point to author: its prim path, position, heading (deg about +z) and the box it accepts (its own frame)."""
-
-    path: str
-    translate: tuple[float, float, float]
-    # The box's corners (m): what a robot spawned here must fit in, so they depend on the robot.
-    low: tuple[float, float, float]
-    high: tuple[float, float, float]
-    yaw_deg: float = 0.0
 
 
 @dataclass(frozen=True)

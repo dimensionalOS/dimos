@@ -25,7 +25,7 @@ dependencies = [
     "dimos-arms==0.1.0",
     "dimos-contracts==0.1.0",
     "dimos-control==0.1.0",
-    "dimos-core[usd]==0.1.0", # with USD: the M20 sim's scenes and bodies are USD
+    "dimos-core==0.1.0",
     "dimos-hardware==0.1.0",
     "dimos-mapping==0.1.0",
     "dimos-navigation==0.1.0",
@@ -39,15 +39,12 @@ dependencies = [
     "numpy",
     "opencv-contrib-python",
     "pandas", # a recorded session of the M20 (simulation/m20_policy_sim/replay.py)
-    "Pillow>=10.1", # the M20 sim's scene builder (a texture's mean color) and video renderer (captions with its built-in scalable font, from 10.1, and stills)
     "portal", # the controller of the FlowBase (flowbase/connection.py)
     "psutil",
     "pydantic",
     "reactivex",
     "scipy",
     "tomli; python_version < '3.11'", # tomllib fallback (simulation/m20_policy_sim/config.py, robot/deeprobotics/m20/sim2's patrol and scene-location files)
-    # pxr, which the M20 sim imports itself (robot/deeprobotics/m20/sim2/scenes/simplify.py); dimos-core[usd] sets the range.
-    "usd-core; sys_platform != 'linux' or platform_machine != 'aarch64' or python_version >= '3.11'",
 ]
 
 [project.optional-dependencies]
@@ -61,6 +58,10 @@ onnx = [
 # camera renderer), and its walking policy on ONNX Runtime.
 sim2 = [
     "dimos-simulation[sim2,onnx]==0.1.0",
+    # USD, which the sim builds its scenes and bodies with (dimos-core sets usd-core's range)
+    "dimos-core[usd]==0.1.0",
+    "usd-core; sys_platform != 'linux' or platform_machine != 'aarch64' or python_version >= '3.11'",
+    "Pillow>=10.1", # the M20 sim's scene builder (a texture's mean color) and video renderer (captions with its built-in scalable font, from 10.1, and stills)
 ]
 
 [dependency-groups]

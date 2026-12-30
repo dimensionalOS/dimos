@@ -23,9 +23,9 @@ import pytest
 from dimos.robot.deeprobotics.m20.sim2.scenes.simplify import (
     SCENE,
     Simplification,
-    Spawn,
     simplify_scene,
 )
+from dimos.robot.deeprobotics.m20.sim2.scenes.spawn import Spawn
 from dimos.sim2.scene import is_spawn_point
 from dimos.utils.usd_utils.pxr import load_pxr
 
