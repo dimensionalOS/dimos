@@ -36,6 +36,8 @@ logger = setup_logger()
 _EPS = float(np.finfo(np.float64).eps)
 # The usual tolerance for a float64 result of a few operations (its square root): a grid point this close to a triangle's edge is on it.
 _SQRT_EPS = _EPS**0.5
+# A box's axes (x, y, z), each one a box can be merged along.
+_XYZ = range(3)
 
 ColliderKind = Literal["auto", "support", "box", "hull", "skip"]
 
@@ -127,7 +129,8 @@ def _oriented_box(points: NDArray[np.float64], axes: NDArray[np.float64] | None 
     unit: NDArray[np.float64] = axes / np.linalg.norm(axes, axis=0)
     up = int(np.argmax(np.abs(unit[2])))
     rest = sorted(
-        (column for column in range(3) if column != up), key=lambda column: -abs(unit[0, column])
+        (column for column in range(unit.shape[1]) if column != up),
+        key=lambda column: -abs(unit[0, column]),
     )
     axes = unit[:, [*rest, up]]
     for axis in (0, 2):
@@ -152,8 +155,8 @@ def _merge_boxes(boxes: list[_Box], tolerance: float, turn_tolerance: float) -> 
     changed = True
     while changed:
         changed = False
-        for axis in range(3):
-            others = [other for other in range(3) if other != axis]
+        for axis in _XYZ:
+            others = [other for other in _XYZ if other != axis]
             groups: dict[tuple[Any, ...], list[_Box]] = {}
             for box in boxes:
                 local = box.rotation.T @ box.center
@@ -312,7 +315,7 @@ def _author_hull(
     faces = remap[hull.simplices]
     # qhull's facets face any way: turn each to face away from the hull's middle.
     middle = points[used].mean(0)
-    first, second, third = (points[hull.simplices[:, k]] for k in range(3))
+    first, second, third = np.moveaxis(points[hull.simplices], 1, 0)
     flip = np.einsum("ij,ij->i", np.cross(second - first, third - first), first - middle) < 0
     faces[flip] = faces[flip][:, ::-1]
     mesh = UsdGeom.Mesh.Define(stage, path)

@@ -94,15 +94,14 @@ def test_one_renderer_casts_both_airys_as_a_renderer_each_does(world, poses, req
         sample = world_state(sample, body_ids(sample), rows, joint_ids(sample), joints, properties)
         for module in (shared, *alone.values()):
             module.acquire(sample, latest=True)
-    assert shared.statistics()["scene_loads"] == 1
+    statistics = shared.statistics()
+    assert statistics["scene_loads"] == 1
+    assert statistics["gpu_lidars"] == (len(sides) if caster == "gpu" else 0)
     for side in sides:
         assert len(got[side].messages) == len(expected[side].messages) == 2
         for mine, theirs in zip(got[side].messages, expected[side].messages, strict=True):
             assert (mine.frame_id, mine.ts) == (lidar_frame(side), theirs.ts)
             assert len(mine) > 1000
-            assert (caster == "gpu") == all(
-                sweep.gpu is not None for sweep in shared._sweeps.values()
-            )
             np.testing.assert_array_equal(mine.points_f32(), theirs.points_f32())
             np.testing.assert_array_equal(mine.offset_times_u32(), theirs.offset_times_u32())
             np.testing.assert_array_equal(mine.lines_u8(), theirs.lines_u8())
