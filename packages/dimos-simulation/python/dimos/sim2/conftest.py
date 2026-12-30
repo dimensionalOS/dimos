@@ -44,6 +44,9 @@ from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.state import entity_ids, hashed_id, naming
 from dimos.utils.usd_utils.pxr import load_pxr
 
+# The physics step the backend fixture steps at (the simulator's default), which numbers its samples.
+STEP_NS: int = SimConfig.model_fields["dt_ns"].default
+
 
 @pytest.fixture
 def publication_clock(mocker):
@@ -89,7 +92,7 @@ def mujoco_usd() -> None:
 @pytest.fixture
 def backend(mujoco_usd, world):
     backend = MujocoBackend()
-    backend.load(world, 2_000_000)
+    backend.load(world, STEP_NS)
     try:
         yield backend
     finally:
@@ -98,8 +101,12 @@ def backend(mujoco_usd, world):
 
 @pytest.fixture
 def poses(backend, world):
+    """Samples at ``time_ns`` of simulation, numbered as the simulator numbers them (one per step)."""
+
     def capture(time_ns=0):
-        header = SampleHeader(time_ns=time_ns, source_id=hashed_id("sim/observations"))
+        header = SampleHeader(
+            time_ns=time_ns, source_id=hashed_id("sim/observations"), sequence=time_ns // STEP_NS
+        )
         return capture_state(backend, header, scene_revision(world))
 
     return capture

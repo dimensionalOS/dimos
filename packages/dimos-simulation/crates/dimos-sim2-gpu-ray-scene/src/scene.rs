@@ -84,8 +84,8 @@ pub struct Sweep<'a> {
     pub sensor_pos: &'a [Vec3],
     pub sensor_mat: &'a [Mat3],
     pub poses: &'a [Poses],
-    /// The sweep's random stream: a seed, an epoch, a stamp.
-    pub seed: [u64; 3],
+    /// The sweep's random stream: a seed and a stamp.
+    pub seed: [u64; 2],
     /// Extra range noise (sim2's range_std) and the published range limits.
     pub range_std: f64,
     pub min_range: f64,
@@ -161,12 +161,11 @@ struct Params {
     shape_count: u32,
     has_triangles: u32,
     beams: u32,
-    seed_a: u32,
-    seed_b: u32,
-    seed_c: u32,
+    seed: u32,
+    stamp: u32,
     has_returns: u32,
     knot_count: u32,
-    _pad: u32,
+    _pad: [u32; 2],
     reach: f32,
     blind_range: f32,
     model_max_range: f32,
@@ -1086,9 +1085,8 @@ impl Lidar {
             shape_count: (scene.plane_count + scene.rounded_count) as u32,
             has_triangles: !scene.meshes.is_empty() as u32,
             beams: self.beams,
-            seed_a: seed(sweep.seed[0]),
-            seed_b: seed(sweep.seed[1]),
-            seed_c: seed(sweep.seed[2]),
+            seed: seed(sweep.seed[0]),
+            stamp: seed(sweep.seed[1]),
             has_returns: returns.is_some() as u32,
             knot_count: returns.map_or(0, |model| model.incidence_deg.len() as u32),
             // A return model gates the raw hits; without one only the noisy measurement is range-limited, as on the CPU.

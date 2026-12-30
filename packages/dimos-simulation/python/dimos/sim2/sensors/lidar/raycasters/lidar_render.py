@@ -17,13 +17,11 @@
 from collections.abc import Callable
 from functools import partial
 import subprocess
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import Field
 
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.devices import meeting
-from dimos.sim2.protocols.devices import SimulatedWorldSpec
 from dimos.sim2.sensors.lidar.config import Raycaster
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import (
     GpuLidarConfig,
@@ -78,17 +76,6 @@ class RaycastConfig(PoseSensorConfig):
     gpu: GpuLidarConfig = Field(default_factory=GpuLidarConfig)
     # The simulator's physics step (ns), which a sample's sequence counts: sweeps are scheduled and cast on it. None reads it from the one simulator at start; set it only where no simulator is deployed (replaying recorded samples).
     sim_step_ns: int | None = Field(default=None, gt=0)
-
-    def simulator_step(self, modules: list[Any]) -> int:
-        """The simulator's step (ns): this config's, else the one deployed simulator's."""
-        if self.sim_step_ns is not None:
-            return self.sim_step_ns
-        worlds = meeting(SimulatedWorldSpec, modules)
-        if len(worlds) != 1:
-            raise ValueError(
-                f"a lidar reads its timing from one simulator, found {len(worlds)}: set sim_step_ns"
-            )
-        return int(worlds[0].get_config()["dt_ns"])
 
     def prepare_raycaster(self) -> Callable[[], Raycaster]:
         """Complete native builds during module build, before acquisition starts."""

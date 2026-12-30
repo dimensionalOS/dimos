@@ -20,13 +20,13 @@ struct Params {
     has_triangles: u32,
     // The sweep's pattern: beams a step.
     beams: u32,
-    seed_a: u32,
-    seed_b: u32,
-    seed_c: u32,
+    seed: u32,
+    stamp: u32,
     // Whether the return model (dropout, range noise) applies.
     has_returns: u32,
     knot_count: u32,
     _pad: u32,
+    _pad1: u32,
     // The farthest a ray reaches.
     reach: f32,
     blind_range: f32,
@@ -347,7 +347,7 @@ fn hash(word: u32) -> u32 {
 
 // A uniform number in [0, 1) for this sweep's ray and draw.
 fn uniform01(ray: u32, draw: u32) -> f32 {
-    let mixed = hash(hash(hash(hash(params.seed_a ^ hash(draw)) ^ params.seed_b) ^ params.seed_c) ^ ray);
+    let mixed = hash(hash(hash(params.seed ^ hash(draw)) ^ params.stamp) ^ ray);
     return f32(mixed >> 8u) * (1.0 / 16777216.0);
 }
 

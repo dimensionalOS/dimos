@@ -34,7 +34,7 @@ from reactivex.abc import DisposableBase, ObserverBase, SchedulerBase
 from dimos.msgs.helpers import needs_rerun
 from dimos.msgs.raw.foxglove_msgs.CompressedVideo import CompressedVideo as LCMCompressedVideo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
-from dimos.types.timestamped import Timestamped, split_timestamp
+from dimos.types.timestamped import Timestamped
 
 if TYPE_CHECKING:
     from av import Packet, VideoCodecContext
@@ -82,7 +82,8 @@ class CompressedVideo(Timestamped):
 
     def lcm_encode(self) -> bytes:
         msg = LCMCompressedVideo()
-        msg.timestamp.sec, msg.timestamp.nanosec = split_timestamp(self.ts)
+        msg.timestamp.sec = int(self.ts)
+        msg.timestamp.nanosec = int((self.ts - int(self.ts)) * 1e9)
         msg.frame_id = self.frame_id
         msg.data = self.data.tobytes()
         msg.data_length = len(msg.data)

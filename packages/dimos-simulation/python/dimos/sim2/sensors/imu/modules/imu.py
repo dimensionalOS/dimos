@@ -19,13 +19,14 @@ from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import NDArray
-from pydantic import ConfigDict, TypeAdapter, model_validator
+from pydantic import ConfigDict, Field, TypeAdapter, model_validator
 from pydantic.dataclasses import dataclass
 from scipy.spatial.transform import Rotation
 
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
@@ -35,7 +36,7 @@ from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.measurement import public_measurement
 from dimos.sim2.sensors.model import sensor_model
-from dimos.sim2.sensors.sampling import Acquisition
+from dimos.sim2.sensors.sampling import Acquisition, simulator_step
 from dimos.sim2.state import (
     ANGULAR_VELOCITY,
     LINEAR_ACCELERATION,
@@ -62,6 +63,8 @@ class ImuModuleConfig(SimHardwareConfig):
     publish_sim_time: bool = False
     # The top frame of the IMU's own USD when it has none: rename it to match a robot's frame names.
     root_frame: str = "imu"
+    # The simulator's physics step (ns), which a sample's sequence counts: readings are scheduled on it. None reads it from the simulator; set it only where no simulator is deployed (replaying recorded samples).
+    sim_step_ns: int | None = Field(default=None, gt=0)
 
     @model_validator(mode="before")
     @classmethod
@@ -84,7 +87,10 @@ class SimImuModule(SimHardwareModule):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         sensor = self.config.sensor
+        # Readings are due on simulation time: wall stamps of consecutive steps jitter, so pairs fall in one period and drop a reading.
         self._sampling = Acquisition(sensor.hz)
+        # The simulator's step: configured, or read from the simulator at the first reading.
+        self._step_ns: int | None = None
         self._publication_rate = PublicationRate(self, self.imu.name, sensor.hz)
         # The last reading, and its acquisition (source and time): a repeat of it is that reading again.
         self._last: Imu | None = None
@@ -118,7 +124,9 @@ class SimImuModule(SimHardwareModule):
         acquisition = (truth.header.source_id, truth.header.time_ns)
         if self._last is not None and acquisition == self._last_acquisition:
             return self._last
-        if not self._sampling.due(truth.header):
+        if self._step_ns is None:
+            self._step_ns = simulator_step(self.config.sim_step_ns, [self._simulation])
+        if not self._sampling.due(SampleHeader(time_ns=truth.header.sequence * self._step_ns)):
             return None
         row = body_rows(truth)[body_names(truth).index(sensor.frame_id)]
         orientation = row[ORIENTATION]

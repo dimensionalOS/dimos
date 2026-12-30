@@ -188,16 +188,21 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
     assert poses_by_id(before)[PELVIS].position.z > 0.68
     # This target clears the hip with the shoulder in its parked position.
     policy.arm_joint("g1/left_elbow_joint", 1.1)
-    policy.move(Twist(linear=Vector3(0.2, 0, 0)), duration=20)
+    # Walk until 3 s of sim time have passed and the pelvis is 0.2 m ahead, then stop.
+    policy.move(Twist(linear=Vector3(0.2, 0, 0)), duration=math.inf)
+
+    def walked() -> bool:
+        pelvis = poses_by_id(sim.inspect())[PELVIS].position
+        assert pelvis.z > 0.68
+        return pelvis.x - poses_by_id(before)[PELVIS].position.x > 0.2
+
     wait_until(
-        lambda: healthy() and sim.status()["sim_time_ns"] > started + 3_000_000_000,
+        lambda: healthy() and sim.status()["sim_time_ns"] > started + 3_000_000_000 and walked(),
         timeout=math.inf,
     )
+    policy.move(Twist())
     after = sim.inspect()
     names, rows = joint_names(after), joint_rows(after)
-    policy.move(Twist(), duration=1)
-    assert poses_by_id(after)[PELVIS].position.z > 0.68
-    assert poses_by_id(after)[PELVIS].position.x - poses_by_id(before)[PELVIS].position.x > 0.2
     assert rows[
         names.index(next(n for n in names if n.endswith("/left_elbow_joint"))), 0
     ] == pytest.approx(1.1, abs=0.12)

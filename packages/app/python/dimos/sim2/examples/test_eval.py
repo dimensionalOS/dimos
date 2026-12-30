@@ -15,9 +15,11 @@
 """The existing EvalRunner grades real physical outcomes on a private test world."""
 
 from collections.abc import Callable, Sequence
+import math
 from pathlib import Path
+import threading
 from time import monotonic
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 import uuid
 
 import numpy as np
@@ -32,13 +34,13 @@ from dimos.evals.types import EvalCase, Outcome, RunningEnvironment, Trajectory
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 import dimos.sim2.description
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.lidar.body_poses import poses_by_id
 from dimos.sim2.state import entity_ids, hashed_id
-from dimos.utils.testing.waiting import wait_until
 from dimos.utils.usd_utils.pxr import load_pxr
 
 if TYPE_CHECKING:
@@ -46,6 +48,8 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.self_hosted
 
+# The physics step; an observation's header sequence counts these, so it is the observation's sim time.
+_PHYSICS_STEP_NS = 2_000_000
 # Every action and every settling observation advances simulated time by this much.
 _STEP_NS = 100_000_000
 
@@ -69,7 +73,10 @@ class PushEvalConfig(EnvironmentConfig):
     oracle_path: Path
 
 
-def _remaining(deadline: float) -> float:
+def _remaining(deadline: float) -> float | None:
+    """Seconds left before the monotonic ``deadline``; None (no limit) for an infinite one."""
+    if math.isinf(deadline):
+        return None
     remaining = deadline - monotonic()
     if remaining <= 0:
         raise TimeoutError("simulation observation budget exhausted")
@@ -84,6 +91,9 @@ class PushEnvironment(Environment):
         self._world = world
         self._sim: ModuleProxy | None = None
         self._rows: list[list[float]] = []
+        # The newest published observation, and its arrival.
+        self._observation: WorldState | None = None
+        self._observed = threading.Condition()
 
     def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> RunningEnvironment:
         if modules or requires_mcp:
@@ -91,6 +101,7 @@ class PushEnvironment(Environment):
         blueprint = SimModule.blueprint(
             scene=self._world,
             backend=MujocoBackend,
+            dt_ns=_PHYSICS_STEP_NS,
         ).global_config(
             viewer="none",
             transport="zenoh",
@@ -101,6 +112,10 @@ class PushEnvironment(Environment):
         self._resources.callback(deployment.stop)
         self._sim = deployment.get_instance(SimModule)
         self._rows.clear()
+        self._observation = None
+        transport = deployment.transports[("observations", WorldState)]
+        self._resources.callback(transport.stop)
+        self._resources.callback(transport.subscribe(self._receive))
         self._resources.callback(self._record)
         return RunningEnvironment(
             mcp_url="", streams=(), artifacts={"oracle": self.config.oracle_path}
@@ -115,6 +130,8 @@ class PushEnvironment(Environment):
         sample = state.header
         slide = entity_ids(state)["world/world/left_mount/cartesian_pusher/joints/slide_x"]
         end_ns = sample.time_ns + _STEP_NS
+        # Commands are stamped on the wall clock; how far physics got is counted in steps.
+        end_step = sample.sequence + _STEP_NS // _PHYSICS_STEP_NS
         sim.submit.call_with_timeout(
             _remaining(deadline),
             SimActions(
@@ -133,24 +150,31 @@ class PushEnvironment(Environment):
                 ],
             ),
         )
-        self._observe_until(sim, end_ns, deadline=deadline)
+        self._observe_until(sim, end_step, deadline=deadline)
 
-    def _observe_until(self, sim: "ModuleProxy", end_ns: int, *, deadline: float) -> None:
-        def reached() -> bool:
-            status = sim.status.call_with_timeout(_remaining(deadline))
-            if status.get("status") == "fault":
-                reason = status.get("error") or status.get("publication_error")
-                raise RuntimeError(f"simulation failed during evaluation: {reason}")
-            return bool(status["time_ns"] >= end_ns)
+    def _receive(self, observation: WorldState) -> None:
+        with self._observed:
+            self._observation = observation
+            self._observed.notify_all()
 
-        wait_until(
-            reached,
-            timeout=_remaining(deadline),
-            interval=0.01,
-        )
-        snapshot = sim.inspect.call_with_timeout(_remaining(deadline))
-        pose = poses_by_id(snapshot)["world/world/box_mount/box/box"].position
-        self._rows.append([snapshot.header.time_ns / 1e9, pose.x, pose.y, pose.z])
+    def _observe_until(self, sim: "ModuleProxy", end_step: int, *, deadline: float) -> None:
+        """Record the box from the first observation at or after physics step ``end_step``."""
+        status = sim.status.call_with_timeout(_remaining(deadline))
+        if status.get("status") == "fault":
+            reason = status.get("error") or status.get("publication_error")
+            raise RuntimeError(f"simulation failed during evaluation: {reason}")
+        with self._observed:
+            if not self._observed.wait_for(
+                lambda: (
+                    self._observation is not None and self._observation.header.sequence >= end_step
+                ),
+                timeout=_remaining(deadline),
+            ):
+                raise TimeoutError("simulation observation budget exhausted")
+            observation = cast("WorldState", self._observation)
+        pose = poses_by_id(observation)["world/world/box_mount/box/box"].position
+        sim_time = observation.header.sequence * _PHYSICS_STEP_NS / 1e9
+        self._rows.append([sim_time, pose.x, pose.y, pose.z])
 
     def settle(self, budget_s: float) -> None:
         if budget_s <= 0:
@@ -164,9 +188,9 @@ class PushEnvironment(Environment):
         duration = round(min(budget_s, 1.0) * 1e9)
         observed = len(self._rows)
         try:
-            start = sim.inspect.call_with_timeout(_remaining(deadline)).header.time_ns
+            start = sim.inspect.call_with_timeout(_remaining(deadline)).header.sequence
             for elapsed in range(0, duration, _STEP_NS):
-                end = start + min(elapsed + _STEP_NS, duration)
+                end = start + min(elapsed + _STEP_NS, duration) // _PHYSICS_STEP_NS
                 self._observe_until(sim, end, deadline=deadline)
         except TimeoutError:
             # The budget ends the observation; a case that never saw the world settle has no outcome to grade.
@@ -180,7 +204,7 @@ class PushEnvironment(Environment):
 
 
 def box_in_goal(outcome: Outcome) -> float:
-    """Require the box to stay on the floor inside the target for the last .5 seconds, seen every step of it."""
+    """Require the box to stay on the floor inside the target for the last .5 simulated seconds, seen every step of it."""
     with np.load(outcome.artifacts["oracle"]) as data:
         rows = data["box"]
         if not len(rows):
@@ -191,7 +215,7 @@ def box_in_goal(outcome: Outcome) -> float:
             return 0.0
         # From the last reading at or before the window's start, so the readings span all of it.
         tail = rows[np.searchsorted(times, window_start, side="right") - 1 :]
-        # A reading lands up to one step late, so a gap of two steps means a step went unseen.
+        # Times are sim time: a reading lands up to one step late, so a gap of two steps means a step went unseen.
         if np.diff(tail[:, 0]).max() >= 2 * _STEP_NS / 1e9:
             return 0.0
         return float(
@@ -225,23 +249,22 @@ class ScriptedPusher(EvalSubject):
 def test_settling_never_renews_the_last_target(tmp_path, world, mocker):
     environment = PushEnvironment(world, oracle_path=tmp_path / "oracle.npz")
     sim = environment._sim = mocker.Mock()
-    sim.inspect.call_with_timeout.return_value.header.time_ns = 0
+    sim.inspect.call_with_timeout.return_value.header.sequence = 0
+    mocker.patch(f"{__name__}.monotonic", return_value=0.0)
     observe = mocker.patch.object(environment, "_observe_until")
     environment.settle(0.25)
-    assert [call.args[1] for call in observe.call_args_list] == [
-        100_000_000,
-        200_000_000,
-        250_000_000,
-    ]
+    # Physics steps at 100, 200 and 250 ms of sim time.
+    assert [call.args[1] for call in observe.call_args_list] == [50, 100, 125]
     sim.submit.assert_not_called()
 
 
 def test_stalled_simulation_does_not_renew_the_settling_budget(tmp_path, world, mocker):
     environment = PushEnvironment(world, oracle_path=tmp_path / "oracle.npz")
     sim = environment._sim = mocker.Mock()
-    sim.inspect.call_with_timeout.return_value.header.time_ns = 0
-    sim.status.call_with_timeout.side_effect = TimeoutError
-    mocker.patch(f"{__name__}.monotonic", side_effect=[0, 0, 0.05, 0.125, 0.25])
+    sim.inspect.call_with_timeout.return_value.header.sequence = 0
+    sim.status.call_with_timeout.return_value = {"status": "running"}
+    # No observation arrives, and the budget is spent by the time the wait for one begins.
+    mocker.patch(f"{__name__}.monotonic", side_effect=[0, 0, 0.125, 0.25, 0.25])
     # A stall through the whole budget leaves nothing to grade, so it fails the case.
     with pytest.raises(TimeoutError):
         environment.settle(0.25)
@@ -254,7 +277,8 @@ def test_stalled_simulation_does_not_renew_the_settling_budget(tmp_path, world, 
 def test_settling_propagates_physics_failures(tmp_path, world, mocker):
     environment = PushEnvironment(world, oracle_path=tmp_path / "oracle.npz")
     sim = environment._sim = mocker.Mock()
-    sim.inspect.call_with_timeout.return_value.header.time_ns = 0
+    sim.inspect.call_with_timeout.return_value.header.sequence = 0
+    mocker.patch(f"{__name__}.monotonic", return_value=0.0)
     sim.status.call_with_timeout.return_value = {
         "status": "fault",
         "time_ns": 0,
@@ -294,6 +318,8 @@ def test_actual_physical_outcome_grades_push_and_noop_differently(
             inputs="Push the orange box into the +X goal region.",
             environment=environment,
             grade=box_in_goal,
+            # Graded on sim time, so the case has no wall-clock budget.
+            timeout_s=math.inf,
         )
         runner = EvalRunner(out_dir=tmp_path / name)
         result = runner.run([case], ScriptedPusher(environment.act, push))[0]
