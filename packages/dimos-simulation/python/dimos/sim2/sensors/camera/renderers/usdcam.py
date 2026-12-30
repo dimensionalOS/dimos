@@ -15,6 +15,7 @@
 """usdcam color cameras: the scene's USD (textures, lamps, sky, RenderSettings) drawn by usdcam in a worker process, through a shared pixel buffer."""
 
 from collections.abc import Mapping
+import contextlib
 from dataclasses import dataclass, field
 import hashlib
 import json
@@ -23,6 +24,7 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -63,8 +65,8 @@ class _Mount:
 def _matrix(gf_matrix: Any) -> NDArray[np.float64]:
     """A Gf (row-vector) matrix as a column-vector 4x4, its rotation orthonormalized."""
     matrix = np.array(gf_matrix, dtype=float).T
-    u, _, vt = np.linalg.svd(matrix[:3, :3])
-    matrix[:3, :3] = u @ vt
+    left, _, right = np.linalg.svd(matrix[:3, :3])
+    matrix[:3, :3] = left @ right
     return matrix
 
 
@@ -76,10 +78,6 @@ def transform(
     matrix[:-1, :-1] = rotation
     matrix[:-1, -1] = translation
     return matrix
-
-
-def _pose(row: NDArray[np.float64]) -> NDArray[np.float64]:
-    return transform(Rotation.from_quat(row[ORIENTATION]).as_matrix(), row[POSITION])
 
 
 @dataclass
@@ -120,29 +118,31 @@ class UsdcamRenderer:
         self._revision = 0
         self._layout: tuple[str, ...] | None = None
         self._order: NDArray[np.intp] = np.empty(0, dtype=np.intp)
+        # Set by cancel(); a renderer is made fresh for each open, so it is never cleared.
         self._cancelled = threading.Event()
+        # Held while the worker starts, so cancel() either sees the worker or stops it starting.
+        self._starting = threading.Lock()
 
     def load(self, scene: UsdModel, cameras: tuple[CameraConfig, ...]) -> None:
         if self._process is not None:
             raise RuntimeError("close the existing camera scene before loading another")
-        if not cameras or len({c.frame_id for c in cameras}) != len(cameras):
+        if not cameras or len({camera.frame_id for camera in cameras}) != len(cameras):
             raise ValueError("cameras require distinct, nonempty frame IDs")
-        if any(not c.frame_id for c in cameras):
+        if any(not camera.frame_id for camera in cameras):
             raise ValueError("cameras require distinct, nonempty frame IDs")
-        if any(c.depth for c in cameras):
+        if any(camera.depth for camera in cameras):
             raise ValueError(
                 "the usdcam renderer draws color cameras only; render depth with MujocoRenderer"
             )
-        self._cancelled.clear()
         usd, bodies, mounts = self._stage(scene, cameras)
         self._bodies, self._mounts, self._revision = bodies, mounts, scene_revision(scene)
         hidden = (
-            sorted({m.body for m in mounts if m.body is not None})
+            sorted({mount.body for mount in mounts if mount.body is not None})
             if self.hide_camera_bodies
             else []
         )
-        size = sum(c.width * c.height * RGB_BYTES for c in cameras)
-        offsets = np.cumsum([0] + [c.width * c.height * RGB_BYTES for c in cameras])
+        sizes = [camera.width * camera.height * RGB_BYTES for camera in cameras]
+        offsets = np.cumsum([0, *sizes])
         request = {
             "usd": str(usd),
             # usdcam finds a gprim's body by prim path; draws pose them in the same order as ``bodies``.
@@ -150,16 +150,16 @@ class UsdcamRenderer:
             "hidden": hidden,
             "cameras": [
                 {
-                    "width": c.width,
-                    "height": c.height,
-                    "fx": c.fx,
-                    "fy": c.fy,
-                    "cx": c.cx,
-                    "cy": c.cy,
+                    "width": camera.width,
+                    "height": camera.height,
+                    "fx": camera.fx,
+                    "fy": camera.fy,
+                    "cx": camera.cx,
+                    "cy": camera.cy,
                     "offset": int(offset),
-                    "size": c.width * c.height * RGB_BYTES,
+                    "size": size,
                 }
-                for c, offset in zip(cameras, offsets, strict=False)
+                for camera, offset, size in zip(cameras, offsets, sizes, strict=False)
             ],
             "look": dict(self.look),
             "style": dict(self.style) if self.style is not None else None,
@@ -170,24 +170,31 @@ class UsdcamRenderer:
         try:
             # An inherited descriptor needs no named shared memory and disappears with both processes.
             with tempfile.TemporaryFile() as pixels:
-                pixels.truncate(size)
-                self._memory = mmap.mmap(pixels.fileno(), size)
-                for i, c in enumerate(cameras):
-                    shape = (c.height, c.width, RGB_BYTES)
-                    self._images[c.frame_id] = np.ndarray(
-                        shape, np.uint8, self._memory, int(offsets[i])
+                pixels.truncate(sum(sizes))
+                self._memory = mmap.mmap(pixels.fileno(), sum(sizes))
+                for index, camera in enumerate(cameras):
+                    shape = (camera.height, camera.width, RGB_BYTES)
+                    self._images[camera.frame_id] = np.ndarray(
+                        shape, np.uint8, self._memory, int(offsets[index])
                     )
-                    self._cameras[c.frame_id] = i
+                    self._cameras[camera.frame_id] = index
                 # Answers come on their own pipe: the worker's stdout is a library's prints, sent to stderr.
                 answers, answers_out = os.pipe()
                 self._answers = os.fdopen(answers, "rb")
                 try:
-                    self._process = subprocess.Popen(
-                        [executable, str(pixels.fileno()), str(answers_out)],
-                        pass_fds=(pixels.fileno(), answers_out),
-                        stdin=subprocess.PIPE,
-                        stdout=sys.stderr.fileno(),
-                    )
+                    with self._starting:
+                        # A stop during the scene's staging or the worker's build starts no worker.
+                        if self._cancelled.is_set():
+                            raise RuntimeError("usdcam renderer was cancelled while loading")
+                        self._process = subprocess.Popen(
+                            [executable, str(pixels.fileno()), str(answers_out)],
+                            pass_fds=(pixels.fileno(), answers_out),
+                            stdin=subprocess.PIPE,
+                            # The process's own stderr descriptor: sys.stderr may be a Python object with none (a test capturing it).
+                            stdout=sys.__stderr__.fileno()
+                            if sys.__stderr__
+                            else subprocess.DEVNULL,
+                        )
                 finally:
                     os.close(answers_out)
             logger.info("usdcam loaded the scene", usd=str(usd), **self._ask(request))
@@ -205,13 +212,16 @@ class UsdcamRenderer:
         if not camera_ids:
             return {}
         rows = self._rows(sample)
-        poses = [_pose(row) for row in rows]
+        poses = [
+            transform(Rotation.from_quat(row[ORIENTATION]).as_matrix(), row[POSITION])
+            for row in rows
+        ]
         views = []
         for name in camera_ids:
             # usdcam takes optical axes (+Z forward, +Y down); the prim is a USD camera (-Z forward, +Y up).
-            optical = self._view(name, poses)
-            optical[:3, :3] = optical[:3, :3] @ USD_FROM_OPTICAL
-            views.append({"eye": optical[:3, 3].tolist(), "axes": optical[:3, :3].T.tolist()})
+            view = self._view(name, poses)
+            optical = view[:3, :3] @ USD_FROM_OPTICAL
+            views.append({"eye": view[:3, 3].tolist(), "axes": optical.T.tolist()})
         request = {
             "cameras": [self._cameras[name] for name in camera_ids],
             "views": views,
@@ -246,7 +256,8 @@ class UsdcamRenderer:
     ) -> tuple[Path, tuple[str, ...], list[_Mount]]:
         """The USD file usdcam draws, each moving body's name (in the worker's order) and each camera's mount."""
         pxr = load_pxr()
-        root = str(scene.asset_root) if scene.asset_root else ""
+        # Absolute, so the rewritten asset paths still resolve from the layer written elsewhere below.
+        root = str(scene.asset_root.absolute()) if scene.asset_root else ""
         layer = layer_from(pxr, resolve_usd_assets(scene.usd, root), "usdcam scene", root or None)
         stage = pxr.Usd.Stage.Open(layer)
         frames = world_frame_prims(stage)
@@ -255,50 +266,12 @@ class UsdcamRenderer:
         body_paths = [
             prim.GetPath() for prim in stage.Traverse() if prim.HasAPI(pxr.UsdPhysics.RigidBodyAPI)
         ]
-        bodies = tuple(names.get(str(p)[1:], str(p)[1:]) for p in body_paths)
-        self._body_paths = tuple(str(p) for p in body_paths)
-        index = {str(p): i for i, p in enumerate(body_paths)}
+        bodies = tuple(names.get(str(path)[1:], str(path)[1:]) for path in body_paths)
+        self._body_paths = tuple(str(path) for path in body_paths)
+        index = {str(path): body for body, path in enumerate(body_paths)}
         _hide_colliders(pxr, stage, body_paths)
-        if self.bake:
-            settings = [p for p in stage.Traverse() if p.GetTypeName() == "RenderSettings"]
-            if not settings:
-                raise ValueError("usdcam's bake is set on a RenderSettings, and the scene has none")
-            looks = (
-                ("dimos:look:bake", pxr.Sdf.ValueTypeNames.Bool, True),
-                (
-                    "dimos:look:bakeLampsPerTexel",
-                    pxr.Sdf.ValueTypeNames.Int,
-                    self.bake_lamps_per_texel,
-                ),
-                (
-                    "dimos:look:bakeTexelsPerMeter",
-                    pxr.Sdf.ValueTypeNames.Float,
-                    self.bake_texels_per_meter,
-                ),
-            )
-            for prim in settings:
-                for name, kind, value in looks:
-                    if value is not None:
-                        prim.CreateAttribute(name, kind, custom=True).Set(value)
         transforms = pxr.UsdGeom.XformCache()
-        mounts = []
-        for camera in cameras:
-            path = frames.get(camera.usd_frame_id)
-            prim = stage.GetPrimAtPath("/" + path) if path else None
-            if not prim or not prim.IsA(pxr.UsdGeom.Camera):
-                raise ValueError(
-                    f"camera {camera.frame_id!r} draws from {camera.usd_frame_id!r}, which is not "
-                    f"a USD Camera prim of the composed scene"
-                )
-            world = _matrix(transforms.GetLocalToWorldTransform(prim))
-            carrier = prim
-            while carrier and not carrier.IsPseudoRoot() and str(carrier.GetPath()) not in index:
-                carrier = carrier.GetParent()
-            if carrier and not carrier.IsPseudoRoot():
-                rest = _matrix(transforms.GetLocalToWorldTransform(carrier))
-                mounts.append(_Mount(index[str(carrier.GetPath())], np.linalg.inv(rest) @ world))
-            else:
-                mounts.append(_Mount(None, world))
+        mounts = [self._mount(pxr, stage, frames, index, transforms, camera) for camera in cameras]
         if self.environment is not None:
             # a path, or a dataset reference (<hash>/<name>) get_data downloads; a folder means its scene.usda
             environment = resolve_named_path(Path(self.environment).expanduser()).absolute()
@@ -312,19 +285,71 @@ class UsdcamRenderer:
             spec = layer.GetPrimAtPath(top.GetPath())
             if spec is None or not spec.referenceList.GetAddedOrExplicitItems():
                 raise ValueError("the scene's root prim references no environment to replace")
-            spec.referenceList.ClearEditsAndMakeExplicit()
-            spec.referenceList.explicitItems = [pxr.Sdf.Reference(str(environment))]
+            top.GetReferences().SetReferences([pxr.Sdf.Reference(str(environment))])
+        if self.bake:
+            # Set on the environment's RenderSettings when it replaces the scene's.
+            self._set_bake(pxr, stage)
         text = str(layer.ExportToString())
         # Named by content and written once, so usdcam's cache (keyed by each layer's size and time) stays valid.
         digest = hashlib.sha256(text.encode()).hexdigest()
-        directory = Path(tempfile.gettempdir()) / "dimos_sim2_usdcam"
-        directory.mkdir(exist_ok=True)
-        usd = directory / f"scene_{digest}.usda"
+        usd = _scene_directory() / f"scene_{digest}.usda"
         if not usd.exists():
-            partial = usd.with_suffix(f".{os.getpid()}.tmp")
-            partial.write_text(text)
-            partial.replace(usd)
+            # A file of its own, so two loads of one scene never write the same partial file.
+            handle, partial = tempfile.mkstemp(dir=usd.parent, suffix=".tmp")
+            with os.fdopen(handle, "w") as file:
+                file.write(text)
+            os.replace(partial, usd)
         return usd, bodies, mounts
+
+    def _mount(
+        self,
+        pxr: Any,
+        stage: Any,
+        frames: dict[str, str],
+        index: dict[str, int],
+        transforms: Any,
+        camera: CameraConfig,
+    ) -> _Mount:
+        """Where ``camera``'s USD Camera prim rides: the nearest moving body above it, or the world."""
+        path = frames.get(camera.usd_frame_id)
+        prim = stage.GetPrimAtPath("/" + path) if path else None
+        if not prim or not prim.IsA(pxr.UsdGeom.Camera):
+            raise ValueError(
+                f"camera {camera.frame_id!r} draws from {camera.usd_frame_id!r}, which is not "
+                f"a USD Camera prim of the composed scene"
+            )
+        projection = pxr.UsdGeom.Camera(prim).GetProjectionAttr().Get()
+        if projection != pxr.UsdGeom.Tokens.perspective:
+            raise ValueError(
+                f"camera {camera.frame_id!r} has a {projection} projection; usdcam draws pinhole cameras only"
+            )
+        world = _matrix(transforms.GetLocalToWorldTransform(prim))
+        carrier = prim
+        while carrier and not carrier.IsPseudoRoot() and str(carrier.GetPath()) not in index:
+            carrier = carrier.GetParent()
+        if carrier and not carrier.IsPseudoRoot():
+            rest = _matrix(transforms.GetLocalToWorldTransform(carrier))
+            return _Mount(index[str(carrier.GetPath())], np.linalg.inv(rest) @ world)
+        return _Mount(None, world)
+
+    def _set_bake(self, pxr: Any, stage: Any) -> None:
+        """usdcam's bake settings on every RenderSettings of the composed stage."""
+        settings = [prim for prim in stage.Traverse() if prim.GetTypeName() == "RenderSettings"]
+        if not settings:
+            raise ValueError("usdcam's bake is set on a RenderSettings, and the scene has none")
+        looks = (
+            ("dimos:look:bake", pxr.Sdf.ValueTypeNames.Bool, True),
+            ("dimos:look:bakeLampsPerTexel", pxr.Sdf.ValueTypeNames.Int, self.bake_lamps_per_texel),
+            (
+                "dimos:look:bakeTexelsPerMeter",
+                pxr.Sdf.ValueTypeNames.Float,
+                self.bake_texels_per_meter,
+            ),
+        )
+        for prim in settings:
+            for name, kind, value in looks:
+                if value is not None:
+                    prim.CreateAttribute(name, kind, custom=True).Set(value)
 
     def _executable(self) -> str:
         if self.executable is not None:
@@ -378,14 +403,19 @@ class UsdcamRenderer:
 
     def cancel(self) -> None:
         self._cancelled.set()
-        if self._process is not None and self._process.poll() is None:
-            self._process.terminate()
+        with self._starting:
+            process = self._process
+        if process is not None and process.poll() is None:
+            process.terminate()
 
     def close(self) -> None:
-        process, self._process = self._process, None
+        with self._starting:
+            process, self._process = self._process, None
         if process is not None:
             if process.stdin is not None:
-                process.stdin.close()
+                # A worker already gone leaves a request unsent: closing does not report it again.
+                with contextlib.suppress(BrokenPipeError):
+                    process.stdin.close()
             # A draw in flight is dropped rather than waited for.
             if process.poll() is None:
                 process.terminate()
@@ -399,6 +429,26 @@ class UsdcamRenderer:
         if self._memory is not None:
             self._memory.close()
             self._memory = None
+
+
+def worker_available(build_command: str = UsdcamRenderer.build_command) -> bool:
+    """Whether a UsdcamRenderer given no executable finds its worker: prebuilt beside the other native modules (an AppImage's), or built with ``build_command`` in a checkout."""
+    native = prebuilt_native_dir()
+    if native is not None:
+        return (native / _WORKER / "bin" / _WORKER).is_file()
+    return has_project_root() and shutil.which(shlex.split(build_command)[0]) is not None
+
+
+def _scene_directory() -> Path:
+    """This user's own directory for the scene files usdcam reads: made private, and refused if someone else owns it (another user could swap a file in a shared one)."""
+    directory = Path(tempfile.gettempdir()) / f"dimos_sim2_usdcam_{os.getuid()}"
+    directory.mkdir(mode=stat.S_IRWXU, exist_ok=True)
+    status = directory.lstat()
+    if not stat.S_ISDIR(status.st_mode) or status.st_uid != os.getuid():
+        raise PermissionError(f"{directory} is not a directory this user owns")
+    if status.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+        directory.chmod(stat.S_IRWXU)
+    return directory
 
 
 def _hide_colliders(pxr: Any, stage: Any, bodies: list[Any]) -> None:

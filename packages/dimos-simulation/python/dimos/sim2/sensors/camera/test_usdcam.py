@@ -281,3 +281,109 @@ def test_camera_render_module_can_make_it():
     # CameraRenderModule.open_sensor calls its renderer factory with no arguments.
     made = partial(UsdcamRenderer, environment=None)()
     assert isinstance(made, UsdcamRenderer) and made.pid is None
+
+
+def test_a_world_mounted_camera_draws_from_one_place_every_frame(stub_worker):
+    # The post carries no rigid body here, so its camera is mounted in the world.
+    scene = UsdModel.from_layer(
+        _STAGE.replace(
+            'def Xform "post" (prepend apiSchemas = ["PhysicsRigidBodyAPI"])', 'def Xform "post"'
+        )
+    )
+    camera = CameraConfig("world/post/camera", depth=False, usd_frame_id="world/post/camera/view")
+    make, requests = stub_worker
+    renderer = make()
+    renderer.load(scene, (camera,))
+    rows = np.zeros((1, BODY_WIDTH))
+    rows[0, 6] = 1
+    sample = named_world_state(
+        WorldState(
+            header=SampleHeader(time_ns=0, source_id=hashed_id("test")),
+            model_revision=scene_revision(scene),
+        ),
+        ["world/box"],
+        rows,
+    )
+    renderer.render(sample, (camera.frame_id,))
+    first = _drawn_optical(requests()[-1])
+    renderer.render(sample, (camera.frame_id,))
+    np.testing.assert_allclose(_drawn_optical(requests()[-1]), first)
+
+
+def test_an_orthographic_camera_fails_at_load(stub_worker):
+    scene = UsdModel.from_layer(
+        _STAGE.replace(
+            'def Camera "view" {', 'def Camera "view" {\n token projection = "orthographic"'
+        )
+    )
+    camera = CameraConfig("world/post/camera", depth=False, usd_frame_id="world/post/camera/view")
+    make, _ = stub_worker
+    with pytest.raises(ValueError, match="orthographic"):
+        make().load(scene, (camera,))
+
+
+def test_a_renderer_stopped_while_loading_starts_no_worker(world, stub_worker):
+    make, requests = stub_worker
+    renderer = make()
+    renderer.cancel()
+    with pytest.raises(RuntimeError, match="cancelled"):
+        renderer.load(world, (COLOR,))
+    assert renderer.pid is None and requests() == []
+
+
+def test_a_worker_that_exits_at_once_fails_the_load_with_its_exit(world, tmp_path):
+    script = tmp_path / "gone_usdcam"
+    script.write_text(f"#!{sys.executable}\n")
+    script.chmod(0o755)
+    renderer = UsdcamRenderer(executable=str(script))
+    with pytest.raises(RuntimeError, match="exited"):
+        renderer.load(world, (COLOR,))
+    assert renderer.pid is None
+
+
+def test_bake_is_set_on_the_environment_s_render_settings(world, tmp_path, stub_worker):
+    pxr = load_pxr()
+    original = tmp_path / "original.usda"
+    original.write_text(world.usd)
+    textured = tmp_path / "textured.usda"
+    textured.write_text(
+        '#usda 1.0\n(defaultPrim = "world")\n'
+        f'def Xform "world" (prepend references = @{original}@</world>) {{\n'
+        '    def RenderSettings "look" {}\n}\n'
+    )
+    scene = UsdModel.from_layer(
+        '#usda 1.0\n(defaultPrim = "world")\n'
+        f'def Xform "world" (prepend references = @{original}@</world>) {{}}\n'
+    )
+    make, requests = stub_worker
+    make(environment=str(textured), bake=True).load(scene, (COLOR,))
+    stage = pxr.Usd.Stage.Open(requests()[-1]["usd"])
+    assert stage.GetPrimAtPath("/world/look").GetAttribute("dimos:look:bake").Get() is True
+
+
+def test_a_scene_whose_assets_sit_beside_it_on_a_relative_path_still_finds_them(
+    world, tmp_path, monkeypatch, stub_worker
+):
+    (tmp_path / "maps").mkdir()
+    (tmp_path / "maps" / "original.usda").write_text(world.usd)
+    monkeypatch.chdir(tmp_path)
+    scene = UsdModel.from_layer(
+        '#usda 1.0\n(defaultPrim = "world")\n'
+        'def Xform "world" (prepend references = @original.usda@</world>) {}\n',
+        source_path="maps/scene.usda",
+    )
+    make, requests = stub_worker
+    # Its camera is in the referenced file, so it is found only if the reference still resolves.
+    make().load(scene, (COLOR,))
+    assert requests()[-1]["usd"]
+
+
+def test_an_install_without_a_prebuilt_worker_reports_usdcam_unavailable(tmp_path, monkeypatch):
+    from dimos.sim2.sensors.camera.renderers.usdcam import worker_available
+
+    monkeypatch.setenv("DIMOS_NATIVE_DIR", str(tmp_path))
+    assert not worker_available()
+    prebuilt = tmp_path / "sim2_usdcam" / "bin" / "sim2_usdcam"
+    prebuilt.parent.mkdir(parents=True)
+    prebuilt.touch()
+    assert worker_available()

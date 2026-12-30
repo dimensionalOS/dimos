@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 from fractions import Fraction
 import json
 from pathlib import Path
@@ -36,9 +37,10 @@ from dimos.m20_sim2.video.record import load_recording
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.deeprobotics.m20 import constants
+from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.sensors.camera.config import USD_FROM_OPTICAL, CameraConfig
 from dimos.sim2.sensors.camera.renderers import mujoco_native
-from dimos.sim2.sensors.camera.renderers.usdcam import UsdcamRenderer, transform
+from dimos.sim2.sensors.camera.renderers.usdcam import UsdcamRenderer, _Mount, transform
 from dimos.sim2.state import ORIENTATION, POSITION, body_names, body_rows
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.pxr import open_stage
@@ -86,6 +88,18 @@ class ChaseUsdcamRenderer(UsdcamRenderer):
     eye: NDArray[np.float64]
     target: NDArray[np.float64]
 
+    def _mount(
+        self,
+        pxr: Any,
+        stage: Any,
+        frames: dict[str, str],
+        index: dict[str, int],
+        transforms: Any,
+        camera: CameraConfig,
+    ) -> _Mount:
+        # In the world, not on a USD Camera prim: _view places it each frame.
+        return _Mount(None, np.eye(4))
+
     def _view(self, name: str, poses: list[NDArray[np.float64]]) -> NDArray[np.float64]:
         """The chase camera's world-from-USD-camera pose, placed by hand rather than from its mount."""
         return transform(look_at(self.eye, self.target) @ USD_FROM_OPTICAL.T, self.eye)
@@ -115,9 +129,9 @@ def _caption(frame: NDArray[np.uint8], lines: list[str], config: RenderConfig) -
     font = load(size)
     image = Image.fromarray(frame)
     draw = ImageDraw.Draw(image)
-    for k, text in enumerate(lines):
+    for line_index, text in enumerate(lines):
         draw.text(
-            (line // 2, line * (k + 1)),
+            (line // 2, line * (line_index + 1)),
             text,
             font=font,
             fill=(255, 255, 255),
@@ -135,8 +149,8 @@ class RenderConfig(BaseModel):
         default=f"{AicLoop.mounts.robot_open.name}/{constants.BASE_FRAME}",
         description="the body the camera chases",
     )
-    caption: str = Field(
-        default="",
+    caption: str | None = Field(
+        default=None,
         description="the first line of text on every frame (default: names the physics and the renderer)",
     )
     plain: bool = Field(default=False, description="no text on the frames (label them afterwards)")
@@ -214,8 +228,14 @@ def main() -> None:
             )
         else:
             choices = get_args(field.annotation) or None
+            # A field with no default (None) is text: given or not, as --caption "" is an empty one.
+            kind = str if value is None else type(value)
             parser.add_argument(
-                flag, type=type(value), default=value, choices=choices, help=field.description
+                flag,
+                type=kind,
+                default=value,
+                choices=None if value is None else choices,
+                help=field.description,
             )
     args = parser.parse_args()
     config = RenderConfig(**{name: getattr(args, name) for name in RenderConfig.model_fields})
@@ -239,73 +259,90 @@ def main() -> None:
     if not any(prim.GetName() == M20_LOOK for prim in recorded.Traverse()):
         parser.error("the recording's M20 has no textured look: record it with RobotCameras=on")
     scene = UsdModel.from_layer(recording["usd"])
-    renderers: dict[str, Any] = {}
-    if args.renderer in ("mujoco", "both"):
-        renderers["MuJoCo Filament"] = ChaseRenderer(dome_lux=args.dome_lux)
-    if args.renderer in ("usdcam", "both"):
-        renderers["usdcam"] = ChaseUsdcamRenderer(
-            environment=args.environment or None,
-            look=json.loads(args.look),
-            hide_camera_bodies=False,
-        )
-    for renderer in renderers.values():
-        renderer.load(scene, (view,))
-    video_width = width * len(renderers)
-    caption = args.caption or (
-        f"M20 in sim2 (Pim's MuJoCo physics + {' | '.join(renderers)} renderer), AIC loop"
-    )
-    states = [WorldState.lcm_decode(b) for b in recording["states"]]
-    if args.frames:
-        states = states[: args.frames]
-    commands = recording.get("commands", [])
-    video = av.open(args.out, "w")
-    stream = video.add_stream(
-        "libx264",
-        rate=Fraction(fps).limit_denominator(),
-        width=video_width,
-        height=height,
-        pix_fmt="yuv420p",
-    )
-    stream.options = {"crf": str(args.crf), "preset": args.preset}
-    smooth_target = smooth_yaw = None
-    start = states[0].header.time_ns
-    for n, state in enumerate(states):
-        ids = body_names(state)
-        row = body_rows(state)[ids.index(args.body)]
-        where, heading = row[POSITION], Rotation.from_quat(row[ORIENTATION]).as_euler("xyz")[2]
-        smooth_target = (
-            where
-            if smooth_target is None
-            else (1 - args.follow) * smooth_target + args.follow * where
-        )
-        if smooth_yaw is None:
-            smooth_yaw = heading
-        smooth_yaw += args.turn * np.angle(np.exp(1j * (heading - smooth_yaw)))
-        views = []
+    with ExitStack() as cleanup:
+        renderers: dict[str, Any] = {}
+        if args.renderer in ("mujoco", "both"):
+            renderers["MuJoCo Filament"] = ChaseRenderer(dome_lux=args.dome_lux)
+        if args.renderer in ("usdcam", "both"):
+            renderers["usdcam"] = ChaseUsdcamRenderer(
+                environment=args.environment or None,
+                look=json.loads(args.look),
+                hide_camera_bodies=False,
+            )
         for renderer in renderers.values():
-            renderer.target = smooth_target + np.array([0, 0, args.aim_height])
-            renderer.eye = smooth_target + Rotation.from_euler("z", smooth_yaw).apply(args.offset)
-            view_frame = np.ascontiguousarray(
-                renderer.render(state, (args.body,))[args.body][0]
-            ).copy()
-            views.append(view_frame)
-        frame = np.ascontiguousarray(np.hstack(views))
-        now_ns = state.header.time_ns
-        command = [c for c in commands if c[0] <= now_ns]
-        said = (
-            f"cmd_vel vx={command[-1][1]:.1f} m/s wz={command[-1][2]:.2f} rad/s"
-            if command
-            else "standing"
+            # Closed however the render ends, a failed load or frame too.
+            cleanup.callback(renderer.close)
+            renderer.load(scene, (view,))
+        video_width = width * len(renderers)
+        caption = (
+            args.caption
+            if args.caption is not None
+            else (
+                f"M20 in sim2 (Pim's MuJoCo physics + {' | '.join(renderers)} renderer), AIC loop"
+            )
         )
-        if not args.plain:
-            _caption(frame, [caption, f"t {(now_ns - start) / 1e9:5.1f} s   {said}"], config)
-        video.mux(stream.encode(av.VideoFrame.from_ndarray(frame, format="rgb24")))
-        if args.png and n % args.png_every == 0:
-            Image.fromarray(frame).save(f"{args.png}{n:05d}.png")
-    video.mux(stream.encode())
-    video.close()
-    for renderer in renderers.values():
-        renderer.close()
+        states = [WorldState.lcm_decode(b) for b in recording["states"]]
+        if args.frames:
+            states = states[: args.frames]
+        commands = recording.get("commands", [])
+        video = cleanup.enter_context(av.open(args.out, "w"))
+        rate = Fraction(fps).limit_denominator()
+        stream = video.add_stream(
+            "libx264",
+            rate=rate,
+            width=video_width,
+            height=height,
+            pix_fmt="yuv420p",
+        )
+        stream.options = {"crf": str(args.crf), "preset": args.preset}
+        smooth_target = smooth_yaw = None
+        start = states[0].header.time_ns
+        slot = -1
+        for frame_index, state in enumerate(states):
+            ids = body_names(state)
+            row = body_rows(state)[ids.index(args.body)]
+            where, heading = row[POSITION], Rotation.from_quat(row[ORIENTATION]).as_euler("xyz")[2]
+            smooth_target = (
+                where
+                if smooth_target is None
+                else (1 - args.follow) * smooth_target + args.follow * where
+            )
+            if smooth_yaw is None:
+                smooth_yaw = heading
+            smooth_yaw += args.turn * np.angle(np.exp(1j * (heading - smooth_yaw)))
+            views = []
+            for renderer in renderers.values():
+                renderer.target = smooth_target + np.array([0, 0, args.aim_height])
+                renderer.eye = smooth_target + Rotation.from_euler("z", smooth_yaw).apply(
+                    args.offset
+                )
+                view_frame = np.ascontiguousarray(
+                    renderer.render(state, (args.body,))[args.body][0]
+                ).copy()
+                views.append(view_frame)
+            frame = np.ascontiguousarray(np.hstack(views))
+            now_ns = state.header.time_ns
+            command = [c for c in commands if c[0] <= now_ns]
+            said = (
+                f"cmd_vel vx={command[-1][1]:.1f} m/s wz={command[-1][2]:.2f} rad/s"
+                if command
+                else "standing"
+            )
+            if not args.plain:
+                _caption(
+                    frame,
+                    [caption, f"t {(now_ns - start) / NS_PER_SECOND:5.1f} s   {said}"],
+                    config,
+                )
+            encoded = av.VideoFrame.from_ndarray(frame, format="rgb24")
+            # Each frame is shown at its state's time, so a gap in the recording holds the last frame rather than speeding playback up.
+            slot = max(slot + 1, round(Fraction(now_ns - start, NS_PER_SECOND) * rate))
+            encoded.pts = slot
+            encoded.time_base = 1 / rate
+            video.mux(stream.encode(encoded))
+            if args.png and frame_index % args.png_every == 0:
+                Image.fromarray(frame).save(f"{args.png}{frame_index:05d}.png")
+        video.mux(stream.encode())
     logger.info("rendered", frames=len(states), out=args.out)
 
 

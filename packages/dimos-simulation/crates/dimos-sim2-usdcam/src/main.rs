@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `sim2_usdcam <pixels fd>`, the usdcam renderer's worker: stdin's first JSON line loads a scene, each later one draws cameras into the pixel file, and each is answered by one JSON line on stdout.
+//! `sim2_usdcam <pixels fd> <answers fd>`, the usdcam renderer's worker: stdin's first JSON line loads a scene, each later one draws cameras into the pixel file, and each is answered by one JSON line on the answers descriptor (stdout carries the libraries' prints).
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
@@ -96,14 +96,14 @@ fn open(load: Load, pixels: File) -> Result<Worker, String> {
         .bodies
         .iter()
         .enumerate()
-        .map(|(i, path)| (path.as_str(), i))
+        .map(|(body, path)| (path.as_str(), body))
         .collect();
     let body_of = |path: &str| index.get(path).map(|&body| (body, true));
     // What body_of answers is the body list, so a cached load is kept per that list.
     let bodies_key = load.bodies.join("\n");
-    if let Some(gb) = load.cache_max_gb {
+    if let Some(cache_max_gb) = load.cache_max_gb {
         // usdcam reads its cache cap only from its environment, before its first load.
-        std::env::set_var("USDCAM_CACHE_MAX_GB", gb.to_string());
+        std::env::set_var("USDCAM_CACHE_MAX_GB", cache_max_gb.to_string());
     }
     let look = &load.look;
     let style = load.style.clone().unwrap_or_default();
@@ -141,7 +141,7 @@ fn open(load: Load, pixels: File) -> Result<Worker, String> {
     }
     let length = pixels
         .metadata()
-        .map_err(|e| format!("pixel file: {e}"))?
+        .map_err(|error| format!("pixel file: {error}"))?
         .len();
     for camera in &load.cameras {
         let end = (camera.offset + camera.size) as u64;
@@ -158,7 +158,7 @@ fn open(load: Load, pixels: File) -> Result<Worker, String> {
         "lamps": scene.lamps.len(),
         "sun": scene.sun.is_some(),
         "dome": scene.dome.is_some(),
-        "adapter": renderers.first().map(|r| r.adapter.name.clone()),
+        "adapter": renderers.first().map(|renderer| renderer.adapter.name.clone()),
     });
     Ok(Worker {
         loaded,
@@ -178,17 +178,23 @@ fn draw(worker: &mut Worker, draw: Draw) -> Result<(), String> {
         .bodies
         .iter()
         .enumerate()
-        .map(|(body, (p, q))| {
-            let rotation =
-                Quat::from_xyzw(q[0] as f32, q[1] as f32, q[2] as f32, q[3] as f32).normalize();
-            let position = Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32);
+        .map(|(body, (position, orientation))| {
+            let rotation = Quat::from_xyzw(
+                orientation[0] as f32,
+                orientation[1] as f32,
+                orientation[2] as f32,
+                orientation[3] as f32,
+            )
+            .normalize();
+            let position = Vec3::new(position[0] as f32, position[1] as f32, position[2] as f32);
             (body, Mat4::from_rotation_translation(rotation, position))
         })
         .collect();
-    let vector = |v: &[f64; 3]| Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32);
+    let vector =
+        |values: &[f64; 3]| Vec3::new(values[0] as f32, values[1] as f32, values[2] as f32);
     let mut views: Vec<(usize, (Vec3, Mat3))> = Vec::with_capacity(draw.cameras.len());
     for (&camera, view) in draw.cameras.iter().zip(&draw.views) {
-        if camera >= worker.renderers.len() || views.iter().any(|v| v.0 == camera) {
+        if camera >= worker.renderers.len() || views.iter().any(|(named, _)| *named == camera) {
             return Err(format!("no camera {camera}, or it is named twice"));
         }
         let axes = &view.axes;
@@ -196,15 +202,15 @@ fn draw(worker: &mut Worker, draw: Draw) -> Result<(), String> {
         views.push((camera, (vector(&view.eye), optical)));
     }
     // Drawn in the renderers' order, every camera named in one Bevy update and one GPU submit.
-    views.sort_by_key(|v| v.0);
+    views.sort_by_key(|(camera, _)| *camera);
     let mut drawn: Vec<&mut Renderer> = worker
         .renderers
         .iter_mut()
         .enumerate()
-        .filter(|(i, _)| views.iter().any(|v| v.0 == *i))
-        .map(|(_, r)| r)
+        .filter(|(index, _)| views.iter().any(|(camera, _)| camera == index))
+        .map(|(_, renderer)| renderer)
         .collect();
-    let poses_of: Vec<(Vec3, Mat3)> = views.iter().map(|v| v.1).collect();
+    let poses_of: Vec<(Vec3, Mat3)> = views.iter().map(|(_, pose)| *pose).collect();
     let images = &mut worker.images;
     images.resize_with(drawn.len(), Vec::new);
     Renderer::render_all_into(&mut drawn, &poses_of, &poses, images)?;
@@ -214,8 +220,8 @@ fn draw(worker: &mut Worker, draw: Draw) -> Result<(), String> {
     }
     for ((camera, _), rgb) in views.iter().zip(worker.images.iter()) {
         let camera = *camera;
-        let c = &worker.cameras[camera];
-        let size = c.size;
+        let drawn_camera = &worker.cameras[camera];
+        let size = drawn_camera.size;
         if rgb.len() != size {
             return Err(format!(
                 "camera {camera} drew {} bytes, not {size}",
@@ -224,8 +230,8 @@ fn draw(worker: &mut Worker, draw: Draw) -> Result<(), String> {
         }
         worker
             .pixels
-            .write_all_at(rgb, c.offset as u64)
-            .map_err(|e| format!("camera {camera}'s pixels: {e}"))?;
+            .write_all_at(rgb, drawn_camera.offset as u64)
+            .map_err(|error| format!("camera {camera}'s pixels: {error}"))?;
     }
     Ok(())
 }
@@ -242,7 +248,7 @@ fn answer(out: &mut impl Write, result: Result<serde_json::Value, String>) -> bo
 fn main() {
     let fds: Vec<i32> = std::env::args()
         .skip(1)
-        .filter_map(|a| a.parse().ok())
+        .filter_map(|argument| argument.parse().ok())
         .collect();
     let [pixels, answers] = fds[..] else {
         eprintln!("usage: sim2_usdcam <pixels fd> <answers fd>");
@@ -256,11 +262,11 @@ fn main() {
     let mut worker = None;
     let loaded = match lines.next() {
         Some(Ok(line)) => serde_json::from_str::<Load>(&line)
-            .map_err(|e| format!("load request: {e}"))
+            .map_err(|error| format!("load request: {error}"))
             .and_then(|load| open(load, pixels))
-            .map(|w| {
-                let loaded = w.loaded.clone();
-                worker = Some(w);
+            .map(|opened| {
+                let loaded = opened.loaded.clone();
+                worker = Some(opened);
                 loaded
             }),
         _ => Err("no load request".into()),
@@ -272,8 +278,8 @@ fn main() {
     for line in lines {
         let Ok(line) = line else { break };
         let drawn = serde_json::from_str::<Draw>(&line)
-            .map_err(|e| format!("draw request: {e}"))
-            .and_then(|d| draw(&mut worker, d))
+            .map_err(|error| format!("draw request: {error}"))
+            .and_then(|request| draw(&mut worker, request))
             .map(|()| serde_json::Value::Null);
         if !answer(&mut out, drawn) {
             std::process::exit(1);

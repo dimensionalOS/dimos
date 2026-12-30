@@ -65,7 +65,10 @@ from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
-from dimos.sim2.sensors.camera.renderers.usdcam import UsdcamRenderer
+from dimos.sim2.sensors.camera.renderers.usdcam import (
+    UsdcamRenderer,
+    worker_available as usdcam_worker_available,
+)
 from dimos.sim2.sensors.imu.modules.imu import ImuConfig
 from dimos.utils.data import get_generated_data_dir
 from dimos.visualization.vis_module import vis_module
@@ -190,7 +193,8 @@ def m20_cameras(
         ),
         ChoiceAtom(
             name="CameraRenderer",
-            default="usdcam",
+            # MuJoCo Filament where usdcam's worker is neither prebuilt nor buildable (an AppImage ships no usdcam yet).
+            default="usdcam" if usdcam_worker_available() else "mujoco",
             choices={
                 "usdcam": CameraRenderModule.blueprint(
                     renderer=partial(
