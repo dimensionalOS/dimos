@@ -27,11 +27,7 @@ from dimos.sim2.constants import POSITION
 from dimos.sim2.description import scene_revision
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.config import CameraConfig
-from dimos.sim2.sensors.camera.renderers.mujoco import (
-    MujocoRenderer,
-    MujocoRenderSettings,
-    normalize_legacy_lights,
-)
+from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer, normalize_legacy_lights
 from dimos.sim2.state import named_world_state
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
@@ -511,81 +507,6 @@ def test_office_ceiling_panels_and_recessed_lights_share_one_renderer(poses, wor
     sample.model_revision = scene_revision(scene)
     rgb, _ = renderer.render(sample, (frame,))[frame]
     assert rgb.std() > 1.0
-
-
-_FALLOFF = MujocoRenderSettings().light_falloff
-
-
-def test_a_dome_image_light_gives_every_other_light_a_photometric_intensity():
-    from dimos.sim2.sensors.camera.renderers.mujoco_native import _load_lights
-
-    pxr = load_pxr()
-    # Loaded after load_pxr(), which registers MuJoCo's USD schemas before any pxr module loads.
-    from pxr import UsdLux
-
-    stage = pxr.Usd.Stage.CreateInMemory()
-    UsdLux.DomeLight.Define(stage, "/world/sky")
-    bulb = UsdLux.SphereLight.Define(stage, "/world/bulb")
-    bulb.GetIntensityAttr().Set(4.0)
-    bulb.GetRadiusAttr().Set(0.5)
-    sun = UsdLux.DistantLight.Define(stage, "/world/sun")
-    sun.GetIntensityAttr().Set(10_000.0)
-    sun.GetAngleAttr().Set(1.0)
-    scene = UsdModel.from_layer(stage.GetRootLayer().ExportToString())
-    lit = mujoco.MjSpec()
-    _load_lights(lit, scene, falloff=_FALLOFF, dome_lux=30_000.0)
-    lights = {light.name: light for light in lit.lights}
-    # Lit at the dome's rate (lux / pi per unit radiance): the bulb by its projected area, the sun by its solid angle.
-    per_radiance = 30_000.0 / np.pi
-    assert lights["/world/bulb"].intensity == pytest.approx(per_radiance * 4.0 * np.pi * 0.25)
-    sun_solid_angle = 2 * np.pi * (1 - np.cos(np.radians(0.5)))
-    assert lights["/world/sun"].intensity == pytest.approx(
-        per_radiance * 10_000.0 * sun_solid_angle
-    )
-    np.testing.assert_allclose(lights["/world/bulb"].diffuse, [1, 1, 1])
-    # with no image light the scene stays classic: every intensity is zero, so Filament's fallback lights it
-    classic = mujoco.MjSpec()
-    _load_lights(classic, scene, falloff=_FALLOFF, dome_lux=0.0)
-    assert all(light.intensity == 0 for light in classic.lights)
-
-
-def test_a_normalized_or_zero_angle_sun_is_lit_by_its_strength_and_a_dark_dome_adds_no_image_light():
-    from dimos.sim2.sensors.camera.renderers.mujoco_native import _load_lights
-
-    pxr = load_pxr()
-    # Loaded after load_pxr(), which registers MuJoCo's USD schemas before any pxr module loads.
-    from pxr import UsdLux
-
-    stage = pxr.Usd.Stage.CreateInMemory()
-    sky = UsdLux.DomeLight.Define(stage, "/world/sky")
-    normalized = UsdLux.DistantLight.Define(stage, "/world/normalized")
-    normalized.GetIntensityAttr().Set(3.0)
-    normalized.GetAngleAttr().Set(1.0)
-    normalized.GetNormalizeAttr().Set(True)
-    point_sun = UsdLux.DistantLight.Define(stage, "/world/point_sun")
-    point_sun.GetIntensityAttr().Set(5.0)
-    point_sun.GetAngleAttr().Set(0.0)
-    lit = mujoco.MjSpec()
-    _load_lights(
-        lit,
-        UsdModel.from_layer(stage.GetRootLayer().ExportToString()),
-        falloff=_FALLOFF,
-        dome_lux=30_000.0,
-    )
-    lights = {light.name: light for light in lit.lights}
-    per_radiance = 30_000.0 / np.pi
-    assert lights["/world/normalized"].intensity == pytest.approx(per_radiance * 3.0)
-    assert lights["/world/point_sun"].intensity == pytest.approx(per_radiance * 5.0)
-    sky.GetIntensityAttr().Set(0.0)
-    dark = mujoco.MjSpec()
-    _load_lights(
-        dark,
-        UsdModel.from_layer(stage.GetRootLayer().ExportToString()),
-        falloff=_FALLOFF,
-        dome_lux=30_000.0,
-    )
-    assert not any(light.type == mujoco.mjtLightType.mjLIGHT_IMAGE for light in dark.lights)
-    assert all(light.intensity == 0 for light in dark.lights)
 
 
 def test_a_cancelled_renderer_launches_no_worker_until_closed(world):

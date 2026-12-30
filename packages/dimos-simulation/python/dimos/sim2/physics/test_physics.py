@@ -18,7 +18,7 @@ import pytest
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2._sim2_test_helpers import device_entity
 from dimos.sim2.cbor import NamedCbor
-from dimos.sim2.physics.mujoco import MujocoBackend, usd_without_static_looks
+from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import DeviceState
 from dimos.sim2.state import POSITION, body_names, body_rows
 from dimos.utils.usd_utils.frames import usd_with_frame_names
@@ -280,43 +280,6 @@ def test_a_world_without_robots_still_lists_its_free_objects(poses):
     world = DeviceState()
     world.apply(poses())
     assert device_entity(world, "box") is not None
-
-
-def test_physics_leaves_out_only_the_looks_of_what_never_moves():
-    usd = """#usda 1.0
-(
-    defaultPrim = "w"
-)
-def Xform "w"
-{
-    def Mesh "look"
-    {
-    }
-    def Cube "shell" (
-        prepend apiSchemas = ["PhysicsCollisionAPI"]
-    )
-    {
-        bool physics:collisionEnabled = 0
-    }
-    def Cube "wall" (
-        prepend apiSchemas = ["PhysicsCollisionAPI"]
-    )
-    {
-    }
-    def Xform "box" (
-        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
-    )
-    {
-        def Cube "paint"
-        {
-        }
-    }
-}
-"""
-    pxr = load_pxr()
-    stage = pxr.Usd.Stage.Open(layer_from(pxr, usd_without_static_looks(usd), "a scene", None))
-    active = {str(p.GetPath()) for p in stage.Traverse()}
-    assert active == {"/w", "/w/wall", "/w/box", "/w/box/paint"}
 
 
 def test_measuring_contacts_keeps_the_scenes_starting_pose(mujoco_usd, world):

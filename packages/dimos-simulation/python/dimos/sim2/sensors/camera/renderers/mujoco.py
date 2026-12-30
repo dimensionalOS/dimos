@@ -43,11 +43,7 @@ def normalize_legacy_lights(model: "mujoco.MjModel") -> float:
     values like 64 in RGB washes out the image. One shared scale preserves the
     relative strengths and hues. Authored photometric intensities are unchanged.
     """
-    import mujoco
-
-    # An image-based light (a dome's) is photometric by nature; the other lights decide.
-    legacy = model.light_type != mujoco.mjtLightType.mjLIGHT_IMAGE
-    if not legacy.any() or np.any(model.light_intensity[legacy] > 0):
+    if model.nlight == 0 or np.any(model.light_intensity > 0):
         return 1.0
     scale = 1.0 / max(1.0, float(np.max(model.light_diffuse)))
     for light in (model.light_diffuse, model.light_specular, model.light_ambient):
@@ -77,8 +73,6 @@ class MujocoRenderSettings:
     skybox: bool = False
     # Distance haze: turn on to fade far surfaces as a real outdoor camera sees them.
     haze: bool = False
-    # Lux of the image-based light a USD dome of intensity 1 adds (0: only its ambient light, which Filament ignores): raise it if a domed scene renders dark.
-    dome_lux: float = 0.0
 
 
 def _pixel_layout(

@@ -113,7 +113,7 @@ class _PoseSensorModule(Module, ABC):
 
         when_scene_modules_started(self, self._begin_scene, self._fail)
 
-    def _fail(self, error: BaseException) -> None:
+    def _fail(self, error: Exception) -> None:
         """Log ``error``, keep it in statistics() and report this module crashed, since start() has already returned."""
         logger.error(
             "Simulated sensor failed", sensor=type(self).__name__, error=repr(error), exc_info=True
@@ -177,10 +177,8 @@ class _PoseSensorModule(Module, ABC):
                     self.acquire(sample, latest=self._queue.empty())
             finally:
                 self.close_sensor()
-        except BaseException as error:
-            # Worker boundary: a scene that will not load fails loudly, as a crash of this module (a native panic is a BaseException).
-            if isinstance(error, (KeyboardInterrupt, SystemExit)):
-                raise
+        except Exception as error:
+            # Worker boundary: a scene that will not load fails loudly, as a crash of this module.
             self._fail(error)
 
     @abstractmethod

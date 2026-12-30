@@ -100,8 +100,7 @@ async def test_a_host_pause_is_in_every_stamp_and_expires_a_target_on_wall_time(
         imu._simulation = mocker.Mock(get_world_usd=mocker.Mock(return_value=world.usd))
         imu.build()
         transforms = TF()
-        # Hardware publishes its edges straight onto its tf port.
-        mocker.patch.object(imu.tf, "publish", side_effect=transforms.receive_tfmessage)
+        mocker.patch.object(imu, "_tf", transforms)
         encoder = SimJointEncoderModule(sensor=EncoderConfig(None, hz=50), publish_sim_time=True)
         cleanup.callback(encoder.dispose)
         lidar = SimLidarModule(

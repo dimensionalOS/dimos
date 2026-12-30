@@ -29,6 +29,7 @@ from dimos.sim2._sim2_test_helpers import (
     device_action,
     device_entity,
     device_joints,
+    entity_ids,
 )
 from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.projection import LAYOUT, DeviceState, property_row
@@ -37,7 +38,6 @@ from dimos.sim2.state import (
     BODY_WIDTH,
     JOINT_WIDTH,
     changes_from,
-    entity_ids,
     hashed_id,
     measured_ns,
     named_world_state,

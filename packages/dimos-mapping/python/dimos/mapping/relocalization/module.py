@@ -382,8 +382,6 @@ class PremapModule(Module):
                 msg.pointcloud, msg.frame_id, self.map_frame, initial_fix
             )
         except Exception:
-            # a failed match counts as refused, so a fix that left the premap behind is searched for again
-            self._refusals += 1
             logger.exception("relocalize() failed")
             return
         self.relocalization_strength.publish(Float32(float(attempt.result.fitness)))

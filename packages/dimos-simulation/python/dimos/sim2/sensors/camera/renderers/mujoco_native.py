@@ -81,7 +81,7 @@ class _NativeMujocoRenderer:
         spec = build_optical_scene(scene)
         # Depth ignores lighting, so a depth-only renderer reads none of the scene's lights.
         if any(camera.color for camera in cameras):
-            _load_lights(spec, scene, self._settings.light_falloff, self._settings.dome_lux)
+            _load_lights(spec, scene, self._settings.light_falloff)
         if spec.lights:
             # A USD scene is lit only by its own lights; a camera has no headlight of its own.
             spec.visual.headlight.active = 0
@@ -301,10 +301,8 @@ class _NativeMujocoRenderer:
         self._cameras.clear()
 
 
-def _load_lights(
-    spec: mujoco.MjSpec, scene: UsdModel, falloff: tuple[float, float, float], dome_lux: float
-) -> None:
-    """Import USD lighting omitted by MuJoCo 4.0's USD decoder, as the classic renderer's RGB strengths, each light on its rigid body; point and spot lights fade with ``falloff``; a dome of intensity 1 also lights as an image-based light of ``dome_lux`` (0: ambient only), and with one every other light is photometric, its radiance converted at the dome's rate."""
+def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, falloff: tuple[float, float, float]) -> None:
+    """Import USD lighting omitted by MuJoCo 4.0's USD decoder, as the classic renderer's RGB strengths (not photometric), each light on its rigid body; point and spot lights fade with ``falloff``."""
     pxr = load_pxr()
     # Loaded after load_pxr(), which registers MuJoCo's USD schemas before any pxr module loads.
     from pxr import UsdLux
@@ -313,8 +311,6 @@ def _load_lights(
     stage = pxr.Usd.Stage.Open(layer_from(pxr, scene.usd, "camera lights", root))
     names = {path.lstrip("/"): frame for frame, path in world_frame_prims(stage).items()}
     transforms = pxr.UsdGeom.XformCache()
-    # Each light's photometric strength per unit of the dome's, for when a dome turns the scene photometric.
-    photometric: dict[str, float] = {}
     for prim in stage.Traverse():
         if not prim.HasAPI(UsdLux.LightAPI):
             continue
@@ -352,28 +348,6 @@ def _load_lights(
                 ambient=color * strength * float(light.GetDiffuseAttr().Get()),
                 castshadow=False,
             )
-            image_intensity = dome_lux * strength * float(light.GetDiffuseAttr().Get())
-            # A dark dome (or dome_lux 0) adds no image light, so it leaves the other lights as they are.
-            if image_intensity <= 0:
-                continue
-            # Filament ignores ambient light, so the dome also lights every direction as an image-based light of its color.
-            texture = spec.add_texture(
-                name=f"{prim.GetPath()}/environment",
-                type=mujoco.mjtTexture.mjTEXTURE_SKYBOX,
-                builtin=mujoco.mjtBuiltin.mjBUILTIN_FLAT,
-                # One texel: the texture is a single flat color.
-                width=1,
-                height=1,
-                rgb1=np.clip(color, 0.0, 1.0),
-                rgb2=np.clip(color, 0.0, 1.0),
-            )
-            spec.worldbody.add_light(
-                name=f"{prim.GetPath()}/image",
-                type=mujoco.mjtLightType.mjLIGHT_IMAGE,
-                texture=texture.name,
-                intensity=image_intensity,
-                castshadow=False,
-            )
             continue
         directional = prim.IsA(UsdLux.DistantLight)
         shaping = UsdLux.ShapingAPI(prim)
@@ -390,16 +364,6 @@ def _load_lights(
                 x_axis = transform.TransformDir(pxr.Gf.Vec3d(1, 0, 0))
                 y_axis = transform.TransformDir(pxr.Gf.Vec3d(0, 1, 0))
                 strength *= area * pxr.Gf.Cross(x_axis, y_axis).GetLength()
-        # Radiance times the emitter's solid angle (a sun) or projected area (a bulb); a panel's strength already has its area.
-        emitter = strength * float(light.GetDiffuseAttr().Get()) * float(np.max(color))
-        if directional:
-            half_angle = math.radians(float(UsdLux.DistantLight(prim).GetAngleAttr().Get())) / 2
-            # A normalized sun's strength is already its irradiance, and so is a point-like (zero-angle) one's.
-            if not light.GetNormalizeAttr().Get() and half_angle > 0:
-                emitter *= 2 * math.pi * (1 - math.cos(half_angle))
-        elif not panel and not light.GetNormalizeAttr().Get():
-            emitter *= math.pi * float(UsdLux.SphereLight(prim).GetRadiusAttr().Get()) ** 2
-        photometric[str(prim.GetPath())] = emitter / math.pi
         kind = (
             mujoco.mjtLightType.mjLIGHT_DIRECTIONAL
             if directional
@@ -418,13 +382,6 @@ def _load_lights(
             # A distant light is as bright everywhere.
             attenuation=(1, 0, 0) if directional else falloff,
         )
-    if any(light.type == mujoco.mjtLightType.mjLIGHT_IMAGE for light in spec.lights):
-        # A dome's image light turns Filament photometric, which darkens zero-intensity lights and scales diffuse (kept as hue) by intensity.
-        for light in spec.lights:
-            brightness = float(np.max(light.diffuse))
-            if light.name in photometric and brightness > 0:
-                light.intensity = dome_lux * photometric[light.name]
-                light.diffuse = np.asarray(light.diffuse) / brightness
 
 
 def _serve(connection_fd: int, pixels_fd: int) -> None:

@@ -26,7 +26,6 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.constants import STANDARD_GRAVITY
 from dimos.sim2.description import materialize_scene
 from dimos.sim2.mujoco.names import follow, tendon_paths
-from dimos.sim2.scene import is_spawn_point
 from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.frames import named_frame_paths, world_frame_prims
 from dimos.utils.usd_utils.pxr import load_pxr, open_stage
@@ -59,29 +58,11 @@ def build_scene(
     root = str(scene.source_path.absolute().parent) if scene.source_path else ""
     local = materialize_scene(UsdModel.from_layer(resolve_usd_assets(scene.usd, root)))
     spec = mujoco.MjSpec.from_file(str(local.source_path))
-    # Spawn points' guide volumes neither collide nor render, as compile_world leaves them out.
-    volumes = _spawn_volume_paths(Path(str(local.source_path)))
-    for geom in [geom for geom in spec.geoms if geom.name in volumes]:
-        spec.delete(geom)
     apply_sliding_friction(spec, load_pxr().Usd.Stage.Open(str(local.source_path)))
     bind_names(spec, local)
     spec.option.timestep = dt_ns / 1e9
     spec.option.gravity = gravity_world
     return spec
-
-
-def _spawn_volume_paths(layer: Path) -> set[str]:
-    """The prim paths of every spawn point's guide volume on the composed stage, so referenced spawn points and inherited guide purpose count too."""
-    pxr = load_pxr()
-    stage = pxr.Usd.Stage.Open(str(layer))
-    return {
-        str(child.GetPath())
-        for prim in stage.Traverse()
-        if is_spawn_point(prim)
-        for child in prim.GetChildren()
-        if child.IsA(pxr.UsdGeom.Gprim)
-        and pxr.UsdGeom.Imageable(child).ComputePurpose() == pxr.UsdGeom.Tokens.guide
-    }
 
 
 def apply_sliding_friction(spec: mujoco.MjSpec, stage: Any) -> None:

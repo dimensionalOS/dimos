@@ -49,27 +49,7 @@ from dimos.sim2.state import (
     Rows,
 )
 from dimos.utils.usd_utils.frames import world_frame_prims
-from dimos.utils.usd_utils.pxr import layer_from, load_pxr, open_stage
-
-
-def usd_without_static_looks(usd: str) -> str:
-    """The layer with the looks of what never moves turned off (surfaces that don't collide, outside every rigid body): physics never touches them, and a scene's visual meshes are most of its memory."""
-    pxr = load_pxr()
-    layer = layer_from(pxr, usd, "a scene", None)
-    stage = pxr.Usd.Stage.Open(layer)
-    physics = pxr.UsdPhysics
-    looks = []
-    prims = iter(pxr.Usd.PrimRange(stage.GetPseudoRoot()))
-    for prim in prims:
-        if prim.HasAPI(physics.RigidBodyAPI) or prim.HasAPI(physics.ArticulationRootAPI):
-            prims.PruneChildren()
-        elif prim.IsA(pxr.UsdGeom.Gprim):
-            enabled = prim.GetAttribute("physics:collisionEnabled")
-            if not prim.HasAPI(physics.CollisionAPI) or (enabled and enabled.Get() is False):
-                looks.append(prim)
-    for prim in looks:
-        prim.SetActive(False)
-    return str(layer.ExportToString()) if looks else usd
+from dimos.utils.usd_utils.pxr import open_stage
 
 
 class MujocoBackend:
@@ -103,9 +83,7 @@ class MujocoBackend:
         prims = world_frame_prims(open_stage(scene.usd, root=scene.asset_root))
         frames = {path.lstrip("/"): name for name, path in prims.items()}
         if mounted:
-            layer = usd_layer(
-                scene, transform=lambda usd: usd_without_static_looks(usd_with_mjc_servos(usd))
-            )
+            layer = usd_layer(scene, transform=usd_with_mjc_servos)
             spec = compile_world(layer, self._devices, body_frames=body_frames, renamed=renamed)
             # The scene's own joints keep the names the plain scene gives them, so contact sampling never renames one.
             scene_joints = {

@@ -25,8 +25,9 @@ from numpy.typing import NDArray
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.projection import DeviceState, Entity
-from dimos.sim2.state import JOINT_WIDTH, entity_ids, hashed_id
+from dimos.sim2.state import JOINT_WIDTH, entity_paths, hashed_id
 
 _SOURCE = uuid.uuid4().hex
 _SEQUENCE = itertools.count(1)
@@ -43,6 +44,11 @@ class JointTargets:
     effort: tuple[float, ...] | None = None
     kp: tuple[float, ...] | None = None
     kd: tuple[float, ...] | None = None
+
+
+def entity_ids(state: WorldState) -> dict[str, int]:
+    """Each named entity's path -> its id."""
+    return {path: entity for entity, path in entity_paths(state).items()}
 
 
 def device_entity(world: DeviceState, path: str) -> Entity | None:

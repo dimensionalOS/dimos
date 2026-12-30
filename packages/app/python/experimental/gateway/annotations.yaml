@@ -449,10 +449,6 @@ robots:
           required: true
           docs: https://docs.dimensional.org/platforms/humanoid/g1/#1-get-ssh-access
       blueprints:
-        unitree-g1-sim2:
-          title: G1 GR00T in sim2
-          description: A G1 beside a desk with independent sensors and a truth-registered point cloud.
-          recommended_config: []
         unitree-g1:
           title: G1
           description: 'The default G1 stack: onboard sensors, the locomotion SDK and navigation, or GR00T whole-body control under --simulation mujoco.'
@@ -571,33 +567,8 @@ robots:
       description: DeepRobotics' wheel-legged quadruped; dimos runs on the robot.
       type: dog
       manufacturer: DeepRobotics
-      dirs: [dimos/robot/deeprobotics/m20, dimos/m20_sim2]
+      dirs: [dimos/robot/deeprobotics/m20]
       blueprints:
-        m20-sim2:
-          title: 'M20 in sim2: patrol'
-          description: 'The simulated M20 in the AIC loop scene with the real navigation stack, relocalization against the AIC premap, and the patrol: it walks the named locations and docks to charge when its simulated battery is low.'
-          choices: &choices_RobotCameras_M20Slam_M20Orchestrator
-            RobotCameras:
-              label: Cameras
-              description: The front and rear camera twins; they draw the M20's textured look, which is downloaded for them.
-              options:
-                'on': {label: Cameras}
-                'off': {label: No cameras}
-            M20Slam:
-              label: SLAM
-              description: What tracks the robot's pose.
-              options:
-                simslam: {label: True pose, description: 'The simulated body''s true pose, for runs that test only navigation.'}
-                dimslam: {label: dimSLAM, description: 'dimSLAM on the simulated Airys, as on the robot.'}
-            M20Orchestrator:
-              label: Patrol
-              description: The patrol orchestrator (waits for "patrol", walks the premap's named locations, docks to charge when low).
-              options:
-                'on': {label: Patrol}
-                'off': {label: No patrol}
-        m20-sim2-walk:
-          title: 'M20 in sim2: walk'
-          description: The simulated M20 alone in the AIC loop scene, walked on cmd_vel.
         m20:
           title: 'M20: navigation'
           description: 'Runs on the M20 on the vendor''s stack (its LIO and motion control): ray-traced voxel map, MLS planning, local planner and trajectory follower, plus named map locations kept under the premap frame by the relocalizer, and a patrol that waits for "patrol" on orchestrator_request, then walks the named locations and docks to charge when the battery is low. --choice M20Mode=rust runs it on our own Rust drivers with dimSLAM instead. M20Mode=sim runs it on the simulated M20 (no robot needed); M20Mode=sim-bench is one nav-bench case against the sim.'
@@ -1325,10 +1296,6 @@ robots:
       manufacturer: null
       dirs: []
       blueprints:
-        sim2-basic:
-          title: Sim2 sensor example
-          description: A small physical scene with independent camera, lidar, IMU and joint encoders.
-          recommended_config: []
         demo-agent:
           title: Agent demo
           description: 'An AI agent with no robot: try MCP skills and the chat.'

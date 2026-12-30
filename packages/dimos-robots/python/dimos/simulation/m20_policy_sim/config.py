@@ -69,40 +69,9 @@ def policy_dir() -> Path:
     return Path("~/.cache/dimos/m20_policies").expanduser()
 
 
-def load_config(path: Path = CONFIG_PATH, rl_deploy: bool = True) -> dict[str, Any]:
-    """The TOML's runners as rl_deploy runs them (Config::rl_deploy), or with rl_deploy false as the robot loads them (Config::load's command limits and default slew)."""
+def load_config(path: Path = CONFIG_PATH) -> dict[str, Any]:
     with open(path, "rb") as f:
-        cfg = tomllib.load(f)
-    safety = cfg.get("safety", {})
-    for runner in cfg.get("runners", {}).values():
-        if rl_deploy:
-            runner.pop("command_limit", None)
-            continue
-        if "command_limit" in safety:
-            runner.setdefault("command_limit", safety["command_limit"])
-        if "default_command_slew" in safety:
-            runner.setdefault("command_slew", safety["default_command_slew"])
-    return cfg
-
-
-def real_steer_axes(cfg: dict[str, Any], gait: int, velocity: Any) -> np.ndarray:
-    """A metric (vx m/s, vy m/s, wz rad/s) as the normalized axes rl_deploy's HandlerVel stores for `gait` (config.rs RealSteer::axes, its f32 arithmetic)."""
-    steer = cfg["real_steer"]
-    divisor = next((g["divisor"] for g in steer["by_gait"] if gait in g["gaits"]), steer["default"])
-    f32 = np.float32
-    x, y, wz = (f32(v) for v in velocity)
-    if gait in steer["rescale_gaits"]:
-        ax, ay = float(abs(x)), float(abs(y))
-        to, frm = steer["rescale_to"], steer["rescale_from"]
-        if ax < to and ay < to and (ax >= frm or ay >= frm):
-            scale = f32(to / (ax if abs(y) <= abs(x) else ay))
-            x, y = f32(x * scale), f32(y * scale)
-    return np.array(
-        [
-            float(f32(float(axis) / axis_divisor))
-            for axis, axis_divisor in zip((x, y, wz), divisor, strict=True)
-        ]
-    )
+        return tomllib.load(f)
 
 
 def tile(values: Any, n: int) -> np.ndarray:

@@ -195,12 +195,14 @@ def _scene_gravity(scene: UsdModel) -> tuple[NDArray[np.float64], float]:
 def sensor_gravity(
     sensor: UsdModel, frame: str, scene: Callable[[], UsdModel]
 ) -> tuple[float, float, float]:
-    """The gravity a sensor believes in, in m/s²: the physics:gravityDirection and physics:gravityMagnitude authored on its prim ``frame`` (if it has one), each defaulting to the scene's (so authoring one models a miscalibrated sensor)."""
+    """The gravity a sensor believes in, in m/s²: the physics:gravityDirection and physics:gravityMagnitude authored on its prim ``frame``, each defaulting to the scene's (so authoring one models a miscalibrated sensor)."""
     pxr = load_pxr()
     root = sensor.source_path.parent if sensor.source_path else None
     stage = pxr.Usd.Stage.Open(layer_from(pxr, sensor.usd, "sensor gravity", root))
     prim = next((each for each in stage.Traverse() if frame_path(each) == frame), None)
-    direction, magnitude = (None, None) if prim is None else _authored_gravity(prim)
+    if prim is None:
+        raise ValueError(f"sensor USD has no prim for frame {frame!r}")
+    direction, magnitude = _authored_gravity(prim)
     if direction is not None and magnitude is not None:
         unit, meters = _gravity(pxr, stage, direction, magnitude)
     else:

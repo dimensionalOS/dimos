@@ -247,7 +247,7 @@ def test_a_physics_scene_inside_a_payload_sets_the_gravity(tmp_path):
 async def test_rate_warning_counts_only_successfully_published_imu_samples(
     imu, poses, publication_clock, mocker
 ):
-    mocker.patch.object(imu.tf, "publish")  # TF transport is outside this publication-rate check.
+    mocker.patch.object(imu, "_tf")  # TF transport is outside this publication-rate check.
     publish = mocker.patch.object(imu.imu, "publish")
     warning = mocker.patch("dimos.sim2.publication.logger.warning")
     for tick in range(10):
