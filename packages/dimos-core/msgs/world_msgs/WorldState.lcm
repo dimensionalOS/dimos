@@ -1,6 +1,6 @@
 package world_msgs;
 
-// A simulated world's state at one instant: its bodies, joints and extra keyed data, by entity id (0 is the world), ids staying the same for one clock_id, source_id and model_revision.
+// A simulated world's state at one instant: its bodies, joints and extra keyed data, by entity id (0 is the world), ids staying the same for one source_id and model_revision.
 struct WorldState {
     // Unix time the state was measured
     std_msgs.Time timestamp;

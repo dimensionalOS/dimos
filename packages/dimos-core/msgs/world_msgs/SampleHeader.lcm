@@ -4,8 +4,6 @@ package world_msgs;
 struct SampleHeader {
     // Time on the source clock, nanoseconds
     int64_t time_ns;
-    // Random number chosen when the source clock starts
-    int64_t clock_id;
     // The producer's name: the first 8 bytes of the sha256 of its UTF-8 name, as a big-endian signed int64
     int64_t source_id;
     // Counts this producer's samples
