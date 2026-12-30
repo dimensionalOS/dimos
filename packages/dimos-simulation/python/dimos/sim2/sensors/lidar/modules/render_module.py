@@ -123,7 +123,7 @@ class LidarRenderModule(_PoseSensorModule):
             return
         self._sweeps.pop(frame).close()
         self._pending.pop(frame, None)
-        self._publication_rates.pop(frame).stop()
+        self._publication_rates.pop(frame)
         for transport in self._outputs.pop(frame):
             transport.stop()
 
