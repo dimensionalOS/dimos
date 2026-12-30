@@ -240,11 +240,11 @@ class GpuLidarSweep(LidarSweep):
         positions, rotations, poses = [], [], []
         for interval in intervals:
             stamp = start + int(offsets[np.argmax(held == interval)])
-            held = next((held for held in reversed(self._history) if held[0] <= stamp), None)
-            if held is None or stamp - held[0] > sensor.max_pose_gap_ns:
+            entry = next((entry for entry in reversed(self._history) if entry[0] <= stamp), None)
+            if entry is None or stamp - entry[0] > sensor.max_pose_gap_ns:
                 self._count("gaps")
                 return None
-            state = held[1]
+            state = entry[1]
             pose = pose_array(poses_by_id(state)[sensor.frame_id])
             positions.append(pose[:3])
             rotations.append(Rotation.from_quat(pose[3:]).as_matrix().ravel())
