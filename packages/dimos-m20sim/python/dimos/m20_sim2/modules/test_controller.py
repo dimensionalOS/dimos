@@ -260,17 +260,11 @@ def test_a_cmd_vel_is_clamped_and_a_non_finite_one_is_zero(twin, monkeypatch):
     assert twin._command.tolist() == [0.0, 0.0, 0.0]
 
 
-def test_on_a_world_with_its_own_clock_commands_are_scheduled_on_that_clock(twin):
-    # the world started at 0 on its own clock and is 5 s in, while the readings and now are wall time
-    world_now = 5_000_000_000
-    twin._world_offset_ns = world_now - NOW
+def test_commands_are_stamped_and_scheduled_on_the_wall_clock(twin):
     readings(twin, NOW - 10_000_000)
     action = twin.act(NOW)
-    assert abs(action.apply_at_ns - (world_now - 10_000_000)) < 1_000
-    assert action.apply_at_ns + action.duration_ns == world_now + round(
-        twin.config.command_ttl_s * 1e9
-    )
-    assert action.header.time_ns == world_now
+    assert action.header.time_ns == NOW
+    assert abs(action.apply_at_ns - (NOW - 10_000_000)) < 1_000
 
 
 def test_docked_it_drops_cmd_vel_as_the_real_controller_does(twin, monkeypatch):

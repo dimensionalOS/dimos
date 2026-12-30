@@ -159,8 +159,6 @@ class M20ControllerSim(M20Body):
         # The body's last true position in the world (x, y) and its stamp, which the battery drains by.
         self._where: tuple[float, float] | None = None
         self._where_ns: int | None = None
-        # The world's clock minus wall time at its last sample: commands are scheduled on the world's clock, which starts at 0 off wall time and drifts from it at a speed other than 1.
-        self._world_offset_ns = 0
         # While lying (liedown() until standup()) it drops cmd_vel, as the real robot does not walk lying.
         self._lying = False
         self._stopping = threading.Event()
@@ -235,7 +233,6 @@ class M20ControllerSim(M20Body):
             return
         with self._lock:
             self._joints = joints
-            self._world_offset_ns = sample.header.time_ns - measured_ns(sample)
         if self._joint_sampling.due(sample.header):
             self.joint_state.publish(joints)
         self._update_battery(sample)
@@ -458,19 +455,18 @@ class M20ControllerSim(M20Body):
         targets: tuple[NDArray[np.float64], ...],
         now_ns: int,
     ) -> SimActions:
-        """The targets as the world's motor action on the world's clock: applied now (their readings' stamp has passed), valid for command_ttl_s."""
+        """The targets as the world's motor action on the wall clock the world stamps with: applied now (their readings' stamp has passed), valid for command_ttl_s."""
         assert self._world_ids is not None
         position, velocity, kp, kd = targets
         period_ns = round(1e9 / self.config.rate_hz)
         tick = now_ns // period_ns
         self._sequence = tick if self._sequence is None else max(self._sequence + 1, tick)
-        based_on_ns = self._based_on_ns + self._world_offset_ns
-        world_now_ns = now_ns + self._world_offset_ns
+        based_on_ns = self._based_on_ns
         joints = list(self._world_ids)
-        valid_until_ns = max(world_now_ns, based_on_ns) + round(self.config.command_ttl_s * 1e9)
+        valid_until_ns = max(now_ns, based_on_ns) + round(self.config.command_ttl_s * 1e9)
         return SimActions(
             header=SampleHeader(
-                time_ns=world_now_ns,
+                time_ns=now_ns,
                 source_id=hashed_id(self.config.instance_name or "m20/controller"),
                 sequence=self._sequence,
             ),
