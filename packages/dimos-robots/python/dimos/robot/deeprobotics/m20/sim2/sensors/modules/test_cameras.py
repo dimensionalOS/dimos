@@ -208,6 +208,8 @@ def test_m20_camera_takes_the_real_cameras_fisheye_calibration_at_its_size():
         (real.K[0] / 3, real.K[2] / 3, real.K[4] / 3, real.K[5] / 3)
     )
     assert (camera.distortion_model, camera.distortion) == ("equidistant", tuple(real.D))
+    # it sees the robot's own body near its lens, which contact shadows would darken the ground under
+    assert dict(camera.look)["contactShadow"] == 0
 
 
 def test_m20_camera_rejects_a_size_h264_cannot_encode():

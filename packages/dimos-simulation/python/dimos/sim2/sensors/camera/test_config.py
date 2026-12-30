@@ -17,10 +17,10 @@ from pydantic import ValidationError
 import pytest
 
 from dimos.hardware.hardware_module import hardware_frame_ids, hardware_usd
-from dimos.sim2.sensors.camera.config import USD_CAMERA, CameraConfig
+from dimos.sim2.sensors.camera.config import LOOK_NAMESPACE, USD_CAMERA, CameraConfig, camera_usd
 from dimos.sim2.sensors.camera.modules.camera import CameraModuleConfig
 from dimos.utils.usd_utils.frames import usd_frame_pose
-from dimos.utils.usd_utils.pxr import load_pxr
+from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 
 def _frames(mount_axes: str) -> tuple[CameraModuleConfig, dict[str, np.ndarray]]:
@@ -105,3 +105,11 @@ def test_a_missing_sensor_is_a_config_error():
 def test_distortion_coefficients_must_fit_their_model():
     with pytest.raises(ValueError, match="distortion"):
         CameraConfig("view", distortion_model="equidistant")
+
+
+def test_a_camera_s_look_settings_are_on_its_usd_camera_prim():
+    pxr = load_pxr()
+    camera = CameraConfig("view", look=(("contactShadow", 0.0),))
+    stage = pxr.Usd.Stage.Open(layer_from(pxr, camera_usd(camera), "camera", None))
+    (prim,) = (prim for prim in stage.Traverse() if prim.IsA(pxr.UsdGeom.Camera))
+    assert prim.GetAttribute(f"{LOOK_NAMESPACE}contactShadow").Get() == 0
