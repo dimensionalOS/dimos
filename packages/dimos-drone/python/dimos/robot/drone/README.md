@@ -288,12 +288,14 @@ string, or `None` if nothing arrives in time.
 
 ### Rerun Viewer (Recommended)
 
+This example runs in [replay mode](#replay-mode), which is not a flight simulator. The recorded video
+and telemetry do not respond to flight commands.
+
 > [!WARNING]
-> This example targets live hardware. To stay in [replay mode](#replay-mode), keep both `--replay`
-> and `--connection-string=replay`.
+> Keep both `--replay` and `--connection-string=replay`, or this command can target live hardware.
 
 ```bash
-dimos --viewer rerun run drone-basic
+dimos --replay --viewer rerun run drone-basic --connection-string=replay
 ```
 Split layout with camera feed + 3D world view. Includes static drone body visualization and LCM transport integration.
 
