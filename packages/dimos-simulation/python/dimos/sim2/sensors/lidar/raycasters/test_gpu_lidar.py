@@ -296,12 +296,14 @@ def test_large_sweep_uses_motion_batches_when_it_exceeds_the_adapter_limit(mocke
     sweep.gpu.sweep.assert_not_called()
 
 
-def test_packed_sweep_rejects_a_visible_mount():
-    raycaster = GpuRaySceneRaycaster.__new__(GpuRaySceneRaycaster)
-    raycaster._seen_bodies = {"mount"}
+def test_packed_sweep_rejects_a_visible_mount(mocker):
+    mocker.patch("dimos.sim2.sensors.lidar.raycasters.gpu_lidar.gpu_ray_scene_native")
+    raycaster = GpuRaySceneRaycaster()
+    sees = mocker.patch.object(raycaster, "sees", return_value=True)
     sensor = LidarConfig("mount", pattern=partial(AiryScan, 1), publish_truth=False)
     with pytest.raises(ValueError, match="leave it out"):
         GpuLidarSweep(sensor, lambda _: None).open(raycaster)
+    sees.assert_called_once_with("mount")
 
 
 def test_first_embree_download_has_a_writable_parent(tmp_path, mocker):
