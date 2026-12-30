@@ -179,7 +179,6 @@ def command(world, command_horizon_ns):
         sample,
         names=("world/world/left_mount/cartesian_pusher/joints/slide_x",),
         positions=(0.2,),
-        # The longest validity the test sims accept, so no stall a test can see outlasts it.
         ttl=command_horizon_ns / NS_PER_SECOND,
         kp=200.0,
         kd=20.0,
