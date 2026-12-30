@@ -202,7 +202,8 @@ def test_future_action_waits_for_its_time_without_stalling_physics(stepped, comm
     assert before.header.time_ns < action.apply_at_ns
     assert slide(before) == pytest.approx(0)
     assert sim.status()["accepted_commands"] == 0
-    advance(sim, 201)
+    # 500 ms after its stamp, which a capture read a few ns past the step's wall time.
+    advance(sim, 202)
     assert sim.status()["accepted_commands"] == 1
     advance(sim, 500)
     assert slide(sim._inspect()) > 0.1
@@ -243,17 +244,17 @@ def test_a_very_slow_world_answers_requests_without_waiting_for_a_step(make_sim)
     sim = make_sim(wall_time=True, speed=1e-9)
     start = sim.snapshot()
     placed = sim.place("world/world/box_mount/box/box", (0.2, 0.2, 0.4, 0, 0, 0, 1))
-    assert placed.header.time_ns == start.header.time_ns
-    assert sim.inspect().header.time_ns == start.header.time_ns
+    assert placed.header.sequence == start.header.sequence
+    assert sim.inspect().header.sequence == start.header.sequence
     # The fixture's teardown stops it, which a sleeping wall-time loop must also wake for.
 
 
 def test_a_request_never_makes_a_paced_world_step_early(make_sim):
     # A step every ~12 days on its own paced clock: a request may wake the loop but never takes a step.
     sim = make_sim(dt_ns=10**15, observation_hz=1e-7)
-    start = sim.inspect().header.time_ns
+    start = sim.inspect().header.sequence
     for _ in range(5):
-        assert sim.inspect().header.time_ns == start
+        assert sim.inspect().header.sequence == start
 
 
 def run_on_virtual_wall_time(world, mocker, advance, passes=12, **settings):
