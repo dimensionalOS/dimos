@@ -23,13 +23,13 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.helpers import resolve_msg_type
 from dimos.msgs.raw.geometry_msgs.Accel import Accel
 from dimos.msgs.raw.std_msgs.Time import Time
-from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.BodyState import BodyState
 from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.JointState import JointState
 from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 
 MEASURED_SEC, MEASURED_NSEC = 1_800_000_000, 123_456_789
@@ -89,9 +89,9 @@ def complete_world_state() -> WorldState:
     )
 
 
-def action_command() -> ActionCommand:
+def sim_actions() -> SimActions:
     base_velocity = cbor2.dumps([0.4, 0.0, 0.1])
-    return ActionCommand(
+    return SimActions(
         header=sample_header(sequence=7),
         based_on_time_ns=TIME_NS,
         apply_at_ns=TIME_NS + 2_000_000,
@@ -170,9 +170,9 @@ def test_incremental_world_state_with_one_joint_round_trips() -> None:
     )
 
 
-def test_action_command_round_trips_with_ids() -> None:
-    sent = action_command()
-    received = ActionCommand.lcm_decode(sent.lcm_encode())
+def test_sim_actions_round_trips_with_ids() -> None:
+    sent = sim_actions()
+    received = SimActions.lcm_decode(sent.lcm_encode())
 
     assert (received.header.source_id, received.header.sequence) == (SOURCE_ID, 7)
     assert (received.based_on_time_ns, received.apply_at_ns, received.valid_until_ns) == (
@@ -202,5 +202,5 @@ def test_action_command_round_trips_with_ids() -> None:
 
 def test_types_resolve_by_name() -> None:
     assert resolve_msg_type("world_msgs.WorldState") is WorldState
-    assert resolve_msg_type("world_msgs.ActionCommand") is ActionCommand
+    assert resolve_msg_type("world_msgs.SimActions") is SimActions
     assert resolve_msg_type("world_msgs.SampleHeader") is SampleHeader
