@@ -43,7 +43,9 @@ velocity and gravity-subtracted acceleration into its own axes.
 The basic blueprint uses `lidar_backend="auto"`. It tries a hardware Vulkan or
 Metal adapter with ray queries, then Embree on CPU, then MuJoCo. To require
 one backend, pass `"gpu"`, `"embree"` or `"mujoco"` to `SimLidarModule` or
-`LidarRenderModule`. A supplied `raycaster` factory always takes precedence.
+`LidarRenderModule`. A supplied `raycaster` factory is used instead of the
+backend choice, except that on `"auto"` a GPU raycaster that cannot load the
+scene still falls back to Embree, then MuJoCo.
 An explicit backend reports errors if unavailable. The module default is MuJoCo.
 
 For example, to try a GPU sweep with the Airy pattern, use these arguments

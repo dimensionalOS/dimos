@@ -51,7 +51,6 @@ from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.modules.sim2_scene import desk_model
 from dimos.sim2.description import SceneConfig, joint_paths
-from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.state import entity_ids, hashed_id
 from dimos.utils.data import LfsPath
 from dimos.utils.logging_config import setup_logger
@@ -95,7 +94,9 @@ class EntityIds:
 
 
 class G1PolicyConfig(SceneConfig):
+    # GR00T's control period (it was trained at 50 Hz): change it only for a policy trained at another rate.
     period_ns: int = 20_000_000
+    # How long the simulator keeps applying a command: raise it if commands arrive late and the robot goes limp, lower it so a stalled policy stops sooner.
     command_ttl_ns: int = 100_000_000
     # Fastest (forward m/s, lateral m/s, yaw rad/s) a move asks of GR00T: lower it for a cautious demo, raise it only as far as the walk policy was trained.
     max_velocity: tuple[float, float, float] = (0.5, 0.3, 0.6)
@@ -104,7 +105,6 @@ class G1PolicyConfig(SceneConfig):
 
 
 class G1PolicyModule(Module):
-    _simulation: SimModule
     config: G1PolicyConfig
     # Readings at the policy's rate, which set the command validity window.
     sim_imu: In[Imu]
@@ -129,7 +129,9 @@ class G1PolicyModule(Module):
         self._arm_targets = np.array(POLICY.default_positions_29[FIRST_ARM_JOINT:])
         self.inferences = 0
         self._missed_samples = 0
-        self._next_warning = 0.0
+        # The missed-acquisition warning logs once per run; later misses only count here.
+        self._warned_missed = False
+        self._repeated_warnings = 0
 
     @rpc
     def build(self) -> None:
@@ -164,15 +166,16 @@ class G1PolicyModule(Module):
     async def handle_epoch(self, _run: Int32) -> None:
         with self._lock:
             self._identity = -1
+            self._warned_missed = False
             self._joints.clear()
             self._imus.clear()
 
     @rpc
     def move(self, twist: Twist, duration: float | None = None) -> None:
-        """Walk at ``twist`` (within max_velocity) for ``duration`` seconds, by default cmd_vel_hold_s."""
+        """Walk at ``twist`` (within max_velocity) for ``duration`` seconds (by default cmd_vel_hold_s; math.inf until the next move)."""
         hold = self.config.cmd_vel_hold_s if duration is None else duration
         values = (twist.linear.x, twist.linear.y, twist.angular.z)
-        if not np.isfinite((*values, hold)).all() or hold <= 0:
+        if not np.isfinite(values).all() or not hold > 0:
             raise ValueError("finite velocity and positive duration required")
         limit = np.array(self.config.max_velocity)
         with self._lock:
@@ -209,10 +212,11 @@ class G1PolicyModule(Module):
                 missed = (identity - self._identity) // self.config.period_ns - 1
                 if self._identity >= 0 and missed > 0:
                     self._missed_samples += missed
-                    now = time.monotonic()
-                    if now >= self._next_warning:
+                    if self._warned_missed:
+                        self._repeated_warnings += 1
+                    else:
                         logger.warning("G1 policy missed sensor acquisitions", missed=missed)
-                        self._next_warning = now + 5.0
+                        self._warned_missed = True
                 action = self._compute(
                     identity, self._joints.pop(identity), self._imus.pop(identity)
                 )
@@ -305,6 +309,7 @@ class G1PolicyModule(Module):
             return {
                 "inferences": self.inferences,
                 "missed_samples": self._missed_samples,
+                "repeated_warnings": self._repeated_warnings,
                 **self._task.state_snapshot(),
             }
 

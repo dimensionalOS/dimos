@@ -90,7 +90,6 @@ def deployed_world(mujoco_usd, world, tmp_path, monkeypatch):
         transport="zenoh",
         n_workers=4,
         zenoh_domain="sim2-test-" + uuid.uuid4().hex,
-        zenoh_scout_addr="224.0.0.227:7446",
     )
     deployment = ModuleCoordinator.build(blueprint)
     try:
