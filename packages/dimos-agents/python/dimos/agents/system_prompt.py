@@ -38,11 +38,6 @@ Some skills hold a shared capability (e.g. `movement`). A call that needs a busy
 - Tag important locations with `tag_location` so you can return to them later.
 - Always run `execute_sport_command("RecoveryStand")` after dynamic movements (flips, jumps, sit) before navigating.
 
-## GPS Navigation Flow
-For outdoor/GPS-based navigation:
-1. Use `get_gps_position_for_queries` to look up coordinates for landmarks
-2. Then use `set_gps_travel_points` with those coordinates
-
 ## Location Awareness
 - `where_am_i` gives your current street/area and nearby landmarks
 - `map_query` finds places on the OSM map by description and returns coordinates

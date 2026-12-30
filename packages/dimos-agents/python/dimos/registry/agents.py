@@ -19,7 +19,6 @@ all_blueprints: dict[str, str] = {
     "demo-agent": "dimos.agents.demo_agent:demo_agent",
     "demo-capabilities": "dimos.agents.demos.demo_capabilities:demo_capabilities",
     "demo-google-maps-skill": "dimos.agents.skills.demo_google_maps_skill:demo_google_maps_skill",
-    "demo-gps-nav": "dimos.agents.skills.demo_gps_nav:demo_gps_nav",
     "demo-mcp-stress-test": "dimos.agents.blueprints.demo_mcp_stress_test:demo_mcp_stress_test",
     "demo-skill": "dimos.agents.skills.demo_skill:demo_skill",
 }
@@ -36,7 +35,6 @@ all_modules: dict[str, str] = {
     "demo-sensors": "dimos.agents.demos.demo_capabilities.DemoSensors",
     "front-camera-decoder": "dimos.agents.graph.modules.front_camera_decode.FrontCameraDecoder",
     "google-maps-skill-container": "dimos.agents.skills.google_maps_skill_container.GoogleMapsSkillContainer",
-    "gps-nav-skill-container": "dimos.agents.skills.gps_nav_skill.GpsNavSkillContainer",
     "graph-skill-container": "dimos.agents.graph.modules.skills.GraphSkillContainer",
     "harness-runtime": "dimos.agents.harness.runtime.harness_runtime.HarnessRuntime",
     "live-graph-builder": "dimos.agents.graph.modules.live_graph.LiveGraphBuilder",

@@ -134,7 +134,6 @@ modules:
   go2-mid360-recorder: {abilities: [recording]}
   go2-teleop-module: {abilities: [vr-teleop]}
   google-maps-skill-container: {abilities: [outdoor-navigation]}
-  gps-nav-skill-container: {abilities: [outdoor-navigation]}
   grasp-gen-x-module: {abilities: [grasping]}
   grasping-module: {abilities: [grasping]}
   habitat-connection: {abilities: [simulation]}
@@ -1312,9 +1311,6 @@ robots:
         demo-google-maps-skill:
           title: Google Maps skill demo
           description: An agent on a pretend robot with a Google Maps skill.
-        demo-gps-nav:
-          title: GPS navigation demo
-          description: An agent on a pretend robot with GPS navigation skills.
         demo-osm:
           title: OpenStreetMap skill demo
           description: An agent on a pretend robot with an OpenStreetMap skill.
