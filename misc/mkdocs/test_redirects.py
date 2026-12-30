@@ -16,11 +16,11 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
+import xml.etree.ElementTree as ET
 
 from mkdocs.commands.build import build
 from mkdocs.config import load_config
-from mkdocs.utils import yaml_load
 from selectolax.lexbor import LexborHTMLParser
 
 
@@ -34,30 +34,19 @@ class TestRedirects(unittest.TestCase):
             "robots/unitree-go2/": "/platforms/quadruped/go2/",
             "platforms/safety/galaxea-r1-pro/": "/platforms/safety/r1pro/",
         }
-        config = yaml_load((Path(__file__).resolve().parents[2] / "mkdocs.yml").read_text())
-        redirects = next(plugin for plugin in config["plugins"] if "redirects" in plugin)
+        config = Path(__file__).resolve().parents[2] / "mkdocs.yml"
         with TemporaryDirectory() as folder:
-            root = Path(folder)
-            # The plugin only generates internal redirects to pages in the build.
-            for target in redirects["redirects"]["redirect_maps"].values():
-                path = Path(target.partition("#")[0])
-                if "://" in target or path.is_absolute() or ".." in path.parts:
-                    continue
-                page = root / "docs" / path
-                page.parent.mkdir(parents=True, exist_ok=True)
-                page.write_text("# Target")
-            fixture = root / "mkdocs.yml"
-            fixture.write_text("site_name: Docs\n")
-            build(
-                load_config(
-                    config_file=str(fixture),
-                    plugins=[redirects],
-                    use_directory_urls=config.get("use_directory_urls"),
-                )
-            )
+            build(load_config(config_file=str(config), site_dir=folder))
+            site = Path(folder)
+            # The sitemap lists every page of the site and none of the redirects.
+            sitemap = ET.fromstring((site / "sitemap.xml").read_bytes())
+            published = {urlsplit(url.findtext("{*}loc", "")).path for url in sitemap}
             for source, expected in cases.items():
                 with self.subTest(source=source):
-                    page = root / "site" / source / "index.html"
+                    # The plugin overwrites a page at the old route without a warning.
+                    self.assertNotIn(f"/{source}", published, f"Redirect hides a page at {source}")
+                    self.assertIn(expected, published)
+                    page = site / source / "index.html"
                     self.assertTrue(page.is_file(), f"Missing redirect for {source}")
                     html = LexborHTMLParser(page.read_bytes())
                     refresh = html.css_first('meta[http-equiv="refresh"]')
