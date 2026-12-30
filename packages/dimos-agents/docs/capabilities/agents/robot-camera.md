@@ -13,7 +13,7 @@ Use a fresh virtual environment for this standalone script, separate from the di
 ```sh skip
 uv venv --python 3.12
 source .venv/bin/activate
-uv pip install 'dimos==0.0.16.post1' 'mujoco==3.10.0' 'mcp==1.30.0'
+uv pip install 'dimos==0.0.16.post1' 'mujoco==3.10.0' 'mcp==1.30.0' 'Pillow==13.0.0'
 curl -q -fS --max-time 90 -o go2.tar.gz https://dimos-data.s3.us-east-2.amazonaws.com/f4a154d8be7ba9855c8292fde5e051dd.tar.gz &&
 echo 'f4a154d8be7ba9855c8292fde5e051dda591a35d58a1d74b63484b8ef679575c  go2.tar.gz' | shasum -a 256 -c - &&
 tar -xzf go2.tar.gz go2_sim
@@ -25,6 +25,7 @@ After `go2.tar.gz: OK` and extraction, save this as `camera_lab.py` beside `go2_
 import asyncio
 import base64
 from dataclasses import dataclass
+from io import BytesIO
 import os
 from pathlib import Path
 import sys
@@ -37,6 +38,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ImageContent
 import mujoco as mj
 import numpy as np
+from PIL import Image as PILImage
 
 from dimos.agents.annotation import skill
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
@@ -133,6 +135,7 @@ async def check() -> None:
         if block.mimeType != "image/jpeg":
             raise ValueError("Expected JPEG")
         jpeg = base64.b64decode(block.data, validate=True)
+        PILImage.open(BytesIO(jpeg), formats=("JPEG",)).load()
         Path("front.jpg").write_bytes(jpeg)
         print(block.type, block.mimeType, len(jpeg), "bytes saved to front.jpg")
 
@@ -152,7 +155,7 @@ Use two terminals in the same folder. For concurrent readers, use a separate fol
 
 1. In the activated terminal, run `python camera_lab.py serve`. Wait for the server to finish starting on `127.0.0.1`. If the port is busy, choose another. Keep this unauthenticated server on a trusted Mac. Never forward the port.
 2. In the second terminal, run `.venv/bin/python camera_lab.py`. The client matches the server name against `camera-run.txt` and checks the tool list before calling either skill. This catches mix-ups between runs. It provides no authentication.
-3. Open the new `front.jpg`. The red box should be on the right. Expect a center near x=245, past the midpoint of the 320-pixel image.
+3. Open the new `front.jpg`. The red box should be on the right. Expect a center near x=245, past the midpoint of the 320-pixel image. The check decodes the whole JPEG before saving it, so if you don't see `bytes saved to front.jpg` in the terminal, the file may be left over from an earlier run.
 
 ## Try it with your coding agent
 

@@ -76,7 +76,7 @@ def walk_and_look() -> str:
             if monotonic() >= deadline or not dog.upright() > 0.9:
                 raise RuntimeError("Time or tilt limit")
             dx, dy, _ = dog.base_pose()[0] - start
-            # Exit the loop with a 5 cm margin. The finally block sends 30 zero-velocity commands.
+            # Leave a 5 cm margin for the robot to slow down.
             if dx >= 0.95:
                 break
             turn = np.clip(-4 * dog.yaw() - 1.5 * dy, -0.4, 0.4)
