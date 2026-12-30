@@ -27,7 +27,7 @@ from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.sensors.lidar.body_poses import pose_array, poses_by_id
-from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
+from dimos.sim2.sensors.lidar.config import LidarConfig, NativeBackend, Raycaster
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import measured_ns
 
@@ -40,12 +40,9 @@ def _scan_timing(
     start_ns: int,
     offsets: NDArray[np.int64],
     *,
-    duration_ns: int | None = None,
+    duration_ns: int,
 ) -> tuple[float, NDArray[np.uint32]] | None:
-    """Map simulation firing times onto the wall clock through the recorded acquisitions bracketing this sweep."""
-    # Even an empty scan covers the entire scheduled period.
-    if duration_ns is None:
-        duration_ns = int(offsets.max()) if offsets.size else 0
+    """Map simulation firing times onto the wall clock through the recorded acquisitions bracketing this sweep, which lasts ``duration_ns`` (its whole scheduled period, even when it has no firings)."""
     end_ns = start_ns + duration_ns
     window: list[Held] = []
     for held in history:
@@ -97,6 +94,7 @@ class LidarSweep:
         self.sensor = sensor
         self._count = count
         self._pattern = sensor.pattern()
+        self.auto_backend: NativeBackend = getattr(self._pattern, "auto_backend", "gpu")
         self._response = sensor.response() if sensor.response is not None else None
         self._history: deque[Held] = deque()
         self._sampling = Acquisition(sensor.scan_hz)

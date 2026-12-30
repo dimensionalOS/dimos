@@ -356,10 +356,9 @@ class MujocoBackend:
         )
 
     def read_cbor_observations(self, wall_ns: int) -> list[NamedCbor]:
-        joint_ids = self._selection if self._selection is not None else self.joint_ids
         if self._mounted is None:
-            return [self._layout.row(joint_ids)]
-        return self._mounted.observations(self.data, wall_ns, joint_ids)
+            return [self._layout]
+        return self._mounted.observations(self.data, wall_ns)
 
     def close(self) -> None:
         pass

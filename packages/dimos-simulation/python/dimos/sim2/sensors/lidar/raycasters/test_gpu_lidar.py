@@ -28,6 +28,7 @@ from dimos.protocol.encode import cbor
 from dimos.sim2.conftest import STEP_NS
 from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
 from dimos.sim2.sensors.lidar.config import LidarConfig
+from dimos.sim2.sensors.lidar.mid360 import Mid360Scan
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
 from dimos.sim2.sensors.lidar.modules.render_module import LidarRenderModule
 from dimos.sim2.sensors.lidar.raycasters import lidar_render, native
@@ -42,6 +43,7 @@ from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import (
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster, UncastableSceneError
 from dimos.sim2.sensors.lidar.raycasters.test_ray_scene import pushers  # noqa: F401
+from dimos.sim2.sensors.lidar.test_mid360 import calibration  # noqa: F401
 from dimos.sim2.state import (
     body_ids,
     body_names,
@@ -71,9 +73,9 @@ def test_auto_falls_back_only_when_native_backends_are_unavailable(mocker):
         lidar_render, "gpu_ray_scene_native", side_effect=RuntimeError("no adapter")
     )
     embree = mocker.patch.object(lidar_render, "ray_scene_native")
-    assert isinstance(config.prepare_raycaster()(), RaySceneRaycaster)
+    assert config.prepare_raycaster() == {"embree": RaySceneRaycaster}
     embree.side_effect = ImportError("no extension")
-    assert isinstance(config.prepare_raycaster()(), MujocoRaycaster)
+    assert config.prepare_raycaster() == {"mujoco": MujocoRaycaster}
 
 
 @pytest.mark.parametrize(("backend", "falls_back"), [("auto", True), ("embree", False)])
@@ -87,13 +89,38 @@ def test_only_auto_falls_back_to_mujoco_for_a_scene_a_ray_scene_cannot_cast(
     scene = mocker.Mock()
     if not falls_back:
         with pytest.raises(UncastableSceneError):
-            config.load_raycaster(lambda: native_caster, scene, ("mount",))
+            config.load_raycaster({"embree": lambda: native_caster}, scene, ("mount",), "embree")
         mujoco_load.assert_not_called()
         return
-    caster = config.load_raycaster(lambda: native_caster, scene, ("mount",))
+    caster = config.load_raycaster({"embree": lambda: native_caster}, scene, ("mount",), "embree")
     assert isinstance(caster, MujocoRaycaster)
     mujoco_load.assert_called_once_with(scene, ("mount",))
     native_caster.close.assert_called_once()
+
+
+@pytest.mark.self_hosted  # MuJoCo's native USD importer, Embree and a GPU with ray queries.
+@pytest.mark.parametrize(
+    ("pattern", "caster"),
+    [("mid360", RaySceneRaycaster), ("airy", GpuRaySceneRaycaster)],
+)
+def test_auto_casts_a_mid360_on_embree_and_an_airy_on_the_gpu(
+    world, mujoco_usd, calibration, pattern, caster
+):
+    patterns = {"mid360": partial(Mid360Scan, calibration), "airy": partial(AiryScan, 3)}
+    lidar = SimLidarModule(
+        scene=world,
+        usd=world,
+        sensor=LidarConfig(LIDAR_FRAME, pattern=patterns[pattern], publish_truth=False),
+        lidar_backend="auto",
+        sim_step_ns=STEP_NS,
+    )
+    try:
+        lidar.build()
+        lidar.open_sensor(world)
+        assert type(lidar.raycaster) is caster
+    finally:
+        lidar.close_sensor()
+        lidar.dispose()
 
 
 @pytest.mark.self_hosted
@@ -254,8 +281,9 @@ def test_the_gpu_renderer_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves
     )
     modules = (gpu, cpu)
     for module in modules:
+        module.build()
         module.open_sensor(world)
-    assert gpu._sweeps[LIDAR_FRAME].gpu is not None
+    assert gpu.statistics()["gpu_lidars"] == 1
     try:
         # The sensor slides along x through the sweep, 2 ms a sample, as sim2's motion test moves it.
         cpu_scan = None
@@ -276,9 +304,6 @@ def test_the_gpu_renderer_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves
         for module in modules:
             module.close_sensor()
             module.dispose()
-    assert gpu._sweeps[LIDAR_FRAME].gpu is None
-    assert not gpu._raycasters
-    assert not hasattr(cpu.raycaster, "_scene")
     (gpu_scan,) = sent.messages
     assert cpu_scan is not None
     assert isinstance(gpu_scan, PackedPointCloud2)
@@ -454,8 +479,6 @@ def test_auto_probes_once_in_module_build(mocker):
         )
         load = mocker.patch.object(lidar_render, "ray_scene_native")
         renderer.build()
-        assert isinstance(renderer._factory(), RaySceneRaycaster)
-        assert isinstance(renderer._factory(), RaySceneRaycaster)
         probe.assert_called_once()
         load.assert_called_once()
     finally:

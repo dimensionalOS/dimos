@@ -22,7 +22,7 @@ from typing import Literal
 from pydantic import Field
 
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.sensors.lidar.config import Raycaster
+from dimos.sim2.sensors.lidar.config import NativeBackend, Raycaster
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import (
     GpuLidarConfig,
     GpuRaySceneRaycaster,
@@ -40,32 +40,41 @@ logger = setup_logger()
 _UNAVAILABLE = (ImportError, OSError, RuntimeError, subprocess.CalledProcessError)
 
 
-def _native_factory(
+# The casters a config may cast with, by backend, in auto's order of preference.
+RaycasterFactories = dict[str, Callable[[], Raycaster]]
+
+
+def _native_factories(
     backend: Literal["auto", "embree", "gpu"], gpu: GpuLidarConfig
-) -> Callable[[], Raycaster]:
-    """Prefer a hardware ray-query adapter, then Embree, then the built-in MuJoCo caster."""
+) -> RaycasterFactories:
+    """An explicit backend builds its caster; auto keeps each of a hardware ray-query adapter and Embree that works, else the built-in MuJoCo caster."""
     if backend == "embree":
         ray_scene_native()
-        return RaySceneRaycaster
+        return {"embree": RaySceneRaycaster}
     if backend == "gpu":
         gpu_ray_scene_native()
-        return partial(GpuRaySceneRaycaster, gpu)
+        return {"gpu": partial(GpuRaySceneRaycaster, gpu)}
+    factories: RaycasterFactories = {}
+    unavailable = []
     try:
         adapter = gpu_ray_scene_native().adapter(
             workgroup_size=gpu.workgroup_size, high_performance=gpu.high_performance
         )
+        factories["gpu"] = partial(GpuRaySceneRaycaster, gpu)
+        logger.info(f"GPU lidar available on {adapter}")
     except _UNAVAILABLE as gpu_error:
-        try:
-            ray_scene_native()
-        except _UNAVAILABLE as cpu_error:
-            logger.warning(
-                f"Using MuJoCo for lidar. GPU unavailable ({gpu_error}). Embree unavailable ({cpu_error})."
-            )
-            return MujocoRaycaster
-        logger.info(f"Using Embree for lidar. GPU unavailable ({gpu_error}).")
-        return RaySceneRaycaster
-    logger.info(f"Using GPU lidar on {adapter}")
-    return partial(GpuRaySceneRaycaster, gpu)
+        unavailable.append(f"GPU unavailable ({gpu_error}).")
+    try:
+        ray_scene_native()
+        factories["embree"] = RaySceneRaycaster
+    except _UNAVAILABLE as cpu_error:
+        unavailable.append(f"Embree unavailable ({cpu_error}).")
+    if not factories:
+        logger.warning(f"Using MuJoCo for lidar. {' '.join(unavailable)}")
+        return {"mujoco": MujocoRaycaster}
+    if unavailable:
+        logger.info(f"Lidar casts on {', '.join(factories)}. {' '.join(unavailable)}")
+    return factories
 
 
 class RaycastConfig(PoseSensorConfig):
@@ -77,19 +86,23 @@ class RaycastConfig(PoseSensorConfig):
     # The simulator's physics step (ns), which a sample's sequence counts: sweeps are scheduled and cast on it. None reads it from the one simulator at start; set it only where no simulator is deployed (replaying recorded samples).
     sim_step_ns: int | None = Field(default=None, gt=0)
 
-    def prepare_raycaster(self) -> Callable[[], Raycaster]:
+    def prepare_raycaster(self) -> RaycasterFactories:
         """Complete native builds during module build, before acquisition starts."""
         if self.raycaster is not None:
-            return self.raycaster
+            return {"custom": self.raycaster}
         if self.lidar_backend == "mujoco":
-            return MujocoRaycaster
-        return _native_factory(self.lidar_backend, self.gpu)
+            return {"mujoco": MujocoRaycaster}
+        return _native_factories(self.lidar_backend, self.gpu)
 
     def load_raycaster(
-        self, factory: Callable[[], Raycaster], scene: UsdModel, excluded: tuple[str, ...]
+        self,
+        factories: RaycasterFactories,
+        scene: UsdModel,
+        excluded: tuple[str, ...],
+        preferred: NativeBackend,
     ) -> Raycaster:
-        """A raycaster from ``factory`` loaded with ``scene``; the auto backend falls back to MuJoCo's for a scene the native casters cannot cast."""
-        raycaster = factory()
+        """A raycaster loaded with ``scene``: the ``preferred`` backend's where auto has it, else the first of ``factories``; the auto backend falls back to MuJoCo's for a scene the native casters cannot cast."""
+        raycaster = factories.get(preferred, next(iter(factories.values())))()
         try:
             raycaster.load(scene, excluded)
         except UncastableSceneError as error:

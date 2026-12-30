@@ -14,7 +14,6 @@
 
 """One lidar worker casts every lidar device's sweeps on one copy of the scene and publishes them on the devices' own outputs."""
 
-from collections.abc import Callable
 import threading
 from typing import Any, ClassVar
 
@@ -29,9 +28,9 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.devices import meeting
 from dimos.sim2.protocols.devices import SimulatedWorldSpec
 from dimos.sim2.publication import PublicationRate
-from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
+from dimos.sim2.sensors.lidar.config import LidarConfig, NativeBackend, Raycaster
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import GpuLidarSweep
-from dimos.sim2.sensors.lidar.raycasters.lidar_render import RaycastConfig
+from dimos.sim2.sensors.lidar.raycasters.lidar_render import RaycastConfig, RaycasterFactories
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
 from dimos.sim2.sensors.poses import _PoseSensorModule
@@ -184,18 +183,16 @@ class LidarRenderModule(_PoseSensorModule):
     @rpc
     def build(self) -> None:
         super().build()
-        self._factory = self.config.prepare_raycaster()
+        self._factories = self.config.prepare_raycaster()
 
     def open_sensor(self, scene: UsdModel) -> None:
-        # build() prepares the factory; a module opened without it prepares one now.
-        factory = getattr(self, "_factory", None) or self.config.prepare_raycaster()
         try:
-            self._open_scene(scene, factory)
+            self._open_scene(scene, self._factories)
         except BaseException:
             self.close_sensor()
             raise
 
-    def _open_scene(self, scene: UsdModel, factory: Callable[[], Raycaster]) -> None:
+    def _open_scene(self, scene: UsdModel, factories: RaycasterFactories) -> None:
         step_ns = self._step_ns
         if step_ns is None:
             raise ValueError("the simulator's step is unknown: set sim_step_ns")
@@ -206,21 +203,25 @@ class LidarRenderModule(_PoseSensorModule):
 
         loads = 0
 
-        def load(excluded: tuple[str, ...]) -> Raycaster:
+        def load(excluded: tuple[str, ...], preferred: NativeBackend) -> Raycaster:
             nonlocal loads
-            caster = self.config.load_raycaster(factory, scene, excluded)
+            caster = self.config.load_raycaster(factories, scene, excluded, preferred)
             self._raycasters.append(caster)
             loads += 1
             return caster
 
         for excluded, sweeps in groups.items():
-            raycaster = load(excluded)
+            # One lidar the GPU casts best puts the shared scene on the GPU.
+            preferred: NativeBackend = (
+                "gpu" if any(sweep.auto_backend == "gpu" for sweep in sweeps) else "embree"
+            )
+            raycaster = load(excluded, preferred)
             shared = False
             for sweep in sweeps:
                 frame = sweep.sensor.frame_id
                 if isinstance(raycaster, RaySceneRaycaster) and frame in raycaster.seen_bodies:
                     # Hide only this lidar's housing. The other lidars still see it.
-                    sweep.open(load((*excluded, frame)), step_ns)
+                    sweep.open(load((*excluded, frame), preferred), step_ns)
                 else:
                     sweep.open(raycaster, step_ns)
                     shared = True

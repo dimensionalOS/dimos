@@ -14,7 +14,6 @@
 
 """Rolling lidar acquisition from pose history and generic ray queries."""
 
-from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
 from typing import Any, ClassVar, cast
@@ -31,9 +30,13 @@ from dimos.sim2.devices import meeting
 from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.sim2.protocols.devices import SimulatedWorldSpec
 from dimos.sim2.publication import PublicationRate
-from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
+from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import GpuLidarSweep, GpuRaySceneRaycaster
-from dimos.sim2.sensors.lidar.raycasters.lidar_render import _UNAVAILABLE, RaycastConfig
+from dimos.sim2.sensors.lidar.raycasters.lidar_render import (
+    _UNAVAILABLE,
+    RaycastConfig,
+    RaycasterFactories,
+)
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.raycasters.native import ray_scene_native
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
@@ -137,26 +140,26 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
     @rpc
     def build(self) -> None:
         super().build()
-        self._factory = self.config.prepare_raycaster()
+        self._factories = self.config.prepare_raycaster()
 
     def open_sensor(self, scene: UsdModel) -> None:
-        # build() prepares the factory; a module opened without it prepares one now.
-        factory = getattr(self, "_factory", None) or self.config.prepare_raycaster()
+        factories = self._factories
         try:
-            self._open_scene(scene, factory)
+            self._open_scene(scene, factories)
         except BaseException as error:
             self.close_sensor()
             # On "auto", a GPU whose shaders will not compile (a native panic) falls back to Embree, then MuJoCo.
-            caster = factory.func if isinstance(factory, partial) else factory
+            chosen = factories.get(self._sweep.auto_backend, next(iter(factories.values())))
+            caster = chosen.func if isinstance(chosen, partial) else chosen
             gpu = isinstance(caster, type) and issubclass(caster, GpuRaySceneRaycaster)
             stopping = isinstance(error, (KeyboardInterrupt, SystemExit))
             if self.config.lidar_backend != "auto" or stopping or not gpu:
                 raise
-            fallback: Callable[[], Raycaster] = RaySceneRaycaster
+            fallback: RaycasterFactories = {"embree": RaySceneRaycaster}
             try:
                 ray_scene_native()
             except _UNAVAILABLE as cpu_error:
-                fallback = MujocoRaycaster
+                fallback = {"mujoco": MujocoRaycaster}
                 logger.warning(
                     f"Using MuJoCo for lidar. The GPU could not load the scene ({error!r}). Embree unavailable ({cpu_error})."
                 )
@@ -170,7 +173,7 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
                 self.close_sensor()
                 raise
 
-    def _open_scene(self, scene: UsdModel, factory: Callable[[], Raycaster]) -> None:
+    def _open_scene(self, scene: UsdModel, factories: RaycasterFactories) -> None:
         # The sweep's sensor names its frame as tf does, under this device's namespace.
         sensor = self._sweep.sensor
         excluded = sensor.excluded_bodies
@@ -179,7 +182,9 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
             excluded = (*excluded, sensor.frame_id)
         if self._step_ns is None:
             raise ValueError("the simulator's step is unknown: set sim_step_ns")
-        self.raycaster = self.config.load_raycaster(factory, scene, excluded)
+        self.raycaster = self.config.load_raycaster(
+            factories, scene, excluded, self._sweep.auto_backend
+        )
         self._sweep.open(self.raycaster, self._step_ns)
 
     def measure(self, sample: WorldState) -> tuple[PointCloud2, PointCloud2 | None] | None:
