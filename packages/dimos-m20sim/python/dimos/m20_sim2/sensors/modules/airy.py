@@ -75,26 +75,21 @@ class M20AirySimConfig(LidarDeviceConfig):
     @classmethod
     def describe_airy(cls, data: Any) -> Any:
         if isinstance(data, dict) and "sensor" not in data:
-            fields = cls.model_fields
+            # the fields as given, defaults filled in (validated after)
+            given = cls.model_construct(**data)
             sensor = LidarConfig(
-                data.get("lidar_frame", fields["lidar_frame"].default),
-                pattern=partial(AiryScan, data.get("keep_every", fields["keep_every"].default)),
+                given.lidar_frame,
+                pattern=partial(AiryScan, given.keep_every),
                 scan_hz=airy.FRAME_RATE,
-                motion_hz=data.get("motion_hz", fields["motion_hz"].default),
+                motion_hz=given.motion_hz,
                 min_range=RETURNS.blind_range,
                 max_range=RETURNS.max_range,
                 response=partial(
-                    AiryReturns,
-                    replace(
-                        RETURNS,
-                        default_reflectivity=data.get(
-                            "surface_reflectivity", fields["surface_reflectivity"].default
-                        ),
-                    ),
+                    AiryReturns, replace(RETURNS, default_reflectivity=given.surface_reflectivity)
                 ),
                 # its points only: a truth cloud is no stream the real Airy has
                 publish_truth=False,
-                excluded_bodies=tuple(data.get("excluded_links", ())),
+                excluded_bodies=tuple(given.excluded_links),
             )
             return {**data, "sensor": sensor}
         return data
