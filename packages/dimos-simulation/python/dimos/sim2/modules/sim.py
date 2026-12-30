@@ -32,6 +32,7 @@ from dimos.core.stream import In, Out
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import validate_cbor_entries
 from dimos.sim2.constants import STANDARD_GRAVITY
@@ -116,6 +117,8 @@ class SimModule(Module):
     actions: In[ActionCommand]
     observations: Out[WorldState]
     changes: Out[WorldState]
+    # How many times this run's world has started over: 0 at start, one more on each reset.
+    epoch: Out[Int32]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -126,6 +129,7 @@ class SimModule(Module):
         self._publisher: threading.Thread | None = None
         self._clock_id = random_clock_id()
         self._time_ns = 0
+        self._epoch = 0
         self._observations: Queue[WorldState | None] = Queue(self.config.observation_buffer)
         self._published: WorldState | None = None
         self._ready: Future[None] = Future()
@@ -179,6 +183,9 @@ class SimModule(Module):
                 self._start_physics()
             else:
                 when_scene_modules_started(self, self._begin_scene, self._fail_startup)
+                # A provider that crashed before start() returned fails it at once.
+                if self._ready.done() and (failed := self._ready.exception()) is not None:
+                    raise failed
         except Exception as error:
             self._fail_startup(error)
             raise
@@ -213,7 +220,7 @@ class SimModule(Module):
             return
         if not isinstance(self._backend, MountedBackend):
             raise ValueError("Selected physics backend does not provide mounted body control")
-        if self.config.joint_ids:
+        if devices and self.config.joint_ids:
             raise ValueError("Mounted devices require the complete joint set")
         self._backend.configure_mounts(devices, self.config.object_contact_rates)
 
@@ -232,6 +239,7 @@ class SimModule(Module):
         try:
             self._physics.start()
             self._ready.result()
+            self.epoch.publish(Int32(self._epoch))
             self._publication_rate.begin()
             self._publisher = threading.Thread(
                 target=self._publish, name="sim2-observations", daemon=True

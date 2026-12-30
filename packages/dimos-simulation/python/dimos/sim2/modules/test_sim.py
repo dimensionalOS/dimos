@@ -20,6 +20,7 @@ import cbor2
 import pytest
 
 from dimos.core.module import Module
+from dimos.core.module_events import ModuleEvent
 from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
@@ -28,6 +29,7 @@ from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.contacts import CONTACT_STATE
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.projection import LAYOUT, DeviceState
 from dimos.sim2.state import (
     PATH,
     POSITION,
@@ -541,5 +543,51 @@ def test_a_scene_that_fails_to_load_fails_startup_instead_of_leaving_callers_wai
         assert module.status()["status"] == "fault"
         with pytest.raises(ValueError):
             module.snapshot()
+    finally:
+        module.stop()
+
+
+def test_a_provider_that_crashed_before_start_returned_fails_start(mocker):
+    mocker.patch.object(Module, "start")
+    module = SimModule(backend=MujocoBackend, deployed_modules=("scene",))
+    mocker.patch.object(module, "actions")
+    crashed = ModuleEvent(
+        event="module_crashed", name="scene", rpc_name="scene", timestamp=0, error="boom"
+    )
+    mocker.patch.object(module, "watch_modules", side_effect=lambda receive: receive(crashed))
+    try:
+        with pytest.raises(RuntimeError, match="scene"):
+            module.start()
+        assert module.status()["status"] == "fault"
+    finally:
+        module.stop()
+
+
+def test_contacts_work_with_a_published_joint_subset(mujoco_usd, world):
+    # Measuring contacts loads the world as the mounted path does, which names joints by prim path.
+    module = SimModule(
+        backend=MujocoBackend, scene=world, joint_ids=(f"/{SLIDE}",), object_contact_rates={"*": 50}
+    )
+    try:
+        module._configure_backend([])
+        module._scene = world
+        module._load()
+        state = module._inspect()
+        layout = next(prop for prop in state.cbor_observations if prop.key == LAYOUT)
+        joints = [joint for row in cbor2.loads(bytes(layout.value)) for joint in row[2]]
+        assert all(0 <= joint < len(state.joint_ids) for joint in joints)
+        DeviceState().apply(state)
+    finally:
+        module.stop()
+
+
+def test_the_run_count_starts_at_zero(mujoco_usd, world, mocker):
+    module = SimModule(backend=MujocoBackend, scene=world)
+    epoch = mocker.patch.object(module, "epoch")
+    module._scene = world
+    try:
+        module._start_physics()
+        epoch.publish.assert_called_once()
+        assert epoch.publish.call_args.args[0].data == 0
     finally:
         module.stop()

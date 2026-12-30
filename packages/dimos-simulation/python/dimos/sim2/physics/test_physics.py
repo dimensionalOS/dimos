@@ -25,7 +25,13 @@ from dimos.utils.usd_utils.pxr import frame_path, layer_from, load_pxr
 
 
 def usd_with_drive(
-    usd: str, joint_id: str, kp: float, kd: float, target: float, target_velocity: float = 0.0
+    usd: str,
+    joint_id: str,
+    kp: float,
+    kd: float,
+    target: float,
+    target_velocity: float = 0.0,
+    max_force: float | None = None,
 ) -> str:
     """``usd`` with a UsdPhysics drive on ``joint_id`` (target in meters or radians), as an asset author writes it."""
     pxr = load_pxr()
@@ -38,6 +44,8 @@ def usd_with_drive(
     drive.CreateDampingAttr(kd)
     drive.CreateTargetPositionAttr(target if linear else float(np.degrees(target)))
     drive.CreateTargetVelocityAttr(target_velocity)
+    if max_force is not None:
+        drive.CreateMaxForceAttr(max_force)
     return str(layer.ExportToString())
 
 
@@ -269,3 +277,29 @@ def test_a_world_without_robots_still_lists_its_free_objects(poses):
     world = DeviceState()
     world.apply(poses())
     assert world.entity("box") is not None
+
+
+def test_measuring_contacts_keeps_the_scenes_starting_pose(mujoco_usd, world):
+    hinge = "world/world/door_mount/door/joints/hinge"
+    backend = MujocoBackend()
+    backend.configure_mounts([], {"*": 50})
+    backend.load(
+        UsdModel.from_layer(usd_with_drive(world.usd, hinge, 40, 2, 0.25), world.source_path),
+        2_000_000,
+    )
+    try:
+        (compiled,) = [name for name in backend.joint_ids if name.endswith("hinge")]
+        assert backend.read_joints((compiled,)).position == pytest.approx([0.25])
+    finally:
+        backend.close()
+
+
+def test_a_drive_allowed_no_force_leaves_its_joint_where_it_is(mujoco_usd, world):
+    hinge = "world/world/door_mount/door/joints/hinge"
+    usd = usd_with_drive(world.usd, hinge, 40, 2, 0.25, max_force=0)
+    backend = MujocoBackend()
+    backend.load(UsdModel.from_layer(usd, world.source_path), 2_000_000)
+    try:
+        assert backend.read_joints((hinge,)).position == pytest.approx([0.0])
+    finally:
+        backend.close()

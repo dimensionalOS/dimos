@@ -95,6 +95,10 @@ def _stage_drives(pxr: Pxr, stage: Stage, key: Callable[[Prim], str]) -> dict[st
         # Stiffness defaults to zero, so a velocity drive may author only its damping.
         if not any(gain and gain.HasAuthoredValue() for gain in (stiffness, damping)):
             continue
+        maximum = drive.GetMaxForceAttr()
+        # A drive allowed no force is no drive: it gets no servo and no starting target.
+        if maximum and maximum.HasAuthoredValue() and maximum.Get() <= 0:
+            continue
         name = key(prim)
         if name in drives:
             raise ValueError(f"ambiguous USD drive: {name}")
@@ -129,9 +133,6 @@ def usd_with_mjc_servos(usd: str, root: Path | str | None = None) -> str:
             continue
         maximum = pxr.UsdPhysics.DriveAPI(prim, _drive_kind(pxr, prim)).GetMaxForceAttr()
         limited = bool(maximum and maximum.HasAuthoredValue() and maximum.Get() < float("inf"))
-        if limited and maximum.Get() <= 0:
-            # A drive that may apply no force drives nothing; MuJoCo has no empty force range.
-            continue
         actuator = actuators.get(str(prim.GetPath()))
         if actuator is None:
             folder = str(stage.GetDefaultPrim().GetPath().AppendChild("dimos_drives"))

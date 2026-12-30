@@ -54,19 +54,19 @@ class Mounts:
         self._contacts: dict[str, NamedCbor] = {}
         self._joint_owners: dict[str, str] = {}
         self.held: set[str] = set()
-        layout = []
+        layout: list[tuple[str, int, list[str], bool, str | None]] = []
         for name, body in self._roots.items():
             robot = self._robots.get(name)
-            indices = self._joints_of(body)
-            joints = [joint_ids.index(model.joint(index).name) for index in indices]
+            joints = [model.joint(index).name for index in self._joints_of(body)]
             layout.append(
-                [name, body - 1, joints, robot is not None, robot.odom_frame if robot else None]
+                (name, body - 1, joints, robot is not None, robot.odom_frame if robot else None)
             )
         for joint in joint_ids:
             owners = [robot for robot in self._robots if joint.startswith(robot + "/")]
             if owners:
                 self._joint_owners[joint] = max(owners, key=len)
-        self.layout = property_row(WORLD_PATH, LAYOUT, layout)
+        self._layout = layout
+        self._layouts: dict[tuple[str, ...], NamedCbor] = {}
         self.initial: dict[str, UsdDrive] = {}
         for robot in simulated:
             for joint, drive in usd_drives(
@@ -128,7 +128,23 @@ class Mounts:
             if name in self._joint_owners:
                 self.held.discard(self._joint_owners[name])
 
-    def observations(self, data: mujoco.MjData, stamp_ns: int) -> list[NamedCbor]:
+    def layout(self, joint_ids: tuple[str, ...]) -> NamedCbor:
+        """The layout row, each entity's joints given by their index in the published ``joint_ids``."""
+        if joint_ids not in self._layouts:
+            index = {joint: position for position, joint in enumerate(joint_ids)}
+            self._layouts[joint_ids] = property_row(
+                WORLD_PATH,
+                LAYOUT,
+                [
+                    [name, body, [index[joint] for joint in joints if joint in index], robot, odom]
+                    for name, body, joints, robot, odom in self._layout
+                ],
+            )
+        return self._layouts[joint_ids]
+
+    def observations(
+        self, data: mujoco.MjData, stamp_ns: int, joint_ids: tuple[str, ...]
+    ) -> list[NamedCbor]:
         # Integer nanoseconds, so a deadline never misses its step to float rounding.
         now_ns = round(data.time * 1e9)
         due = {name for name, when in self._contact_next.items() if now_ns >= when}
@@ -138,7 +154,7 @@ class Mounts:
             mujoco.mj_copyData(self._contact_data, self.model, data)
             mujoco.mj_forward(self.model, self._contact_data)
             self._publish_contacts(due, stamp_ns / 1e9, now_ns)
-        return [self.layout, *self._contacts.values()]
+        return [self.layout(joint_ids), *self._contacts.values()]
 
     def _entity_roots(self) -> dict[str, int]:
         model = self.model
