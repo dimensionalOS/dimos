@@ -71,6 +71,8 @@ class CameraRenderModule(_PoseSensorModule):
         self._devices: dict[str, Any] = {}
         self._rebinds: set[str] = set()
         self._devices_lock = threading.Lock()
+        # Held while a binding is installed or dropped: stop() may drop them all while startup is still binding.
+        self._bindings_lock = threading.Lock()
 
     def _configure(self, modules: list[Any]) -> None:
         """Resolve camera RPCs from discovery after every device has started."""
@@ -91,6 +93,10 @@ class CameraRenderModule(_PoseSensorModule):
                 raise ValueError(f"no camera device named {device_name!r}")
             devices[device_name] = matches[0]
             self._bind(device_name, matches[0])
+        if self._done.is_set():
+            # stop() ran while these were bound, so it may have missed some.
+            self._unbind_all()
+            return
         with self._devices_lock:
             self._devices = devices
         self.watch_modules(self._on_device_event)
@@ -108,7 +114,8 @@ class CameraRenderModule(_PoseSensorModule):
                 raise ValueError(
                     f"camera {device_name}: a device publishes {port} exactly when its sensor has that image"
                 )
-        if camera.frame_id in self._outputs:
+        previous = self._frames.get(device_name)
+        if camera.frame_id != previous and camera.frame_id in self._outputs:
             raise ValueError(f"duplicate camera frame: {camera.frame_id}")
         built: list[Transport[Any] | None] = []
         try:
@@ -120,28 +127,40 @@ class CameraRenderModule(_PoseSensorModule):
             raise
         color_image, depth_image = built
         frame = camera.frame_id
-        self._frames[device_name] = frame
-        self._cameras[frame] = camera
-        self._jpeg_quality[frame] = jpeg_quality
-        self._sampling[frame] = Acquisition(camera.hz)
-        self._counts.setdefault(frame, 0)
-        self._publication_rates[frame] = PublicationRate(
-            self, f"{device_name}: " + ", ".join(p for p in _PORTS if p in outputs), camera.hz
-        )
-        self._outputs[frame] = (color_image, depth_image, camera_info)
+        with self._bindings_lock:
+            # A rebind at the same frame and rate (new transports, a restarted device) keeps its schedule and rate check.
+            same_rate = frame == previous and self._cameras[frame].hz == camera.hz
+            sampling = self._sampling[frame] if same_rate else Acquisition(camera.hz)
+            rate = self._publication_rates.pop(frame) if same_rate else None
+            self._unbind_locked(device_name)
+            self._frames[device_name] = frame
+            self._cameras[frame] = camera
+            self._jpeg_quality[frame] = jpeg_quality
+            self._sampling[frame] = sampling
+            self._counts.setdefault(frame, 0)
+            self._publication_rates[frame] = rate or PublicationRate(
+                self, f"{device_name}: " + ", ".join(p for p in _PORTS if p in outputs), camera.hz
+            )
+            self._outputs[frame] = (color_image, depth_image, camera_info)
 
     def _unbind(self, device_name: str) -> None:
         """Stop serving ``device_name``'s camera."""
+        with self._bindings_lock:
+            self._unbind_locked(device_name)
+
+    def _unbind_locked(self, device_name: str) -> None:
         frame = self._frames.pop(device_name, None)
         if frame is None:
             return
         del self._cameras[frame], self._sampling[frame], self._jpeg_quality[frame]
-        self._publication_rates.pop(frame).stop()
+        if (rate := self._publication_rates.pop(frame, None)) is not None:
+            rate.stop()
         _stop(self._outputs.pop(frame))
 
     def _unbind_all(self) -> None:
-        for device_name in list(self._frames):
-            self._unbind(device_name)
+        with self._bindings_lock:
+            for device_name in list(self._frames):
+                self._unbind_locked(device_name)
 
     def _on_device_event(self, event: ModuleEvent) -> None:
         with self._devices_lock:
@@ -149,7 +168,8 @@ class CameraRenderModule(_PoseSensorModule):
                 return
             if event.gone:
                 self._devices[event.name] = None
-            elif event.event == "module_started" and self._devices[event.name] is None:
+            elif event.event == "module_started":
+                # Always read again: a quick restart's start can come without the old one's stop.
                 self._devices[event.name] = self.module_client(event)
             else:
                 return
@@ -168,31 +188,50 @@ class CameraRenderModule(_PoseSensorModule):
             pending = {name: self._devices[name] for name in self._rebinds}
             self._rebinds.clear()
         for device_name, device in pending.items():
-            self._unbind(device_name)
             if device is None:
+                self._unbind(device_name)
                 continue
             try:
+                # The new binding replaces the old only once it is built, so a failed one keeps the camera served as it was.
                 self._bind(device_name, device)
             except Exception as error:
-                logger.error(
-                    "Camera device could not be served", camera=device_name, error=repr(error)
-                )
-                with self._stats_lock:
-                    self._stats["error"] = repr(error)
-        if any(camera not in self._loaded for camera in self._cameras.values()):
+                self._report_unserved(device_name, error)
+        changed = {
+            device_name
+            for device_name, frame in self._frames.items()
+            if self._cameras[frame] not in self._loaded
+        }
+        if not changed:
+            return
+        self.renderer.close()
+        try:
+            self.open_sensor(self._scene)
+        except Exception as error:
+            # The changed cameras could not load: the others keep rendering without them.
+            for device_name in changed:
+                self._unbind(device_name)
+                self._report_unserved(device_name, error)
             self.renderer.close()
             self.open_sensor(self._scene)
+
+    def _report_unserved(self, device_name: str, error: Exception) -> None:
+        logger.error("Camera device could not be served", camera=device_name, error=repr(error))
+        with self._stats_lock:
+            self._stats["error"] = repr(error)
 
     def open_sensor(self, scene: UsdModel) -> None:
         self.renderer = self.config.renderer()
         if self._done.is_set():
             return
         cameras = tuple(self._cameras.values())
-        try:
-            self.renderer.load(scene, cameras)
-        except Exception:
-            self.renderer.close()
-            raise
+        self._loaded = ()
+        # With every camera dropped there is nothing to load until one is served again.
+        if cameras:
+            try:
+                self.renderer.load(scene, cameras)
+            except Exception:
+                self.renderer.close()
+                raise
         self._loaded = cameras
         with self._stats_lock:
             self._stats["cameras"] = len(cameras)

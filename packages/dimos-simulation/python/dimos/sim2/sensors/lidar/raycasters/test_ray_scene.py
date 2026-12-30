@@ -81,10 +81,10 @@ def test_a_cast_leaves_out_only_bodies_the_scene_does_not_see(pushers):
     caster.set_poses(sample)
     rays = np.array([[0.0, 0.0, -1.0]])
     origins = np.array([[0.0, 0.0, 0.5]])
-    seen = next(iter(caster._seen_bodies))
+    seen = next(iter(caster.seen_bodies))
     with pytest.raises(ValueError, match="sees"):
         caster.cast(origins, rays, seen)
-    unseen = next(b for b in caster.body_ids if b not in caster._seen_bodies)
+    unseen = next(body for body in caster.body_ids if body not in caster.seen_bodies)
     caster.cast(origins, rays, unseen)
 
 
@@ -95,7 +95,7 @@ def _box(lo: tuple[float, float, float], hi: tuple[float, float, float]) -> str:
     return (
         f"int[] faceVertexCounts = [{', '.join(['4'] * 6)}]\n"
         f"        int[] faceVertexIndices = {quads}\n"
-        f"        point3f[] points = [{', '.join(str(c) for c in corners)}]"
+        f"        point3f[] points = [{', '.join(str(corner) for corner in corners)}]"
     )
 
 

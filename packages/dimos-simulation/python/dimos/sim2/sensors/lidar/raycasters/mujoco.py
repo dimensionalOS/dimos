@@ -14,6 +14,8 @@
 
 """Generic geometry queries. No scan pattern, device model or physics step."""
 
+import math
+
 import mujoco
 import numpy as np
 from numpy.typing import NDArray
@@ -23,6 +25,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.geometry.optical import build_optical_scene
 from dimos.sim2.geometry.query import MujocoGeometry
+from dimos.sim2.sensors.lidar.constants import SPACE_DIMENSIONS
 from dimos.simulation.sim_world.body import SCENE_VISUAL_GROUP
 
 
@@ -44,7 +47,11 @@ class MujocoRaycaster:
         directions: NDArray[np.float64],
         exclude_body: str | None = None,
     ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-        if origins.shape != directions.shape or origins.ndim != 2 or origins.shape[1] != 3:
+        if (
+            origins.shape != directions.shape
+            or origins.ndim != 2
+            or origins.shape[1] != SPACE_DIMENSIONS
+        ):
             raise ValueError("ray origins and directions must be matching N x 3 arrays")
         distances = np.empty(len(directions))
         hit = np.empty(len(directions), dtype=np.int32)
@@ -63,10 +70,10 @@ class MujocoRaycaster:
                 distances,
                 normals.ravel(),
                 len(directions),
-                1e6,
+                math.inf,
             )
         else:
-            for i, (origin, direction) in enumerate(zip(origins, directions, strict=True)):
+            for ray, (origin, direction) in enumerate(zip(origins, directions, strict=True)):
                 mujoco.mj_multiRay(
                     self.geometry.model,
                     self.geometry.data,
@@ -75,11 +82,11 @@ class MujocoRaycaster:
                     self._groups,
                     True,
                     excluded,
-                    hit[i : i + 1],
-                    distances[i : i + 1],
-                    normals[i],
+                    hit[ray : ray + 1],
+                    distances[ray : ray + 1],
+                    normals[ray],
                     1,
-                    1e6,
+                    math.inf,
                 )
         return distances, normals
 

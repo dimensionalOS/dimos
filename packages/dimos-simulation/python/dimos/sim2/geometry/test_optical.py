@@ -19,6 +19,7 @@ import pytest
 
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.geometry.optical import build_optical_scene
+from dimos.sim2.geometry.query import MujocoGeometry
 from dimos.sim2.scene import LOGISTICS
 
 
@@ -38,3 +39,28 @@ def test_the_optical_scene_omits_spawn_guides(mujoco_usd: None) -> None:
         np.empty(1, dtype=np.int32),
     )
     assert distance == pytest.approx(4.9)
+
+
+def test_a_hidden_hull_that_is_its_own_body_stays_posable_and_unseen(mujoco_usd: None) -> None:
+    scene = UsdModel.from_layer("""#usda 1.0
+(defaultPrim = "world"; metersPerUnit = 1; upAxis = "Z")
+def Xform "world" {
+    def Cube "hull" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsCollisionAPI"]) {
+        double size = 1
+        double3 xformOp:translate = (2, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        token visibility = "invisible"
+    }
+}
+""")
+    geometry = MujocoGeometry(build_optical_scene(scene).compile(), 0)
+    geometry.select_surfaces()
+    model = geometry.model
+    assert any(name.endswith("hull") for name in geometry.body_ids)
+    mujoco.mj_forward(model, geometry.data)
+    hit = np.array([-1], dtype=np.int32)
+    shown = mujoco.MjvOption().geomgroup.astype(np.uint8)
+    distance = mujoco.mj_ray(
+        model, geometry.data, np.zeros(3), np.array([1.0, 0, 0]), shown, 1, -1, hit
+    )
+    assert hit[0] == -1 and distance == -1

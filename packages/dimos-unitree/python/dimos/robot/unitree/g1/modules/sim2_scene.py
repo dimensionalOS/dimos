@@ -27,8 +27,9 @@ PELVIS = "world/g1_29dof_rev_1_0/Geometry/pelvis"
 TORSO = PELVIS + "/waist_yaw_link/waist_roll_link/torso_link"
 
 
-def skeleton_scene(scene: UsdModel) -> UsdModel:
-    """The scene with each authored mesh array moved to a content-addressed sidecar (the input may be read-only), for HardwareModule."""
+def desk_model() -> UsdModel:
+    """The G1 desk USD, fetched only for a deployment that selected it, with each authored mesh array moved to a content-addressed sidecar (the fetched file may be read-only), for HardwareModule."""
+    scene = UsdModel.from_file(LfsPath("c21c92f4d76f2327ead5d01a98b1bca1/sim2_g1_usd/world.usda"))
     pxr = load_pxr()
     layer = layer_from(pxr, scene.usd, "scene skeleton", scene.asset_root)
     stage = pxr.Usd.Stage.Open(layer)
@@ -72,13 +73,6 @@ def skeleton_scene(scene: UsdModel) -> UsdModel:
         path = layer_file(str(mesh.GetRootLayer().ExportToString()), "mesh")
         prim.GetReferences().AddReference(str(path))
     return UsdModel.from_layer(str(layer.ExportToString()), scene.source_path).with_hashes()
-
-
-def desk_model() -> UsdModel:
-    """Materialize mesh sidecars only for a deployment that selected this scene."""
-    return skeleton_scene(
-        UsdModel.from_file(LfsPath("c21c92f4d76f2327ead5d01a98b1bca1/sim2_g1_usd/world.usda"))
-    )
 
 
 class G1DeskConfig(SimHardwareConfig):

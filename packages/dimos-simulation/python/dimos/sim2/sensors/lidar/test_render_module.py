@@ -15,6 +15,7 @@
 """One lidar renderer casting several lidars' sweeps on one scene: the same clouds as a lidar each, on each device's own streams."""
 
 from contextlib import ExitStack
+from dataclasses import replace
 from queue import Queue
 import uuid
 
@@ -24,6 +25,7 @@ import pytest
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
+from dimos.core.module_events import ModuleEvent
 from dimos.hardware.hardware_module import Mounts
 from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -32,6 +34,7 @@ from dimos.sim2.description import compose_scene, scene_revision
 from dimos.sim2.modules.hardware import SimHardwareModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.lidar.config import LidarConfig
+from dimos.sim2.sensors.lidar.conftest import STEP_NS
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarDevice, SimLidarModule
 from dimos.sim2.sensors.lidar.modules.render_module import LidarRenderModule
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
@@ -92,10 +95,18 @@ def assert_same_cloud(actual, expected):
 
 def test_one_renderer_casts_each_lidars_sweep_as_a_lidar_of_its_own_does(world, poses, request):
     singles = {
-        side: SimLidarModule(scene=world, usd=world, sensor=sensor(side), raycaster=MujocoRaycaster)
+        side: SimLidarModule(
+            scene=world,
+            usd=world,
+            sensor=sensor(side),
+            raycaster=MujocoRaycaster,
+            sim_step_ns=STEP_NS,
+        )
         for side in ("left", "right")
     }
-    render = LidarRenderModule(raycaster=MujocoRaycaster, lidars=("left", "right"))
+    render = LidarRenderModule(
+        raycaster=MujocoRaycaster, lidars=("left", "right"), sim_step_ns=STEP_NS
+    )
     outputs = {side: (Recorder(), Recorder()) for side in singles}
     for side, (lidar, pointcloud) in outputs.items():
         render.add_lidar(sensor(side), lidar, pointcloud, side)
@@ -129,7 +140,7 @@ def test_one_renderer_casts_each_lidars_sweep_as_a_lidar_of_its_own_does(world, 
 
 
 def test_a_sweep_due_behind_a_queue_waits_and_a_newer_one_replaces_it(world, poses, request):
-    render = LidarRenderModule(raycaster=MujocoRaycaster, lidars=("left",))
+    render = LidarRenderModule(raycaster=MujocoRaycaster, lidars=("left",), sim_step_ns=STEP_NS)
     lidar, pointcloud = Recorder(), Recorder()
     render.add_lidar(sensor("left"), lidar, pointcloud, "left")
     render.open_sensor(world)
@@ -141,11 +152,11 @@ def test_a_sweep_due_behind_a_queue_waits_and_a_newer_one_replaces_it(world, pos
     assert lidar.messages == []
     render.acquire(moving(poses, 101), latest=True)
     assert render.statistics()["dropped_sweeps"] == 1
-    assert [m.ts for m in lidar.messages] == [pytest.approx(0.1)]
+    assert [message.ts for message in lidar.messages] == [pytest.approx(0.1)]
 
 
 def test_queued_sweep_cannot_cross_a_world_reset(world, poses, request):
-    render = LidarRenderModule(raycaster=MujocoRaycaster, lidars=("left",))
+    render = LidarRenderModule(raycaster=MujocoRaycaster, lidars=("left",), sim_step_ns=STEP_NS)
     request.addfinalizer(render.dispose)
     lidar = Recorder()
     render.add_lidar(sensor("left"), lidar, Recorder(), "left")
@@ -159,7 +170,9 @@ def test_queued_sweep_cannot_cross_a_world_reset(world, poses, request):
 
 
 def test_native_renderer_hides_only_the_casting_lidars_housing(world, request):
-    render = LidarRenderModule(raycaster=RaySceneRaycaster, lidars=("left", "right"))
+    render = LidarRenderModule(
+        raycaster=RaySceneRaycaster, lidars=("left", "right"), sim_step_ns=STEP_NS
+    )
     request.addfinalizer(render.dispose)
     request.addfinalizer(render.close_sensor)
     body = "world/world/right_mount/cartesian_pusher/base_link/carriage"
@@ -167,12 +180,14 @@ def test_native_renderer_hides_only_the_casting_lidars_housing(world, request):
     for frame in (body, other):
         render.add_lidar(LidarConfig(frame), Recorder(), Recorder(), frame)
     render.open_sensor(world)
-    assert not render._sweeps[body].raycaster.sees(body)
-    assert render._sweeps[other].raycaster.sees(body)
+    assert body not in render._sweeps[body].raycaster.seen_bodies
+    assert body in render._sweeps[other].raycaster.seen_bodies
 
 
 def test_lidars_leaving_out_different_bodies_get_a_scene_each(mujoco_usd, world, request):
-    render = LidarRenderModule(raycaster=MujocoRaycaster, lidars=("left", "right", "camera"))
+    render = LidarRenderModule(
+        raycaster=MujocoRaycaster, lidars=("left", "right", "camera"), sim_step_ns=STEP_NS
+    )
     request.addfinalizer(render.dispose)
     carriage = "world/world/right_mount/cartesian_pusher/base_link/carriage"
     camera = lidar_frame("left").replace("/lidar", "/camera")
@@ -186,6 +201,58 @@ def test_lidars_leaving_out_different_bodies_get_a_scene_each(mujoco_usd, world,
         render.add_lidar(sensor("left"), Recorder(), Recorder(), "again")
     render.open_sensor(world)
     request.addfinalizer(render.close_sensor)
+    assert render.statistics()["scene_loads"] == 2
+
+
+def fake_device(mocker, name, config):
+    """A lidar device's RPCs as the renderer reads them: its sensor and its output transports."""
+    device = mocker.Mock(instance_name=name, rpcs=["lidar_config"])
+    device.lidar_config.return_value = config
+    device.get_stream_descriptors.return_value = [
+        mocker.Mock(transport=mocker.Mock()) for _ in ("lidar", "pointcloud")
+    ]
+    for port, descriptor in zip(
+        ("lidar", "pointcloud"), device.get_stream_descriptors.return_value, strict=True
+    ):
+        descriptor.name = port
+    return device
+
+
+def sent(device, port):
+    """What the renderer published on ``device``'s ``port``."""
+    (descriptor,) = (
+        each for each in device.get_stream_descriptors.return_value if each.name == port
+    )
+    return [call.args[0] for call in descriptor.transport.build.return_value.publish.call_args_list]
+
+
+def test_a_restarted_device_is_cast_with_its_new_sensor_on_its_new_outputs(
+    world, poses, mocker, request
+):
+    render = LidarRenderModule(
+        scene=world, raycaster=MujocoRaycaster, lidars=("left",), sim_step_ns=STEP_NS
+    )
+    request.addfinalizer(render.dispose)
+    device = fake_device(mocker, "left", sensor("left"))
+    mocker.patch.object(render, "watch_modules")
+    mocker.patch.object(render, "_start_sensor")
+    render._configure([device])
+    render.open_sensor(world)
+    request.addfinalizer(render.close_sensor)
+    faster = replace(sensor("left"), scan_hz=20, publish_truth=False)
+    restarted = fake_device(mocker, "left", faster)
+    mocker.patch.object(render, "module_client", return_value=restarted)
+    render._on_device_event(ModuleEvent("module_stopped", "left", "rpc/left", 0))
+    render._on_device_event(ModuleEvent("module_started", "left", "rpc/left2", 1))
+    # 50 ms of poses: a whole sweep at the restarted lidar's 20 Hz, half of one at the old 10 Hz.
+    for tick in range(26):
+        render.acquire(moving(poses, tick))
+    assert len(sent(restarted, "lidar")) == 1
+    assert sent(restarted, "pointcloud") == []
+    assert sent(device, "lidar") == []
+    device.get_stream_descriptors.return_value[
+        0
+    ].transport.build.return_value.stop.assert_called_once()
     assert render.statistics()["scene_loads"] == 2
 
 
@@ -215,7 +282,9 @@ def lidars(mujoco_usd, world, tmp_path, monkeypatch):
     blueprint = autoconnect(
         LidarScene.blueprint(instance_name="scene", usd=world),
         *devices,
-        LidarRenderModule.blueprint(raycaster=MujocoRaycaster, lidars=("left/left", "right/right")),
+        LidarRenderModule.blueprint(
+            raycaster=MujocoRaycaster, lidars=("left/left", "right/right"), sim_step_ns=STEP_NS
+        ),
     ).global_config(
         viewer="none",
         transport="zenoh",
@@ -236,9 +305,9 @@ def test_two_mounted_lidars_publish_their_own_sweeps_in_their_own_frames(lidars)
     render = lidars.get_instance(LidarRenderModule)
     scene = compose_scene(
         [
-            lidars.get_instance(d.instance_name)
-            for d in lidars.list_modules()
-            if "attached_to" in d.rpc_names
+            lidars.get_instance(module.instance_name)
+            for module in lidars.list_modules()
+            if "attached_to" in module.rpc_names
         ]
     )
     messages = {side: Queue() for side in ("left", "right")}
@@ -258,7 +327,10 @@ def test_two_mounted_lidars_publish_their_own_sweeps_in_their_own_frames(lidars)
             observations.publish(
                 named_world_state(
                     WorldState(
-                        header=SampleHeader(time_ns=1_000_000_000 + tick * 5_000_000),
+                        header=SampleHeader(
+                            time_ns=1_000_000_000 + tick * 5_000_000,
+                            sequence=(1_000_000_000 + tick * 5_000_000) // STEP_NS,
+                        ),
                         timestamp=unix_time(3_000_000_000 + tick * 10_000_000),
                         model_revision=scene_revision(scene),
                     ),
@@ -266,7 +338,8 @@ def test_two_mounted_lidars_publish_their_own_sweeps_in_their_own_frames(lidars)
                     bodies,
                 )
             )
-        clouds = {side: queue.get(timeout=30) for side, queue in messages.items()}
+        # Each lidar's first sweep arrives (pytest's own timeout ends a test that never gets one).
+        clouds = {side: queue.get() for side, queue in messages.items()}
     frames = {
         side: lidars.get_instance(f"{side}/{side}").lidar_config("LidarRenderModule").frame_id
         for side in clouds

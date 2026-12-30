@@ -23,6 +23,7 @@ import threading
 
 import cbor2
 import numpy as np
+from pydantic import ValidationError
 import pytest
 
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
@@ -32,7 +33,7 @@ from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import compose_usds
 from dimos.sim2.devices import SimulatedRobot
-from dimos.sim2.physics.dimsim.backend import DimSimBackend
+from dimos.sim2.physics.dimsim.backend import DimSimBackend, DimSimControllerConfig
 from dimos.sim2.physics.interface import PhysicsBackend, capture, named_action
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import LAYOUT, DeviceState, JointTargets
@@ -489,6 +490,45 @@ def test_robots_driving_into_each_other_never_overlap() -> None:
             assert rows[bases[1], 1] - rows[bases[0], 1] >= 0.4 - 1e-3
     finally:
         backend.close()
+
+
+def test_a_robot_blocked_by_another_slides_along_it() -> None:
+    backend = loaded(room_text(spawns=SECOND_SPAWN), robots=(BOT, BOT_B))
+    try:
+        command = JointCommand(
+            joint_names_length=6,
+            joint_names=list(backend.joint_ids),
+            interface_name="velocity",
+            values_length=6,
+            values=[-1, 5, 0, 0, 0, 0],
+        )
+        backend.apply_action([command], [])
+        bases = [backend.body_ids.index(f"{robot}/bot/Geometry/base") for robot in (BOT, BOT_B)]
+        start = backend.read_bodies()[bases[0], 0]
+        for _ in range(5):
+            backend.step()
+        rows = backend.read_bodies()
+        # Blocked in y by the other robot, it still moved in x.
+        assert rows[bases[1], 1] - rows[bases[0], 1] >= 0.4 - 1e-3
+        assert rows[bases[0], 0] == pytest.approx(start - 5 * 0.02, abs=1e-3)
+    finally:
+        backend.close()
+
+
+def test_the_layout_indexes_the_joints_that_were_read() -> None:
+    backend = loaded(room_text(spawns=SECOND_SPAWN), robots=(BOT, BOT_B))
+    try:
+        second = tuple(joint for joint in backend.joint_ids if joint.startswith(BOT_B + "/"))
+        backend.read_joints(second)
+        robots = {name: joints for name, _, joints, robot, _ in layout_of(backend) if robot}
+        assert robots == {BOT: [], BOT_B: [0, 1, 2]}
+    finally:
+        backend.close()
+
+
+def test_a_turn_check_of_zero_is_refused() -> None:
+    with pytest.raises(ValidationError):
+        DimSimControllerConfig(turn_check_deg=0)
 
 
 def test_a_stage_not_in_meters_is_refused() -> None:

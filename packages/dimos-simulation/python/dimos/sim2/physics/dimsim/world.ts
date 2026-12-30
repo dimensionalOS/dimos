@@ -195,14 +195,23 @@ function moveRobots(dt: number): void {
         )
         const shift = robot.controller.computedMovement()
         const at = robot.body.translation()
-        let next = {
-            x: at.x + shift.x,
-            y: at.y + shift.y,
-            z: robot.planar ? at.z : at.z + shift.z,
-        }
-        if (hitsRobot(robot, boxCenter(robot, next, yawRotation(robot.yaw)), yawRotation(robot.yaw), placed)) {
-            next = { x: at.x, y: at.y, z: at.z }
-        }
+        const z = robot.planar ? at.z : at.z + shift.z
+        const facing = yawRotation(robot.yaw)
+        // Blocked by another robot, it slides along it: the shift's x part alone, else its y part, else it stays.
+        const slides = [
+            { x: at.x + shift.x, y: at.y + shift.y, z },
+            { x: at.x + shift.x, y: at.y, z },
+            { x: at.x, y: at.y + shift.y, z },
+        ]
+        const next = slides.find((candidate, index) => {
+            const center = boxCenter(robot, candidate, facing)
+            // The full shift is already clear of the world; a part of it is checked again.
+            const hitsWorld = index > 0 && world.intersectionWithShape(
+                center, facing, robot.collider.shape, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
+                undefined, robot.collider, undefined, notRobot,
+            )
+            return !hitsWorld && !hitsRobot(robot, center, facing, placed)
+        }) ?? { x: at.x, y: at.y, z: at.z }
         robot.body.setNextKinematicTranslation(next)
         // The character controller sweeps translation only, so check the box at its new location as it turns.
         const turn = robot.angular[2] * dt

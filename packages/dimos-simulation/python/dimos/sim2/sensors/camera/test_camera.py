@@ -26,7 +26,6 @@ from dimos.sim2.description import scene_revision
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer, normalize_legacy_lights
-from dimos.sim2.sensors.camera.renderers.mujoco_native import _NativeMujocoRenderer
 from dimos.sim2.state import named_world_state
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
@@ -37,6 +36,17 @@ pytestmark = pytest.mark.self_hosted
 def view(frame: str, **fields) -> CameraConfig:
     """A camera stamped ``frame`` (a pusher's optical body), drawn from its USD Camera prim ``view``."""
     return CameraConfig(frame, usd_frame_id=f"{frame}/view", **fields)
+
+
+@pytest.fixture
+def native_renderer(mujoco_usd):
+    """The in-process Filament renderer; its ``mujoco.mjrf`` comes with MuJoCo 4, as ``mujoco._usd`` does."""
+    native = pytest.importorskip(
+        "dimos.sim2.sensors.camera.renderers.mujoco_native", exc_type=ImportError
+    )
+    renderer = native._NativeMujocoRenderer()
+    yield renderer
+    renderer.close()
 
 
 @pytest.fixture
@@ -534,6 +544,34 @@ def test_a_dome_image_light_gives_every_other_light_a_photometric_intensity():
     assert all(light.intensity == 0 for light in classic.lights)
 
 
+def test_a_normalized_or_zero_angle_sun_is_lit_by_its_strength_and_a_dark_dome_adds_no_image_light():
+    from dimos.sim2.sensors.camera.renderers.mujoco_native import _load_lights
+
+    pxr = load_pxr()
+    stage = pxr.Usd.Stage.CreateInMemory()
+    sky = pxr.UsdLux.DomeLight.Define(stage, "/world/sky")
+    normalized = pxr.UsdLux.DistantLight.Define(stage, "/world/normalized")
+    normalized.GetIntensityAttr().Set(3.0)
+    normalized.GetAngleAttr().Set(1.0)
+    normalized.GetNormalizeAttr().Set(True)
+    point_sun = pxr.UsdLux.DistantLight.Define(stage, "/world/point_sun")
+    point_sun.GetIntensityAttr().Set(5.0)
+    point_sun.GetAngleAttr().Set(0.0)
+    lit = mujoco.MjSpec()
+    _load_lights(lit, UsdModel.from_layer(stage.GetRootLayer().ExportToString()), dome_lux=30_000.0)
+    lights = {light.name: light for light in lit.lights}
+    per_radiance = 30_000.0 / np.pi
+    assert lights["/world/normalized"].intensity == pytest.approx(per_radiance * 3.0)
+    assert lights["/world/point_sun"].intensity == pytest.approx(per_radiance * 5.0)
+    sky.GetIntensityAttr().Set(0.0)
+    dark = mujoco.MjSpec()
+    _load_lights(
+        dark, UsdModel.from_layer(stage.GetRootLayer().ExportToString()), dome_lux=30_000.0
+    )
+    assert not any(light.type == mujoco.mjtLightType.mjLIGHT_IMAGE for light in dark.lights)
+    assert all(light.intensity == 0 for light in dark.lights)
+
+
 def test_cancellation_while_launching_reaps_the_child(world, mocker):
     renderer = MujocoRenderer()
     process = mocker.Mock()
@@ -571,26 +609,62 @@ def lit_scene(light: str) -> UsdModel:
     """)
 
 
-def test_an_orthographic_usd_camera_is_refused_at_load(mujoco_usd):
+def test_an_orthographic_usd_camera_is_refused_at_load(native_renderer):
     scene = lit_scene("")
     stage_text = scene.usd.replace(
         'def Camera "view" {', 'def Camera "view" {\n token projection = "orthographic"'
     )
     camera = CameraConfig("optical", usd_frame_id="world/camera/view")
-    renderer = _NativeMujocoRenderer()
     with pytest.raises(ValueError, match="orthographic"):
-        renderer._load_geometry(UsdModel.from_layer(stage_text), (camera,))
+        native_renderer._load_geometry(UsdModel.from_layer(stage_text), (camera,))
 
 
-def test_lights_a_render_cannot_use_never_stop_it(mujoco_usd):
-    renderer = _NativeMujocoRenderer()
+def test_lights_a_render_cannot_use_never_stop_it(native_renderer):
     # MuJoCo has no cylinder light: a hidden one and a depth-only camera's scene both still load.
     hidden = lit_scene('def CylinderLight "tube" {\n token visibility = "invisible"\n }')
-    renderer._load_geometry(hidden, (CameraConfig("optical", usd_frame_id="world/camera/view"),))
-    renderer.close()
+    native_renderer._load_geometry(
+        hidden, (CameraConfig("optical", usd_frame_id="world/camera/view"),)
+    )
+    native_renderer.close()
     shown = lit_scene('def CylinderLight "tube" {}')
     depth_only = CameraConfig("optical", usd_frame_id="world/camera/view", color=False)
-    renderer._load_geometry(shown, (depth_only,))
-    renderer.close()
+    native_renderer._load_geometry(shown, (depth_only,))
+    native_renderer.close()
     with pytest.raises(ValueError, match="CylinderLight"):
-        renderer._load_geometry(shown, (CameraConfig("optical", usd_frame_id="world/camera/view"),))
+        native_renderer._load_geometry(
+            shown, (CameraConfig("optical", usd_frame_id="world/camera/view"),)
+        )
+
+
+def test_a_scene_with_its_own_dark_light_gets_no_camera_headlight(mujoco_usd):
+    def floor_from_above(light):
+        """The floor, seen from 3 m above, under ``light``."""
+        scene = lit_scene(light)
+        scene = UsdModel.from_layer(
+            scene.usd.replace(
+                "bool physics:kinematicEnabled = true",
+                "bool physics:kinematicEnabled = true\n double3 xformOp:translate = (0, 0, 3)\n"
+                ' uniform token[] xformOpOrder = ["xformOp:translate"]',
+            )
+        )
+        backend = MujocoBackend()
+        renderer = MujocoRenderer()
+        try:
+            backend.load(scene, 2_000_000)
+            sample = named_world_state(
+                WorldState(header=SampleHeader(), model_revision=scene_revision(scene)),
+                list(backend.body_ids),
+                backend.read_bodies(),
+            )
+            camera = CameraConfig("optical", usd_frame_id="world/camera/view", depth=False)
+            renderer.load(scene, (camera,))
+            rgb, _ = renderer.render(sample, ("optical",))["optical"]
+            return float(rgb.mean())
+        finally:
+            renderer.close()
+            backend.close()
+
+    # Lit by the headlight alone, against lit by an authored light that is off.
+    unlit = floor_from_above("")
+    dark = floor_from_above('def SphereLight "lamp" {\n float inputs:intensity = 0\n }')
+    assert dark < unlit / 2

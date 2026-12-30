@@ -106,10 +106,10 @@ has arrived. When the simulator runs slower than real time, its stamps still
 follow the wall clock.
 
 `publish_sim_time=True` on the IMU and encoder also publishes their readings at
-the controller's rate. In `sim2-basic` the mounted IMU publishes
-`imu_mount/sim_imu` alongside `imu_mount/imu`. The unmounted encoder publishes
-`sim_joint_state` alongside `joint_state`. A different mount changes the IMU prefix.
-Their stamps are the same wall clock.
+the controller's rate. `sim2-basic` leaves it off. With it, an IMU mounted on
+`imu_mount` publishes `imu_mount/sim_imu` alongside `imu_mount/imu`, and an
+unmounted encoder publishes `sim_joint_state` alongside `joint_state`.
+`unitree-g1-sim2` turns it on for GR00T. Their stamps are the same wall clock.
 
 A rolling scan's point offsets come from the acquisition stamps, so the scan and
 TF stay aligned when the simulator slows down. A host pause longer than the

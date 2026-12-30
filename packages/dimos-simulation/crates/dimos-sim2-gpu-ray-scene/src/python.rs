@@ -41,7 +41,7 @@ fn rows<const N: usize, T: numpy::Element + Copy>(
         .as_array()
         .rows()
         .into_iter()
-        .map(|row| std::array::from_fn(|i| row[i]))
+        .map(|row| std::array::from_fn(|column| row[column]))
         .collect())
 }
 
@@ -66,8 +66,11 @@ fn poses(arrays: &PoseArrays<'_>) -> PyResult<Poses> {
     })
 }
 
-fn failed(e: scene::Error) -> PyErr {
-    PyRuntimeError::new_err(e.0)
+/// A GPU scene's error, raised in Python as a RuntimeError.
+impl From<scene::Error> for PyErr {
+    fn from(error: scene::Error) -> PyErr {
+        PyRuntimeError::new_err(error.0)
+    }
 }
 
 /// Each ray's distance (-1 on a miss) and hit normal.
@@ -128,9 +131,7 @@ impl PyScene {
             workgroup_size,
             high_performance,
         };
-        let scene = py
-            .allow_threads(|| Scene::new(&description, &options))
-            .map_err(failed)?;
+        let scene = py.allow_threads(|| Scene::new(&description, &options))?;
         Ok(PyScene {
             scene: Arc::new(Mutex::new(scene)),
         })
@@ -148,14 +149,12 @@ impl PyScene {
         let directions = rows::<3, f64>(&directions, "directions")?;
         let poses = self::poses(&poses)?;
         let scene = &self.scene;
-        let hits = py
-            .allow_threads(|| {
-                scene
-                    .lock()
-                    .expect("scene lock")
-                    .cast(&poses, origin, &directions, max_range)
-            })
-            .map_err(failed)?;
+        let hits = py.allow_threads(|| {
+            scene
+                .lock()
+                .expect("scene lock")
+                .cast(&poses, origin, &directions, max_range)
+        })?;
         let dist: Vec<f64> = hits.iter().map(|hit| hit.0).collect();
         let normals: Vec<f64> = hits.iter().flat_map(|hit| hit.1).collect();
         let normals = Array2::from_shape_vec((hits.len(), 3), normals).expect("3 per hit");
@@ -171,7 +170,7 @@ impl PyScene {
     ) -> PyResult<PyLidar> {
         let pattern: Vec<[f32; 3]> = rows::<3, f64>(&pattern, "pattern")?
             .into_iter()
-            .map(|d| d.map(|x| x as f32))
+            .map(|direction| direction.map(|component| component as f32))
             .collect();
         let returns = match returns {
             None => None,
@@ -194,7 +193,7 @@ impl PyScene {
             }
         };
         let scene = self.scene.lock().expect("scene lock");
-        let lidar = Lidar::new(&scene, &pattern, beams, returns).map_err(failed)?;
+        let lidar = Lidar::new(&scene, &pattern, beams, returns)?;
         Ok(PyLidar {
             lidar,
             scene: self.scene.clone(),
@@ -267,9 +266,8 @@ impl PyLidar {
         };
         let lidar = &self.lidar;
         let scene = &self.scene;
-        let bytes = py
-            .allow_threads(|| lidar.sweep(&mut scene.lock().expect("scene lock"), &request))
-            .map_err(failed)?;
+        let bytes =
+            py.allow_threads(|| lidar.sweep(&mut scene.lock().expect("scene lock"), &request))?;
         Ok(PyBytes::new(py, &bytes))
     }
 }
@@ -278,11 +276,10 @@ impl PyLidar {
 #[pyfunction]
 #[pyo3(signature = (*, workgroup_size, high_performance))]
 fn adapter(workgroup_size: u32, high_performance: bool) -> PyResult<String> {
-    scene::adapter_info(&Options {
+    Ok(scene::adapter_info(&Options {
         workgroup_size,
         high_performance,
-    })
-    .map_err(failed)
+    })?)
 }
 
 #[pymodule]

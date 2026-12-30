@@ -48,7 +48,11 @@ class RangeResponse(Protocol):
 
 @dataclass(frozen=True)
 class UniformScan:
+    """A plain test pattern: rays evenly round a turn, cycling through a few elevations."""
+
+    # Rays a sweep: more draws a denser cloud at more cost a cast.
     rays_per_scan: int = 720
+    # The elevations (radians) the rays cycle through.
     elevations: tuple[float, ...] = (-0.65, -0.3, 0.0, 0.15)
 
     def rays(
@@ -80,6 +84,8 @@ class LidarConfig:
     # Optical exclusions refer to links in the shared model, never whole robots.
     excluded_bodies: tuple[str, ...] = ()
     publish_truth: bool = True
+    # The frame of the world-registered truth cloud: rename it for a stack whose world frame is called otherwise (e.g. map).
+    world_frame_id: str = "world"
 
 
 class Raycaster(Protocol):

@@ -99,16 +99,17 @@ class PushEnvironment(Environment):
             mcp_url="", streams=(), artifacts={"oracle": self.config.oracle_path}
         )
 
-    def act(self, x: float) -> None:
-        """Public robot action, then advance 100 ms. Does not return private scene truth."""
+    def act(self, position: float, *, deadline: float) -> None:
+        """Public robot action, then advance 100 ms, by the monotonic ``deadline``. Does not return private scene truth."""
         if self._sim is None:
             raise RuntimeError("environment not started")
         sim = self._sim
-        state = sim.inspect()
+        state = sim.inspect.call_with_timeout(_remaining(deadline))
         sample = state.header
         slide = entity_ids(state)["world/world/left_mount/cartesian_pusher/joints/slide_x"]
         end_ns = sample.time_ns + 100_000_000
-        sim.submit(
+        sim.submit.call_with_timeout(
+            _remaining(deadline),
             SimActions(
                 header=SampleHeader(
                     time_ns=sample.time_ns,
@@ -119,11 +120,13 @@ class PushEnvironment(Environment):
                 duration_ns=end_ns + 100_000_000 - sample.time_ns,
                 joint_commands_length=1,
                 joint_commands=[
-                    JointCommand(joint_id=slide, position=x, velocity=0, effort=0, kp=200, kd=20)
+                    JointCommand(
+                        joint_id=slide, position=position, velocity=0, effort=0, kp=200, kd=20
+                    )
                 ],
-            )
+            ),
         )
-        self._observe_until(sim, end_ns, deadline=monotonic() + 5)
+        self._observe_until(sim, end_ns, deadline=deadline)
 
     def _observe_until(self, sim: "ModuleProxy", end_ns: int, *, deadline: float) -> None:
         def reached() -> bool:
@@ -152,13 +155,15 @@ class PushEnvironment(Environment):
         # One wall deadline bounds the whole wait, even if physics stops advancing.
         deadline = monotonic() + budget_s
         duration = round(min(budget_s, 1.0) * 1e9)
+        observed = len(self._rows)
         try:
             start = sim.inspect.call_with_timeout(_remaining(deadline)).header.time_ns
             for elapsed in range(0, duration, 100_000_000):
                 end = start + min(elapsed + 100_000_000, duration)
                 self._observe_until(sim, end, deadline=deadline)
         except TimeoutError:
-            if monotonic() < deadline:
+            # The budget ends the observation; a case that never saw the world settle has no outcome to grade.
+            if monotonic() < deadline or len(self._rows) == observed:
                 raise
 
     def _record(self) -> None:
@@ -168,10 +173,13 @@ class PushEnvironment(Environment):
 
 
 def box_in_goal(outcome: Outcome) -> float:
-    """Require the box to stay on the floor inside the target for the last .5 seconds."""
+    """Require the box to stay on the floor inside the target for the last .5 seconds, seen at 5 distinct times."""
     with np.load(outcome.artifacts["oracle"]) as data:
-        tail = data["box"][-5:]
-        if len(tail) < 5:
+        rows = data["box"]
+        if not len(rows):
+            return 0.0
+        tail = rows[rows[:, 0] >= rows[-1, 0] - 0.5]
+        if len(np.unique(tail[:, 0])) < 5:
             return 0.0
         return float(
             np.all(
@@ -185,7 +193,7 @@ def box_in_goal(outcome: Outcome) -> float:
 
 
 class ScriptedPusher(EvalSubject):
-    def __init__(self, action: Callable[[float], None], push: bool) -> None:
+    def __init__(self, action: Callable[..., None], push: bool) -> None:
         super().__init__()
         self._action = action
         self._push = push
@@ -193,8 +201,10 @@ class ScriptedPusher(EvalSubject):
     def run(
         self, inputs: str, env: RunningEnvironment, run_dir: Path, *, timeout_s: float
     ) -> Trajectory:
+        # The whole script shares the case's time limit.
+        deadline = monotonic() + timeout_s
         for step in range(40):
-            self._action(min(0.65, step * 0.02) if self._push else 0.0)
+            self._action(min(0.65, step * 0.02) if self._push else 0.0, deadline=deadline)
         trajectory = TrajectoryBuilder(inputs, name="scripted-pusher", model="none")
         return trajectory.build("answer")
 
@@ -219,7 +229,9 @@ def test_stalled_simulation_does_not_renew_the_settling_budget(tmp_path, world, 
     sim.inspect.call_with_timeout.return_value.header.time_ns = 0
     sim.status.call_with_timeout.side_effect = TimeoutError
     mocker.patch(f"{__name__}.monotonic", side_effect=[0, 0, 0.05, 0.125, 0.25])
-    environment.settle(0.25)
+    # A stall through the whole budget leaves nothing to grade, so it fails the case.
+    with pytest.raises(TimeoutError):
+        environment.settle(0.25)
     sim.inspect.call_with_timeout.assert_called_once_with(0.25)
     sim.status.call_with_timeout.assert_called_once_with(0.125)
     assert not environment._rows

@@ -77,8 +77,10 @@ def test_h264_twin_sends_decodable_frames_at_its_bitrate_with_a_keyframe_a_secon
     frames = [
         np.ascontiguousarray(scene[:360, 4 * i : 4 * i + 640].astype(np.uint8)) for i in range(25)
     ]
-    for i, frame in enumerate(frames):
-        image = Image.from_numpy(frame, format=ImageFormat.RGB, ts=1_766_000_000.0 + i / 10)
+    for frame_index, frame in enumerate(frames):
+        image = Image.from_numpy(
+            frame, format=ImageFormat.RGB, ts=1_766_000_000.0 + frame_index / 10
+        )
         asyncio.run(encoder.handle_image(image))
     packets = [bytes(call.args[0].data) for call in encoder.video.publish.call_args_list]
 
