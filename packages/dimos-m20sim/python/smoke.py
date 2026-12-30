@@ -19,15 +19,18 @@ bin/check-packages runs it in an environment that holds only the wheel and what 
 
 import math
 
-from dimos.m20_sim2.battery import SimBattery, SimBatteryConfig
+from dimos.m20_sim2.battery import SimBattery
+from dimos.m20_sim2.blueprints.aic_patrol import AicBatteryConfig
 
 if __name__ == "__main__":
-    # The M20's battery: walking drains it, and docked on the charger it fills. Its defaults neither drain nor charge, so the rates are set.
-    config = SimBatteryConfig(drain_per_m=0.01, charge_per_s=0.1, charger_xy=(0.0, 0.0))
+    # The AIC loop patrol's battery: walking drains it, and docked on the charger it fills.
+    config = AicBatteryConfig()
+    assert config.charger_xy is not None
     battery = SimBattery(config)
     # A walk that drains a tenth of the start charge, then a dock that refills half of that, so neither clamps at 0 or 1.
     walk_m = config.initial / 10 / config.drain_per_m
-    battery.update(walked_m=walk_m, dt_s=0.0, xy=(walk_m, 0.0))
+    away = (config.charger_xy[0] + walk_m, config.charger_xy[1])
+    battery.update(walked_m=walk_m, dt_s=0.0, xy=away)
     walked = battery.percentage
     docked_s = (config.initial - walked) / 2 / config.charge_per_s
     battery.dock(config.charger_xy)

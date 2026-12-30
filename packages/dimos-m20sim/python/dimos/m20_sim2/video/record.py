@@ -34,6 +34,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from dimos.core.transport_factory import make_transport
+from dimos.m20_sim2.blueprints.aic_patrol import patrol_constants
 from dimos.m20_sim2.scenes.modules.aic_loop import AicLoop
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -54,9 +55,9 @@ from dimos.sim2.state import ORIENTATION, POSITION, body_names, body_rows
 from dimos.utils.logging_config import setup_logger
 
 if sys.version_info >= (3, 11):
-    import tomllib
+    pass
 else:
-    import tomli as tomllib
+    pass
 
 
 logger = setup_logger()
@@ -67,7 +68,6 @@ _LENGTH_BYTES = struct.calcsize("<I")
 # A goal's nav_status at or past PREEMPTED (SUCCEEDED, ABORTED, ...) says it is over.
 SUCCEEDED_OR_OVER = GoalStatus.PREEMPTED
 SUCCEEDED = GoalStatus.SUCCEEDED
-PATROL_TOML = Path(__file__).parents[1] / "blueprints" / "m20_sim2_patrol.toml"
 
 # (seconds from the start of driving, vx m/s, wz rad/s); a None ends the walk.
 PLAN: list[tuple[float, float | None, float | None]] = [
@@ -254,7 +254,7 @@ def main() -> None:
     parser.add_argument(
         "--attempts",
         type=int,
-        default=tomllib.loads(PATROL_TOML.read_text())["constants"]["goal_attempts"],
+        default=patrol_constants()["goal_attempts"],
         help="tries per goal (the patrol's goal_attempts)",
     )
     parser.add_argument(

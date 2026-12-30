@@ -51,7 +51,7 @@ def test_every_location_it_goes_to_is_in_the_premap():
 
 def test_the_battery_reaches_the_low_mark_after_one_lap_of_the_stops():
     from dimos.m20_sim2.battery import SimBattery
-    from dimos.m20_sim2.blueprints.m20_sim2 import AicBatteryConfig, patrol_loop_m
+    from dimos.m20_sim2.blueprints.aic_patrol import AicBatteryConfig, patrol_loop_m
 
     constants = tomllib.loads(SIM.read_text())["constants"]
     battery = SimBattery(AicBatteryConfig())
@@ -63,7 +63,7 @@ def test_the_battery_reaches_the_low_mark_after_one_lap_of_the_stops():
 
 def test_a_battery_started_at_or_under_the_low_mark_drops_below_it_on_the_first_steps():
     from dimos.m20_sim2.battery import SimBattery
-    from dimos.m20_sim2.blueprints.m20_sim2 import AicBatteryConfig
+    from dimos.m20_sim2.blueprints.aic_patrol import AicBatteryConfig
 
     low = tomllib.loads(SIM.read_text())["constants"]["low_battery"]
     for initial in (low, low - 0.1):
