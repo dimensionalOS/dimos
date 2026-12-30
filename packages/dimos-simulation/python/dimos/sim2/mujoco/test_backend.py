@@ -489,7 +489,7 @@ def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to
     assert dog.cbor[ROBOT] is True
     assert device_joints(seen, "dog")[0] == ["neck"]
     assert _pose(seen, "crate")[:3] == pytest.approx([0, 2, 0.5])
-    assert seen.time == pytest.approx(7.0)
+    assert seen.ts == 7_000_000_000
 
     # Velocity and acceleration come from MuJoCo, linear then angular in world axes, without gravity.
     model, data = backend.model, backend.data

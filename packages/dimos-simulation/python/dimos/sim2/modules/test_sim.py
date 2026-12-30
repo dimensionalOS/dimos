@@ -14,19 +14,21 @@
 
 from itertools import dropwhile, pairwise
 import math
+from pathlib import Path
 from queue import Queue
 import threading
 import time
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import cbor2
 import pytest
 
 from dimos.core.module import Module
-from dimos.core.module_events import ModuleEvent
+from dimos.core.module_events import ModuleEvent, ModuleEventPublisher
 from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.world_msgs.WorldState import WorldState
-from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.contacts import CONTACT_STATE
 from dimos.sim2.modules.sim import SimModule
@@ -79,29 +81,49 @@ def until(ticks):
 
 
 @pytest.fixture
-def stepped(mujoco_usd, world, wall_follows_steps):
-    """A loaded SimModule that only moves when the test steps it, so no command expires while a slow machine catches up."""
+def after(ticks):
+    def wait(sample: WorldState, steps: int) -> WorldState:
+        """The first published observation at least ``steps`` physics steps after ``sample``."""
+        while (state := ticks.get()).header.sequence < sample.header.sequence + steps:
+            pass
+        return state
+
+    return wait
+
+
+@pytest.fixture
+def started(mujoco_usd, world, mocker, command_horizon_ns):
+    """Start SimModules in this process, outside a blueprint, with their streams replaced by mocks."""
+    mocker.patch.object(Module, "start")
     made: list[SimModule] = []
 
-    def load(backend_type=MujocoBackend, **settings) -> SimModule:
-        module = SimModule(backend=backend_type, scene=world, **settings)
-        module._scene = world
-        wall_follows_steps(module)
-        module._load()
+    def start(backend_type=MujocoBackend, **settings) -> SimModule:
+        settings.setdefault("max_command_horizon_ns", command_horizon_ns)
+        module = SimModule(backend=backend_type, **{"scene": world, **settings})
+        for stream in ("actions", "observations", "changes", "epoch"):
+            mocker.patch.object(module, stream)
         made.append(module)
+        module.start()
         return module
 
-    yield load
+    yield start
     for module in made:
         module.stop()
 
 
-def advance(module: SimModule, steps: int = 1) -> None:
-    """Take ``steps`` physics steps, applying the commands due before each, as the physics thread does."""
-    for _ in range(steps):
-        now_ns = module._tick()
-        module._apply_commands(now_ns)
-        module._step(now_ns)
+@pytest.fixture
+def crashes(mocker):
+    """Every module_crashed event announced, and an event set at the first."""
+    crashed = threading.Event()
+    announced: list[BaseException | None] = []
+
+    def publish(_publisher, event, *, error=None, **_) -> None:
+        if event == "module_crashed":
+            announced.append(error)
+            crashed.set()
+
+    mocker.patch.object(ModuleEventPublisher, "publish", autospec=True, side_effect=publish)
+    return SimpleNamespace(event=crashed, announced=announced)
 
 
 def slide(state: WorldState, *, velocity: bool = False) -> float:
@@ -119,6 +141,11 @@ def extensions(state: WorldState) -> list[CborObservation]:
     return [prop for prop in state.cbor_observations if prop.key != PATH]
 
 
+def handled(sim, count: int):
+    """Whether ``count`` commands have been accepted or rejected, for ``until``."""
+    return lambda: sim.status()["accepted_commands"] + sim.status()["rejected_commands"] >= count
+
+
 def test_physics_advances_without_any_controller(make_sim, until):
     sim = make_sim()
     start = sim.status()["sim_time_ns"]
@@ -127,103 +154,89 @@ def test_physics_advances_without_any_controller(make_sim, until):
     assert sim.status()["accepted_commands"] == 0
 
 
-def test_independent_controllers_in_one_burst_reach_physics(stepped, command):
-    sim = stepped()
-    observation = sim._inspect()
+def test_independent_controllers_in_one_burst_reach_physics(make_sim, until, command):
+    sim = make_sim()
+    observation = sim.inspect()
     for name in joint_names(observation):
         if name.endswith("/slide_x"):
             action = command(observation, names=(name,))
             action.header.source_id = hashed_id(name)
             sim.submit(action)
-    advance(sim)
+    until(handled(sim, 2))
     assert sim.status()["accepted_commands"] == 2
     assert sim.status()["rejected_commands"] == 0
 
 
-def test_delayed_valid_action_applies_without_rewinding_or_waiting(stepped, command):
-    sim = stepped(joint_ids=(SLIDE,))
-    sample = sim._inspect()
-    advance(sim, 50)
+def test_delayed_valid_action_applies_without_rewinding_or_waiting(make_sim, until, after, command):
+    sim = make_sim(joint_ids=(SLIDE,))
+    sample = sim.inspect()
+    after(sample, 50)
     sim.submit(command(sample, positions=(0.3,)))
-    advance(sim)
+    until(handled(sim, 1))
     assert sim.status()["accepted_commands"] == 1
     assert sim.status()["late_commands"] == 1
-    assert sim.status()["rejected_commands"] == 0
-    advance(sim, 500)
-    assert slide(sim._inspect()) > 0.1
+    until(lambda: slide(sim.inspect()) > 0.1)
 
 
-def test_nondivisible_export_rate_has_no_rounding_drift(stepped):
-    sim = stepped(observation_hz=200)
-    steps = []
-    for _ in range(20):
-        sim._sample_truth()
-        while not sim._observations.empty():
-            sample = sim._observations.get_nowait()
-            assert sample is not None
-            steps.append(sample.header.sequence)
-        sim._step(sim._tick())
-    # Each sample is the first 2 ms step at or after a 5 ms mark.
-    assert [b - a for a, b in pairwise(steps)] == [3, 2] * 3 + [3]
+def test_nondivisible_export_rate_has_no_rounding_drift(make_sim, ticks):
+    make_sim(observation_hz=200)
+    steps = [ticks.get().header.sequence for _ in range(20)]
+    assert all(b > a for a, b in pairwise(steps))
+    # Each sample is the first 2 ms step at or after a 5 ms mark, however many the publisher dropped.
+    assert all(step * 2 % 5 in (0, 1) for step in steps)
 
 
-def test_source_limit_preserves_existing_controllers_and_replay_protection(stepped, command):
-    sim = stepped(max_command_sources=1)
-    first = command(sim._inspect())
+def test_source_limit_preserves_existing_controllers_and_replay_protection(
+    make_sim, until, command
+):
+    sim = make_sim(max_command_sources=1)
+    first = command(sim.inspect())
     sim.submit(first)
-    advance(sim)
+    until(handled(sim, 1))
     assert sim.status()["accepted_commands"] == 1
-    second = command(sim._inspect())
+    second = command(sim.inspect())
     second.header.source_id = hashed_id("another-controller")
     sim.submit(second)
     sim.submit(first)
-    sim.submit(command(sim._inspect()))
-    advance(sim)
+    sim.submit(command(sim.inspect()))
+    until(handled(sim, 4))
     assert sim.status()["rejected_commands"] == 2
     assert sim.status()["accepted_commands"] == 2
 
 
-def test_duplicate_commands_are_rejected(stepped, command):
-    sim = stepped()
-    good = command(sim._inspect().header)
+def test_duplicate_commands_are_rejected(make_sim, until, command):
+    sim = make_sim()
+    good = command(sim.inspect().header)
     sim.submit(good)
     sim.submit(good)
-    advance(sim)
+    until(handled(sim, 2))
     assert sim.status()["rejected_commands"] == 1
     assert sim.status()["accepted_commands"] == 1
     assert sim.status()["error"] == ""
 
 
-def test_future_action_waits_for_its_time_without_stalling_physics(stepped, command):
-    sim = stepped(joint_ids=(SLIDE,))
-    action = command(sim._inspect(), positions=(0.3,))
+def test_future_action_waits_for_its_time_without_stalling_physics(make_sim, until, ticks, command):
+    sim = make_sim(joint_ids=(SLIDE,))
+    action = command(sim.inspect(), positions=(0.3,))
     action.apply_at_ns += 500_000_000
     sim.submit(action)
-    advance(sim, 50)
-    before = sim._inspect()
-    assert before.header.time_ns < action.apply_at_ns
-    assert slide(before) == pytest.approx(0)
-    assert sim.status()["accepted_commands"] == 0
-    # 500 ms after its stamp, which a capture read a few ns past the step's wall time.
-    advance(sim, 202)
+    # Physics keeps publishing while the action waits, and nothing moves before its time.
+    while (state := ticks.get()).header.time_ns < action.apply_at_ns:
+        assert slide(state) == pytest.approx(0)
+    until(handled(sim, 1))
     assert sim.status()["accepted_commands"] == 1
-    advance(sim, 500)
-    assert slide(sim._inspect()) > 0.1
+    until(lambda: slide(sim.inspect()) > 0.1)
 
 
-def test_command_expiry_holds_motor_while_physics_continues(stepped, command):
-    sim = stepped(joint_ids=(SLIDE,))
-    action = command(sim._inspect(), positions=(0.6,), ttl=0.1)
-    sim.submit(action)
-    advance(sim, 51)
-    assert sim.status()["expired_targets"] == 1
+def test_command_expiry_holds_motor_while_physics_continues(make_sim, until, after, command):
+    sim = make_sim(joint_ids=(SLIDE,))
+    sim.submit(command(sim.inspect(), positions=(0.6,), ttl=0.1))
+    until(lambda: sim.status()["expired_targets"] == 1)
     # Holding changes the target, not the velocity, so check a settled hold one simulated second later.
-    advance(sim, 500)
-    state = sim._inspect()
+    state = after(sim.inspect(), 500)
     assert 0 < slide(state) < 0.55
     assert abs(slide(state, velocity=True)) < 0.05
-    advance(sim, 100)
-    held = sim._inspect()
+    held = after(state, 100)
     assert joint_rows(held)[:, 0] == pytest.approx(joint_rows(state)[:, 0], abs=0.005)
     assert abs(slide(held, velocity=True)) < 0.05
 
@@ -455,14 +468,13 @@ class ExtendedMujocoBackend(MujocoBackend):
         return [NamedCbor("world/world/box_mount/box/box", "thermal", value)]
 
 
-def test_complete_state_replaces_extensions_and_keeps_one_acquisition(stepped, command):
-    sim = stepped(backend_type=ExtendedMujocoBackend)
-    first = sim._inspect()
+def test_complete_state_replaces_extensions_and_keeps_one_acquisition(make_sim, until, command):
+    sim = make_sim(backend_type=ExtendedMujocoBackend)
+    first = sim.inspect()
     assert cbor2.loads(bytes(extensions(first)[0].value)) == {"temperature_c": 21.5}
     sim.submit(command(first))
-    advance(sim, 200)
-    second = sim._inspect()
-    assert extensions(second) == []
+    until(lambda: extensions(sim.inspect()) == [])
+    second = sim.inspect()
     assert measured_ns(second) > 0
     assert second.model_revision == first.model_revision
     assert body_ids(second) == body_ids(first)
@@ -512,25 +524,25 @@ def cbor_action(command):
     return make
 
 
-def test_a_cbor_action_executes_once_while_physics_keeps_advancing(stepped, cbor_action):
-    sim = stepped(backend_type=CommandMujocoBackend)
-    first = sim._inspect()
+def test_a_cbor_action_executes_once_while_physics_keeps_advancing(make_sim, until, cbor_action):
+    sim = make_sim(backend_type=CommandMujocoBackend)
+    first = sim.inspect()
     action = cbor_action(first)
     sim.submit(action)
-    advance(sim)
+    until(handled(sim, 1))
     assert sim.status()["accepted_commands"] == 1
     sim.submit(action)
-    advance(sim)
+    until(handled(sim, 2))
     assert sim.status()["rejected_commands"] == 1
-    state = sim._inspect()
+    state = sim.inspect()
     assert state.header.time_ns > first.header.time_ns
     assert cbor2.loads(bytes(extensions(state)[0].value)) == 1
 
 
 @pytest.mark.parametrize("invalid", ["key", "payload", "joint", "bytes", "empty", "expired"])
-def test_invalid_action_has_no_partial_effect(stepped, cbor_action, invalid):
-    sim = stepped(backend_type=CommandMujocoBackend)
-    action = cbor_action(sim._inspect(), with_joints=True)
+def test_invalid_action_has_no_partial_effect(make_sim, until, cbor_action, invalid):
+    sim = make_sim(backend_type=CommandMujocoBackend)
+    action = cbor_action(sim.inspect(), with_joints=True)
     if invalid == "key":
         action.cbor_commands[0].key = "unknown"
     elif invalid == "payload":
@@ -545,21 +557,20 @@ def test_invalid_action_has_no_partial_effect(stepped, cbor_action, invalid):
         action.joint_commands = action.cbor_commands = []
         action.joint_commands_length = action.cbor_commands_length = 0
     else:
-        # It ended one nanosecond after sim time 0, which a step has passed.
-        advance(sim)
+        # It ended one nanosecond after the wall clock's epoch, long before any check.
         action.apply_at_ns = 0
         action.duration_ns = 1
     sim.submit(action)
-    advance(sim)
+    until(handled(sim, 1))
     assert sim.status()["rejected_commands"] == 1
-    rejected = sim._inspect()
+    rejected = sim.inspect()
     assert cbor2.loads(bytes(extensions(rejected)[0].value)) == 0
     accepted = cbor_action(rejected, with_joints=True)
     accepted.joint_commands[0].position = 0
     sim.submit(accepted)
-    advance(sim)
+    until(handled(sim, 2))
     assert sim.status()["accepted_commands"] == 1
-    after = sim._inspect()
+    after = sim.inspect()
     assert cbor2.loads(bytes(extensions(after)[0].value)) == 1
     assert slide(after) == pytest.approx(0)
 
@@ -590,9 +601,12 @@ def test_incremental_delivery_preserves_independent_full_samples(make_sim):
 @pytest.mark.parametrize(
     "damage", ["missing_source", "negative_time", "negative_start", "empty_window"]
 )
-def test_invalid_action_is_rejected_before_it_can_reserve_a_future_slot(stepped, command, damage):
-    sim = stepped()
-    action = command(sim._inspect())
+def test_invalid_action_is_rejected_before_it_can_reserve_a_future_slot(
+    make_sim, until, after, command, damage
+):
+    sim = make_sim(max_pending_commands=1)
+    first = sim.inspect()
+    action = command(first)
     action.apply_at_ns += 5_000_000_000
     if damage == "missing_source":
         action.header.source_id = 0
@@ -603,22 +617,30 @@ def test_invalid_action_is_rejected_before_it_can_reserve_a_future_slot(stepped,
     if damage == "empty_window":
         action.duration_ns = 0
     sim.submit(action)
-    advance(sim)
-    assert sim.status()["rejected_commands"] == 1
+    # The one free slot takes the first valid future action; only the second finds it taken.
+    for planner in range(2):
+        later = command(first)
+        later.header.source_id = hashed_id(f"planner-{planner}")
+        later.apply_at_ns += 5_000_000_000
+        sim.submit(later)
+    until(handled(sim, 2))
+    # Every submitted action has arrived by the next step.
+    after(sim.inspect(), 2)
+    assert sim.status()["rejected_commands"] == 2
+    assert sim.status()["last_rejection"] == "too many commands waiting for their time"
     assert sim.status()["accepted_commands"] == 0
-    assert sim._pending == []
 
 
-def test_an_immediate_command_runs_while_future_commands_fill_the_queue(stepped, command):
-    sim = stepped(max_pending_commands=2)
-    first = sim._inspect()
+def test_an_immediate_command_runs_while_future_commands_fill_the_queue(make_sim, until, command):
+    sim = make_sim(max_pending_commands=2)
+    first = sim.inspect()
     for planner in range(3):
         later = command(first)
         later.header.source_id = hashed_id(f"planner-{planner}")
         later.apply_at_ns += 5_000_000_000
         sim.submit(later)
     sim.submit(command(first))
-    advance(sim)
+    until(handled(sim, 2))
     assert sim.status()["accepted_commands"] == 1
     assert sim.status()["rejected_commands"] == 1
     assert sim.status()["last_rejection"] == "too many commands waiting for their time"
@@ -644,28 +666,26 @@ def test_a_backend_failure_reaches_the_caller_and_stops_physics(make_sim):
 
 
 class _StuckStep(MujocoBackend):
-    def __init__(self) -> None:
-        super().__init__()
-        self.stuck, self.released = threading.Event(), threading.Event()
+    """Blocks its first step until interrupted; the test's events are the class's, as SimModule builds the instance."""
+
+    stuck, released = threading.Event(), threading.Event()
 
     def step(self) -> None:
-        self.stuck.set()
-        self.released.wait()
+        _StuckStep.stuck.set()
+        _StuckStep.released.wait()
         super().step()
 
     def interrupt(self) -> None:
-        self.released.set()
+        _StuckStep.released.set()
 
 
-def test_stop_interrupts_a_backend_stuck_in_a_step(mujoco_usd, world):
-    module = SimModule(backend=_StuckStep, scene=world)
-    module._scene = world
-    module._start_physics()
-    backend = module._backend
-    assert isinstance(backend, _StuckStep)
-    backend.stuck.wait()
+def test_stop_interrupts_a_backend_stuck_in_a_step(started):
+    _StuckStep.stuck.clear()
+    _StuckStep.released.clear()
+    module = started(_StuckStep)
+    _StuckStep.stuck.wait()
     module.stop()
-    assert backend.released.is_set()
+    assert _StuckStep.released.is_set()
 
 
 class _FailingStep(MujocoBackend):
@@ -673,26 +693,93 @@ class _FailingStep(MujocoBackend):
         raise RuntimeError("the engine died")
 
 
-def test_a_physics_fault_while_running_announces_the_crash_once(mujoco_usd, world, mocker):
-    module = SimModule(backend=_FailingStep, scene=world)
+def test_a_physics_fault_while_running_announces_the_crash_once(started, crashes):
+    module = started(_FailingStep)
+    crashes.event.wait()
+    assert module.status()["status"] == "fault"
+    module.stop()
+    assert [str(error) for error in crashes.announced] == ["the engine died"]
+
+
+def test_a_publisher_fault_announces_the_crash_once(mujoco_usd, world, mocker, crashes):
+    mocker.patch.object(Module, "start")
+    module = SimModule(backend=MujocoBackend, scene=world)
+    mocker.patch.object(module, "actions")
     mocker.patch.object(module, "epoch")
-    module._scene = world
-    crashed = threading.Event()
-    announce = mocker.patch.object(
-        module._events,
-        "publish",
-        side_effect=lambda event, **_: event == "module_crashed" and crashed.set(),
-    )
+    mocker.patch.object(module, "observations").publish.side_effect = RuntimeError("link down")
     try:
-        module._start_physics()
-        crashed.wait()
-        module._physics.join()
-        assert module.status()["status"] == "fault"
-        crashes = [call for call in announce.call_args_list if call.args[0] == "module_crashed"]
-        assert len(crashes) == 1
-        assert str(crashes[0].kwargs["error"]) == "the engine died"
+        module.start()
+        crashes.event.wait()
+        status = module.status()
+        assert status["status"] == "fault"
+        assert status["publication_error"] == "RuntimeError('link down')"
     finally:
         module.stop()
+    assert [str(error) for error in crashes.announced] == ["link down"]
+
+
+def _slow_then_fast_then_slow(clock: SimpleNamespace):
+    class Backend(MujocoBackend):
+        steps = 0
+
+        def step(self) -> None:
+            super().step()
+            # A 2 ms step that costs 4 ms runs at half real time; one that costs 2 ms keeps up.
+            Backend.steps += 1
+            clock.now_s += 0.004 if Backend.steps < 1000 or Backend.steps >= 2000 else 0.002
+
+    return Backend
+
+
+def test_running_below_real_time_warns_once_per_slowdown(started, mocker):
+    # A monotonic clock that only the backend's steps move.
+    clock = SimpleNamespace(now_s=0.0)
+    mocker.patch(
+        "dimos.sim2.modules.sim.time",
+        SimpleNamespace(time_ns=time.time_ns, monotonic=lambda: clock.now_s),
+    )
+    second = threading.Event()
+    slow: list[str] = []
+
+    def warn(message, **_) -> None:
+        # A loaded machine may also warn that publishing fell behind; only the real-time warnings count here.
+        if message == "Simulation is running below real time":
+            slow.append(message)
+            if len(slow) == 2:
+                second.set()
+
+    mocker.patch("dimos.sim2.modules.sim.logger.warning", side_effect=warn)
+    module = started(_slow_then_fast_then_slow(clock), pace_to_wall_time=False)
+    second.wait()
+    module.stop()
+    # Four slow windows, then four at real time, then the second slowdown.
+    assert len(slow) == 2
+    assert module.status()["repeated_warnings"] >= 3
+
+
+def test_falling_behind_warns_again_after_the_publisher_caught_up(started, mocker):
+    gate, published, dropping = threading.Event(), Queue(), Queue()
+
+    def publish(sample) -> None:
+        gate.wait()
+        published.put(sample)
+
+    mocker.patch(
+        "dimos.sim2.modules.sim.logger.warning",
+        side_effect=lambda message, **_: dropping.put(message),
+    )
+    module = started()
+    module.observations.publish.side_effect = publish
+    try:
+        assert dropping.get() == "Simulation publication is falling behind; dropping observations"
+        gate.set()
+        # More than the buffer holds, so physics has queued samples without dropping since.
+        for _ in range(module.config.observation_buffer * 4):
+            published.get()
+        gate.clear()
+        assert dropping.get() == "Simulation publication is falling behind; dropping observations"
+    finally:
+        gate.set()
 
 
 class _BrokenInterrupt(MujocoBackend):
@@ -708,26 +795,21 @@ def test_stop_closes_the_module_even_when_physics_fails_to_stop(mocker):
     closed.assert_called_once()
 
 
-def test_the_world_usd_names_its_assets_by_absolute_path(tmp_path, monkeypatch):
+def test_the_world_usd_names_its_assets_by_absolute_path(started, tmp_path, monkeypatch):
     (tmp_path / "mesh.usda").write_text('#usda 1.0\n(defaultPrim = "shape")\ndef Cube "shape" {}\n')
     (tmp_path / "room.usda").write_text(
         '#usda 1.0\n(defaultPrim = "world")\ndef Xform "world" {\n'
         '    def Xform "object" (prepend references = @./mesh.usda@) {}\n}\n'
     )
     monkeypatch.chdir(tmp_path)
-    module = SimModule(backend=MujocoBackend)
-    module._scene = UsdModel.from_file("room.usda")
-    module._composed.set_result(None)
-    try:
-        assert f"@{tmp_path.resolve() / 'mesh.usda'}@" in module.get_world_usd()
-    finally:
-        module.stop()
+    module = started(scene=Path("room.usda"))
+    assert f"@{tmp_path.resolve() / 'mesh.usda'}@" in module.get_world_usd()
 
 
 def test_a_flood_of_commands_is_rejected_at_the_door(mocker):
     warning = mocker.patch("dimos.sim2.modules.sim.logger.warning")
     module = SimModule(backend=MujocoBackend, max_arriving_commands=2)
-    flood = mocker.Mock()
+    flood = MagicMock()
     for _ in range(5):
         module.submit(flood)
     assert module.status()["rejected_commands"] == 3
@@ -740,18 +822,26 @@ def test_a_flood_of_commands_is_rejected_at_the_door(mocker):
     module.stop()
 
 
-def test_a_warning_logs_again_only_when_its_reason_changes(mocker):
+def test_a_warning_logs_again_only_when_its_reason_changes(started, mocker, command):
     warning = mocker.patch("dimos.sim2.modules.sim.logger.warning")
-    module = SimModule(backend=MujocoBackend)
-    for reason in ("stale", "stale", "unknown joint", "stale", "stale"):
-        module._warn("Simulation command rejected", reason, reason=reason)
+    # Unpaced fixed steps: a request is served at the top of every step, right before that step takes the commands.
+    module = started(wall_time=False, pace_to_wall_time=False)
+    good = command(module.inspect())
+    empty = command(module.inspect())
+    empty.header.sequence = good.header.sequence + 1
+    empty.joint_commands, empty.joint_commands_length = [], 0
+    for action in (good, good, good, empty, good, good):
+        module.submit(action)
+    # A request runs before the step's commands, so by the second one this step has taken them all.
+    module.inspect()
+    module.inspect()
+    assert module.status()["rejected_commands"] == 5
     assert [call.kwargs["reason"] for call in warning.call_args_list] == [
-        "stale",
-        "unknown joint",
-        "stale",
+        "duplicate or out-of-order command",
+        "empty action",
+        "duplicate or out-of-order command",
     ]
     assert module.status()["repeated_warnings"] == 2
-    module.stop()
 
 
 def test_a_scene_that_fails_to_load_fails_startup_instead_of_leaving_callers_waiting(
@@ -786,31 +876,17 @@ def test_a_provider_that_crashed_before_start_returned_fails_start(mocker):
         module.stop()
 
 
-def test_contacts_work_with_a_published_joint_subset(mujoco_usd, world):
+def test_contacts_work_with_a_published_joint_subset(make_sim):
     # Measuring contacts keeps the joint names a world without it has.
-    module = SimModule(
-        backend=MujocoBackend, scene=world, joint_ids=(SLIDE,), object_contact_rates={"*": 50}
-    )
-    try:
-        module._configure_backend([])
-        module._scene = world
-        module._load()
-        state = module._inspect()
-        layout = next(prop for prop in state.cbor_observations if prop.key == LAYOUT)
-        joints = [joint for row in cbor2.loads(bytes(layout.value)) for joint in row[2]]
-        assert all(0 <= joint < state.joints_length for joint in joints)
-        DeviceState().apply(state)
-    finally:
-        module.stop()
+    sim = make_sim(joint_ids=(SLIDE,), object_contact_rates={"*": 50})
+    state = sim.inspect()
+    layout = next(prop for prop in state.cbor_observations if prop.key == LAYOUT)
+    joints = [joint for row in cbor2.loads(bytes(layout.value)) for joint in row[2]]
+    assert all(0 <= joint < state.joints_length for joint in joints)
+    DeviceState().apply(state)
 
 
-def test_the_run_count_starts_at_zero(mujoco_usd, world, mocker):
-    module = SimModule(backend=MujocoBackend, scene=world)
-    epoch = mocker.patch.object(module, "epoch")
-    module._scene = world
-    try:
-        module._start_physics()
-        epoch.publish.assert_called_once()
-        assert epoch.publish.call_args.args[0].data == 0
-    finally:
-        module.stop()
+def test_the_world_announces_it_started_with_epoch_zero(started):
+    module = started()
+    module.epoch.publish.assert_called_once()
+    assert module.epoch.publish.call_args.args[0].data == 0

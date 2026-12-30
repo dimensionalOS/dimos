@@ -40,7 +40,7 @@ from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.constants import RGB_BYTES
 from dimos.sim2.description import scene_revision
-from dimos.sim2.sensors.camera.config import USD_FROM_OPTICAL, CameraConfig
+from dimos.sim2.sensors.camera.config import NO_DEPTH, USD_FROM_OPTICAL, CameraConfig
 from dimos.sim2.state import ORIENTATION, POSITION, body_names, body_rows
 from dimos.utils.data import get_project_root, has_project_root, resolve_named_path
 from dimos.utils.logging_config import setup_logger
@@ -50,7 +50,6 @@ from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 logger = setup_logger()
 
-_NO_DEPTH: NDArray[np.float32] = np.empty((0, 0), dtype=np.float32)
 _WORKER = "sim2_usdcam"
 
 
@@ -228,7 +227,7 @@ class UsdcamRenderer:
             "bodies": [[row[POSITION].tolist(), row[ORIENTATION].tolist()] for row in rows],
         }
         self._ask(request)
-        return {name: (self._images[name].copy(), _NO_DEPTH) for name in camera_ids}
+        return {name: (self._images[name].copy(), NO_DEPTH) for name in camera_ids}
 
     def _view(self, name: str, poses: list[NDArray[np.float64]]) -> NDArray[np.float64]:
         """Camera ``name``'s world-from-USD-Camera-prim pose, its bodies at ``poses`` (in the worker's body order)."""

@@ -31,8 +31,8 @@ from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.constants import NS_PER_SECOND
-from dimos.sim2.publication import PublicationRate
-from dimos.sim2.sensors.camera.config import CameraConfig, CameraRenderer
+from dimos.sim2.publication import PublicationRate, PublicationRateConfig
+from dimos.sim2.sensors.camera.config import NO_COLOR, NO_DEPTH, CameraConfig, CameraRenderer
 from dimos.sim2.sensors.poses import PoseSensorConfig, _PoseSensorModule
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import measured_ns
@@ -48,6 +48,8 @@ _PORTS = ("color_image", "depth_image", "camera_info")
 class CameraRenderConfig(PoseSensorConfig):
     renderer: Callable[[], CameraRenderer]
     cameras: tuple[str, ...]
+    # When a camera's frame rate counts as too low: lengthen the window or lower the fraction for a renderer whose frame time varies.
+    publication: PublicationRateConfig = PublicationRateConfig()
 
 
 class CameraRenderModule(_PoseSensorModule):
@@ -139,7 +141,10 @@ class CameraRenderModule(_PoseSensorModule):
             self._sampling[frame] = sampling
             self._counts.setdefault(frame, 0)
             self._publication_rates[frame] = rate or PublicationRate(
-                self, f"{device_name}: " + ", ".join(p for p in _PORTS if p in outputs), camera.hz
+                self,
+                f"{device_name}: " + ", ".join(p for p in _PORTS if p in outputs),
+                camera.hz,
+                self.config.publication,
             )
             self._outputs[frame] = (color_image, depth_image, camera_info)
 
@@ -153,8 +158,7 @@ class CameraRenderModule(_PoseSensorModule):
         if frame is None:
             return
         del self._cameras[frame], self._sampling[frame], self._jpeg_quality[frame]
-        if (rate := self._publication_rates.pop(frame, None)) is not None:
-            rate.stop()
+        self._publication_rates.pop(frame, None)
         _stop(self._outputs.pop(frame))
 
     def _unbind_all(self) -> None:
@@ -254,7 +258,7 @@ class CameraRenderModule(_PoseSensorModule):
         if self._rebinds:
             self._apply_rebinds()
         for rate in self._publication_rates.values():
-            rate.begin()
+            rate.received()
         if not latest:
             return
         due = tuple(
@@ -270,7 +274,7 @@ class CameraRenderModule(_PoseSensorModule):
         images = self.renderer.render(sample, due)
         elapsed = time.monotonic() - started
         with self._stats_lock:
-            self._stats["batch_ms"] = elapsed * 1000
+            self._stats["batch_s"] = elapsed
             self._stats["batches"] = self._stats.get("batches", 0) + 1
         if elapsed > min(1 / self._cameras[name].hz for name in due):
             self.count("overruns")
@@ -296,12 +300,16 @@ class CameraRenderModule(_PoseSensorModule):
     def _publish(self, name: str, rgb: Any, depth: Any, stamp: float) -> None:
         camera = self._cameras[name]
         color_image, depth_image, camera_info = self._outputs[name]
-        if (
-            color_image is not None
-            and (rgb.shape != (camera.height, camera.width, 3) or rgb.dtype != np.uint8)
-        ) or (
-            depth_image is not None
-            and (depth.shape != (camera.height, camera.width) or depth.dtype != np.float32)
+        if any(
+            output is not None
+            and (
+                image.shape != (camera.height, camera.width, *empty.shape[2:])
+                or image.dtype != empty.dtype
+            )
+            for output, image, empty in (
+                (color_image, rgb, NO_COLOR),
+                (depth_image, depth, NO_DEPTH),
+            )
         ):
             raise ValueError(f"renderer returned invalid image dimensions or dtypes for {name}")
         # Counted before it is sent, so a device's statistics include a frame its subscribers have.

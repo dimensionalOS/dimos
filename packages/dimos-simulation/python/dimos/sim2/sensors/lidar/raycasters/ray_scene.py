@@ -162,7 +162,7 @@ class RayScene:
         self.poses = (
             body_pos,
             # A scene of only static meshes has no bodies to pose.
-            body_mat.reshape(-1, 9),
+            body_mat.reshape(-1, body_mat.shape[1] * body_mat.shape[2]),
             shape_pos[:planes],
             shape_mat[:planes],
             shape_pos[planes:],

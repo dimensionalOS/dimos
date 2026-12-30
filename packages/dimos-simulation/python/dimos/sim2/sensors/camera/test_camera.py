@@ -23,6 +23,7 @@ import pytest
 from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.constants import POSITION
 from dimos.sim2.description import scene_revision
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.config import CameraConfig
@@ -36,6 +37,8 @@ from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 # Requires an offscreen OpenGL context on the graphics-capable runner.
 pytestmark = pytest.mark.self_hosted
+# The physics step the scenes here run at: 2 ms, MuJoCo's usual 500 Hz.
+STEP_NS = 2_000_000
 
 
 def view(frame: str, **fields) -> CameraConfig:
@@ -162,7 +165,8 @@ def test_two_views_retain_their_pixels(poses, renderer):
         images["world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"][0],
         images["world/world/right_mount/cartesian_pusher/base_link/carriage/tool/camera"][0],
     )
-    assert np.count_nonzero(np.any(left != right, axis=-1)) > 0.01 * 320 * 240
+    # Over 1% of the pixels differ.
+    assert np.mean(np.any(left != right, axis=-1)) > 0.01
     saved = left.copy()
     pid = renderer.pid
     right_name = "world/world/right_mount/cartesian_pusher/base_link/carriage/tool/camera"
@@ -297,7 +301,7 @@ def test_depth_is_optical_axis_metres_and_matches_color_silhouette(mujoco_usd, d
     backend = MujocoBackend()
     renderer = MujocoRenderer()
     try:
-        backend.load(scene, 2_000_000)
+        backend.load(scene, STEP_NS)
         bodies = backend.read_bodies()
         sample = named_world_state(
             WorldState(header=SampleHeader(), model_revision=scene_revision(scene)),
@@ -360,7 +364,7 @@ def test_a_camera_on_a_usd_camera_prim_looks_down_its_minus_z(mujoco_usd):
     """)
     backend, renderer = MujocoBackend(), MujocoRenderer()
     try:
-        backend.load(scene, 2_000_000)
+        backend.load(scene, STEP_NS)
         rows = backend.read_bodies()
         sample = named_world_state(
             WorldState(header=SampleHeader(), model_revision=scene_revision(scene)),
@@ -447,7 +451,7 @@ def test_optical_frame_offset_under_an_articulated_housing_is_preserved(mujoco_u
     scene = UsdModel.from_layer(text)
     backend, renderer = MujocoBackend(), MujocoRenderer()
     try:
-        backend.load(scene, 2_000_000)
+        backend.load(scene, STEP_NS)
         rows = backend.read_bodies()
         sample = named_world_state(
             WorldState(header=SampleHeader(), model_revision=scene_revision(scene)),
@@ -467,7 +471,8 @@ def test_optical_frame_offset_under_an_articulated_housing_is_preserved(mujoco_u
         renderer.load(scene, (config,))
         original = renderer.render(sample, ("optical",))["optical"][1]
         assert original[30, 40] == pytest.approx(1.6, abs=1e-4)
-        rows[0, 2] += 0.2
+        # The camera body 0.2 m higher, so 0.2 m nearer the cube above it.
+        rows[0, POSITION] += (0.0, 0.0, 0.2)
         sample = named_world_state(
             WorldState(header=SampleHeader(), model_revision=scene_revision(scene)),
             list(backend.body_ids),
@@ -515,12 +520,15 @@ def test_a_dome_image_light_gives_every_other_light_a_photometric_intensity():
     from dimos.sim2.sensors.camera.renderers.mujoco_native import _load_lights
 
     pxr = load_pxr()
+    # Loaded after load_pxr(), which registers MuJoCo's USD schemas before any pxr module loads.
+    from pxr import UsdLux
+
     stage = pxr.Usd.Stage.CreateInMemory()
-    pxr.UsdLux.DomeLight.Define(stage, "/world/sky")
-    bulb = pxr.UsdLux.SphereLight.Define(stage, "/world/bulb")
+    UsdLux.DomeLight.Define(stage, "/world/sky")
+    bulb = UsdLux.SphereLight.Define(stage, "/world/bulb")
     bulb.GetIntensityAttr().Set(4.0)
     bulb.GetRadiusAttr().Set(0.5)
-    sun = pxr.UsdLux.DistantLight.Define(stage, "/world/sun")
+    sun = UsdLux.DistantLight.Define(stage, "/world/sun")
     sun.GetIntensityAttr().Set(10_000.0)
     sun.GetAngleAttr().Set(1.0)
     scene = UsdModel.from_layer(stage.GetRootLayer().ExportToString())
@@ -545,13 +553,16 @@ def test_a_normalized_or_zero_angle_sun_is_lit_by_its_strength_and_a_dark_dome_a
     from dimos.sim2.sensors.camera.renderers.mujoco_native import _load_lights
 
     pxr = load_pxr()
+    # Loaded after load_pxr(), which registers MuJoCo's USD schemas before any pxr module loads.
+    from pxr import UsdLux
+
     stage = pxr.Usd.Stage.CreateInMemory()
-    sky = pxr.UsdLux.DomeLight.Define(stage, "/world/sky")
-    normalized = pxr.UsdLux.DistantLight.Define(stage, "/world/normalized")
+    sky = UsdLux.DomeLight.Define(stage, "/world/sky")
+    normalized = UsdLux.DistantLight.Define(stage, "/world/normalized")
     normalized.GetIntensityAttr().Set(3.0)
     normalized.GetAngleAttr().Set(1.0)
     normalized.GetNormalizeAttr().Set(True)
-    point_sun = pxr.UsdLux.DistantLight.Define(stage, "/world/point_sun")
+    point_sun = UsdLux.DistantLight.Define(stage, "/world/point_sun")
     point_sun.GetIntensityAttr().Set(5.0)
     point_sun.GetAngleAttr().Set(0.0)
     lit = mujoco.MjSpec()
@@ -577,21 +588,19 @@ def test_a_normalized_or_zero_angle_sun_is_lit_by_its_strength_and_a_dark_dome_a
     assert all(light.intensity == 0 for light in dark.lights)
 
 
-def test_cancellation_while_launching_reaps_the_child(world, mocker):
+def test_a_cancelled_renderer_launches_no_worker_until_closed(world):
     renderer = MujocoRenderer()
-    process = mocker.Mock()
-    process.poll.return_value = None
-
-    def launch(*args, **kwargs):
+    cameras = (view("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"),)
+    try:
         renderer.cancel()
-        return process
-
-    mocker.patch("dimos.sim2.sensors.camera.renderers.mujoco.subprocess.Popen", side_effect=launch)
-    with pytest.raises(RuntimeError, match="cancelled"):
-        renderer.load(world, (CameraConfig("camera"),))
-    process.terminate.assert_called_once()
-    process.wait.assert_called_once()
-    assert renderer.pid is None
+        with pytest.raises(RuntimeError, match="cancelled"):
+            renderer.load(world, cameras)
+        assert renderer.pid is None
+        renderer.close()
+        renderer.load(world, cameras)
+        assert renderer.pid is not None
+    finally:
+        renderer.close()
 
 
 def lit_scene(light: str) -> UsdModel:
@@ -649,7 +658,7 @@ def test_a_scene_with_its_own_dark_light_gets_no_camera_headlight(mujoco_usd):
         backend = MujocoBackend()
         renderer = MujocoRenderer()
         try:
-            backend.load(scene, 2_000_000)
+            backend.load(scene, STEP_NS)
             sample = named_world_state(
                 WorldState(header=SampleHeader(), model_revision=scene_revision(scene)),
                 list(backend.body_ids),

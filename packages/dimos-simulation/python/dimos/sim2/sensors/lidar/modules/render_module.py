@@ -240,7 +240,7 @@ class LidarRenderModule(_PoseSensorModule):
             self._apply_rebinds()
         # Every sample goes into every lidar's pose history; a sweep is cast once the queue is drained, and a lidar whose next sweep came due before then drops the older one.
         for frame, sweep in self._sweeps.items():
-            self._publication_rates[frame].begin()
+            self._publication_rates[frame].received()
             if sweep.restarts_at(sample):
                 self._pending.pop(frame, None)
             start = sweep.due(sample)

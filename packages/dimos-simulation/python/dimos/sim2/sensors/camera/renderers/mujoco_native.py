@@ -33,10 +33,8 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.geometry.optical import build_optical_scene
 from dimos.sim2.geometry.query import MujocoGeometry
-from dimos.sim2.sensors.camera.config import CameraConfig
+from dimos.sim2.sensors.camera.config import NO_COLOR, NO_DEPTH, CameraConfig
 from dimos.sim2.sensors.camera.renderers.mujoco import (
-    _NO_COLOR,
-    _NO_DEPTH,
     MujocoRenderSettings,
     _shared_views,
     normalize_legacy_lights,
@@ -194,14 +192,15 @@ class _NativeMujocoRenderer:
                 width = max(width, left)
                 height += max(camera.height for camera in row)
             # MuJoCo 4 recreates its offscreen swapchain when the viewport extents change, so RGB and depth share one atlas size.
-            for kind, dtype, pixel_format in (
-                ("color", np.uint8, mjrf.PixelFormat.PIXEL_FORMAT_RGB8),
-                ("depth", np.float32, mjrf.PixelFormat.PIXEL_FORMAT_R32F),
+            for kind, empty, pixel_format in (
+                ("color", NO_COLOR, mjrf.PixelFormat.PIXEL_FORMAT_RGB8),
+                ("depth", NO_DEPTH, mjrf.PixelFormat.PIXEL_FORMAT_R32F),
             ):
                 if not any(getattr(camera, kind) for camera in cameras):
                     continue
-                shape = (height, width, 3) if kind == "color" else (height, width)
-                atlas = self._atlases[kind] = np.zeros(shape, dtype=dtype)
+                # An image's own shape and dtype, the size of the whole atlas.
+                shape = (height, width, *empty.shape[2:])
+                atlas = self._atlases[kind] = np.zeros(shape, dtype=empty.dtype)
                 config = mjrf.RenderTargetConfig(
                     width=width, height=height, color_format=pixel_format
                 )
@@ -223,7 +222,7 @@ class _NativeMujocoRenderer:
         model, data = self.geometry.model, self.geometry.data
         self._lights.update(data)
         self._renderables.update(data)
-        result = {name: (_NO_COLOR, _NO_DEPTH) for name in camera_ids}
+        result = {name: (NO_COLOR, NO_DEPTH) for name in camera_ids}
         for kind, atlas in self._atlases.items():
             rects = {
                 name: self._rects[name] for name in camera_ids if getattr(self._cameras[name], kind)
@@ -307,6 +306,9 @@ def _load_lights(
 ) -> None:
     """Import USD lighting omitted by MuJoCo 4.0's USD decoder, as the classic renderer's RGB strengths, each light on its rigid body; point and spot lights fade with ``falloff``; a dome of intensity 1 also lights as an image-based light of ``dome_lux`` (0: ambient only), and with one every other light is photometric, its radiance converted at the dome's rate."""
     pxr = load_pxr()
+    # Loaded after load_pxr(), which registers MuJoCo's USD schemas before any pxr module loads.
+    from pxr import UsdLux
+
     root = scene.source_path.parent if scene.source_path else None
     stage = pxr.Usd.Stage.Open(layer_from(pxr, scene.usd, "camera lights", root))
     names = {path.lstrip("/"): frame for frame, path in world_frame_prims(stage).items()}
@@ -314,19 +316,17 @@ def _load_lights(
     # Each light's photometric strength per unit of the dome's, for when a dome turns the scene photometric.
     photometric: dict[str, float] = {}
     for prim in stage.Traverse():
-        if not prim.HasAPI(pxr.UsdLux.LightAPI):
+        if not prim.HasAPI(UsdLux.LightAPI):
             continue
         if pxr.UsdGeom.Imageable(prim).ComputeVisibility() == pxr.UsdGeom.Tokens.invisible:
             continue
-        dome = prim.IsA(pxr.UsdLux.DomeLight) or prim.GetTypeName() == "DomeLight_1"
-        panel = prim.IsA(pxr.UsdLux.RectLight) or prim.IsA(pxr.UsdLux.DiskLight)
-        if not (
-            dome or panel or prim.IsA(pxr.UsdLux.DistantLight) or prim.IsA(pxr.UsdLux.SphereLight)
-        ):
+        dome = prim.IsA(UsdLux.DomeLight) or prim.GetTypeName() == "DomeLight_1"
+        panel = prim.IsA(UsdLux.RectLight) or prim.IsA(UsdLux.DiskLight)
+        if not (dome or panel or prim.IsA(UsdLux.DistantLight) or prim.IsA(UsdLux.SphereLight)):
             raise ValueError(
                 f"MuJoCo camera cannot render USD light {prim.GetPath()}: {prim.GetTypeName()}"
             )
-        light = pxr.UsdLux.LightAPI(prim)
+        light = UsdLux.LightAPI(prim)
         transform = transforms.GetLocalToWorldTransform(prim)
         parent = prim.GetParent()
         while parent and not parent.HasAPI(pxr.UsdPhysics.RigidBodyAPI):
@@ -339,7 +339,7 @@ def _load_lights(
             transform = transform * transforms.GetLocalToWorldTransform(parent).GetInverse()
         color = np.asarray(light.GetColorAttr().Get(), dtype=float)
         if light.GetEnableColorTemperatureAttr().Get():
-            color *= pxr.UsdLux.BlackbodyTemperatureAsRgb(light.GetColorTemperatureAttr().Get())
+            color *= UsdLux.BlackbodyTemperatureAsRgb(light.GetColorTemperatureAttr().Get())
         strength = float(light.GetIntensityAttr().Get()) * 2 ** float(light.GetExposureAttr().Get())
         if dome:
             # Approximate the environment by its authored diffuse ambient light.
@@ -375,30 +375,30 @@ def _load_lights(
                 castshadow=False,
             )
             continue
-        directional = prim.IsA(pxr.UsdLux.DistantLight)
-        shaping = pxr.UsdLux.ShapingAPI(prim)
+        directional = prim.IsA(UsdLux.DistantLight)
+        shaping = UsdLux.ShapingAPI(prim)
         cone = shaping.GetShapingConeAngleAttr().Get() if shaping else None
         if panel:
             # MuJoCo has no area emitter: one spot at the panel's centre keeps its position, emitting hemisphere (-Z) and relative power.
             cone = _HEMISPHERE_DEG if cone is None else min(_HEMISPHERE_DEG, float(cone))
             if not light.GetNormalizeAttr().Get():
-                if prim.IsA(pxr.UsdLux.RectLight):
-                    rect = pxr.UsdLux.RectLight(prim)
+                if prim.IsA(UsdLux.RectLight):
+                    rect = UsdLux.RectLight(prim)
                     area = float(rect.GetWidthAttr().Get()) * float(rect.GetHeightAttr().Get())
                 else:
-                    area = math.pi * float(pxr.UsdLux.DiskLight(prim).GetRadiusAttr().Get()) ** 2
+                    area = math.pi * float(UsdLux.DiskLight(prim).GetRadiusAttr().Get()) ** 2
                 x_axis = transform.TransformDir(pxr.Gf.Vec3d(1, 0, 0))
                 y_axis = transform.TransformDir(pxr.Gf.Vec3d(0, 1, 0))
                 strength *= area * pxr.Gf.Cross(x_axis, y_axis).GetLength()
         # Radiance times the emitter's solid angle (a sun) or projected area (a bulb); a panel's strength already has its area.
         emitter = strength * float(light.GetDiffuseAttr().Get()) * float(np.max(color))
         if directional:
-            half_angle = math.radians(float(pxr.UsdLux.DistantLight(prim).GetAngleAttr().Get())) / 2
+            half_angle = math.radians(float(UsdLux.DistantLight(prim).GetAngleAttr().Get())) / 2
             # A normalized sun's strength is already its irradiance, and so is a point-like (zero-angle) one's.
             if not light.GetNormalizeAttr().Get() and half_angle > 0:
                 emitter *= 2 * math.pi * (1 - math.cos(half_angle))
         elif not panel and not light.GetNormalizeAttr().Get():
-            emitter *= math.pi * float(pxr.UsdLux.SphereLight(prim).GetRadiusAttr().Get()) ** 2
+            emitter *= math.pi * float(UsdLux.SphereLight(prim).GetRadiusAttr().Get()) ** 2
         photometric[str(prim.GetPath())] = emitter / math.pi
         kind = (
             mujoco.mjtLightType.mjLIGHT_DIRECTIONAL

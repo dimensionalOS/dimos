@@ -256,6 +256,9 @@ async def test_rate_warning_counts_only_successfully_published_imu_samples(
     with pytest.raises(RuntimeError, match="transport failed"):
         await imu.handle_observations(poses(time_ns=100_000_000))
     publication_clock.advance_to(5)
+    # The rate is judged when the next input arrives.
+    publish.side_effect = None
+    await imu.handle_observations(poses(time_ns=110_000_000))
     assert warning.call_count == 1
     assert warning.call_args.kwargs["output"] == "imu"
     assert warning.call_args.kwargs["requested_hz"] == 200

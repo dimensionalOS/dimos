@@ -105,7 +105,7 @@ class SimJointEncoderModule(Module):
         return self._last
 
     async def handle_observations(self, truth: WorldState) -> None:
-        self._publication_rate.begin()
+        self._publication_rate.received()
         sample = self.measure(truth)
         if sample is not None:
             if self.config.publish_sim_time:
