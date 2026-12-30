@@ -17,6 +17,8 @@ from dataclasses import dataclass, replace
 from functools import partial
 import math
 import pickle
+import shutil
+import sys
 
 import numpy as np
 import pytest
@@ -54,6 +56,15 @@ from dimos.simulation.sensors.airy import pattern as airy
 LIDAR_FRAME = "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/lidar"
 
 
+@pytest.fixture
+def gpu_extension():
+    """The GPU extension, built in a checkout by cargo on Linux and by nix elsewhere; a runner without that tool skips."""
+    tool = "cargo" if sys.platform == "linux" else "nix"
+    if shutil.which(tool) is None:
+        pytest.skip(f"building the GPU extension needs {tool}")
+    return gpu_ray_scene_native()
+
+
 def test_auto_falls_back_only_when_native_backends_are_unavailable(mocker):
     config = lidar_render.RaycastConfig(lidar_backend="auto")
     mocker.patch.object(
@@ -86,7 +97,7 @@ def test_only_auto_falls_back_to_mujoco_for_a_scene_a_ray_scene_cannot_cast(
 
 
 @pytest.mark.self_hosted
-def test_packed_cloud_encodes_its_bytes_and_decodes_its_points():
+def test_packed_cloud_encodes_its_bytes_and_decodes_its_points(gpu_extension):
     rng = np.random.default_rng(0)
     points = rng.normal(size=(100, 3)).astype(np.float32)
     packed = np.zeros(
@@ -402,7 +413,7 @@ def test_a_gpu_scene_refuses_a_sample_of_another_scene(pushers):
 
 
 @pytest.mark.self_hosted  # MuJoCo's native USD importer and a GPU with ray queries.
-def test_packed_sweep_rejects_a_visible_mount(world):
+def test_packed_sweep_rejects_a_visible_mount(world, mujoco_usd):
     # The lidar link has no visual geometry; the carriage it rides on does.
     carriage = "world/world/left_mount/cartesian_pusher/base_link/carriage"
     caster = _loaded(GpuRaySceneRaycaster(), world, ())
