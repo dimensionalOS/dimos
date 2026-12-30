@@ -83,3 +83,10 @@ def test_a_premap_written_while_another_is_being_written_leaves_both_whole(
     with SqliteStore(path=out, read_only=True) as store:
         cloud = store.stream(stream_key(map_cloud_stream(AIC_MAP_NAME)), PointCloud2).first().data
         assert len(cloud.as_numpy()[0]) == len(POINTS)
+
+
+def test_the_premap_casts_over_the_airys_sight_straight_down_to_straight_up() -> None:
+    # Each Airy lies on its side, its spin axis along the body's x, so its fan reaches from below to above the body.
+    low, high = aic_premap.airy_elevation_deg()
+    assert low == pytest.approx(-high)
+    assert 89.0 < high < 90.0

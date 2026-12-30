@@ -23,7 +23,7 @@ from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.modules.camera import SimCameraModule
-from dimos.sim2.state import BODY_WIDTH, hashed_id, named_world_state
+from dimos.sim2.state import BODY_WIDTH, ORIENTATION, POSITION, hashed_id, named_world_state
 
 
 class TfStream(Transport[TFMessage]):
@@ -52,8 +52,8 @@ def test_a_device_publishes_its_edges_without_reading_the_tf_stream():
     try:
         bodies = sorted({name for edge in device.tf_edge_ids for name in edge})
         rows = np.zeros((len(bodies), BODY_WIDTH))
-        rows[:, 6] = 1
-        rows[:, 2] = np.arange(len(bodies))
+        rows[:, ORIENTATION] = (0.0, 0.0, 0.0, 1.0)
+        rows[:, POSITION] = [(0.0, 0.0, height) for height in range(len(bodies))]
         sample = named_world_state(
             WorldState(
                 header=SampleHeader(time_ns=0, source_id=hashed_id("test")),

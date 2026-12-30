@@ -25,43 +25,16 @@ import pytest
 from dimos.m20_sim2.video.record import (
     EventLog,
     FrameSchedule,
-    load_clouds,
     load_recording,
     path_event,
     save_recording,
     start_streaming,
     wait_for_goal_end,
-    write_cloud,
 )
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.nav_msgs.Path import Path as NavPath
 from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
 from dimos.msgs.raw.std_msgs.Time import Time
-from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-
-
-def test_clouds_written_by_the_recorder_read_back_whole(tmp_path: Path) -> None:
-    path = tmp_path / "run.events.clouds"
-    sent = {
-        "local_map": PointCloud2.from_numpy(
-            np.arange(12, dtype=np.float32).reshape(4, 3), frame_id="map", timestamp=1.5
-        ),
-        "ground_support": PointCloud2.from_numpy(
-            np.zeros((0, 3), dtype=np.float32), frame_id="world", timestamp=2.0
-        ),
-    }
-    with path.open("wb") as file:
-        for wall, (kind, cloud) in enumerate(sent.items()):
-            write_cloud(file, kind, cloud, float(wall))
-        # A recording stopped mid-write leaves a torn record, which is dropped.
-        file.write(b"\x10\x00\x00\x00{")
-    got = load_clouds(path)
-    assert [(r["kind"], r["frame"], r["ts"], r["wall"], r["n"]) for r in got] == [
-        ("local_map", "map", 1.5, 0.0, 4),
-        ("ground_support", "world", 2.0, 1.0, 0),
-    ]
-    for record, cloud in zip(got, sent.values(), strict=True):
-        np.testing.assert_array_equal(record["points"], cloud.points_f32())
 
 
 def test_a_plan_whose_poses_have_no_heading_is_logged_with_null_yaws() -> None:
@@ -124,10 +97,11 @@ def test_a_replaced_goals_preempted_is_not_the_new_goals_end() -> None:
     assert wait_for_goal_end(over, Time(11, 7)) == GoalStatus.SUCCEEDED
 
 
-def test_a_goal_stamp_rounded_by_go_to_matches_the_truncated_one_nav_status_sends() -> None:
+def test_a_goal_one_ns_off_is_another_goal() -> None:
     over: Queue[tuple[int, int, int] | None] = Queue()
     over.put((GoalStatus.ABORTED, 1766000000, 99999904))
-    assert wait_for_goal_end(over, Time(1766000000, 99999905)) == GoalStatus.ABORTED
+    over.put((GoalStatus.SUCCEEDED, 1766000000, 99999905))
+    assert wait_for_goal_end(over, Time(1766000000, 99999905)) == GoalStatus.SUCCEEDED
 
 
 def test_a_new_recording_over_an_old_one_loads_as_the_new_run(tmp_path: Path) -> None:

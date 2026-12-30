@@ -13,46 +13,101 @@
 # limitations under the License.
 
 import asyncio
+from contextlib import ExitStack
+from pathlib import Path
+from queue import Queue
+import time
+import uuid
 
 import av
 import numpy as np
 import pytest
 
-from dimos.m20_sim2.sensors.modules.cameras import M20H264EncoderSim, m20_camera
+from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
+from dimos.core.coordination.blueprints import autoconnect
+from dimos.core.coordination.module_coordinator import ModuleCoordinator
+from dimos.hardware.hardware_module import Mounts
+from dimos.m20_sim2.sensors.modules.cameras import M20CameraSim, M20H264EncoderSim, m20_camera
 from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.world_msgs.WorldState import WorldState
+from dimos.robot.assets.model import UsdModel
+from dimos.sim2 import description
+from dimos.sim2.constants import NS_PER_SECOND
+from dimos.sim2.description import compose_scene, scene_revision
+from dimos.sim2.modules.hardware import SimHardwareModule
+from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
-from dimos.sim2.sensors.sampling import Acquisition
-from dimos.sim2.state import unix_time
+from dimos.sim2.state import named_world_state, unix_time
 
 
-def test_a_render_slower_than_the_camera_rate_is_still_published(mocker, request):
-    camera = CameraRenderModule(renderer=MujocoRenderer, cameras=("front",))
-    request.addfinalizer(camera.stop)
-    config = m20_camera(64, 36, hz=10, frame_id="front_camera_optical")
-    camera._cameras["front"] = config
-    camera._sampling["front"] = Acquisition(config.hz)
-    camera.renderer = mocker.Mock()
-    camera.renderer.render.return_value = {"front": (None, None)}
-    output = mocker.Mock()
-    camera._outputs["front"] = (None, None, output)
-    camera._publication_rates["front"] = mocker.Mock()
-    camera._counts["front"] = 0
-    clock = mocker.patch("dimos.sim2.sensors.camera.modules.render_module.time")
-    # acquired at 100 s, rendered by 100.5 s: five camera periods late
-    clock.time.side_effect = [100.0, 100.5]
-    clock.monotonic.return_value = 10.0
-    sample = WorldState(
-        header=SampleHeader(time_ns=0),
-        timestamp=unix_time(100_000_000_000),
+class CameraScene(SimHardwareModule):
+    mounts = Mounts(front="world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera")
+
+
+@pytest.mark.self_hosted
+def test_a_frame_older_than_the_camera_period_is_still_published(tmp_path, monkeypatch):
+    pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    world = UsdModel.from_file(Path(description.__file__).parent / "fixtures" / "pushers.usda")
+    camera = m20_camera(64, 36, hz=10, frame_id="view")
+    blueprint = (
+        autoconnect(
+            CameraScene.blueprint(instance_name="scene", usd=world),
+            M20CameraSim.attach(
+                CameraScene.mounts.front, instance_name="front", sensor=camera
+            ).remappings(
+                [(M20CameraSim, port, f"front/{port}") for port in ("color_image", "camera_info")]
+            ),
+            CameraRenderModule.blueprint(renderer=MujocoRenderer, cameras=("front/front",)),
+        )
+        .global_config(
+            viewer="none",
+            transport="zenoh",
+            n_workers=3,
+            zenoh_domain="m20-camera-" + uuid.uuid4().hex,
+        )
+        .solidify()
     )
-    camera.acquire(sample)
-    assert camera.renderer.render.call_count == 1
-    assert camera.statistics()["stale_images"] == 0
-    assert output.publish.call_count == 1
-    assert output.publish.call_args.args[0].ts == 100.0
+    deployed = ModuleCoordinator.build(
+        blueprint, parsed_config=BlueprintConfigParser(blueprint).parse()
+    )
+    images: Queue[Image] = Queue()
+    with ExitStack() as cleanup:
+        cleanup.callback(deployed.stop)
+        scene = compose_scene(
+            [
+                deployed.get_instance(descriptor.instance_name)
+                for descriptor in deployed.list_modules()
+                if "attached_to" in descriptor.rpc_names
+            ]
+        )
+        backend = MujocoBackend()
+        cleanup.callback(backend.close)
+        backend.load(scene, 2_000_000)
+        observations = deployed.transports[("observations", WorldState)]
+        cleanup.callback(observations.stop)
+        color = deployed.transports[("front/color_image", Image)]
+        cleanup.callback(color.stop)
+        cleanup.callback(color.subscribe(images.put))
+        # acquired five camera periods ago, as a render that slow would leave it
+        acquired = time.time_ns() - round(5 * NS_PER_SECOND / camera.hz)
+        observations.publish(
+            named_world_state(
+                WorldState(
+                    header=SampleHeader(time_ns=0),
+                    timestamp=unix_time(acquired),
+                    model_revision=scene_revision(scene),
+                ),
+                list(backend.body_ids),
+                backend.read_bodies(),
+            )
+        )
+        image = images.get()
+    assert image.ts == pytest.approx(acquired / NS_PER_SECOND, abs=1e-6)
+    assert image.shape == (36, 64, 3)
 
 
 def _nal_types(packet: bytes) -> set[int]:

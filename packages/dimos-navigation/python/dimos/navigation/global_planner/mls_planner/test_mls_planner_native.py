@@ -17,7 +17,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Generator
+import importlib
 import math
+from types import SimpleNamespace
 from typing import NamedTuple
 
 import pytest
@@ -27,7 +29,10 @@ from dimos.core.stream import Stream, Transport
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.geometry_msgs.PoseStamped import PoseStamped as LCMPoseStamped
 from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPlannerNative
+
+pose_stamped_module = importlib.import_module("dimos.msgs.geometry_msgs.PoseStamped")
 
 
 class _GoalTransport(Transport[PoseStamped]):
@@ -89,6 +94,28 @@ def test_go_to_sends_the_pose_position_under_a_new_stamp_and_returns_it(rig: _Ri
     assert goal.frame_id == "map"
     assert goal.ts != pose.ts
     assert [stamp.sec, stamp.nsec] == goal.ros_timestamp()
+
+
+def _truncate(ts: float) -> list[int]:
+    seconds = int(ts)
+    return [seconds, int((ts - seconds) * 1_000_000_000)]
+
+
+@pytest.mark.parametrize("encoder_stamp", [pose_stamped_module.sec_nsec, _truncate])
+def test_go_to_returns_the_stamp_the_sent_message_carries(
+    rig: _Rig, monkeypatch: pytest.MonkeyPatch, encoder_stamp: Callable[[float], list[int]]
+) -> None:
+    # 476.84 ns past the second: rounding it to the ns gives 477, truncating 476.
+    monkeypatch.setattr(pose_stamped_module, "sec_nsec", encoder_stamp)
+    monkeypatch.setattr(
+        pose_stamped_module, "time", SimpleNamespace(time=lambda: 1766000000 + 2**-21)
+    )
+
+    stamp = rig.module.go_to(PoseStamped(position=(4.0, 2.0, 0.0)))
+
+    (goal,) = rig.sent
+    wire = LCMPoseStamped.lcm_decode(goal.lcm_encode()).header.stamp
+    assert (stamp.sec, stamp.nsec) == (wire.sec, wire.nsec)
 
 
 def test_go_to_sends_the_pose_heading_when_asked(rig: _Rig) -> None:
