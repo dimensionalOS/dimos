@@ -20,6 +20,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.geometry.optical import build_optical_scene
 from dimos.sim2.geometry.query import MujocoGeometry
+from dimos.sim2.modules.sim import SimConfig
 
 
 def test_optical_rays_skip_authored_hidden_collision_geometry():
@@ -71,7 +72,7 @@ def Xform "world" (prepend references = @geometry.usda@</world>) {
 }
 """)
     world = UsdModel.from_file(source)
-    physical = build_scene(world, 2_000_000).compile()
+    physical = build_scene(world, SimConfig.model_fields["dt_ns"].default).compile()
     optical = build_optical_scene(world).compile()
     assert physical.ngeom == 2
     assert optical.ngeom == 1
