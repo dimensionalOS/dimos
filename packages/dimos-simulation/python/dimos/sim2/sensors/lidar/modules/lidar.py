@@ -14,7 +14,6 @@
 
 """Rolling lidar acquisition from pose history and generic ray queries."""
 
-from collections.abc import Callable
 from dataclasses import replace
 from typing import Any, ClassVar, cast
 
@@ -29,9 +28,9 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import sensor_model
 from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.sim2.publication import PublicationRate
-from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
+from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import GpuLidarSweep
-from dimos.sim2.sensors.lidar.raycasters.lidar_render import RaycastConfig
+from dimos.sim2.sensors.lidar.raycasters.lidar_render import RaycastConfig, RaycasterFactory
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
 from dimos.sim2.sensors.poses import _PoseSensorModule, renderer_names, watch_renderer
@@ -133,8 +132,8 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
             self.close_sensor()
             raise
 
-    def _open_scene(self, scene: UsdModel, factory: Callable[[], Raycaster]) -> None:
-        self.raycaster = factory()
+    def _open_scene(self, scene: UsdModel, factory: RaycasterFactory) -> None:
+        self.raycaster = factory(self._sweep.auto_backend)
         sensor = self._sweep.sensor
         excluded = sensor.excluded_bodies
         # Native scenes bake optical exclusions into their acceleration structures.

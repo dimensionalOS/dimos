@@ -23,9 +23,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import ClassVar
 
 import numpy as np
 from numpy.typing import NDArray
+
+from dimos.sim2.sensors.lidar.config import NativeBackend
 
 POINT_RATE = 200_000.0
 CHANNELS = 4
@@ -104,6 +107,8 @@ class Mid360Scan:
     directional pattern; no claim is made about intensity or material response.
     """
 
+    # The non-repeating pattern casts one batch at a time, faster on Embree.
+    auto_backend: ClassVar[NativeBackend] = "embree"
     calibration: Path
     downsample: int = 10
 

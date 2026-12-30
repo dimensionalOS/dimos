@@ -14,7 +14,6 @@
 
 """One lidar worker casts every lidar device's sweeps on one copy of the scene and publishes them on the devices' own outputs."""
 
-from collections.abc import Callable
 from typing import Any, ClassVar
 
 from reactivex.disposable import Disposable
@@ -25,9 +24,9 @@ from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.publication import PublicationRate
-from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
+from dimos.sim2.sensors.lidar.config import LidarConfig, NativeBackend, Raycaster
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import GpuLidarSweep
-from dimos.sim2.sensors.lidar.raycasters.lidar_render import RaycastConfig
+from dimos.sim2.sensors.lidar.raycasters.lidar_render import RaycastConfig, RaycasterFactory
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
 from dimos.sim2.sensors.poses import _PoseSensorModule
@@ -110,7 +109,7 @@ class LidarRenderModule(_PoseSensorModule):
             self.close_sensor()
             raise
 
-    def _open_scene(self, scene: UsdModel, factory: Callable[[], Raycaster]) -> None:
+    def _open_scene(self, scene: UsdModel, factory: RaycasterFactory) -> None:
         # One scene per set of excluded bodies: lidars that leave out the same bodies (one robot's) share it.
         groups: dict[tuple[str, ...], list[LidarSweep]] = {}
         for sweep in self._sweeps.values():
@@ -118,22 +117,26 @@ class LidarRenderModule(_PoseSensorModule):
 
         loads = 0
 
-        def load(excluded: tuple[str, ...]) -> Raycaster:
+        def load(excluded: tuple[str, ...], preferred: NativeBackend) -> Raycaster:
             nonlocal loads
-            caster = factory()
+            caster = factory(preferred)
             self._raycasters.append(caster)
             caster.load(scene, excluded)
             loads += 1
             return caster
 
         for excluded, sweeps in groups.items():
-            raycaster = load(excluded)
+            # Keep one shared scene when any device can cast its whole sweep on the GPU.
+            preferred: NativeBackend = (
+                "gpu" if any(sweep.auto_backend == "gpu" for sweep in sweeps) else "embree"
+            )
+            raycaster = load(excluded, preferred)
             shared = False
             for sweep in sweeps:
                 frame = sweep.sensor.frame_id
                 if isinstance(raycaster, RaySceneRaycaster) and raycaster.sees(frame):
                     # Hide only this lidar's housing. The other lidars still see it.
-                    sweep.open(load((*excluded, frame)))
+                    sweep.open(load((*excluded, frame), preferred))
                 else:
                     sweep.open(raycaster)
                     shared = True
