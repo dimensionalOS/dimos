@@ -37,6 +37,7 @@ from dimos.msgs.files.File import File
 from dimos.msgs.std_msgs.String import String
 from dimos.utils.usd_utils.assets import asset_hash, resolve_usd_assets
 from dimos.utils.usd_utils.layers import usd_under_namespace
+from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 pytest.importorskip("pxr")
 
@@ -317,10 +318,17 @@ def Mesh "stale" (
 {{
 }}
 """
-    declared = hardware_file_client.declared_hashes(usd, lambda name: f"/r/{name}")
+    pxr = load_pxr()
+
+    def declared_hashes(usd: str, resolve: Callable[[str], str]) -> dict[str, str | None]:
+        return hardware_file_client.declared_hashes(
+            pxr, layer_from(pxr, usd, "a test layer", None), resolve
+        )
+
+    declared = declared_hashes(usd, lambda name: f"/r/{name}")
     assert declared == {"a.obj": asset_hash(_HULL), "b.usdc": asset_hash(_FOREARM)}
     only_stale = usd.replace('def Mesh "hull"', 'def Mesh "hull_gone"').split("def Mesh")[2]
-    assert hardware_file_client.declared_hashes("#usda 1.0\ndef Mesh" + only_stale, str) == {
+    assert declared_hashes("#usda 1.0\ndef Mesh" + only_stale, str) == {
         "a.obj": None,
         "b.usdc": None,
     }

@@ -27,6 +27,8 @@ from pxr import Sdf, Usd, UsdPhysics
 
 from dimos.robot.assets.model import UsdModel
 from dimos.utils.usd_utils.assets import (
+    layer_asset_paths,
+    names_files,
     publish_usd_assets,
     referenced_asset_paths,
     resolve_usd_assets,
@@ -39,7 +41,7 @@ from dimos.utils.usd_utils.frames import (
 )
 from dimos.utils.usd_utils.joints import rigid_body_root, usd_joints, weld
 from dimos.utils.usd_utils.layers import usd_moved_under, usd_under_namespace
-from dimos.utils.usd_utils.pxr import open_stage
+from dimos.utils.usd_utils.pxr import load_pxr, open_stage
 
 
 def _layer(usd: str) -> Any:
@@ -298,6 +300,29 @@ def test_every_kind_of_asset_is_listed_resolved_and_published(
     for name in ("referenceList", "payloadList"):
         monkeypatch.setattr(Sdf.PrimSpec, name, property(opened))
     assert resolve_usd_assets(resolved, _ROOT) == resolved
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "(subLayers = [@lights.usda@])\n",
+        'def Xform "arm" (prepend references = @arm.usda@) {}\n',
+        'def Xform "arm" (append payload = @arm.usda@) {}\n',
+        'def Xform "arm" (assetInfo = {asset identifier = @arm.obj@}) {}\n',
+        'def Shader "paint" {\n    asset inputs:file = @albedo.png@\n}\n',
+        'def Shader "paint" {\n    asset inputs:file.timeSamples = {1: @albedo.png@}\n}\n',
+        'def Xform "arm" (\n    variants = {string v = "a"}\n    prepend variantSets = "v"\n)\n'
+        '{\n    variantSet "v" = {\n        "b" (prepend references = @arm.usda@) {\n        }\n    }\n}\n',
+        'def Xform "arm" (delete references = @gone.usda@) {}\n',
+        'def Mesh "body" {\n    point3f[] points = [(0, 0, 0)]\n}\n',
+    ],
+)
+def test_a_layer_file_names_files_exactly_when_it_needs_one(tmp_path: Path, body: str) -> None:
+    usd = f"#usda 1.0\n{body}"
+    path = tmp_path / "layer.usda"
+    path.write_text(usd)
+    pxr = load_pxr()
+    assert names_files(pxr, str(path)) == bool(layer_asset_paths(pxr, _layer(usd)))
 
 
 _BOUND_ARM = """#usda 1.0
