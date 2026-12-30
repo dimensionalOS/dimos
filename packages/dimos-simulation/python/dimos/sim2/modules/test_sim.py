@@ -79,11 +79,12 @@ def until(ticks):
 
 
 @pytest.fixture
-def stepped(mujoco_usd, world, wall_follows_steps):
+def stepped(mujoco_usd, world, wall_follows_steps, command_horizon_ns):
     """A loaded SimModule that only moves when the test steps it, so no command expires while a slow machine catches up."""
     made: list[SimModule] = []
 
     def load(backend_type=MujocoBackend, **settings) -> SimModule:
+        settings.setdefault("max_command_horizon_ns", command_horizon_ns)
         module = SimModule(backend=backend_type, scene=world, **settings)
         module._scene = world
         wall_follows_steps(module)
