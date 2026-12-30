@@ -202,7 +202,8 @@ def test_future_action_waits_for_its_time_without_stalling_physics(stepped, comm
     assert before.header.time_ns < action.apply_at_ns
     assert slide(before) == pytest.approx(0)
     assert sim.status()["accepted_commands"] == 0
-    advance(sim, 201)
+    # 500 ms after its stamp, which a capture read a few ns past the step's wall time.
+    advance(sim, 202)
     assert sim.status()["accepted_commands"] == 1
     advance(sim, 500)
     assert slide(sim._inspect()) > 0.1
