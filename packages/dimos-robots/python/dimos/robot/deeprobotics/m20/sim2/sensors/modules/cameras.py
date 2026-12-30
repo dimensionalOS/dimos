@@ -71,6 +71,8 @@ def m20_camera(
         depth=False,
         # Any image is published, however long its render took, stamped when it was acquired: a renderer slower than hz sends fewer frames, never none (the render module's input keeps only the latest pose, so a busy renderer drops the stale ones).
         stamp_tolerance=math.inf,
+        # No contact shadows: each camera sees the robot's own body cm from its lens, which a screen-space trace reads as an overhang and darkens a body-shaped patch of ground.
+        look=(("contactShadow", 0.0),),
     )
 
 
