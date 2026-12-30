@@ -18,7 +18,7 @@ import mujoco
 import numpy as np
 
 from dimos.msgs.world_msgs.WorldState import WorldState
-from dimos.sim2.constants import ORIENTATION, UNIT_QUATERNION_TOLERANCE
+from dimos.sim2.constants import ORIENTATION, POSITION, UNIT_QUATERNION_TOLERANCE
 from dimos.sim2.state import body_names, body_rows
 
 
@@ -36,20 +36,17 @@ class MujocoGeometry:
         if model.nq or model.nv or model.nu or np.any(self.mocap_ids < 0):
             raise ValueError("query geometry must not contain dynamics coordinates")
 
-    def select_surfaces(self, excluded_bodies: tuple[str, ...] = ()) -> None:
-        """Optical consumers see what MuJoCo's viewer shows, minus excluded bodies and the collision shapes of bodies that have visual surfaces."""
+    def select_surfaces(self) -> None:
+        """Optical consumers see what MuJoCo's viewer shows, minus the collision shapes of bodies that have visual surfaces."""
         model = self.model
-        excluded = {model.body(name).id for name in excluded_bodies}
         shown = mujoco.MjvOption().geomgroup
         hidden_group = int(np.flatnonzero(shown == 0)[0])
         collides = (model.geom_contype != 0) | (model.geom_conaffinity != 0)
         visual_bodies = set(model.geom_bodyid[~collides].tolist())
         for geom in range(model.ngeom):
             group, body = model.geom_group[geom], int(model.geom_bodyid[geom])
-            hidden = (
-                not (0 <= group < len(shown) and shown[group])
-                or body in excluded
-                or (body != 0 and body in visual_bodies and collides[geom])
+            hidden = not (0 <= group < len(shown) and shown[group]) or (
+                body != 0 and body in visual_bodies and collides[geom]
             )
             model.geom_group[geom] = hidden_group if hidden else 0
 
@@ -63,17 +60,18 @@ class MujocoGeometry:
                 raise ValueError("body pose sample does not match the resolved scene")
             self._order = [index[name] for name in self.body_ids]
             self._layout = layout
-        values = body_rows(sample)[self._order, :7]
-        if not np.isfinite(values).all() or not np.allclose(
-            np.linalg.norm(values[:, ORIENTATION], axis=1),
+        rows = body_rows(sample)[self._order]
+        position, orientation = rows[:, POSITION], rows[:, ORIENTATION]
+        if not (np.isfinite(position).all() and np.isfinite(orientation).all()) or not np.allclose(
+            np.linalg.norm(orientation, axis=1),
             1,
             atol=UNIT_QUATERNION_TOLERANCE,
             rtol=0,
         ):
             raise ValueError("invalid body pose")
-        self.data.mocap_pos[self.mocap_ids] = values[:, :3]
-        self.data.mocap_quat[self.mocap_ids] = values[:, [6, 3, 4, 5]]
-        self.data.time = sample.header.time_ns / 1e9
+        self.data.mocap_pos[self.mocap_ids] = position
+        # x, y, z, w rows as MuJoCo's w, x, y, z.
+        self.data.mocap_quat[self.mocap_ids] = np.roll(orientation, 1, axis=1)
         mujoco.mj_kinematics(self.model, self.data)
         mujoco.mj_comPos(self.model, self.data)
         mujoco.mj_camlight(self.model, self.data)
