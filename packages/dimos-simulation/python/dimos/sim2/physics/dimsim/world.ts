@@ -52,7 +52,7 @@ let time = 0
 const named = new Map<string, any>() // entity -> rigid body
 const robots = new Map<
     string,
-    { body: any; collider: any; controller: any; center: V3; yaw: number; linear: V3; angular: V3; planar: boolean }
+    { body: any; collider: any; controller: any; center: V3; halfExtents: V3; yaw: number; linear: V3; angular: V3; planar: boolean }
 >()
 const motions = new Map<string, { velocity: number[]; acceleration: number[] }>() // entity -> its motion after the last timestep
 const awake = new Set<string>() // the entities the last reply held awake
@@ -150,6 +150,7 @@ function addRobot(robot: Robot): void {
         collider,
         controller,
         center: robot.center,
+        halfExtents: robot.halfExtents,
         yaw: robot.yaw,
         linear: [0, 0, 0],
         angular: [0, 0, 0],
@@ -203,6 +204,22 @@ function moveRobots(dt: number): void {
             { x: at.x + shift.x, y: at.y, z },
             { x: at.x, y: at.y + shift.y, z },
         ]
+        // Other robots are checked along the way, at most a box's smallest half extent apart, so a fast robot can't pass through one.
+        const spacing = Math.min(...robot.halfExtents)
+        const pathHitsRobot = (candidate: { x: number; y: number; z: number }) => {
+            const span = Math.hypot(candidate.x - at.x, candidate.y - at.y, candidate.z - at.z)
+            const samples = Math.max(1, Math.ceil(span / spacing))
+            for (let sample = 1; sample <= samples; sample++) {
+                const fraction = sample / samples
+                const point = {
+                    x: at.x + (candidate.x - at.x) * fraction,
+                    y: at.y + (candidate.y - at.y) * fraction,
+                    z: at.z + (candidate.z - at.z) * fraction,
+                }
+                if (hitsRobot(robot, boxCenter(robot, point, facing), facing, placed)) return true
+            }
+            return false
+        }
         const next = slides.find((candidate, index) => {
             const center = boxCenter(robot, candidate, facing)
             // The full shift is already clear of the world; a part of it is checked again.
@@ -210,7 +227,7 @@ function moveRobots(dt: number): void {
                 center, facing, robot.collider.shape, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,
                 undefined, robot.collider, undefined, notRobot,
             )
-            return !hitsWorld && !hitsRobot(robot, center, facing, placed)
+            return !hitsWorld && !pathHitsRobot(candidate)
         }) ?? { x: at.x, y: at.y, z: at.z }
         robot.body.setNextKinematicTranslation(next)
         // The character controller sweeps translation only, so check the box at its new location as it turns.

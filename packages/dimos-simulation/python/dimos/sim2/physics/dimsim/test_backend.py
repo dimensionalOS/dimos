@@ -504,6 +504,26 @@ def test_robots_driving_into_each_other_never_overlap() -> None:
         backend.close()
 
 
+def test_a_robot_fast_enough_to_jump_another_in_one_step_still_stops_at_it() -> None:
+    backend = loaded(room_text(spawns=SECOND_SPAWN), robots=(BOT, BOT_B))
+    try:
+        command = JointCommand(
+            joint_names_length=6,
+            joint_names=list(backend.joint_ids),
+            interface_name="velocity",
+            values_length=6,
+            # 2 m in one 20 ms step: its destination is clear, past the other robot 1 m ahead.
+            values=[0, 100, 0, 0, 0, 0],
+        )
+        backend.apply_action([command], [])
+        bases = [backend.body_ids.index(f"{robot}/bot/Geometry/base") for robot in (BOT, BOT_B)]
+        backend.step()
+        rows = backend.read_bodies()
+        assert rows[bases[1], 1] - rows[bases[0], 1] >= 0.4 - 1e-3
+    finally:
+        backend.close()
+
+
 def test_a_robot_blocked_by_another_slides_along_it() -> None:
     backend = loaded(room_text(spawns=SECOND_SPAWN), robots=(BOT, BOT_B))
     try:
