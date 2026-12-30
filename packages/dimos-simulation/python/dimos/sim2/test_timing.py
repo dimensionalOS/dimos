@@ -20,7 +20,7 @@ from contextlib import ExitStack
 import numpy as np
 import pytest
 
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.protocol.tf.tf import TF
 from dimos.sim2.modules.sim import SimModule
@@ -31,6 +31,7 @@ from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep, _scan_timing
+from dimos.sim2.state import timestamp, wall_time_ns
 
 MS = 1_000_000
 ORIGIN = 1_700_000_000_000_000_000
@@ -67,8 +68,8 @@ def run_with_pause(sim, command, mocker):
     assert status["accepted_commands"] == status["expired_targets"] == 1
     assert expirations == [100 * MS]
     assert [s.header.time_ns for s in frames] == list(range(0, 101 * MS, 2 * MS))
-    assert frames[0].acquired_at_wall_ns == ORIGIN
-    assert frames[21].acquired_at_wall_ns - frames[20].acquired_at_wall_ns == 162 * MS
+    assert wall_time_ns(frames[0]) == ORIGIN
+    assert wall_time_ns(frames[21]) - wall_time_ns(frames[20]) == 162 * MS
     return frames
 
 
@@ -112,13 +113,13 @@ async def test_host_pause_does_not_consume_a_scan_or_expire_a_target(
             await encoder.handle_observations(state)
             lidar.acquire(state)
             if state.header.time_ns % (20 * MS) == 0:
-                stamp = state.acquired_at_wall_ns / 1e9
+                stamp = wall_time_ns(state) / 1e9
                 assert transforms.get("world", f"{TOOL}/imu", stamp, 0.000001) is not None
 
         for readings in (control_imus, control_joints):
             assert [r.ts for r in readings] == [0, 0.02, 0.04, 0.06, 0.08, 0.1]
         for readings in (imus, joints):
-            assert [r.ts for r in readings] == [s.acquired_at_wall_ns / 1e9 for s in frames[::10]]
+            assert [r.ts for r in readings] == [wall_time_ns(s) / 1e9 for s in frames[::10]]
         assert [r.position for r in joints] == [r.position for r in control_joints]
         assert len(scans) == 1
         assert scans[0].ts == imus[0].ts
@@ -130,8 +131,8 @@ def scan_window(*wall_ms):
     for tick, wall in enumerate(wall_ms):
         states.append(
             WorldState(
-                header=SampleHeader(time_ns=tick * 10 * MS),
-                acquired_at_wall_ns=ORIGIN + wall * MS,
+                header=SampleHeader(sequence=tick, time_ns=tick * 10 * MS),
+                timestamp=timestamp(ORIGIN + wall * MS),
             )
         )
     return states
@@ -142,7 +143,8 @@ def test_late_observations_do_not_shift_sweep_boundaries():
     starts = []
     for ms in range(0, 313, 6):
         sample = WorldState(
-            header=SampleHeader(time_ns=ms * MS), acquired_at_wall_ns=ORIGIN + ms * MS
+            header=SampleHeader(sequence=ms // 6, time_ns=ms * MS),
+            timestamp=timestamp(ORIGIN + ms * MS),
         )
         start = sweep.due(sample)
         if start is not None:
