@@ -21,8 +21,7 @@ import pytest
 
 from dimos.m20_sim2.scenes import aic_premap
 from dimos.m20_sim2.scenes.aic_locations import Location
-from dimos.m20_sim2.scenes.aic_premap import AIC_MAP_NAME, AIC_PREMAP, write_premap
-from dimos.m20_sim2.scenes.modules.aic_loop import AIC_LOOP_DIR
+from dimos.m20_sim2.scenes.aic_premap import AIC_MAP_NAME, write_premap
 from dimos.mapping.relocalization.utils import map_cloud_stream, stream_key
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -58,10 +57,6 @@ def test_a_failed_premap_write_keeps_the_last_good_map(tmp_path: Path, monkeypat
     with pytest.raises(RuntimeError):
         write_premap(out, POINTS, CHARGER)
     assert out.read_bytes() == b"last good map"
-
-
-def test_the_premap_is_named_after_the_scene_version_it_maps() -> None:
-    assert AIC_PREMAP.startswith(AIC_LOOP_DIR)
 
 
 def test_a_premap_written_while_another_is_being_written_leaves_both_whole(

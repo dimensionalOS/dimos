@@ -48,9 +48,10 @@ class Spawn:
 
     path: str
     translate: tuple[float, float, float]
+    # The box's corners (m): what a robot spawned here must fit in, so they depend on the robot.
+    low: tuple[float, float, float]
+    high: tuple[float, float, float]
     yaw_deg: float = 0.0
-    low: tuple[float, float, float] = (-0.5, -0.5, -0.8)
-    high: tuple[float, float, float] = (0.5, 0.5, 1.2)
 
 
 @dataclass(frozen=True)

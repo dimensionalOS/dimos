@@ -29,7 +29,7 @@ def test_the_builder_refuses_a_spawn_path_the_scene_does_not_mount(
 ) -> None:
     locations = tmp_path / "locations.toml"
     locations.write_text(
-        '[spawn]\npath = "/elsewhere/spawn"\nposition = [0.0, 0.0, 0.0]\nyaw_deg = 0.0\n\n[locations]\n'
+        '[spawn]\npath = "/elsewhere/spawn"\nposition = [0.0, 0.0, 0.0]\nyaw_deg = 0.0\nlow = [-0.5, -0.5, -0.8]\nhigh = [0.5, 0.5, 1.2]\n\n[locations]\n'
     )
     monkeypatch.setattr(sys, "argv", ["aic_loop", "--locations", str(locations)])
     with pytest.raises(SystemExit):

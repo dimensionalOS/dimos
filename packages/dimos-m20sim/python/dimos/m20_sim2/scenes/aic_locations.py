@@ -59,12 +59,22 @@ class AicLocations:
     locations: dict[str, Location]
 
 
+def _xyz(values: list[float]) -> tuple[float, float, float]:
+    x, y, z = (float(v) for v in values)
+    return x, y, z
+
+
 def load_aic_locations(path: Path = AIC_LOCATIONS_FILE) -> AicLocations:
     data = tomllib.loads(Path(path).expanduser().read_text())
     spawn = data["spawn"]
-    x, y, z = (float(v) for v in spawn["position"])
     return AicLocations(
-        spawn=Spawn(path=spawn["path"], translate=(x, y, z), yaw_deg=float(spawn["yaw_deg"])),
+        spawn=Spawn(
+            path=spawn["path"],
+            translate=_xyz(spawn["position"]),
+            low=_xyz(spawn["low"]),
+            high=_xyz(spawn["high"]),
+            yaw_deg=float(spawn["yaw_deg"]),
+        ),
         locations={name: Location(*map(float, xyzw)) for name, xyzw in data["locations"].items()},
     )
 
