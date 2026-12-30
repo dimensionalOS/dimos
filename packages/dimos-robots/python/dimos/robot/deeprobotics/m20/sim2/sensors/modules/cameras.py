@@ -17,11 +17,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
+from functools import partial
 import math
 from pathlib import Path
 import threading
-from typing import Any, cast
+from typing import Any, Literal, cast, get_args
 
 import av
 from pydantic import BaseModel, Field
@@ -95,7 +97,14 @@ def scaled_bitrate_bps(width: int, height: int, fps: float) -> int:
     return round(real_bitrate_bps * width * height * fps / real_pixel_rate)
 
 
+# H.264 encoders, the first one that opens here encodes: the GPU's (NVIDIA, Apple) before libx264 on the CPU.
+H264Encoder = Literal["h264_nvenc", "h264_videotoolbox", "libx264"]
+H264_ENCODERS: tuple[H264Encoder, ...] = get_args(H264Encoder)
+
+
 class H264Settings(BaseModel):
+    # Which encoder; None: the first of H264_ENCODERS this machine opens. Force libx264 to compare against the hardware's packets, or to spare a GPU that renders and encodes at its limit.
+    encoder: H264Encoder | None = None
     # The stream's bitrate; None: the real encoder's for the frames' size and rate (scaled_bitrate_bps). Set it to match a real stream of another size or quality.
     bitrate_bps: int | None = Field(default=None, gt=0)
     # The real encoder's bps-max: its rate may peak at this share of the bitrate.
@@ -106,8 +115,10 @@ class H264Settings(BaseModel):
     threads: int = Field(default=0, ge=0)
     # libx264's speed preset: a slower one makes smaller packets for the same quality, at more CPU per frame.
     preset: str = "veryfast"
-    # libx264's tuning: zerolatency sends each frame's packet as it is encoded, as a live stream needs; "" for none.
-    tune: str = "zerolatency"
+    # NVENC's preset, p1 (fastest) to p7 (smallest packets): raise it where the GPU has time to spare.
+    nvenc_preset: str = "p1"
+    # Each frame's packet sent as it is encoded (no lookahead or B-frames), as a live stream needs; False lets the encoder hold frames back for smaller packets.
+    low_latency: bool = True
 
 
 class H264Stream:
@@ -116,6 +127,8 @@ class H264Stream:
     def __init__(self, settings: H264Settings, fps: float) -> None:
         self._settings, self._fps = settings, fps
         self._codec: Any = None
+        # The encoder that opened first, kept for the stream's later sizes.
+        self.encoder = settings.encoder
         # Each frame still in the encoder, by pts: its stamp and frame_id, as its packet may leave on a later frame.
         self._pending: dict[int, tuple[float, str]] = {}
         # The first frame's stamp and the last pts (set when the codec opens), so each frame's pts is its time since the first.
@@ -123,8 +136,24 @@ class H264Stream:
         self._last_pts: int
 
     def _open(self, image: Image) -> Any:
+        tried = []
+        for encoder in (self.encoder,) if self.encoder else H264_ENCODERS:
+            try:
+                codec = self._codec_for(encoder, image)
+                codec.open()
+            except (av.FFmpegError, ValueError) as error:
+                tried.append(f"{encoder}: {error}")
+                continue
+            if self.encoder is None:
+                logger.info("H.264 encoder", encoder=encoder, unavailable=tried)
+            self.encoder = encoder
+            self._start_ts, self._last_pts = image.ts, -1
+            return codec
+        raise RuntimeError(f"no H.264 encoder opens: {tried}")
+
+    def _codec_for(self, encoder: H264Encoder, image: Image) -> Any:
         settings = self._settings
-        codec = av.CodecContext.create("libx264", "w")
+        codec: Any = av.CodecContext.create(encoder, "w")
         codec.width, codec.height = image.width, image.height
         codec.pix_fmt = "yuv420p"
         bitrate_bps = settings.bitrate_bps or scaled_bitrate_bps(
@@ -134,19 +163,26 @@ class H264Stream:
         codec.gop_size = settings.gop or max(1, round(self._fps))
         # Nanoseconds, the unit of the frames' stamps, so each pts is its frame's time.
         codec.time_base = Fraction(1, NS_PER_SECOND)
-        # Without it libx264 takes the rate as 1 / time_base (1e9 fps) and gives each frame almost no bits.
+        # Without it the encoder takes the rate as 1 / time_base (1e9 fps) and gives each frame almost no bits.
         codec.framerate = Fraction(self._fps).limit_denominator(VIDEO_RATE_DENOMINATOR)
         codec.thread_count = settings.threads
-        # repeat-headers lets a viewer that joins late decode; maxrate/bufsize hold the real encoder's near-constant rate, peaking at bps-max over a second.
+        if settings.low_latency:
+            codec.max_b_frames = 0
+        # maxrate/bufsize hold the real encoder's near-constant rate, peaking at bps-max over a second.
         peak = str(round(bitrate_bps * settings.peak_bitrate_ratio))
-        options = {
-            "preset": settings.preset,
-            "repeat-headers": "1",
-            "maxrate": peak,
-            "bufsize": peak,
-        }
-        codec.options = {**options, "tune": settings.tune} if settings.tune else options
-        self._start_ts, self._last_pts = image.ts, -1
+        options = {"maxrate": peak, "bufsize": peak}
+        # Each keyframe carries its SPS and PPS, so a viewer that joins late decodes from it (the hardware encoders' in-band headers do so).
+        if encoder == "libx264":
+            options |= {"preset": settings.preset, "repeat-headers": "1"}
+            if settings.low_latency:
+                options["tune"] = "zerolatency"
+        elif encoder == "h264_nvenc":
+            options |= {"preset": settings.nvenc_preset, "rc": "vbr"}
+            if settings.low_latency:
+                options |= {"tune": "ull", "zerolatency": "1", "delay": "0"}
+        elif settings.low_latency:
+            options["realtime"] = "1"
+        codec.options = options
         return codec
 
     def _packets(self, packets: Any) -> list[CompressedVideo]:
@@ -182,7 +218,7 @@ class H264Stream:
 
 
 class _H264Output:
-    """A camera's color output that sends its frames as H.264, encoded on a thread of its own so the next render need not wait; a frame still waiting when a newer one comes is dropped (``dropped`` is called)."""
+    """A camera's color output that sends its frames as H.264, encoded on a worker of its own so the next render need not wait; a frame still waiting when a newer one comes is dropped (``dropped`` is called)."""
 
     def __init__(
         self,
@@ -193,40 +229,45 @@ class _H264Output:
     ) -> None:
         self._transport, self._stream = transport, stream
         self._dropped, self._failed = dropped, failed
+        self._lock = threading.Lock()
+        # The newest frame not yet encoded, and whether the worker is encoding: a frame either starts it or waits for it.
         self._waiting: Image | None = None
-        self._stopping = False
-        self._ready = threading.Condition()
-        self._thread = threading.Thread(target=self._run, name="m20-h264", daemon=True)
-        self._thread.start()
+        self._busy = self._stopping = False
+        self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="m20-h264")
 
     def publish(self, image: Image) -> None:
-        with self._ready:
-            if self._waiting is not None:
-                self._dropped()
-            self._waiting = image
-            self._ready.notify()
-
-    def _run(self) -> None:
-        while True:
-            with self._ready:
-                while self._waiting is None and not self._stopping:
-                    self._ready.wait()
-                image, self._waiting = self._waiting, None
-            try:
-                # Stopping, every frame sent: what the encoder still holds goes out last.
-                packets = self._stream.flush() if image is None else self._stream.encode(image)
-                for packet in packets:
-                    self._transport.publish(packet)
-            except Exception as error:
-                self._failed(error)
-            if image is None:
+        with self._lock:
+            if self._stopping:
                 return
+            if self._busy:
+                if self._waiting is not None:
+                    self._dropped()
+                self._waiting = image
+                return
+            self._busy = True
+        self._worker.submit(self._encode, image)
+
+    def _encode(self, image: Image | None) -> None:
+        # The frames that came while this one encoded, newest only, before the worker is free again.
+        while image is not None:
+            self._send(partial(self._stream.encode, image))
+            with self._lock:
+                image, self._waiting = self._waiting, None
+                self._busy = image is not None
+
+    def _send(self, encode: Callable[[], list[CompressedVideo]]) -> None:
+        try:
+            for packet in encode():
+                self._transport.publish(packet)
+        except Exception as error:
+            self._failed(error)
 
     def stop(self) -> None:
-        with self._ready:
+        with self._lock:
             self._stopping = True
-            self._ready.notify()
-        self._thread.join()
+        self._worker.shutdown(wait=True)
+        # Every frame sent: what the encoder still holds goes out last.
+        self._send(self._stream.flush)
         self._transport.stop()
 
 
