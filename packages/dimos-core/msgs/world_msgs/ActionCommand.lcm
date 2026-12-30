@@ -2,7 +2,7 @@ package world_msgs;
 
 // Joint targets and simulator-specific commands for a simulated world, with when they apply.
 struct ActionCommand {
-    common_msgs.SampleHeader header;
+    SampleHeader header;
     // header.time_ns of the WorldState this was decided from
     int64_t based_on_time_ns;
     // When these targets start applying, on the source clock, nanoseconds

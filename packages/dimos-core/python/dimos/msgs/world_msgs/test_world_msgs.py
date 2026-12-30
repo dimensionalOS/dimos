@@ -20,7 +20,6 @@ from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.helpers import resolve_msg_type
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.geometry_msgs.Accel import Accel
 from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
@@ -29,6 +28,7 @@ from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.JointState import JointState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.world_msgs.WorldState import WorldState
 
 MEASURED_SEC, MEASURED_NSEC = 1_800_000_000, 123_456_789
@@ -227,4 +227,4 @@ def test_action_command_round_trips_with_ids() -> None:
 def test_types_resolve_by_name() -> None:
     assert resolve_msg_type("world_msgs.WorldState") is WorldState
     assert resolve_msg_type("world_msgs.ActionCommand") is ActionCommand
-    assert resolve_msg_type("common_msgs.SampleHeader") is SampleHeader
+    assert resolve_msg_type("world_msgs.SampleHeader") is SampleHeader

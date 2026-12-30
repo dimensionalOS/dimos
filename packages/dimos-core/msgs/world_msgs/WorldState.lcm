@@ -4,7 +4,7 @@ package world_msgs;
 struct WorldState {
     // Unix time the state was measured
     std_msgs.Time timestamp;
-    common_msgs.SampleHeader header;
+    SampleHeader header;
     // The first 8 bytes of the scene's sha256 (over whatever scene text the producer hashes), as a big-endian signed int64
     int64_t model_revision;
     // True when only some entities are listed, false when all are

@@ -1,4 +1,4 @@
-package common_msgs;
+package world_msgs;
 
 // Header for high-rate samples, all numbers except frame_id.
 struct SampleHeader {
