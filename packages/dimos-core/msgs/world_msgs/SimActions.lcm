@@ -3,12 +3,10 @@ package world_msgs;
 // Joint targets and simulator-specific commands for a simulated world, with when they apply.
 struct SimActions {
     SampleHeader header;
-    // header.time_ns of the WorldState this was decided from
-    int64_t based_on_time_ns;
-    // When these targets start applying, on the source clock, nanoseconds
+    // When these targets start applying, on the sim clock, nanoseconds
     int64_t apply_at_ns;
-    // When these targets stop applying, on the source clock, nanoseconds
-    int64_t valid_until_ns;
+    // How long they apply, nanoseconds
+    int64_t duration_ns;
     int32_t joint_commands_length;
     JointCommand joint_commands[joint_commands_length];
     int32_t cbor_commands_length;

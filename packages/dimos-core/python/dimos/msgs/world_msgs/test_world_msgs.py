@@ -94,9 +94,8 @@ def sim_actions() -> SimActions:
     base_velocity = cbor2.dumps([0.4, 0.0, 0.1])
     return SimActions(
         header=sample_header(sequence=7),
-        based_on_time_ns=TIME_NS,
         apply_at_ns=TIME_NS + 2_000_000,
-        valid_until_ns=TIME_NS + 20_000_000,
+        duration_ns=20_000_000,
         joint_commands_length=2,
         joint_commands=[
             JointCommand(joint_id=HIP, position=0.1, velocity=0.0, effort=1.5, kp=30.0, kd=0.5),
@@ -225,11 +224,7 @@ def test_sim_actions_round_trips_with_ids() -> None:
     received = SimActions.lcm_decode(sent.lcm_encode())
 
     assert (received.header.source_id, received.header.sequence) == (SOURCE_ID, 7)
-    assert (received.based_on_time_ns, received.apply_at_ns, received.valid_until_ns) == (
-        TIME_NS,
-        TIME_NS + 2_000_000,
-        TIME_NS + 20_000_000,
-    )
+    assert (received.apply_at_ns, received.duration_ns) == (TIME_NS + 2_000_000, 20_000_000)
     hip, thigh = received.joint_commands
     assert (hip.joint_id, hip.position, hip.velocity, hip.effort, hip.kp, hip.kd) == (
         HIP,
