@@ -29,7 +29,7 @@ from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
-from dimos.sim2.sensors.camera.config import CameraConfig
+from dimos.sim2.sensors.camera.config import LOOK_NAMESPACE, CameraConfig
 from dimos.sim2.sensors.camera.renderers.usdcam import UsdcamRenderer, _matrix
 from dimos.sim2.state import BODY_WIDTH, body_names, body_rows, hashed_id, named_world_state
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
@@ -425,3 +425,37 @@ def test_the_usdcam_worker_ships_with_the_modules():
     manifest = (DIMOS_PROJECT_ROOT / worker.build_dir / "Cargo.toml").read_text()
     # native.sh stages result/bin/<name> as <name>/bin/<name>, where the renderer looks for its prebuilt.
     assert f'name = "{_WORKER}"' in manifest
+
+
+def test_a_camera_s_declared_look_is_drawn_and_the_overrides_win(stub_worker):
+    pxr = load_pxr()
+    make, requests = stub_worker
+    post = CameraConfig("world/post/camera", depth=False, usd_frame_id="world/post/camera/view")
+
+    def contact_shadow(**overrides):
+        """The composed stage's contactShadow, the scene's camera prim declaring ``look``."""
+        look = overrides.pop("look", ())
+        stage = pxr.Usd.Stage.Open(pxr.Sdf.Layer.CreateAnonymous())
+        stage.GetRootLayer().ImportFromString(_STAGE)
+        camera = stage.GetPrimAtPath("/world/post/camera/view")
+        for name, value in look:
+            camera.CreateAttribute(
+                f"{LOOK_NAMESPACE}{name}", pxr.Sdf.ValueTypeNames.Float, custom=True
+            ).Set(value)
+        scene = UsdModel.from_layer(str(stage.GetRootLayer().ExportToString()))
+        make(**overrides).load(scene, (post,))
+        drawn = pxr.Usd.Stage.Open(requests()[-1]["usd"])
+        values = [
+            prim.GetAttribute(f"{LOOK_NAMESPACE}contactShadow").Get()
+            for prim in drawn.Traverse()
+            if prim.GetTypeName() == "RenderSettings"
+        ]
+        return values[0] if values else None
+
+    assert contact_shadow() is None
+    assert contact_shadow(look=(("contactShadow", 0.0),)) == 0
+    assert contact_shadow(look=(("contactShadow", 0.0),), contact_shadows=True) is None
+    assert contact_shadow(contact_shadows=False) == 0
+    assert requests()[-1]["look"] == {}
+    make(reflections=False, fisheye_face_scale=1.0).load(UsdModel.from_layer(_STAGE), (post,))
+    assert requests()[-1]["look"] == {"reflections": None, "fisheye_face_scale": 1.0}

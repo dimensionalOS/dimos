@@ -40,7 +40,12 @@ from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.constants import RGB_BYTES
 from dimos.sim2.description import scene_revision
-from dimos.sim2.sensors.camera.config import NO_DEPTH, USD_FROM_OPTICAL, CameraConfig
+from dimos.sim2.sensors.camera.config import (
+    LOOK_NAMESPACE,
+    NO_DEPTH,
+    USD_FROM_OPTICAL,
+    CameraConfig,
+)
 from dimos.sim2.state import ORIENTATION, POSITION, body_names, body_rows
 from dimos.utils.data import get_project_root, has_project_root, resolve_named_path
 from dimos.utils.logging_config import setup_logger
@@ -95,6 +100,14 @@ class UsdcamRenderer:
     bake_lamps_per_texel: int | None = None
     # The bake's light texels a metre (dimos:look:bakeTexelsPerMeter; None: usdcam's 10): 7 about halves its light pages, lamp shadows a little softer.
     bake_texels_per_meter: float | None = None
+    # usdcam's contact occlusion (dimos:look:contactShadow) over what the stage and its cameras' prims declare: False off, True the stage's own; None takes the USD. Override it to compare a scene with and without.
+    contact_shadows: bool | None = None
+    # usdcam's reflections of the stage in shiny surfaces (None: usdcam's default, on); turn them off for a few % more fps.
+    reflections: bool | None = None
+    # Meters from the lens within which usdcam's contact shadows ignore what they hit (Look::contact_near, usdcam 0.2.21+; None: usdcam's 0.3); raise it for a camera whose own body reaches farther out.
+    contact_near: float | None = None
+    # usdcam's fisheye cube faces at this times the lens's focal length (None: usdcam's 0.8); raise it toward 1 for full detail at the faces' middles, at more pixels drawn.
+    fisheye_face_scale: float | None = None
     # The body each camera rides is not drawn: a camera does not see its own housing (usdcam draws faces two-sided).
     hide_camera_bodies: bool = True
     # The worker binary; None: built from this checkout with ``build_command`` (or DIMOS_NATIVE_DIR's prebuilt).
@@ -160,7 +173,7 @@ class UsdcamRenderer:
                 }
                 for camera, offset, size in zip(cameras, offsets, sizes, strict=False)
             ],
-            "look": dict(self.look),
+            "look": self._look(),
             "cache_max_gb": self.cache_max_gb,
         }
         executable = self._executable()
@@ -287,6 +300,7 @@ class UsdcamRenderer:
         if self.bake:
             # Set on the environment's RenderSettings when it replaces the scene's.
             self._set_bake(pxr, stage)
+        self._set_camera_looks(pxr, stage, frames, cameras)
         text = str(layer.ExportToString())
         # Named by content and written once, so usdcam's cache (keyed by each layer's size and time) stays valid.
         digest = hashlib.sha256(text.encode()).hexdigest()
@@ -329,6 +343,57 @@ class UsdcamRenderer:
             rest = _matrix(transforms.GetLocalToWorldTransform(carrier))
             return _Mount(index[str(carrier.GetPath())], np.linalg.inv(rest) @ world)
         return _Mount(None, world)
+
+    def _look(self) -> dict[str, Any]:
+        """The usdcam Look the worker draws with: ``look``, with the fields this renderer sets over it."""
+        look = dict(self.look)
+        if self.reflections is not None:
+            # An empty object is usdcam's default reflections; null is none.
+            look["reflections"] = {} if self.reflections else None
+        if self.fisheye_face_scale is not None:
+            look["fisheye_face_scale"] = self.fisheye_face_scale
+        if self.contact_near is not None:
+            look["contact_near"] = self.contact_near
+        return look
+
+    def _set_camera_looks(
+        self, pxr: Any, stage: Any, frames: dict[str, str], cameras: tuple[CameraConfig, ...]
+    ) -> None:
+        """The look settings the cameras' USD Camera prims declare (dimos:look:*), set on the stage's RenderSettings: usdcam draws one look for all of a worker's cameras, so they must agree."""
+        declared: dict[str, tuple[Any, Any, str]] = {}
+        for camera in cameras:
+            path = frames.get(camera.usd_frame_id)
+            prim = stage.GetPrimAtPath("/" + path) if path else None
+            if not prim:
+                continue
+            for attribute in prim.GetAuthoredAttributes():
+                name = attribute.GetName()
+                if not name.startswith(LOOK_NAMESPACE):
+                    continue
+                value, kind = attribute.Get(), attribute.GetTypeName()
+                if name in declared and declared[name][0] != value:
+                    raise ValueError(
+                        f"cameras {declared[name][2]!r} and {camera.frame_id!r} declare {name} "
+                        f"{declared[name][0]} and {value}: usdcam draws one look for all of its cameras"
+                    )
+                declared[name] = (value, kind, camera.frame_id)
+        contact = f"{LOOK_NAMESPACE}contactShadow"
+        if self.contact_shadows is not None:
+            declared.pop(contact, None)
+        if self.contact_shadows is False:
+            declared[contact] = (0.0, pxr.Sdf.ValueTypeNames.Float, "")
+        if not declared:
+            return
+        settings = [prim for prim in stage.Traverse() if prim.GetTypeName() == "RenderSettings"]
+        if not settings:
+            # usdcam reads a look from a RenderSettings: one of the cameras' own when the stage has none.
+            top = stage.GetDefaultPrim() or next(iter(stage.GetPseudoRoot().GetChildren()))
+            settings = [
+                stage.DefinePrim(top.GetPath().AppendChild("camera_look"), "RenderSettings")
+            ]
+        for prim in settings:
+            for name, (value, kind, _) in declared.items():
+                prim.CreateAttribute(name, kind, custom=True).Set(value)
 
     def _set_bake(self, pxr: Any, stage: Any) -> None:
         """usdcam's bake settings on every RenderSettings of the composed stage."""
