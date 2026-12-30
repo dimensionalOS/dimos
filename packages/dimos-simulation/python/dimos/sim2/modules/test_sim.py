@@ -33,7 +33,7 @@ from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.contacts import CONTACT_STATE
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
-from dimos.sim2.projection import LAYOUT, DeviceState
+from dimos.sim2.projection import DeviceState
 from dimos.sim2.state import (
     PATH,
     POSITION,
@@ -706,9 +706,7 @@ def test_contacts_work_with_a_published_joint_subset(make_sim):
     # Measuring contacts keeps the joint names a world without it has.
     sim = make_sim(joint_ids=(SLIDE,), object_contact_rates={"*": 50})
     state = sim.inspect()
-    layout = next(prop for prop in state.cbor_observations if prop.key == LAYOUT)
-    joints = [joint for row in cbor2.loads(bytes(layout.value)) for joint in row[2]]
-    assert all(0 <= joint < state.joints_length for joint in joints)
+    assert joint_names(state) == [SLIDE]
     DeviceState().apply(state)
 
 

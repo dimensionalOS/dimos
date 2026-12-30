@@ -29,8 +29,7 @@ from dimos.sim2.contacts import CONTACT_STATE, ContactForce, ContactSnapshot
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.mujoco.names import resolve, resolved, short_names
 from dimos.sim2.physics.drives import UsdDrive, usd_drives
-from dimos.sim2.physics.interface import JointLayout, LayoutEntity
-from dimos.sim2.projection import property_row
+from dimos.sim2.projection import LAYOUT, property_row
 from dimos.sim2.state import WORLD_PATH
 from dimos.utils.usd_utils.pxr import frame_name
 
@@ -55,15 +54,15 @@ class Mounts:
         self._contacts: dict[str, NamedCbor] = {}
         self._joint_owners: dict[str, str] = {}
         self.held: set[str] = set()
-        layout: list[LayoutEntity] = []
-        for name, body in self._roots.items():
-            joints = [model.joint(index).name for index in self._joints_of(body)]
-            layout.append((name, body - 1, joints, name in self._robots))
         for joint in joint_ids:
             owners = [robot for robot in self._robots if joint.startswith(robot + "/")]
             if owners:
                 self._joint_owners[joint] = max(owners, key=len)
-        self.layout = JointLayout(layout)
+        self.layout = property_row(
+            WORLD_PATH,
+            LAYOUT,
+            [[name, body - 1, name in self._robots] for name, body in self._roots.items()],
+        )
         self.initial: dict[str, UsdDrive] = {}
         for robot in simulated:
             for joint, drive in usd_drives(
@@ -121,9 +120,7 @@ class Mounts:
             if name in self._joint_owners:
                 self.held.discard(self._joint_owners[name])
 
-    def observations(
-        self, data: mujoco.MjData, stamp_ns: int, joint_ids: tuple[str, ...]
-    ) -> list[NamedCbor]:
+    def observations(self, data: mujoco.MjData, stamp_ns: int) -> list[NamedCbor]:
         # Integer nanoseconds, so a deadline never misses its step to float rounding.
         now_ns = round(data.time * 1e9)
         due = {name for name, when in self._contact_next.items() if now_ns >= when}
@@ -133,7 +130,7 @@ class Mounts:
             mujoco.mj_copyData(self._contact_data, self.model, data)
             mujoco.mj_forward(self.model, self._contact_data)
             self._publish_contacts(due, stamp_ns / 1e9, now_ns)
-        return [self.layout.row(joint_ids), *self._contacts.values()]
+        return [self.layout, *self._contacts.values()]
 
     def _entity_roots(self) -> dict[str, int]:
         model = self.model
@@ -218,16 +215,6 @@ class Mounts:
     def _body_id(self, body: int) -> str:
         """The id a WorldState gives ``body``, or the world's own path for the world body."""
         return self._body_ids[body - 1] if body else WORLD_PATH
-
-    def _joints_of(self, body: int) -> list[int]:
-        """The single-dof joints in this body's subtree, not its kinematic tree, whose root is the scene frame the robot hangs off."""
-        model = self.model
-        return [
-            j
-            for j in range(model.njnt)
-            if self._descends(int(model.jnt_bodyid[j]), body)
-            and int(model.jnt_type[j]) in SCALAR_JOINTS
-        ]
 
     def _descends(self, body: int, ancestor: int) -> bool:
         parents = self.model.body_parentid

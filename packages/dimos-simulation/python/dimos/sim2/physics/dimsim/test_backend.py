@@ -297,7 +297,7 @@ def test_layout_lists_free_props_by_short_name_without_robots() -> None:
     backend = DimSimBackend()
     backend.load(UsdModel.from_file(FIXTURES / "room.usda"), 20_000_000)
     try:
-        assert layout_of(backend) == [["crate", backend.body_ids.index(CRATE), [], False]]
+        assert layout_of(backend) == [["crate", backend.body_ids.index(CRATE), False]]
     finally:
         backend.close()
 
@@ -550,17 +550,6 @@ def test_a_robot_blocked_by_another_slides_along_it() -> None:
         # Blocked in y by the other robot, it still moved in x.
         assert rows[bases[1], 1] - rows[bases[0], 1] >= 0.4 - 1e-3
         assert rows[bases[0], 0] == pytest.approx(start - 5 * 0.02, abs=1e-3)
-    finally:
-        backend.close()
-
-
-def test_the_layout_indexes_the_joints_that_were_read() -> None:
-    backend = loaded(room_text(spawns=SECOND_SPAWN), robots=(BOT, BOT_B))
-    try:
-        second = tuple(joint for joint in backend.joint_ids if joint.startswith(BOT_B + "/"))
-        backend.read_joints(second)
-        robots = {name: joints for name, _, joints, robot in layout_of(backend) if robot}
-        assert robots == {BOT: [], BOT_B: [0, 1, 2]}
     finally:
         backend.close()
 
