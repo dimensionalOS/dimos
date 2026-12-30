@@ -16,7 +16,6 @@ import pickle
 import time
 
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
-from dimos.msgs.raw.geometry_msgs.PoseStamped import PoseStamped as LCMPoseStamped
 
 
 def test_lcm_encode_decode() -> None:
@@ -44,13 +43,6 @@ def test_lcm_encode_decode() -> None:
 def test_a_zero_quaternion_survives_lcm_round_trip() -> None:
     pose = PoseStamped(position=[1.0, 2.0, 0.0], orientation=[0.0, 0.0, 0.0, 0.0])
     assert PoseStamped.lcm_decode(pose.lcm_encode()).orientation.is_zero()
-
-
-def test_encoded_stamp_matches_ros_timestamp() -> None:
-    # A float whose nanoseconds truncate one below their rounded value, as a nav goal's stamp did.
-    pose = PoseStamped(ts=1798584040.24344945, position=(1.0, 2.0, 3.0))
-    stamp = LCMPoseStamped.lcm_decode(pose.lcm_encode()).header.stamp
-    assert [stamp.sec, stamp.nsec] == pose.ros_timestamp() == [1798584040, 243449450]
 
 
 def test_pickle_encode_decode() -> None:

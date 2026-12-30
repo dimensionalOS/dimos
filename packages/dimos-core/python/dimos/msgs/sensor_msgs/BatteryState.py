@@ -18,7 +18,7 @@ import math
 import time
 
 from dimos.msgs.raw.sensor_msgs.BatteryState import BatteryState as LCMBatteryState
-from dimos.types.timestamped import Timestamped, split_timestamp
+from dimos.types.timestamped import Timestamped
 
 
 class BatteryState(Timestamped):
@@ -56,7 +56,8 @@ class BatteryState(Timestamped):
 
     def lcm_encode(self) -> bytes:
         msg = LCMBatteryState()
-        msg.header.stamp.sec, msg.header.stamp.nsec = split_timestamp(self.ts)
+        msg.header.stamp.sec = int(self.ts)
+        msg.header.stamp.nsec = int((self.ts - int(self.ts)) * 1_000_000_000)
         msg.header.frame_id = self.frame_id
         msg.voltage = self.voltage
         msg.current = self.current

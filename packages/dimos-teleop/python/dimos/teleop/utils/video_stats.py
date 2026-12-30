@@ -26,11 +26,12 @@ import time
 from typing import BinaryIO
 
 from dimos.msgs.raw.sensor_msgs.Joy import Joy as LCMJoy
-from dimos.types.timestamped import Timestamped, split_timestamp
+from dimos.types.timestamped import Timestamped
 
 
 def _sec_nsec(ts: float) -> list[int]:
-    return list(split_timestamp(ts))
+    s = int(ts)
+    return [s, int((ts - s) * 1_000_000_000)]
 
 
 # Positional layout inside the carrier's axes[] array. Add new metrics at the

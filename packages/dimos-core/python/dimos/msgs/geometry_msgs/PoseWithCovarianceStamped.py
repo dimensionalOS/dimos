@@ -24,7 +24,7 @@ from dimos.msgs.geometry_msgs.PoseWithCovariance import PoseWithCovariance
 from dimos.msgs.raw.geometry_msgs.PoseWithCovarianceStamped import (
     PoseWithCovarianceStamped as LCMPoseWithCovarianceStamped,
 )
-from dimos.types.timestamped import Timestamped, split_timestamp
+from dimos.types.timestamped import Timestamped
 
 # Types that can be converted to/from PoseWithCovarianceStamped
 PoseWithCovarianceStampedConvertable: TypeAlias = (
@@ -35,7 +35,8 @@ PoseWithCovarianceStampedConvertable: TypeAlias = (
 
 
 def sec_nsec(ts):  # type: ignore[no-untyped-def]
-    return list(split_timestamp(ts))
+    s = int(ts)
+    return [s, int((ts - s) * 1_000_000_000)]
 
 
 class PoseWithCovarianceStamped(PoseWithCovariance, Timestamped):

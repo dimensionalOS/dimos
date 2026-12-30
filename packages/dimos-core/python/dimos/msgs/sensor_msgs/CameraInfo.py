@@ -29,7 +29,7 @@ from pydantic_core import core_schema
 from dimos.msgs.helpers import needs_rerun
 from dimos.msgs.raw.sensor_msgs.CameraInfo import CameraInfo as LCMCameraInfo
 from dimos.msgs.raw.std_msgs.Header import Header
-from dimos.types.timestamped import Timestamped, split_timestamp
+from dimos.types.timestamped import Timestamped
 
 
 class CameraInfo(Timestamped):
@@ -301,7 +301,8 @@ class CameraInfo(Timestamped):
         msg.header = Header()
         msg.header.seq = 0
         msg.header.frame_id = self.frame_id
-        msg.header.stamp.sec, msg.header.stamp.nsec = split_timestamp(self.ts)
+        msg.header.stamp.sec = int(self.ts)
+        msg.header.stamp.nsec = int((self.ts - int(self.ts)) * 1e9)
 
         # Image dimensions
         msg.height = self.height
