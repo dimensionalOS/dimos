@@ -29,7 +29,7 @@ from dimos.sim2.devices import meeting
 from dimos.sim2.protocols.devices import HardwareSpec
 from dimos.sim2.scene import check_same_units, check_spawn_fits, layer_file, overlay_usds
 from dimos.utils.safe_thread_map import safe_thread_map
-from dimos.utils.usd_utils.assets import publish_usd_assets, resolve_usd_assets
+from dimos.utils.usd_utils.assets import names_files, publish_usd_assets, resolve_usd_assets
 from dimos.utils.usd_utils.frames import world_frame_prims
 from dimos.utils.usd_utils.layers import usd_moved_under
 from dimos.utils.usd_utils.lfs import pull_usd_assets
@@ -116,7 +116,8 @@ def _hash_layer(revision: Any, usd: str, root: Path | None, seen: set[Path]) -> 
         if path in seen or not path.is_file():
             continue
         seen.add(path)
-        if path.suffix in (".usd", ".usda", ".usdc"):
+        # A layer naming no file is hashed as stored, like any other file: exporting a big crate as text takes minutes.
+        if path.suffix in (".usd", ".usda", ".usdc") and names_files(load_pxr(), str(path)):
             layer = load_pxr().Sdf.Layer.FindOrOpen(str(path))
             _hash_layer(revision, layer.ExportToString(), path.parent, seen)
         else:
