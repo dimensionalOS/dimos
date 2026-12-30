@@ -22,7 +22,8 @@ The self-contained USD fixture carries all joints, actuators and sensors.
 
 from contextlib import ExitStack
 from pathlib import Path
-from unittest.mock import patch
+import time
+from types import SimpleNamespace
 import uuid
 
 import pytest
@@ -55,6 +56,23 @@ def publication_clock(mocker):
 
 
 @pytest.fixture
+def wall_follows_steps(mocker):
+    """Puts SimModule's wall clock exactly ``module``'s sim time past a fixed date, as on a sim that keeps up, so hand-stepped tests are deterministic."""
+
+    def follow(module: SimModule) -> None:
+        mocker.patch(
+            "dimos.sim2.modules.sim.time",
+            SimpleNamespace(
+                time_ns=lambda: 1_700_000_000_000_000_000 + module._sim_ns,
+                monotonic=time.monotonic,
+                monotonic_ns=time.monotonic_ns,
+            ),
+        )
+
+    return follow
+
+
+@pytest.fixture
 def world() -> UsdModel:
     return UsdModel.from_file(Path(__file__).parent / "fixtures" / "pushers.usda")
 
@@ -79,8 +97,7 @@ def backend(mujoco_usd, world):
 def poses(backend, world):
     def capture(time_ns=0):
         header = SampleHeader(time_ns=time_ns, source_id=hashed_id("sim/observations"))
-        with patch("dimos.sim2.physics.interface.time.time_ns", return_value=time_ns):
-            return capture_state(backend, header, scene_revision(world))
+        return capture_state(backend, header, scene_revision(world))
 
     return capture
 

@@ -224,7 +224,7 @@ class DeviceState:
             ).reshape(-1, JOINT_WIDTH)
 
     def action(self, target: "JointTargets", *, valid_for_ns: int) -> SimActions:
-        """Schedule measured-device control on the current simulation clock, applied for ``valid_for_ns`` (the caller's control period)."""
+        """Schedule measured-device control at the current sample's stamp (the sim's wall clock), applied for ``valid_for_ns`` (the caller's control period)."""
         with self.lock:
             state = self._mirrored.current
             if state is None:

@@ -197,7 +197,7 @@ def test_one_mounted_velocity_command_works_through_both_engines(kind, room: Usd
 
         def sample(step: int):
             header = SampleHeader(
-                time_ns=step * 2_000_000,
+                time_ns=1_000_000_000 + step * 2_000_000,
                 sequence=step,
                 source_id=hashed_id("sim"),
             )
