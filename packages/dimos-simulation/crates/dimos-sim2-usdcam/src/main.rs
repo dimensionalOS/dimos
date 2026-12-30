@@ -22,8 +22,9 @@ use std::os::unix::fs::FileExt;
 
 use serde::Deserialize;
 use usdcam::glam::{Mat3, Mat4, Quat, Vec3};
+use usdcam::lens::Remap;
 use usdcam::render::Renderer;
-use usdcam::{Agx, Look, Pinhole, Style};
+use usdcam::{Agx, DistortionModel, Lens, Look, Pinhole, Style};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -34,6 +35,9 @@ struct Camera {
     fy: f32,
     cx: f32,
     cy: f32,
+    /// Its lens's distortion, as CameraInfo names the model (`plumb_bob`, `equidistant`) and orders the coefficients.
+    distortion_model: DistortionModel,
+    distortion: Vec<f64>,
     /// Where its RGB starts in the pixel file, bytes.
     offset: usize,
     /// Its RGB's length in the pixel file, bytes.
@@ -115,15 +119,25 @@ fn open(load: Load, pixels: File) -> Result<Worker, String> {
     let hidden: BTreeSet<usize> = load.hidden.iter().copied().collect();
     let mut renderers: Vec<Renderer> = Vec::new();
     for camera in &load.cameras {
-        let lens = Pinhole {
-            width: camera.width,
-            height: camera.height,
-            fx: camera.fx,
-            fy: camera.fy,
-            cx: camera.cx,
-            cy: camera.cy,
+        let lens = Lens {
+            pinhole: Pinhole {
+                width: camera.width,
+                height: camera.height,
+                fx: camera.fx,
+                fy: camera.fy,
+                cx: camera.cx,
+                cy: camera.cy,
+            },
+            distortion: camera.distortion.clone(),
+            model: camera.distortion_model,
         };
-        let options = look.options(&scene, lens, &style);
+        // A distorted lens draws a wider pinhole that the GPU resamples into the lens's pixels, as usdcam's own Camera does.
+        let remap = lens
+            .distorted()
+            .then(|| std::sync::Arc::new(Remap::new(&lens)));
+        let drawn = remap.as_ref().map_or(lens.pinhole, |remap| remap.source);
+        let mut options = look.options(&scene, drawn, &style);
+        options.remap = remap;
         // Every camera after the first shares the first one's Bevy app: one copy of the scene's meshes and textures.
         let renderer = match renderers.first() {
             Some(first) => first.view(&scene, &agx, options)?,

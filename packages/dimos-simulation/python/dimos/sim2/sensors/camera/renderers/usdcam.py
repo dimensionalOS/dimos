@@ -154,6 +154,8 @@ class UsdcamRenderer:
                     "fy": camera.fy,
                     "cx": camera.cx,
                     "cy": camera.cy,
+                    "distortion_model": camera.distortion_model,
+                    "distortion": list(camera.distortion),
                     "offset": int(offset),
                     "size": size,
                 }

@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from contextlib import ExitStack
+from dataclasses import replace
 import json
 from pathlib import Path
 import shutil
@@ -274,6 +275,28 @@ def test_usdcam_draws_the_scene_where_its_bodies_are():
             160,
             3,
         )
+
+
+@pytest.mark.self_hosted
+def test_usdcam_draws_a_fisheye_through_its_lens():
+    """Needs a GPU and cargo (the worker is built from this checkout)."""
+    if prebuilt_native_dir() is None and shutil.which("cargo") is None:
+        pytest.skip("the usdcam worker is neither prebuilt nor buildable here (no cargo)")
+    scene = UsdModel.from_layer(_STAGE)
+    pinhole = CameraConfig("world/post/camera", depth=False, usd_frame_id="world/post/camera/view")
+    fisheye = replace(pinhole, distortion_model="equidistant", distortion=(0.0, 0.0, 0.0, 0.0))
+    red = {}
+    for camera in (pinhole, fisheye):
+        with ExitStack() as cleanup:
+            renderer = UsdcamRenderer()
+            cleanup.callback(renderer.close)
+            renderer.load(scene, (camera,))
+            image = renderer.render(_sample(scene, 0.0), (camera.frame_id,))[camera.frame_id][0]
+        assert image.shape == (240, 320, 3)
+        red[camera.distortion_model] = (image[..., 0].astype(int) - image[..., 1]) > 60
+    # An equidistant lens puts a ray f * angle from the centre, nearer than a pinhole's f * tan(angle): the centred box looks smaller.
+    assert red["equidistant"][120, 160]
+    assert 0 < red["equidistant"].mean() < red["plumb_bob"].mean()
 
 
 def test_a_world_mounted_camera_draws_from_one_place_every_frame(stub_worker):
