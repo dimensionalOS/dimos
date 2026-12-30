@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import hashlib
+import math
 
 import cbor2
 
@@ -95,15 +96,17 @@ def action_command() -> ActionCommand:
         based_on_time_ns=TIME_NS,
         apply_at_ns=TIME_NS + 2_000_000,
         valid_until_ns=TIME_NS + 20_000_000,
-        joint_commands_length=1,
+        joint_commands_length=2,
         joint_commands=[
+            JointCommand(joint_id=HIP, position=0.1, velocity=0.0, effort=1.5, kp=30.0, kd=0.5),
             JointCommand(
-                interface_id=JointCommand.POSITION,
-                joint_ids_length=2,
-                joint_ids=[HIP, THIGH],
-                values_length=2,
-                values=[0.1, -0.7],
-            )
+                joint_id=THIGH,
+                position=math.nan,
+                velocity=math.nan,
+                effort=-2.0,
+                kp=math.nan,
+                kd=math.nan,
+            ),
         ],
         cbor_commands_length=1,
         cbor_commands=[
@@ -177,12 +180,17 @@ def test_action_command_round_trips_with_ids() -> None:
         TIME_NS + 2_000_000,
         TIME_NS + 20_000_000,
     )
-    (joints,) = received.joint_commands
-    assert (joints.interface_id, list(joints.joint_ids), list(joints.values)) == (
-        JointCommand.POSITION,
-        [HIP, THIGH],
-        [0.1, -0.7],
+    hip, thigh = received.joint_commands
+    assert (hip.joint_id, hip.position, hip.velocity, hip.effort, hip.kp, hip.kd) == (
+        HIP,
+        0.1,
+        0.0,
+        1.5,
+        30.0,
+        0.5,
     )
+    assert (thigh.joint_id, thigh.effort) == (THIGH, -2.0)
+    assert all(math.isnan(value) for value in (thigh.position, thigh.velocity, thigh.kp, thigh.kd))
     (command,) = received.cbor_commands
     assert (command.entity_id, command.key, cbor2.loads(command.value)) == (
         BASE,
@@ -196,14 +204,3 @@ def test_types_resolve_by_name() -> None:
     assert resolve_msg_type("world_msgs.WorldState") is WorldState
     assert resolve_msg_type("world_msgs.ActionCommand") is ActionCommand
     assert resolve_msg_type("world_msgs.SampleHeader") is SampleHeader
-
-
-def test_joint_command_interfaces_are_numbered() -> None:
-    interfaces = (
-        JointCommand.POSITION,
-        JointCommand.VELOCITY,
-        JointCommand.EFFORT,
-        JointCommand.KP,
-        JointCommand.KD,
-    )
-    assert interfaces == (0, 1, 2, 3, 4)
