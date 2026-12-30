@@ -18,7 +18,8 @@ import mujoco
 import numpy as np
 
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
-from dimos.sim2.state import ORIENTATION, body_names, body_rows
+from dimos.sim2.constants import ORIENTATION, UNIT_QUATERNION_TOLERANCE
+from dimos.sim2.state import body_names, body_rows
 
 
 class MujocoGeometry:
@@ -26,7 +27,7 @@ class MujocoGeometry:
         self.model = model
         self.data = mujoco.MjData(model)
         self.revision = revision
-        self.body_ids = tuple(model.body(i).name for i in range(1, model.nbody))
+        self.body_ids = tuple(model.body(body).name for body in range(1, model.nbody))
         self._layout: tuple[str, ...] | None = None
         self._order: list[int] = []
         self.mocap_ids = np.asarray(
@@ -36,45 +37,43 @@ class MujocoGeometry:
             raise ValueError("query geometry must not contain dynamics coordinates")
 
     def select_surfaces(self, excluded_bodies: tuple[str, ...] = ()) -> None:
-        """Optical consumers use visual surfaces instead of collision envelopes."""
+        """Optical consumers see what MuJoCo's viewer shows, minus excluded bodies and the collision shapes of bodies that have visual surfaces."""
         model = self.model
         excluded = {model.body(name).id for name in excluded_bodies}
-        visual_bodies = {
-            int(model.geom_bodyid[i])
-            for i in range(model.ngeom)
-            if model.geom_contype[i] == model.geom_conaffinity[i] == 0
-        }
-        for i in range(model.ngeom):
-            body = int(model.geom_bodyid[i])
+        shown = mujoco.MjvOption().geomgroup
+        hidden_group = int(np.flatnonzero(shown == 0)[0])
+        collides = (model.geom_contype != 0) | (model.geom_conaffinity != 0)
+        visual_bodies = set(model.geom_bodyid[~collides].tolist())
+        for geom in range(model.ngeom):
+            group, body = model.geom_group[geom], int(model.geom_bodyid[geom])
             hidden = (
-                model.geom_group[i] >= 3
+                not (0 <= group < len(shown) and shown[group])
                 or body in excluded
-                or (
-                    body != 0
-                    and body in visual_bodies
-                    and (model.geom_contype[i] or model.geom_conaffinity[i])
-                )
+                or (body != 0 and body in visual_bodies and collides[geom])
             )
-            model.geom_group[i] = 3 if hidden else 0
+            model.geom_group[geom] = hidden_group if hidden else 0
 
     def set_poses(self, sample: WorldState) -> None:
         if sample.incremental or sample.model_revision != self.revision:
             raise ValueError("body pose sample does not match the resolved scene")
         layout = tuple(body_names(sample))
         if self._layout != layout:
-            index = {name: i for i, name in enumerate(layout)}
+            index = {name: row for row, name in enumerate(layout)}
             if len(layout) != len(self.body_ids) or index.keys() != set(self.body_ids):
                 raise ValueError("body pose sample does not match the resolved scene")
-            self._order = [index[n] for n in self.body_ids]
+            self._order = [index[name] for name in self.body_ids]
             self._layout = layout
         values = body_rows(sample)[self._order, :7]
         if not np.isfinite(values).all() or not np.allclose(
-            np.linalg.norm(values[:, ORIENTATION], axis=1), 1, atol=1e-6
+            np.linalg.norm(values[:, ORIENTATION], axis=1),
+            1,
+            atol=UNIT_QUATERNION_TOLERANCE,
+            rtol=0,
         ):
             raise ValueError("invalid body pose")
         self.data.mocap_pos[self.mocap_ids] = values[:, :3]
         self.data.mocap_quat[self.mocap_ids] = values[:, [6, 3, 4, 5]]
         self.data.time = sample.header.time_ns / 1e9
-        mujoco.mj_kinematics(self.model, self.data)  # type: ignore[attr-defined]  # MuJoCo 4.0
-        mujoco.mj_comPos(self.model, self.data)  # type: ignore[attr-defined]  # MuJoCo 4.0
-        mujoco.mj_camlight(self.model, self.data)  # type: ignore[attr-defined]  # MuJoCo 4.0
+        mujoco.mj_kinematics(self.model, self.data)
+        mujoco.mj_comPos(self.model, self.data)
+        mujoco.mj_camlight(self.model, self.data)

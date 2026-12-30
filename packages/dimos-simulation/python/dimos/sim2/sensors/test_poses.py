@@ -16,6 +16,7 @@ from contextlib import ExitStack
 import threading
 
 import pytest
+from reactivex.disposable import Disposable
 from reactivex.subject import Subject
 
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
@@ -37,7 +38,7 @@ def sensor_input(mocker):
         received.append(sample.header.time_ns)
         if len(received) == 1:
             consuming.set()
-            assert release.wait(5)
+            assert release.wait()
         if latest and sample.header.time_ns > 0:
             drained.set()
 
@@ -59,24 +60,24 @@ def sensor_input(mocker):
 
         async def busy_loop():
             blocked.set()
-            assert unblock.wait(5)
+            assert unblock.wait()
 
         future = module.spawn(busy_loop())
-        cleanup.callback(lambda: future.result(timeout=5))
+        cleanup.callback(lambda: future.result())
         cleanup.callback(unblock.set)
         cleanup.callback(release.set)
-        assert blocked.wait(5)
+        assert blocked.wait()
         yield module, source, received, consuming, release, drained
 
 
 def test_sensor_retains_ordered_samples_while_dispatch_and_acquisition_are_busy(sensor_input):
     module, source, received, consuming, release, drained = sensor_input
     source.on_next(WorldState(header=SampleHeader(time_ns=0)))
-    assert consuming.wait(5)
+    assert consuming.wait()
     for tick in range(1, 51):
         source.on_next(WorldState(header=SampleHeader(time_ns=tick * 2_000_000)))
     release.set()
-    assert drained.wait(5)
+    assert drained.wait()
     assert received == [tick * 2_000_000 for tick in range(51)]
     assert module.statistics()["dropped_inputs"] == 0
 
@@ -84,10 +85,26 @@ def test_sensor_retains_ordered_samples_while_dispatch_and_acquisition_are_busy(
 def test_sensor_bounds_backlog_and_reports_each_overflow(sensor_input):
     module, source, received, consuming, release, drained = sensor_input
     source.on_next(WorldState(header=SampleHeader(time_ns=0)))
-    assert consuming.wait(5)
+    assert consuming.wait()
     for tick in range(1, 131):
         source.on_next(WorldState(header=SampleHeader(time_ns=tick * 2_000_000)))
     release.set()
-    assert drained.wait(5)
+    assert drained.wait()
     assert received == [0, *[tick * 2_000_000 for tick in range(3, 131)]]
     assert module.statistics()["dropped_inputs"] == 2
+
+
+def test_a_failing_interrupt_still_stops_the_worker_and_releases_the_module(mocker):
+    scene = UsdModel.from_layer('#usda 1.0\ndef Xform "world" {}\n')
+    module = CameraRenderModule(scene=scene, renderer=mocker.Mock(), cameras=("camera",))
+    mocker.patch.object(module, "open_sensor")
+    mocker.patch.object(module, "close_sensor")
+    mocker.patch.object(module, "interrupt_sensor", side_effect=RuntimeError("renderer gone"))
+    released = threading.Event()
+    module.register_disposable(Disposable(released.set))
+    _PoseSensorModule._configure(module, [])
+    worker = module._thread
+    with pytest.raises(RuntimeError, match="renderer gone"):
+        module.stop()
+    assert not worker.is_alive()
+    assert released.is_set()

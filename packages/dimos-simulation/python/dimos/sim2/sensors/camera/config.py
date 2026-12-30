@@ -61,6 +61,8 @@ class CameraConfig:
     color: bool = True
     depth: bool = True
     stamp_tolerance: float | None = None
+    # Filament's headlight strength for color in a scene with no authored light: lower it if such scenes look washed out, raise it if they look dark.
+    headlight_intensity: float = 40000
     # The axes of the frame the camera mounts on (Isaac Sim's camera_axes): "world" (+X forward, +Z up), "ros" (+Z forward, +Y down) or "usd" (-Z forward, +Y up).
     mount_axes: Literal["world", "ros", "usd"] = "world"
     # The tf frame of the USD Camera prim (looks down -Z, +Y up) a renderer draws from; its device sets it.
@@ -110,12 +112,14 @@ def camera_usd(camera: CameraConfig) -> str:
     optics = pxr.UsdGeom.Camera.Define(stage, f"{path}/{USD_CAMERA}")
     optics.GetPrim().SetDisplayName(camera.frame_id + "/" + USD_CAMERA)
     _orient(pxr, optics, MOUNT_FROM_USD[camera.mount_axes])
-    focal = 20.0
+    # Lengths in pixels (only the ratios set the view): focal length fx, so the film is as wide as the image.
+    focal = camera.fx
     optics.CreateFocalLengthAttr(focal)
     optics.CreateHorizontalApertureAttr(focal * camera.width / camera.fx)
     optics.CreateVerticalApertureAttr(focal * camera.height / camera.fy)
-    optics.CreateHorizontalApertureOffsetAttr(focal * (camera.cx - camera.width / 2) / camera.fx)
-    optics.CreateVerticalApertureOffsetAttr(focal * (camera.height / 2 - camera.cy) / camera.fy)
+    # The offset moves the film's center, toward +X right and +Y up, away from the principal point.
+    optics.CreateHorizontalApertureOffsetAttr(focal * (camera.width / 2 - camera.cx) / camera.fx)
+    optics.CreateVerticalApertureOffsetAttr(focal * (camera.cy - camera.height / 2) / camera.fy)
     optical = pxr.UsdGeom.Xform.Define(
         stage, f"{path}/{USD_CAMERA}/{pxr.Tf.MakeValidIdentifier(camera.frame_id)}"
     )

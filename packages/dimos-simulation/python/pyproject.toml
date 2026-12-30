@@ -38,8 +38,6 @@ dependencies = [
     "reactivex",
     "scipy",
     "typing_extensions",
-    # The camera renderer imports UsdLux (sim2/sensors/camera/renderers/mujoco_native.py); dimos-core[usd] sets the range.
-    "usd-core; sys_platform != 'linux' or platform_machine != 'aarch64' or python_version >= '3.11'",
     "websocket-client>=1.8", # the scene client of DimSim (dimsim/scene_client.py)
 ]
 
@@ -97,6 +95,5 @@ DEP003 = ["pytest", "pytest_mock", "habitat_sim", "open3d", "structlog"]
 eclipse-zenoh = "zenoh"
 mjcf-to-urdf = "mjcf_to_urdf"
 mujoco-usd = "mujoco"
-usd-core = "pxr"
 Pillow = "PIL"
 websocket-client = "websocket"
