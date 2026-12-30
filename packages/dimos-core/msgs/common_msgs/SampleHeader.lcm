@@ -1,13 +1,15 @@
 package common_msgs;
 
-// Header for high-rate samples: all numbers except frame_id, so a 1 kHz topic carries no strings it doesn't need.
+// Header for high-rate samples, all numbers except frame_id.
 struct SampleHeader {
     // Time on the source clock, nanoseconds
     int64_t time_ns;
-    // Random per sim start
+    // Random number chosen when the source clock starts
     int64_t clock_id;
-    // The producer's name hashed: the first 8 bytes of the sha256 of its UTF-8 name, as a big-endian signed int64
+    // The producer's name: the first 8 bytes of the sha256 of its UTF-8 name, as a big-endian signed int64
     int64_t source_id;
+    // Counts this producer's samples
     int64_t sequence;
+    // The tf frame the sample is in
     string frame_id;
 }

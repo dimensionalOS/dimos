@@ -1,7 +1,8 @@
 package world_msgs;
 
-// Targets for one command interface ("position", "velocity", "effort", ...), one value per joint id.
+// Targets for one command interface, one value per joint id.
 struct JointCommand {
+    // "position", "velocity", "effort", ...
     string interface_name;
     int32_t joint_ids_length;
     int64_t joint_ids[joint_ids_length];
