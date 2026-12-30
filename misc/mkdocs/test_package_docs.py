@@ -14,9 +14,10 @@
 
 
 import gzip
+import os
 from pathlib import Path
 from shutil import copyfile
-from subprocess import CompletedProcess
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -34,6 +35,11 @@ SITEMAP_NS = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9"}
 def _write(path: Path, text: str = "") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
+
+
+def _git(root: Path, *args: str, date: str = "") -> None:
+    env = os.environ | {"GIT_COMMITTER_DATE": date}
+    subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, env=env)
 
 
 def _build(root: Path) -> None:
@@ -121,36 +127,50 @@ class TestPackageDocs(unittest.TestCase):
             )
 
     def test_sitemap_lastmod_uses_git_dates_per_source(self) -> None:
-        with TemporaryDirectory() as folder:
-            root = Path(folder)
-            _write(root / "README.md", "Home page.")
-            _write(root / "docs" / "usage" / "stayed.md", "Stayed.")
-            _write(root / "docs" / "usage" / "draft.md", "Untracked.")
-            _write(root / "packages" / "dimos-example" / "docs" / "usage" / "moved.md", "Moved.")
-
-            log_output = (
-                b"\x1e1768116600\x00\nM\x00README.md\x00"
-                b"\x1e1770000000\x00\nA\x00docs/usage/stayed.md\x00"
-                b"\x1e1771156800\x00\nA\x00packages/dimos-example/docs/usage/moved.md\x00"
+        env = {"PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1"}
+        with TemporaryDirectory() as folder, patch.dict(os.environ, env, clear=True, HOME=folder):
+            # The only Git config in play. Under it, `git log -m` lists no files for a merge.
+            _write(
+                Path(folder, ".gitconfig"),
+                "[user]\nname = Test\nemail = test@example.org\n[log]\ndiffMerges = off\n",
             )
-
-            def fake_git(cmd, **_kwargs):
-                if "rev-parse" in cmd:
-                    return CompletedProcess(cmd, 0, f"{root.resolve()}\nfalse\n".encode(), b"")
-                return CompletedProcess(cmd, 0, log_output, b"")
-
-            with patch("subprocess.run", side_effect=fake_git):
-                _build(root)
-
+            root = Path(folder, "repo")
+            readme = root / "README.md"
+            stayed = root / "docs" / "usage" / "stayed.md"
+            moved = root / "packages" / "dimos-example" / "docs" / "usage" / "moved.md"
+            for page in (readme, stayed, moved):
+                _write(page, "First.")
+            _git(root, "init", "-b", "main")
+            _git(root, "add", ".")
+            _git(root, "commit", "-m", "Add pages", date="2026-01-01T12:00:00Z")
+            _git(root, "switch", "-c", "side")
+            _write(stayed, "Edited.")
+            _write(moved, "Edited.")
+            _git(root, "commit", "-am", "Edit two pages", date="2026-01-02T12:00:00Z")
+            _write(moved, "First.")
+            _git(root, "commit", "-am", "Undo the moved.md edit", date="2026-01-03T12:00:00Z")
+            _git(root, "switch", "main")
+            _git(root, "merge", "--no-ff", "-m", "Merge side", "side", date="2026-01-05T12:00:00Z")
+            _write(readme, "Edited.")
+            # Already 8 January in UTC.
+            _git(root, "commit", "-am", "Edit README", date="2026-01-07T20:00:00-08:00")
+            _write(root / "docs" / "usage" / "draft.md", "Untracked.")
+            _build(root)
             self.assertEqual(
                 _sitemap_dates(root / "site"),
                 {
-                    "https://example.org/": "2026-01-11",
-                    "https://example.org/usage/stayed/": "2026-02-02",
-                    "https://example.org/usage/moved/": "2026-02-15",
+                    "https://example.org/": "2026-01-08",
+                    "https://example.org/usage/stayed/": "2026-01-05",
+                    "https://example.org/usage/moved/": "2026-01-01",
                     "https://example.org/usage/draft/": None,
                 },
             )
+
+            # A depth-one clone has a single commit, which would date every page.
+            shallow = Path(folder, "shallow")
+            _git(root, "clone", "--depth=1", root.as_uri(), str(shallow))
+            _build(shallow)
+            self.assertEqual(set(_sitemap_dates(shallow / "site").values()), {None})
 
     def test_same_site_path_in_two_folders_fails(self) -> None:
         with TemporaryDirectory() as folder:
