@@ -39,7 +39,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2._sim2_test_helpers import entity_ids
 from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.description import scene_revision
-from dimos.sim2.modules.sim import SimModule
+from dimos.sim2.modules.sim import SimConfig, SimModule
 from dimos.sim2.physics.interface import capture as capture_state
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.state import hashed_id, naming
