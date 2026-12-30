@@ -20,8 +20,9 @@ policy on `cmd_vel`), the two Airy lidars, the Yesense body IMU and the two came
   every `keep_every`-th azimuth step of the real pattern, the kept steps shifting each sweep. One
   `M20LidarRenderModule` casts both Airys' sweeps on one copy of the scene and publishes each on
   its own twin's `lidar`; its `lidar_backend` or `raycaster` setting picks another caster.
-- `python -m dimos.m20_sim2.video.record out.pkl --waypoints x,y ...` records a running sim
+- `python -m dimos.m20_sim2.video.record out.npz --waypoints x,y ...` records a running sim
   (and walks the M20, sends `--goals` to the planner, or `--request patrol` to the orchestrator);
-  `python -m dimos.m20_sim2.video.render out.pkl out.mp4` renders it with sim2's camera renderer;
-  `python -m dimos.m20_sim2.video.lidar_bench out.pkl` times each stage of a lidar sweep.
+  `python -m dimos.m20_sim2.video.render out.npz out.mp4` renders it with sim2's camera renderer;
+  `python -m dimos.m20_sim2.video.lidar_bench out.npz` times each stage of a lidar sweep, and
+  `python -m dimos.m20_sim2.video.gpu_lidar_bench out.npz` checks the GPU caster against Embree on it.
 - `dimos-m20sim[sim2]` adds MuJoCo 4 with its USD reader and ONNX Runtime (Python 3.11-3.13).
