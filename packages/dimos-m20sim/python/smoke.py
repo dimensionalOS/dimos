@@ -22,16 +22,17 @@ import math
 from dimos.m20_sim2.battery import SimBattery, SimBatteryConfig
 
 if __name__ == "__main__":
-    # The M20's battery: walking drains it, and docked on the charger it fills.
-    config = SimBatteryConfig(
-        initial=0.5, drain_per_m=0.01, charge_per_s=0.1, charger_xy=(0.0, 0.0)
-    )
+    # The M20's battery: walking drains it, and docked on the charger it fills. Its defaults neither drain nor charge, so the rates are set.
+    config = SimBatteryConfig(drain_per_m=0.01, charge_per_s=0.1, charger_xy=(0.0, 0.0))
     battery = SimBattery(config)
-    walk_m, docked_s = 10.0, 1.0
-    battery.update(walked_m=walk_m, dt_s=1.0, xy=(walk_m, 0.0))
+    # A walk that drains a tenth of the start charge, then a dock that refills half of that, so neither clamps at 0 or 1.
+    walk_m = config.initial / 10 / config.drain_per_m
+    battery.update(walked_m=walk_m, dt_s=0.0, xy=(walk_m, 0.0))
     walked = battery.percentage
+    docked_s = (config.initial - walked) / 2 / config.charge_per_s
     battery.dock(config.charger_xy)
     battery.update(walked_m=0.0, dt_s=docked_s, xy=config.charger_xy)
     print(f"after {walk_m} m: {walked:.2f}, after {docked_s} s docked: {battery.percentage:.2f}")
     assert math.isclose(walked, config.initial - walk_m * config.drain_per_m)
     assert math.isclose(battery.percentage, walked + docked_s * config.charge_per_s)
+    assert 0 < walked < battery.percentage < config.initial
