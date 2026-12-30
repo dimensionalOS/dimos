@@ -482,6 +482,33 @@ def test_stop_interrupts_a_backend_stuck_in_a_step(mujoco_usd, world):
     assert backend.released.is_set()
 
 
+class _FailingStep(MujocoBackend):
+    def step(self) -> None:
+        raise RuntimeError("the engine died")
+
+
+def test_a_physics_fault_while_running_announces_the_crash_once(mujoco_usd, world, mocker):
+    module = SimModule(backend=_FailingStep, scene=world)
+    mocker.patch.object(module, "epoch")
+    module._scene = world
+    crashed = threading.Event()
+    announce = mocker.patch.object(
+        module._events,
+        "publish",
+        side_effect=lambda event, **_: event == "module_crashed" and crashed.set(),
+    )
+    try:
+        module._start_physics()
+        crashed.wait()
+        module._physics.join()
+        assert module.status()["status"] == "fault"
+        crashes = [call for call in announce.call_args_list if call.args[0] == "module_crashed"]
+        assert len(crashes) == 1
+        assert str(crashes[0].kwargs["error"]) == "the engine died"
+    finally:
+        module.stop()
+
+
 class _BrokenInterrupt(MujocoBackend):
     def interrupt(self) -> None:
         raise RuntimeError("cannot interrupt")
