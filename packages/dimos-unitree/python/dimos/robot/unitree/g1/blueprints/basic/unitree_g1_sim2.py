@@ -20,7 +20,7 @@ from pathlib import Path
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.mapping.voxels.module import VoxelGridMapper
 from dimos.robot.assets.model import UsdModel
-from dimos.robot.unitree.g1.modules.sim2_policy import G1PolicyModule
+from dimos.robot.unitree.g1.modules.sim2_policy import G1PolicyConfig, G1PolicyModule
 from dimos.robot.unitree.g1.modules.sim2_scene import TORSO, G1Desk
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
@@ -36,7 +36,8 @@ from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
 from dimos.utils.data import LfsPath
 
 IMU = ImuConfig("imu", orientation="ideal")
-ENCODERS = EncoderConfig(joints=None, hz=50)
+# Joint states at GR00T's rate, one per policy period.
+ENCODERS = EncoderConfig(joints=None, hz=1e9 / G1PolicyConfig().period_ns)
 # The desk scene authors its camera mount with optical axes.
 CAMERA = CameraConfig("camera_optical", mount_axes="ros")
 LIDAR_MODEL = UsdModel.from_file(Path(__file__).parents[2] / "assets/mid360.usda")
@@ -49,9 +50,7 @@ LIDAR = LidarConfig(
     ),
     min_range=0.16,
     response=Mid360Returns,
-    # The vendor head mesh seals the optical window. Until that asset has a
-    # separate window, omit only this head link from optical queries; retain
-    # every other robot link and all physical collisions.
+    # The vendor head mesh seals the optical window, so optical queries skip that link (collisions keep it).
     excluded_bodies=(
         TORSO + "/head_body",
         "lidar_mount/mid360/lidar_link/lidar_link_body",
@@ -82,7 +81,8 @@ unitree_g1_sim2 = autoconnect(
     _scene,
     SimModule.blueprint(
         backend=MujocoBackend,
-        observation_hz=200,
+        # As often as the fastest reader samples the world.
+        observation_hz=max(IMU.hz, LIDAR.motion_hz),
         # Fixed steps that never drop sim time, so each of GR00T's 20 ms periods gets its readings.
         wall_time=False,
     ),

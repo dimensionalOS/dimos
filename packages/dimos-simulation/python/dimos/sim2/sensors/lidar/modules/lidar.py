@@ -30,7 +30,8 @@ from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import GpuLidarSweep, GpuRaySceneRaycaster
-from dimos.sim2.sensors.lidar.raycasters.lidar_render import RaycastConfig
+from dimos.sim2.sensors.lidar.raycasters.lidar_render import _UNAVAILABLE, RaycastConfig
+from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.raycasters.native import ray_scene_native
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
@@ -135,15 +136,25 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
             self._open_scene(scene, factory)
         except BaseException as error:
             self.close_sensor()
-            # On "auto", a GPU whose shaders will not compile (a native panic) falls back to Embree.
+            # On "auto", a GPU whose shaders will not compile (a native panic) falls back to Embree, then MuJoCo.
             gpu = isinstance(getattr(self, "raycaster", None), GpuRaySceneRaycaster)
             stopping = isinstance(error, (KeyboardInterrupt, SystemExit))
             if self.config.lidar_backend != "auto" or stopping or not gpu:
                 raise
-            logger.warning(f"Using Embree for lidar. The GPU could not load the scene ({error!r}).")
-            ray_scene_native()
+            fallback: Callable[[], Raycaster] = RaySceneRaycaster
             try:
-                self._open_scene(scene, RaySceneRaycaster)
+                ray_scene_native()
+            except _UNAVAILABLE as cpu_error:
+                fallback = MujocoRaycaster
+                logger.warning(
+                    f"Using MuJoCo for lidar. The GPU could not load the scene ({error!r}). Embree unavailable ({cpu_error})."
+                )
+            else:
+                logger.warning(
+                    f"Using Embree for lidar. The GPU could not load the scene ({error!r})."
+                )
+            try:
+                self._open_scene(scene, fallback)
             except BaseException:
                 self.close_sensor()
                 raise

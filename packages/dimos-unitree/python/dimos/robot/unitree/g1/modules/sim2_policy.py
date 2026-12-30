@@ -19,12 +19,14 @@ not a replacement connection, coordinator, or hardware firmware emulator.
 """
 
 from collections.abc import Iterable
+from itertools import chain
 import math
 import threading
 import time
 from typing import Any
 
 import numpy as np
+from reactivex.disposable import Disposable
 
 from dimos.control.components import make_humanoid_joints
 from dimos.control.task import CoordinatorState, JointStateSnapshot, SensorStateSnapshot
@@ -33,6 +35,7 @@ from dimos.control.tasks.g1_groot_wbc_task.g1_groot_wbc_task import (
     G1_GROOT_KP,
     G1GrootWBCTask,
     G1GrootWBCTaskConfig,
+    g1_legs_waist,
 )
 from dimos.core.core import rpc
 from dimos.core.module import Module
@@ -59,12 +62,14 @@ JOINTS = tuple(n + "_joint" for n in make_humanoid_joints("g1"))
 POLICY = G1GrootWBCTaskConfig(
     balance_onnx=LfsPath("305ed4b8538cb8083d91518e687b184b/groot/balance.onnx"),
     walk_onnx=LfsPath("305ed4b8538cb8083d91518e687b184b/groot/walk.onnx"),
-    joint_names=list(JOINTS[:15]),
+    joint_names=[n + "_joint" for n in g1_legs_waist],
     all_joint_names=list(JOINTS),
     auto_arm=True,
     default_ramp_seconds=0,
     decimation=1,
 )
+# JOINTS lists the policy's legs and waist first, then the arms it leaves to arm_joint().
+FIRST_ARM_JOINT = len(POLICY.joint_names)
 
 
 class EntityIds:
@@ -92,6 +97,10 @@ class EntityIds:
 class G1PolicyConfig(SceneConfig):
     period_ns: int = 20_000_000
     command_ttl_ns: int = 100_000_000
+    # Fastest (forward m/s, lateral m/s, yaw rad/s) a move asks of GR00T: lower it for a cautious demo, raise it only as far as the walk policy was trained.
+    max_velocity: tuple[float, float, float] = (0.5, 0.3, 0.6)
+    # Seconds one cmd_vel message keeps the robot walking: it must outlast the sender's period, and is how far the robot walks after the sender stops.
+    cmd_vel_hold_s: float = 0.3
 
 
 class G1PolicyModule(Module):
@@ -111,14 +120,13 @@ class G1PolicyModule(Module):
         super().__init__(**kwargs)
         self._task = G1GrootWBCTask("groot_wbc", POLICY)
         self._lock = threading.RLock()
-        self._velocity = np.zeros(3)
+        self._velocity = np.zeros_like(self.config.max_velocity)
         self._until = 0.0
         self._identity = -1
-        self._last_action: SimActions | None = None
         self._joints: dict[int, JointState] = {}
         self._imus: dict[int, Imu] = {}
         self._ids = EntityIds()
-        self._arm_targets = np.array(POLICY.default_positions_29[15:])
+        self._arm_targets = np.array(POLICY.default_positions_29[FIRST_ARM_JOINT:])
         self.inferences = 0
         self._missed_samples = 0
         self._next_warning = 0.0
@@ -141,6 +149,14 @@ class G1PolicyModule(Module):
         self._task.start()
         self._task.reset_runtime_state(reactivate=True)
 
+    @rpc
+    def start(self) -> None:
+        super().start()
+        # Each reading stream keeps only its latest unhandled sample, as a handle_ method would.
+        for readings in (self.sim_joint_state, self.sim_imu):
+            self.process_observable(readings.pure_observable(), self._receive)
+        self.register_disposable(Disposable(self.cmd_vel.subscribe(self.move)))
+
     async def handle_observations(self, sample: WorldState) -> None:
         with self._lock:
             self._ids.learn(sample)
@@ -148,35 +164,28 @@ class G1PolicyModule(Module):
     async def handle_epoch(self, _run: Int32) -> None:
         with self._lock:
             self._identity = -1
-            self._last_action = None
             self._joints.clear()
             self._imus.clear()
 
-    async def handle_cmd_vel(self, twist: Twist) -> None:
-        self.move(twist)
-
     @rpc
-    def move(self, twist: Twist, duration: float = 0.3) -> None:
+    def move(self, twist: Twist, duration: float | None = None) -> None:
+        """Walk at ``twist`` (within max_velocity) for ``duration`` seconds, by default cmd_vel_hold_s."""
+        hold = self.config.cmd_vel_hold_s if duration is None else duration
         values = (twist.linear.x, twist.linear.y, twist.angular.z)
-        if not np.isfinite((*values, duration)).all() or duration <= 0:
+        if not np.isfinite((*values, hold)).all() or hold <= 0:
             raise ValueError("finite velocity and positive duration required")
+        limit = np.array(self.config.max_velocity)
         with self._lock:
-            self._velocity = np.clip(values, [-0.5, -0.3, -0.6], [0.5, 0.3, 0.6])
-            self._until = time.monotonic() + duration
+            self._velocity = np.clip(values, -limit, limit)
+            self._until = time.monotonic() + hold
 
     @rpc
     def arm_joint(self, name: str, position: float) -> None:
         index = JOINTS.index(name)
-        if index < 15 or not self._lower[index] <= position <= self._upper[index]:
+        if index < FIRST_ARM_JOINT or not self._lower[index] <= position <= self._upper[index]:
             raise ValueError("select an arm joint and a position within its model limits")
         with self._lock:
-            self._arm_targets[index - 15] = position
-
-    async def handle_sim_joint_state(self, sample: JointState) -> None:
-        self._receive(sample)
-
-    async def handle_sim_imu(self, sample: Imu) -> None:
-        self._receive(sample)
+            self._arm_targets[index - FIRST_ARM_JOINT] = position
 
     def _control_time(self, stamp: float) -> int | None:
         """The start of the policy period a reading's wall-clock stamp falls in; a joint state and IMU read from one sample share it."""
@@ -185,14 +194,12 @@ class G1PolicyModule(Module):
         period = self.config.period_ns
         return int(stamp * 1e9) // period * period
 
-    def _receive(self, sample: JointState | Imu) -> None:
+    async def _receive(self, sample: JointState | Imu) -> None:
         identity = self._control_time(sample.ts)
         if identity is None:
             return
         with self._lock:
-            if identity < self._identity:
-                return
-            if identity == self._identity:
+            if identity <= self._identity:
                 return
             if isinstance(sample, JointState):
                 self._joints[identity] = sample
@@ -206,95 +213,91 @@ class G1PolicyModule(Module):
                     if now >= self._next_warning:
                         logger.warning("G1 policy missed sensor acquisitions", missed=missed)
                         self._next_warning = now + 5.0
-                action = self.compute(self._joints.pop(identity), self._imus.pop(identity))
+                action = self._compute(
+                    identity, self._joints.pop(identity), self._imus.pop(identity)
+                )
                 if action is not None:
                     self.actions.publish(action)
-            # Bounded join; old samples can never satisfy a later boundary.
-            self._joints = {k: v for k, v in self._joints.items() if k >= identity}
-            self._imus = {k: v for k, v in self._imus.items() if k >= identity}
+            # Bounded join: a period already acted on, or older than a command lasts, can never be acted on.
+            newest = max(chain(self._joints, self._imus, (identity,)))
+            horizon = max(self._identity, newest - self.config.command_ttl_ns)
+            self._joints = {k: v for k, v in self._joints.items() if k > horizon}
+            self._imus = {k: v for k, v in self._imus.items() if k > horizon}
 
-    def compute(self, joints: JointState, imu: Imu) -> SimActions | None:
-        with self._lock:
-            identity = self._control_time(joints.ts)
-            if identity is None or identity != self._control_time(imu.ts):
-                raise ValueError(
-                    "policy requires joint and IMU measurements at the same acquisition"
-                )
-            if identity < self._identity:
-                return None
-            if identity == self._identity:
-                return self._last_action
-            now = identity / 1e9
-            velocity = self._velocity if time.monotonic() < self._until else np.zeros(3)
-            self._task.set_velocity_command(
-                float(velocity[0]), float(velocity[1]), float(velocity[2]), t_now=now
-            )
-            if imu.orientation_covariance[0] < 0:
-                raise ValueError(
-                    "GR00T requires an attitude estimate or explicitly ideal orientation"
-                )
-            q, w, a = imu.orientation, imu.angular_velocity, imu.linear_acceleration
-            state = CoordinatorState(
-                joints=JointStateSnapshot(
-                    joint_positions={
-                        name: joints.position[joints.name.index(path)]
-                        for name, path in zip(JOINTS, self._joint_ids, strict=True)
-                    },
-                    joint_velocities={
-                        name: joints.velocity[joints.name.index(path)]
-                        for name, path in zip(JOINTS, self._joint_ids, strict=True)
-                    },
-                    timestamp=now,
-                ),
-                sensors=SensorStateSnapshot(
-                    readings={
-                        "g1/imu": {
-                            "qw": q.w,
-                            "qx": q.x,
-                            "qy": q.y,
-                            "qz": q.z,
-                            "gx": w.x,
-                            "gy": w.y,
-                            "gz": w.z,
-                            "ax": a.x,
-                            "ay": a.y,
-                            "az": a.z,
-                        }
+    def _compute(self, identity: int, joints: JointState, imu: Imu) -> SimActions | None:
+        """The command for the policy period starting at ``identity``, or None until the world's joint ids are known."""
+        # Before the ids are known no command can be sent, so GR00T's history must not advance either.
+        joint_ids = self._ids.resolve(self._joint_ids)
+        if joint_ids is None:
+            return None
+        if imu.orientation_covariance[0] < 0:
+            raise ValueError("GR00T requires an attitude estimate or explicitly ideal orientation")
+        now = identity / 1e9
+        walking = time.monotonic() < self._until
+        velocity = self._velocity if walking else np.zeros_like(self._velocity)
+        self._task.set_velocity_command(
+            float(velocity[0]), float(velocity[1]), float(velocity[2]), t_now=now
+        )
+        orientation, angular_velocity, acceleration = (
+            imu.orientation,
+            imu.angular_velocity,
+            imu.linear_acceleration,
+        )
+        state = CoordinatorState(
+            joints=JointStateSnapshot(
+                joint_positions={
+                    name: joints.position[joints.name.index(path)]
+                    for name, path in zip(JOINTS, self._joint_ids, strict=True)
+                },
+                joint_velocities={
+                    name: joints.velocity[joints.name.index(path)]
+                    for name, path in zip(JOINTS, self._joint_ids, strict=True)
+                },
+                timestamp=now,
+            ),
+            sensors=SensorStateSnapshot(
+                readings={
+                    "g1/imu": {
+                        "qw": orientation.w,
+                        "qx": orientation.x,
+                        "qy": orientation.y,
+                        "qz": orientation.z,
+                        "gx": angular_velocity.x,
+                        "gy": angular_velocity.y,
+                        "gz": angular_velocity.z,
+                        "ax": acceleration.x,
+                        "ay": acceleration.y,
+                        "az": acceleration.z,
                     }
-                ),
-                t_now=now,
-                dt=self.config.period_ns / 1e9,
-            )
-            result = self._task.compute(state)
-            if result is None or result.positions is None:
-                return None
-            positions = np.clip(
-                np.r_[result.positions, self._arm_targets], self._lower, self._upper
-            )
-            joint_ids = self._ids.resolve(self._joint_ids)
-            if joint_ids is None:
-                return None
-            self._last_action = SimActions(
-                header=SampleHeader(
-                    time_ns=identity,
-                    source_id=hashed_id(self.config.instance_name or "g1/groot"),
-                    sequence=identity // self.config.period_ns,
-                ),
-                apply_at_ns=identity,
-                duration_ns=self.config.command_ttl_ns,
-                joint_commands_length=len(joint_ids),
-                joint_commands=[
-                    JointCommand(
-                        joint_id=joint, position=position, velocity=0.0, effort=0.0, kp=kp, kd=kd
-                    )
-                    for joint, position, kp, kd in zip(
-                        joint_ids, positions, G1_GROOT_KP, G1_GROOT_KD, strict=True
-                    )
-                ],
-            )
-            self._identity = identity
-            self.inferences += 1
-            return self._last_action
+                }
+            ),
+            t_now=now,
+            dt=self.config.period_ns / 1e9,
+        )
+        result = self._task.compute(state)
+        if result is None or result.positions is None:
+            return None
+        positions = np.clip(np.r_[result.positions, self._arm_targets], self._lower, self._upper)
+        self._identity = identity
+        self.inferences += 1
+        return SimActions(
+            header=SampleHeader(
+                time_ns=identity,
+                source_id=hashed_id(self.config.instance_name or "g1/groot"),
+                sequence=identity // self.config.period_ns,
+            ),
+            apply_at_ns=identity,
+            duration_ns=self.config.command_ttl_ns,
+            joint_commands_length=len(joint_ids),
+            joint_commands=[
+                JointCommand(
+                    joint_id=joint, position=position, velocity=0.0, effort=0.0, kp=kp, kd=kd
+                )
+                for joint, position, kp, kd in zip(
+                    joint_ids, positions, G1_GROOT_KP, G1_GROOT_KD, strict=True
+                )
+            ],
+        )
 
     @rpc
     def status(self) -> dict[str, Any]:

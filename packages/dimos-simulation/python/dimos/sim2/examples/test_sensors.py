@@ -103,29 +103,32 @@ def test_separate_sensor_modules_run_with_standard_timestamps(deployed_world, co
     sim = deployed_world.get_instance(SimModule)
     camera = deployed_world.get_instance(SimCameraModule)
     lidar = deployed_world.get_instance(SimLidarModule)
-    wait_until(lambda: camera.statistics()["acquisitions"] >= 2, timeout=math.inf)
 
-    def acquired():
-        stats = lidar.statistics()
-        assert not stats["error"], stats
-        return stats["acquisitions"] >= 2
+    def healthy() -> bool:
+        """Fail at once, instead of waiting forever, when physics or a sensor has faulted."""
+        errors = (sim.status()["error"], camera.statistics()["error"], lidar.statistics()["error"])
+        assert errors == ("", "", ""), errors
+        return True
 
-    wait_until(acquired, timeout=math.inf)
+    wait_until(lambda: healthy() and camera.statistics()["acquisitions"] >= 2, timeout=math.inf)
+    wait_until(lambda: healthy() and lidar.statistics()["acquisitions"] >= 2, timeout=math.inf)
     # The deployed IMU believes in the scene's non-Earth gravity, which it reads from the world's USD.
     samples = Queue()
     transport = deployed_world.transports[("imu", Imu)]
     with ExitStack() as cleanup:
         cleanup.callback(transport.stop)
         cleanup.callback(transport.subscribe(samples.put))
-        sample = samples.get()
+        wait_until(lambda: healthy() and not samples.empty(), timeout=math.inf)
+        sample = samples.get_nowait()
     assert sample.linear_acceleration.z == pytest.approx(1.62, abs=1e-6)
     before = sim.inspect()
     sim.submit(command(before, positions=(0.65,)))
     wait_until(
-        lambda: poses_by_id(sim.inspect())["world/world/box_mount/box/box"].position.x > 0.1,
+        lambda: healthy()
+        and poses_by_id(sim.inspect())["world/world/box_mount/box/box"].position.x > 0.1,
         timeout=math.inf,
     )
     count = camera.statistics()["acquisitions"]
-    wait_until(lambda: camera.statistics()["acquisitions"] > count, timeout=math.inf)
+    wait_until(lambda: healthy() and camera.statistics()["acquisitions"] > count, timeout=math.inf)
     assert camera.statistics()["error"] == lidar.statistics()["error"] == ""
     assert sim.status()["error"] == sim.status()["publication_error"] == ""

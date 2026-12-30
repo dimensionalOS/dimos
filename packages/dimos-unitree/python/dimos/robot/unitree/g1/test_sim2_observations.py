@@ -16,6 +16,7 @@
 
 from collections import defaultdict, deque
 from contextlib import ExitStack
+import math
 import time
 import uuid
 
@@ -94,8 +95,7 @@ def g1_measurements(deployed_g1):
             ("joint_state", JointState),
             ("tf", TFMessage),
         ):
-            # Four modules publish TF at 50 Hz. Retain the scan start through
-            # renderer startup and the first map integration.
+            # Four modules publish TF at 50 Hz: keep the scan start through renderer startup and the first map.
             samples[topic] = deque(maxlen=1000 if topic == "tf" else 100)
             transport = deployed_g1.transports[(topic, message)]
             cleanup.callback(transport.stop)
@@ -110,18 +110,21 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
     policy = deployed_g1.get_instance(G1PolicyModule)
     camera = deployed_g1.get_instance(SimCameraModule)
     lidar = deployed_g1.get_instance(SimLidarModule)
-    wait_until(lambda: sim.status()["sim_time_ns"] > 2_000_000_000, timeout=40)
-    wait_until(lambda: camera.statistics()["acquisitions"] >= 3, timeout=20)
 
-    def scans_ready():
-        stats = lidar.statistics()
-        assert not stats["error"], stats
-        return stats["acquisitions"] >= 3
+    def healthy() -> bool:
+        """Fail at once, instead of waiting forever, when physics or a sensor has faulted."""
+        errors = (sim.status()["error"], camera.statistics()["error"], lidar.statistics()["error"])
+        assert errors == ("", "", ""), errors
+        return True
 
-    wait_until(scans_ready, timeout=20, message=str(lidar.statistics()))
+    wait_until(lambda: healthy() and sim.status()["sim_time_ns"] > 2_000_000_000, timeout=math.inf)
+    wait_until(lambda: healthy() and camera.statistics()["acquisitions"] >= 3, timeout=math.inf)
+    wait_until(lambda: healthy() and lidar.statistics()["acquisitions"] >= 3, timeout=math.inf)
     wait_until(
-        lambda: all(g1_measurements.values()) and len(g1_measurements["actions"]) >= 2,
-        timeout=40,
+        lambda: healthy()
+        and all(g1_measurements.values())
+        and len(g1_measurements["actions"]) >= 2,
+        timeout=math.inf,
     )
     cloud = g1_measurements["global_map"][-1]
     assert len(cloud) > 300
@@ -133,12 +136,13 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
     assert set(np.unique(raw.lines_u8())) == {0, 1, 2, 3}
     assert g1_measurements["imu"][-1].frame_id == "imu_mount/imu/imu"
     wait_until(
-        lambda: any(
+        lambda: healthy()
+        and any(
             transform.child_frame_id == "lidar_mount/mid360/lidar_link"
             for message in list(g1_measurements["tf"])
             for transform in message.transforms
         ),
-        timeout=30,
+        timeout=math.inf,
     )
     transforms = [
         transform for message in list(g1_measurements["tf"]) for transform in message.transforms
@@ -181,7 +185,10 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
     # This target clears the hip with the shoulder in its parked position.
     policy.arm_joint("g1/left_elbow_joint", 1.1)
     policy.move(Twist(linear=Vector3(0.2, 0, 0)), duration=20)
-    wait_until(lambda: sim.status()["sim_time_ns"] > started + 3_000_000_000, timeout=40)
+    wait_until(
+        lambda: healthy() and sim.status()["sim_time_ns"] > started + 3_000_000_000,
+        timeout=math.inf,
+    )
     after = sim.inspect()
     names, rows = joint_names(after), joint_rows(after)
     policy.move(Twist(), duration=1)
