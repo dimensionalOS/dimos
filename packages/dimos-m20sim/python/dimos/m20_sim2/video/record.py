@@ -252,9 +252,6 @@ def main() -> None:
         help="the frame the goals are in (the AIC loop scene's root)",
     )
     parser.add_argument(
-        "--settle", type=float, default=8.0, help="seconds of mapping before the first goal"
-    )
-    parser.add_argument(
         "--attempts",
         type=int,
         default=tomllib.loads(PATROL_TOML.read_text())["constants"]["goal_attempts"],
@@ -283,7 +280,7 @@ def main() -> None:
     parser.add_argument(
         "--request",
         default="",
-        help="a request for the orchestrator (e.g. patrol), sent after --settle",
+        help="a request for the orchestrator (e.g. patrol), sent once relocalization first fixes the premap",
     )
     parser.add_argument(
         "--events",
@@ -353,6 +350,7 @@ def main() -> None:
                 drive(vx, wz or 0.0)
 
     events = EventLog(open(args.events, "w")) if args.events else None
+    tf = make_transport("tf", TFMessage)
 
     def event(kind: str, data: Any) -> None:
         if events is not None and not done.is_set():
@@ -410,7 +408,6 @@ def main() -> None:
                 },
             )
         )
-        tf = make_transport("tf", TFMessage)
 
         def on_tf(message: TFMessage) -> None:
             for transform in message.transforms:
@@ -440,6 +437,31 @@ def main() -> None:
             make_transport(topic, NavPath).subscribe(
                 partial(lambda which, path: event("path", path_event(which, path)), which)
             )
+    requests = make_transport("orchestrator_request", String) if args.request else None
+    settling = threading.Lock()
+
+    def settle() -> None:
+        with settling:
+            if settled.is_set():
+                return
+            if requests is not None:
+                requests.publish(String(args.request))
+                event("request", {"request": args.request})
+                logger.info("requested", request=args.request)
+            settled.set()
+
+    def on_fix(message: TFMessage) -> None:
+        if any(
+            transform.frame_id == constants.WORLD_FRAME and transform.child_frame_id == args.frame
+            for transform in message.transforms
+        ):
+            settle()
+
+    # Goals and a request wait for relocalization's first fix (world -> the premap's frame, --frame), when the robot knows where it is on the premap; waypoints, steered on the true pose, need none.
+    if args.goals or args.request:
+        tf.subscribe(on_fix)
+    else:
+        settle()
     observations = make_transport("observations", WorldState)
     unsubscribe = observations.subscribe(on_state)
     goals = [tuple(float(v) for v in goal.split(",")) for goal in args.goals]
@@ -455,7 +477,7 @@ def main() -> None:
         make_transport("nav_status", GoalStatus).subscribe(on_nav_status)
 
     def run_goals() -> None:
-        """Send each goal to the planner once mapping settles, again on a failure up to --attempts tries."""
+        """Send each goal to the planner once relocalization first fixes the premap, again on a failure up to --attempts tries."""
         planner: Any = app.get_module("MLSPlannerNative")
         settled.wait()
         result: int | None = None
@@ -475,17 +497,6 @@ def main() -> None:
         logger.info("goals done", last_status=result)
         done.set()
 
-    requests = make_transport("orchestrator_request", String) if args.request else None
-
-    def settle() -> None:
-        if requests is not None:
-            requests.publish(String(args.request))
-            event("request", {"request": args.request})
-            logger.info("requested", request=args.request)
-        settled.set()
-
-    settling = threading.Timer(args.settle, settle)
-    settling.start()
     goal_runner = threading.Thread(target=run_goals, daemon=True) if goals else None
     if goal_runner is not None:
         goal_runner.start()
@@ -494,7 +505,6 @@ def main() -> None:
         signal.signal(stop, lambda *_: done.set())
     done.wait(seconds)
     done.set()
-    settling.cancel()
     over.put(None)
     if events is not None:
         events.close()
