@@ -39,7 +39,7 @@ from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.description import scene_gravity
 from dimos.sim2.mujoco.names import short_names
 from dimos.sim2.physics.dimsim.scene import PURPOSES, stage_bodies
-from dimos.sim2.physics.interface import JointLayout, LayoutEntity
+from dimos.sim2.projection import LAYOUT, property_row
 from dimos.sim2.state import (
     ANGULAR_ACCELERATION,
     ANGULAR_VELOCITY,
@@ -48,6 +48,7 @@ from dimos.sim2.state import (
     LINEAR_VELOCITY,
     ORIENTATION,
     POSITION,
+    WORLD_PATH,
     Rows,
 )
 from dimos.utils.deno import ensure_deno
@@ -73,11 +74,6 @@ class DimSimControllerConfig(BaseModel):
 
     # The gap kept from obstacles; larger snags less, smaller hugs walls closer.
     offset_m: float = Field(default=0.05, ge=0)
-    # The tallest step a robot climbs, and the narrowest tread it needs to land on.
-    max_step_height_m: float = Field(default=0.25, ge=0)
-    min_step_width_m: float = Field(default=0.15, ge=0)
-    # How far down a robot snaps back to the ground after a step or a slope.
-    ground_snap_m: float = Field(default=0.5, ge=0)
     # The steepest slope a robot climbs.
     max_slope_deg: float = Field(default=45, ge=0, le=90)
     # The largest piece of a turn checked for collisions at once; smaller catches thinner obstacles.
@@ -92,9 +88,7 @@ class DimSimBackend:
     ) -> None:
         self._robots = robots
         self._controller = controller or DimSimControllerConfig()
-        self._layout: JointLayout | None = None
-        # The joints the last read published, which the layout row indexes into; all of them until a read.
-        self._selection: tuple[str, ...] | None = None
+        self._layout: NamedCbor | None = None
         self._world: subprocess.Popen[str] | None = None
 
     def load(self, scene: UsdModel, dt_ns: int) -> None:
@@ -124,17 +118,17 @@ class DimSimBackend:
         self.joint_ids = tuple(n for servo in self._servos.values() for n in servo.names)
         self.driven_joint_ids = self.joint_ids
         self.root_ids = tuple(b["name"] for b in bodies if "mass" in b)
-        layout: list[LayoutEntity] = [
-            (name, self.body_ids.index(servo.tip), list(servo.names), True)
-            for name, servo in self._servos.items()
-        ]
         short = short_names(self.root_ids)
-        layout.extend(
-            (short[name], self.body_ids.index(name), [], False)
-            for name in self.root_ids
-            if short[name] not in self._servos
+        self._layout = property_row(
+            WORLD_PATH,
+            LAYOUT,
+            [[name, self.body_ids.index(servo.tip), True] for name, servo in self._servos.items()]
+            + [
+                [short[name], self.body_ids.index(name), False]
+                for name in self.root_ids
+                if short[name] not in self._servos
+            ],
         )
-        self._layout = JointLayout(layout)
         self._init = dict(
             op="init",
             timestep=dt_ns / 1e9,
@@ -315,7 +309,6 @@ class DimSimBackend:
     def read_joints(self, joint_ids: tuple[str, ...]) -> JointState:
         if not set(joint_ids) <= self._joints.keys():
             raise ValueError("unknown planar joint")
-        self._selection = joint_ids
         count = len(joint_ids)
         return JointState(
             name_length=count,
@@ -331,9 +324,7 @@ class DimSimBackend:
     def read_cbor_observations(self, wall_ns: int) -> list[NamedCbor]:
         if self._layout is None:
             return []
-        return [
-            self._layout.row(self._selection if self._selection is not None else self.joint_ids)
-        ]
+        return [self._layout]
 
     def hold(self, joint_ids: tuple[str, ...]) -> None:
         self._drive(dict.fromkeys(joint_ids, 0.0))
@@ -435,8 +426,6 @@ class DimSimBackend:
             "halfExtents": ((high - low) / 2).tolist(),
             "center": ((high + low) / 2).tolist(),
             "mass": _robot_mass(pxr, prims),
-            # With an anchored root, only x, y and yaw are published, so the world keeps its height.
-            "planar": True,
         }
         return servos, box
 

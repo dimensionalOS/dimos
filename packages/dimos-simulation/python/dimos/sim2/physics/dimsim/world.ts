@@ -30,15 +30,11 @@ interface Robot {
     halfExtents: V3
     center: V3 // the box's center from the root body
     mass: number
-    planar: boolean // its height is no servo's, so it keeps the one it starts at
 }
 
 // The character controller's settings, from the init request (DimSimControllerConfig).
 type Controller = {
     offset_m: number
-    max_step_height_m: number
-    min_step_width_m: number
-    ground_snap_m: number
     max_slope_deg: number
     turn_check_deg: number
 }
@@ -52,7 +48,7 @@ let time = 0
 const named = new Map<string, any>() // entity -> rigid body
 const robots = new Map<
     string,
-    { body: any; collider: any; controller: any; center: V3; halfExtents: V3; yaw: number; linear: V3; angular: V3; planar: boolean }
+    { body: any; collider: any; controller: any; center: V3; halfExtents: V3; yaw: number; linear: V3; angular: V3 }
 >()
 const motions = new Map<string, { velocity: number[]; acceleration: number[] }>() // entity -> its motion after the last timestep
 const awake = new Set<string>() // the entities the last reply held awake
@@ -136,10 +132,6 @@ function addRobot(robot: Robot): void {
     )
     const controller = world.createCharacterController(settings.offset_m)
     controller.setUp({ x: 0, y: 0, z: 1 })
-    if (!robot.planar) {
-        controller.enableAutostep(settings.max_step_height_m, settings.min_step_width_m, true)
-        controller.enableSnapToGround(settings.ground_snap_m)
-    }
     controller.setSlideEnabled(true)
     controller.setMaxSlopeClimbAngle((settings.max_slope_deg * Math.PI) / 180)
     // Walking into a dynamic body pushes it, as hard as a body this heavy would.
@@ -154,7 +146,6 @@ function addRobot(robot: Robot): void {
         yaw: robot.yaw,
         linear: [0, 0, 0],
         angular: [0, 0, 0],
-        planar: robot.planar,
     })
     named.set(robot.id, body)
 }
@@ -185,8 +176,9 @@ function moveRobots(dt: number): void {
     const robotColliders = new Set([...robots.values()].map((robot) => robot.collider.handle))
     const notRobot = (collider: any) => !robotColliders.has(collider.handle)
     for (const robot of robots.values()) {
-        const [vx, vy, vz] = robot.linear
-        const desired = { x: vx * dt, y: vy * dt, z: robot.planar ? 0 : vz * dt + world.gravity.z * dt * dt * 0.5 }
+        const [vx, vy] = robot.linear
+        // A robot's height is no servo's, so it keeps the one it starts at.
+        const desired = { x: vx * dt, y: vy * dt, z: 0 }
         robot.controller.computeColliderMovement(
             robot.collider,
             desired,
@@ -196,7 +188,7 @@ function moveRobots(dt: number): void {
         )
         const shift = robot.controller.computedMovement()
         const at = robot.body.translation()
-        const z = robot.planar ? at.z : at.z + shift.z
+        const z = at.z
         const facing = yawRotation(robot.yaw)
         // Blocked by another robot, it slides along it: the shift's x part alone, else its y part, else it stays.
         const slides = [

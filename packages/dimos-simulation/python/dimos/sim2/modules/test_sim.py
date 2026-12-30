@@ -35,7 +35,7 @@ from dimos.sim2.contacts import CONTACT_STATE
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.pacing import Waker, WallClock
 from dimos.sim2.physics.mujoco import MujocoBackend
-from dimos.sim2.projection import LAYOUT, DeviceState
+from dimos.sim2.projection import DeviceState
 from dimos.sim2.state import (
     PATH,
     POSITION,
@@ -231,11 +231,15 @@ def test_future_action_waits_for_its_time_without_stalling_physics(make_sim, unt
 
 def test_command_expiry_holds_motor_while_physics_continues(make_sim, until, after, command):
     sim = make_sim(joint_ids=(SLIDE,))
-    sim.submit(command(sim.inspect(), positions=(0.6,), ttl=0.1))
+    # A creep takes over a minute to reach the slide's end, so its expiry lands mid-travel even after a stall.
+    creep = dict(positions=(0.0,), velocities=[0.01], kp=0.0, kd=20.0)
+    sim.submit(command(sim.inspect(), **creep))
+    until(lambda: slide(sim.inspect()) > 0.001)
+    sim.submit(command(sim.inspect(), ttl=0.1, **creep))
     until(lambda: sim.status()["expired_targets"] == 1)
     # Holding changes the target, not the velocity, so check a settled hold one simulated second later.
     state = after(sim.inspect(), 500)
-    assert 0 < slide(state) < 0.55
+    assert 0.001 < slide(state) < 0.5
     assert abs(slide(state, velocity=True)) < 0.05
     held = after(state, 100)
     assert joint_rows(held)[:, 0] == pytest.approx(joint_rows(state)[:, 0], abs=0.005)
@@ -603,12 +607,12 @@ def test_incremental_delivery_preserves_independent_full_samples(make_sim):
     "damage", ["missing_source", "negative_time", "negative_start", "empty_window"]
 )
 def test_invalid_action_is_rejected_before_it_can_reserve_a_future_slot(
-    make_sim, until, after, command, damage
+    make_sim, until, after, command, command_horizon_ns, damage
 ):
     sim = make_sim(max_pending_commands=1)
     first = sim.inspect()
     action = command(first)
-    action.apply_at_ns += 5_000_000_000
+    action.apply_at_ns += command_horizon_ns // 2
     if damage == "missing_source":
         action.header.source_id = 0
     if damage == "negative_time":
@@ -622,7 +626,7 @@ def test_invalid_action_is_rejected_before_it_can_reserve_a_future_slot(
     for planner in range(2):
         later = command(first)
         later.header.source_id = hashed_id(f"planner-{planner}")
-        later.apply_at_ns += 5_000_000_000
+        later.apply_at_ns += command_horizon_ns // 2
         sim.submit(later)
     until(handled(sim, 2))
     # Every submitted action has arrived by the next step.
@@ -632,13 +636,15 @@ def test_invalid_action_is_rejected_before_it_can_reserve_a_future_slot(
     assert sim.status()["accepted_commands"] == 0
 
 
-def test_an_immediate_command_runs_while_future_commands_fill_the_queue(make_sim, until, command):
+def test_an_immediate_command_runs_while_future_commands_fill_the_queue(
+    make_sim, until, command, command_horizon_ns
+):
     sim = make_sim(max_pending_commands=2)
     first = sim.inspect()
     for planner in range(3):
         later = command(first)
         later.header.source_id = hashed_id(f"planner-{planner}")
-        later.apply_at_ns += 5_000_000_000
+        later.apply_at_ns += command_horizon_ns // 2
         sim.submit(later)
     sim.submit(command(first))
     until(handled(sim, 2))
@@ -886,9 +892,7 @@ def test_contacts_work_with_a_published_joint_subset(make_sim):
     # Measuring contacts keeps the joint names a world without it has.
     sim = make_sim(joint_ids=(SLIDE,), object_contact_rates={"*": 50})
     state = sim.inspect()
-    layout = next(prop for prop in state.cbor_observations if prop.key == LAYOUT)
-    joints = [joint for row in cbor2.loads(bytes(layout.value)) for joint in row[2]]
-    assert all(0 <= joint < state.joints_length for joint in joints)
+    assert joint_names(state) == [SLIDE]
     DeviceState().apply(state)
 
 
