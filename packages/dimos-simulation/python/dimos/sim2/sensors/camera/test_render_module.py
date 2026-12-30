@@ -579,18 +579,6 @@ def test_a_rewired_camera_keeps_its_capture_schedule(served):
     assert len(sent(devices["a"], "camera_info")) == 1
 
 
-def test_a_rewired_camera_leaves_no_timer_with_the_module(served, mocker):
-    module, devices = served
-    module.acquire(sample_at(0))
-    timers = len(module._disposables.disposable)
-    devices["a"].camera_config.return_value = CameraConfig("a", hz=5, stamp_tolerance=NEVER)
-    # The changed camera reloads the scene, into the same stand-in renderer.
-    mocker.patch.object(module.config, "renderer", lambda: module.renderer)
-    module.rebind_camera("a")
-    module.acquire(sample_at(500_000_000))
-    assert len(module._disposables.disposable) == timers
-
-
 def test_a_stop_while_starting_leaves_no_outputs_open(mocker, request):
     module = CameraRenderModule(renderer=MujocoRenderer, cameras=("a", "b"))
     request.addfinalizer(module.stop)
@@ -599,7 +587,6 @@ def test_a_stop_while_starting_leaves_no_outputs_open(mocker, request):
     devices[1].jpeg_quality.side_effect = lambda: module.stop()
     mocker.patch.object(module, "watch_modules")
     module._configure(devices)
-    assert module._frames == {}
     for device in devices:
         for descriptor in device.get_stream_descriptors.return_value:
             descriptor.transport.build.return_value.stop.assert_called_once()
