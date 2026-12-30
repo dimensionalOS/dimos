@@ -69,6 +69,13 @@ def capture() -> Image:
         return Image.from_numpy(camera.render(), format=ImageFormat.RGB)
 
 
+def red_center(rgb: np.ndarray, threshold: int) -> float | None:
+    r, g, b = rgb.transpose(2, 0, 1)
+    red = (r > threshold) & (r > g) & (r > b) & (g < 60) & (b < 60)
+    cols = np.where(red)[1]
+    return float(cols.mean()) if cols.size else None
+
+
 @dataclass
 class CameraLab:
     frame: Image
@@ -83,10 +90,7 @@ class CameraLab:
         """Return the mean red pixel column x or null. Use a red-channel threshold from 0 to 255."""
         if not 0 <= threshold <= 255:
             raise ValueError("Threshold must be between 0 and 255")
-        r, g, b = self.frame.data.transpose(2, 0, 1)
-        red = (r > threshold) & (r > g) & (r > b) & (g < 60) & (b < 60)
-        cols = np.where(red)[1]
-        return {"x": float(cols.mean()) if cols.size else None}
+        return {"x": red_center(self.frame.data, threshold)}
 
 
 def serve() -> None:
@@ -127,7 +131,6 @@ async def check() -> None:
             raise RuntimeError("No red pixels")
         if (BOX_Y < 0 and x <= 160) or (BOX_Y > 0 and x >= 160):
             raise RuntimeError("Red box on the wrong side")
-        print(f"Red center x={x:.0f} pixels from the left")
         photo = await session.call_tool("front_camera", {})
         if photo.isError or not isinstance(photo.content[0], ImageContent):
             raise RuntimeError("Expected an MCP image")
@@ -135,7 +138,11 @@ async def check() -> None:
         if block.mimeType != "image/jpeg":
             raise ValueError("Expected JPEG")
         jpeg = base64.b64decode(block.data, validate=True)
-        PILImage.open(BytesIO(jpeg), formats=("JPEG",)).load()
+        rgb = np.asarray(PILImage.open(BytesIO(jpeg), formats=("JPEG",)).convert("RGB"))
+        jpeg_x = red_center(rgb, 100)
+        if jpeg_x is None or (jpeg_x > 160) != (x > 160):
+            raise RuntimeError("JPEG does not show the red box on the expected side")
+        print(f"Red center x={x:.0f} pixels from the left")
         Path("front.jpg").write_bytes(jpeg)
         print(block.type, block.mimeType, len(jpeg), "bytes saved to front.jpg")
 
@@ -155,7 +162,7 @@ Use two terminals in the same folder. For concurrent readers, use a separate fol
 
 1. In the activated terminal, run `python camera_lab.py serve`. Wait for the server to finish starting on `127.0.0.1`. If the port is busy, choose another. Keep this unauthenticated server on a trusted Mac. Never forward the port.
 2. In the second terminal, run `.venv/bin/python camera_lab.py`. The client matches the server name against `camera-run.txt` and checks the tool list before calling either skill. This catches mix-ups between runs. It provides no authentication.
-3. Open the new `front.jpg`. The red box should be on the right. Expect a center near x=245, past the midpoint of the 320-pixel image. The check decodes the whole JPEG before saving it, so if you don't see `bytes saved to front.jpg` in the terminal, the file may be left over from an earlier run.
+3. Open the new `front.jpg`. The red box should be on the right. Expect a center near x=245, past the midpoint of the 320-pixel image. The check decodes the whole JPEG with Pillow and confirms that its red center is on the expected side before saving it, so if you don't see `bytes saved to front.jpg` in the terminal, the file may be left over from an earlier run.
 
 ## Try it with your coding agent
 
