@@ -77,10 +77,9 @@ def backend(mujoco_usd, world):
 
 @pytest.fixture
 def poses(backend, world):
-    def capture(time_ns=0, epoch=0):
+    def capture(time_ns=0):
         header = SampleHeader(
             clock_id=hashed_id("test"),
-            epoch=epoch,
             time_ns=time_ns,
             source_id=hashed_id("sim/observations"),
             frame_id="world",
@@ -193,7 +192,6 @@ def command(world):
         return ActionCommand(
             header=SampleHeader(
                 clock_id=header.clock_id,
-                epoch=header.epoch,
                 time_ns=header.time_ns,
                 source_id=hashed_id("test"),
                 sequence=header.sequence,
