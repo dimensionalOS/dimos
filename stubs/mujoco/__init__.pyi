@@ -200,6 +200,7 @@ class mjtTextureRole:
 class mjtLightType:
     mjLIGHT_DIRECTIONAL: int
     mjLIGHT_SPOT: int
+    mjLIGHT_POINT: int
 
 class mjtJoint:
     mjJNT_FREE: int

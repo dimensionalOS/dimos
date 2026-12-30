@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, PositiveFloat, PositiveInt
 from reactivex import interval
+from reactivex.abc import DisposableBase
 
 from dimos.utils.logging_config import setup_logger
 
@@ -62,16 +63,25 @@ class PublicationRate:
         self._lock = Lock()
         self._since: float | None = None
         self._published = 0
+        self._stopped = False
+        self._timer: DisposableBase | None = None
 
     def begin(self) -> None:
         """Arm once input is available; loading assets does not count as lost throughput."""
         with self._lock:
-            if self._since is not None:
+            if self._since is not None or self._stopped:
                 return
             self._since = monotonic()
-            self._module.register_disposable(
-                interval(self._window_s).subscribe(lambda _: self._check())
-            )
+            self._timer = interval(self._window_s).subscribe(lambda _: self._check())
+            self._module.register_disposable(self._timer)
+
+    def stop(self) -> None:
+        """Stop judging this output, as when it is no longer served."""
+        with self._lock:
+            self._stopped = True
+            timer, self._timer = self._timer, None
+        if timer is not None:
+            timer.dispose()
 
     def published(self) -> None:
         with self._lock:
