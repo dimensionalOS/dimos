@@ -84,7 +84,7 @@ def test_a_plain_scene_slides_with_the_same_friction_as_a_mounted_one(
         "scene.usda": _SCENE,
     }.items():
         (tmp_path / name).write_text(text)
-    plain = build_scene(UsdModel.from_file(tmp_path / "scene.usda")).compile()
+    plain = build_scene(UsdModel.from_file(tmp_path / "scene.usda"), 2_000_000).compile()
     mounted = compile_world(tmp_path / "scene.usda").compile()
     for geom in ("/scene/floor", "/scene/crate/box"):
         assert plain.geom(geom).friction[0] == pytest.approx(mounted.geom(geom).friction[0])

@@ -82,7 +82,7 @@ def test_renamed_joints_keep_their_tendon_and_actuators_sharing_a_joint_keep_the
 ) -> None:
     scene = tmp_path / "arm.usda"
     scene.write_text(_ARM)
-    model = build_scene(UsdModel.from_file(scene)).compile()
+    model = build_scene(UsdModel.from_file(scene), 2_000_000).compile()
     assert model.ntendon == 1
     wrapped = [model.joint(int(model.wrap_objid[index])).name for index in range(model.nwrap)]
     assert wrapped == ["arm/elbow", "arm/wrist"]
@@ -110,7 +110,7 @@ def test_a_scene_opened_by_a_relative_path_keeps_its_referenced_geometry(
     )
     (tmp_path / "elsewhere").mkdir()
     monkeypatch.chdir(tmp_path / "elsewhere")
-    model = build_scene(UsdModel.from_file("../scenes/room.usda")).compile()
+    model = build_scene(UsdModel.from_file("../scenes/room.usda"), 2_000_000).compile()
     assert model.geom("/room/crate/box").type == mujoco.mjtGeom.mjGEOM_BOX
 
 

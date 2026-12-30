@@ -26,10 +26,18 @@ from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.contacts import CONTACT_STATE
-from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
-from dimos.sim2.state import PATH, WORLD_ID, body_names, hashed_id, joint_names, joint_rows
+from dimos.sim2.state import (
+    PATH,
+    POSITION,
+    WORLD_ID,
+    body_names,
+    body_rows,
+    hashed_id,
+    joint_names,
+    joint_rows,
+)
 
 SLIDE = "world/world/left_mount/cartesian_pusher/joints/slide_x"
 
@@ -88,6 +96,11 @@ def advance(module: SimModule, steps: int = 1) -> None:
 def slide(state: WorldState, *, velocity: bool = False) -> float:
     """The left pusher's slide position (or velocity) in ``state``."""
     return float(joint_rows(state)[joint_names(state).index(SLIDE), 1 if velocity else 0])
+
+
+def position(state: WorldState, body: str) -> list[float]:
+    """The xyz position of ``body`` in ``state``."""
+    return body_rows(state)[body_names(state).index(body), POSITION].tolist()
 
 
 def extensions(state: WorldState) -> list[CborObservation]:
@@ -227,8 +240,7 @@ def test_place_is_atomic_and_does_not_restart_time(make_sim):
             (0.2, 0.2, 0.4, 0, 0, 0, 1),
         )
     placed = sim.place("world/world/box_mount/box/box", (0.2, 0.2, 0.4, 0, 0, 0, 1))
-    position = poses_by_id(placed)["world/world/box_mount/box/box"].position
-    assert (position.x, position.y, position.z) == pytest.approx((0.2, 0.2, 0.4))
+    assert position(placed, "world/world/box_mount/box/box") == pytest.approx((0.2, 0.2, 0.4))
     assert placed.header.epoch == before.header.epoch
     assert placed.header.time_ns >= before.header.time_ns
 
@@ -238,7 +250,7 @@ def test_placement_reaches_observers_without_a_controller(make_sim) -> None:
     sim = make_sim(on_observations=samples.put, observation_hz=50)
     box = "world/world/box_mount/box/box"
     before = samples.get()
-    assert poses_by_id(before)[box].position.x != pytest.approx(0.2)
+    assert position(before, box)[0] != pytest.approx(0.2)
     placed = sim.place(box, (0.2, 0.2, 0.4, 0, 0, 0, 1))
     # Skip samples still in transit from before the placement.
     after = samples.get()
@@ -246,8 +258,7 @@ def test_placement_reaches_observers_without_a_controller(make_sim) -> None:
         after = samples.get()
     assert after.header.epoch == before.header.epoch
     assert after.header.time_ns > placed.header.time_ns
-    position = poses_by_id(after)[box].position
-    assert (position.x, position.y) == pytest.approx((0.2, 0.2))
+    assert position(after, box)[:2] == pytest.approx((0.2, 0.2))
     assert sim.status()["accepted_commands"] == 0
 
 
@@ -280,9 +291,8 @@ def test_complete_state_replaces_extensions_and_keeps_one_acquisition(stepped, c
     assert second.model_revision == first.model_revision
     assert list(second.body_ids) == list(first.body_ids)
     assert body_names(second) == body_names(first)
-    assert poses_by_id(second)[
-        "world/world/left_mount/cartesian_pusher/base_link/carriage"
-    ].position.x == pytest.approx(-0.4 + slide(second))
+    carriage = "world/world/left_mount/cartesian_pusher/base_link/carriage"
+    assert position(second, carriage)[0] == pytest.approx(-0.4 + slide(second))
 
 
 class CommandMujocoBackend(MujocoBackend):

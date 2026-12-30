@@ -115,7 +115,7 @@ class MujocoBackend:
         else:
             # Readers of the world need its layout row even with no robot in it.
             self._layout = Mounts(self.model, [], {}, self.joint_ids, self.body_ids).layout
-            # The compiled joints carry their tf frame names (see _bind_names), not their prim paths.
+            # The compiled joints carry their tf frame names (see bind_names), not their prim paths.
             prims = world_frame_prims(open_stage(scene.usd, root=scene.asset_root))
             frames = {path.lstrip("/"): name for name, path in prims.items()}
             self._initial = {

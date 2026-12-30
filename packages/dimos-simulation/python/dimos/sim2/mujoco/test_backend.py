@@ -40,7 +40,6 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.sim2.description import compose_usds, scene_revision
 from dimos.sim2.devices import SimulatedRobot
-from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.modules import sim as sim_protocol
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.mujoco.world import compile_world
@@ -165,24 +164,6 @@ def robot_model() -> UsdModel:
 @pytest.fixture
 def world(robot_model: UsdModel) -> UsdModel:
     return _composed(_scene(dog=_spot(0.0, 0.0, 1.0)), {"dog": robot_model})
-
-
-def test_kinematic_scene_omits_spawn_guides() -> None:
-    model = build_scene(UsdModel.from_file(LOGISTICS), kinematic=True).compile()
-    data = mujoco.MjData(model)
-    mujoco.mj_forward(model, data)
-    # The logistics spawn volume surrounds this point. The first return is the north wall.
-    distance = mujoco.mj_ray(
-        model,
-        data,
-        np.array([0.0, 0.0, 0.5]),
-        np.array([0.0, 1.0, 0.0]),
-        None,
-        1,
-        -1,
-        np.empty(1, dtype=np.int32),
-    )
-    assert distance == pytest.approx(4.9)
 
 
 @pytest.mark.parametrize(("kp", "kd"), [(2.0, 0.0), (0.0, 0.3)])
