@@ -511,13 +511,14 @@ def test_office_ceiling_panels_and_recessed_lights_share_one_renderer(poses, wor
 
 def test_a_cancelled_renderer_launches_no_worker_until_closed(world):
     renderer = MujocoRenderer()
+    cameras = (view("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"),)
     try:
         renderer.cancel()
         with pytest.raises(RuntimeError, match="cancelled"):
-            renderer.load(world, (CameraConfig("camera"),))
+            renderer.load(world, cameras)
         assert renderer.pid is None
         renderer.close()
-        renderer.load(world, (CameraConfig("camera"),))
+        renderer.load(world, cameras)
         assert renderer.pid is not None
     finally:
         renderer.close()
