@@ -15,15 +15,19 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from dimos.m20_sim2.modules.slam import deskew
+from dimos.m20_sim2.modules.slam import deskew, stamp_ns_of
+
+# The index of the sweep start's pose in tilting_sweep's history.
+START = 2
 
 
-def test_a_sweep_cast_while_the_lidar_tilts_lands_flat_on_flat_ground_once_deskewed() -> None:
-    # A lidar 1 m over the floor (z = 0) rolls 6 degrees over a 100 ms sweep, its pose sampled every 5 ms of a sim at half real time.
-    stamp_ns = 1_000_000_000
-    sim_times_ns = np.arange(0, 105_000_000, 5_000_000, dtype=np.int64)
+def tilting_sweep(stamp_ns: int):
+    """A lidar 1 m over the floor (z = 0) rolls 6 degrees, speeding up, over a 100 ms sweep from ``stamp_ns``, its pose sampled every 5 ms of a sim at half real time, its rays cast as LidarSweep casts them."""
+    # the history reaches 10 ms back before the sweep, as a running sim's does
+    sim_times_ns = np.arange(-10_000_000, 105_000_000, 5_000_000, dtype=np.int64)
     times_ns = stamp_ns + 2 * sim_times_ns
-    rolls = np.radians(6.0) * sim_times_ns / 100e6
+    # speeding up, so a pose one sample off does not cancel out
+    rolls = np.radians(6.0) * (sim_times_ns / 100e6) ** 2
     quats = Rotation.from_euler("x", rolls[:, None]).as_quat()
     positions = np.tile([0.0, 0.0, 1.0], (len(times_ns), 1))
     # Rays fan out ahead and down, each fired at its own time and cast, as LidarSweep casts, from the pose held at its 20 ms step's start.
@@ -43,9 +47,17 @@ def test_a_sweep_cast_while_the_lidar_tilts_lands_flat_on_flat_ground_once_deske
     world_rays = rotation.apply(rays)
     hits = positions[held] + world_rays * (-positions[held, 2:3] / world_rays[:, 2:3])
     points = rotation.inv().apply(hits - positions[held]).astype(np.float32)
+    return points, offsets_ns, times_ns, sim_times_ns, positions, quats, motion_period_ns
+
+
+def test_a_sweep_cast_while_the_lidar_tilts_lands_flat_on_flat_ground_once_deskewed() -> None:
+    stamp_ns = 1_000_000_000
+    points, offsets_ns, times_ns, sim_times_ns, positions, quats, motion_period_ns = tilting_sweep(
+        stamp_ns
+    )
 
     def floor_z(cloud: np.ndarray) -> np.ndarray:
-        return Rotation.from_quat(quats[0]).apply(cloud)[:, 2] + positions[0, 2]
+        return Rotation.from_quat(quats[START]).apply(cloud)[:, 2] + positions[START, 2]
 
     def deskewed(period_ns: int) -> np.ndarray:
         return deskew(
@@ -58,3 +70,26 @@ def test_a_sweep_cast_while_the_lidar_tilts_lands_flat_on_flat_ground_once_deske
     assert np.abs(floor_z(deskewed(1))).max() > 0.01
     # ... and deskewed with the poses the sweep was cast from, every point lands on it.
     np.testing.assert_allclose(floor_z(deskewed(motion_period_ns)), 0.0, atol=1e-4)
+
+
+def test_a_unix_time_stamp_sent_as_float_seconds_still_finds_the_cast_poses() -> None:
+    # This Unix time comes back from float seconds 128 ns early: the bucket starts must still find their poses.
+    cast_stamp_ns = 1_766_000_000_123_456_128
+    points, offsets_ns, times_ns, sim_times_ns, positions, quats, motion_period_ns = tilting_sweep(
+        cast_stamp_ns
+    )
+    stamp_ns, slack_ns = stamp_ns_of(cast_stamp_ns / 1e9, rounding_slack_ns=0)
+    assert stamp_ns != cast_stamp_ns
+    deskewed = deskew(
+        points,
+        offsets_ns,
+        stamp_ns,
+        times_ns,
+        sim_times_ns,
+        positions,
+        quats,
+        motion_period_ns,
+        slack_ns,
+    )
+    floor_z = Rotation.from_quat(quats[START]).apply(deskewed)[:, 2] + positions[START, 2]
+    np.testing.assert_allclose(floor_z, 0.0, atol=1e-4)

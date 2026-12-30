@@ -267,9 +267,10 @@ class M20ControllerSim(M20Body):
 
     @rpc
     def undock(self) -> None:
-        """Leave the charger."""
+        """Leave the charger and stand ready to navigate, as the real controller's undock() ends in standup()."""
         with self._lock:
             self._battery.docked = False
+            self._lying = False
         logger.info("M20 controller sim: undocked", percentage=self._battery.percentage)
 
     @rpc

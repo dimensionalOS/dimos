@@ -98,7 +98,13 @@ def test_h264_twin_sends_decodable_frames_at_its_bitrate_with_a_keyframe_a_secon
             for f in decoder.decode(av.Packet(p))
         ]
         assert len(decoded) == len(frames) - start
-        assert min(_psnr(a, b) for a, b in zip(decoded, frames[start:], strict=True)) > 30
+        assert (
+            min(
+                _psnr(decoded_frame, original_frame)
+                for decoded_frame, original_frame in zip(decoded, frames[start:], strict=True)
+            )
+            > 30
+        )
 
 
 def test_m20_camera_rejects_a_size_h264_cannot_encode():

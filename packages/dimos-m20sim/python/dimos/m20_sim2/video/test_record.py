@@ -29,6 +29,7 @@ from dimos.m20_sim2.video.record import (
     load_recording,
     path_event,
     save_recording,
+    start_streaming,
     wait_for_goal_end,
     write_cloud,
 )
@@ -121,6 +122,23 @@ def test_a_replaced_goals_preempted_is_not_the_new_goals_end() -> None:
     over.put((GoalStatus.PREEMPTED, 10, 5))
     over.put((GoalStatus.SUCCEEDED, 11, 7))
     assert wait_for_goal_end(over, Time(11, 7)) == GoalStatus.SUCCEEDED
+
+
+def test_a_goal_stamp_rounded_by_go_to_matches_the_truncated_one_nav_status_sends() -> None:
+    over: Queue[tuple[int, int, int] | None] = Queue()
+    over.put((GoalStatus.ABORTED, 1766000000, 99999904))
+    assert wait_for_goal_end(over, Time(1766000000, 99999905)) == GoalStatus.ABORTED
+
+
+def test_a_new_recording_over_an_old_one_loads_as_the_new_run(tmp_path: Path) -> None:
+    out = tmp_path / "run.rec"
+    save_recording(
+        out,
+        {"usd": "#usda 1.0\n", "states": [b"old"], "commands": [], "status": {}, "hz": 30.0},
+    )
+    with start_streaming(out, "#usda 1.0\n", 30.0) as streamed:
+        streamed.write(struct.pack("<I", 3) + b"new")
+    assert load_recording(out)["states"] == [b"new"]
 
 
 def test_an_event_after_the_log_closes_is_dropped(tmp_path: Path) -> None:

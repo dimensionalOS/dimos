@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+import math
 from typing import Any
 
 import numpy as np
@@ -27,7 +28,6 @@ from scipy.spatial.transform import Rotation
 
 from dimos.core.stream import In, Out
 from dimos.core.tf_module import TfModule, TfModuleConfig
-from dimos.m20_sim2.modules.controller import M20ControllerSimConfig
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -52,6 +52,11 @@ from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.frames import usd_frame_pose
 
 logger = setup_logger()
+
+
+def stamp_ns_of(ts: float, rounding_slack_ns: int) -> tuple[int, int]:
+    """A sweep's float-seconds stamp in ns, and how far that can be off the ns it was cast at: a float's spacing at a Unix time is a few hundred ns, plus ``rounding_slack_ns``."""
+    return round(ts * 1e9), rounding_slack_ns + math.ceil(np.spacing(ts) * 1e9)
 
 
 def deskew(
@@ -103,8 +108,8 @@ class SimSlamConfig(TfModuleConfig):
     map_prim: str
     # How many Airy sweeps back the lidar pose history reaches; a slower machine, whose sweeps arrive later, needs more.
     history_sweeps: int = Field(default=2, ge=1)
-    # The Airys' motion_hz (each sweep holds the body's pose this often), so the deskew holds the same poses; the M20 blueprint casts at the controller's rate.
-    motion_hz: float = Field(default=M20ControllerSimConfig.model_fields["rate_hz"].default, gt=0)
+    # The Airys' motion_hz (each sweep holds the body's pose this often), so the deskew holds the same poses: set it to theirs.
+    motion_hz: float = Field(gt=0)
     # How far (ns) a sweep's firing times may be off the sim's after rounding to wall ns; a sim far faster than real time stretches the rounding.
     rounding_slack_ns: int = Field(default=10, ge=0)
 
@@ -202,7 +207,7 @@ class SimSlam(TfModule):
         while self._pending and self._poses:
             cloud = self._pending[0]
             offsets = cloud.offset_times_u32()
-            stamp_ns = round(cloud.ts * 1e9)
+            stamp_ns, slack_ns = stamp_ns_of(cloud.ts, self.config.rounding_slack_ns)
             if offsets is None or len(offsets) == 0:
                 self._pending.popleft()
                 self.deskewed_cloud.publish(cloud)
@@ -234,7 +239,7 @@ class SimSlam(TfModule):
                 rows[:, POSITION],
                 rows[:, ORIENTATION],
                 round(1e9 / self.config.motion_hz),
-                self.config.rounding_slack_ns,
+                slack_ns,
             )
             self.deskewed_cloud.publish(
                 PointCloud2.from_numpy(points, frame_id=frame, timestamp=cloud.ts)

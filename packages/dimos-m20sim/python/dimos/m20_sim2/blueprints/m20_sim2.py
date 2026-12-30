@@ -348,8 +348,8 @@ def patrol_loop_m() -> float:
     """The straight length of one lap of the patrol's stops, back to the first."""
     stops = [AIC_LOCATIONS.locations[name] for name in patrol_constants()["goals"]]
     return sum(
-        math.dist((a.x, a.y), (b.x, b.y))
-        for a, b in zip(stops, stops[1:] + stops[:1], strict=False)
+        math.dist((stop.x, stop.y), (next_stop.x, next_stop.y))
+        for stop, next_stop in zip(stops, stops[1:] + stops[:1], strict=False)
     )
 
 

@@ -294,6 +294,16 @@ def test_lying_it_stops_and_drops_cmd_vel_until_it_stands(twin, monkeypatch):
     assert twin._command[0] == pytest.approx(0.6)
 
 
+def test_undocking_after_resting_on_the_charger_walks_again(twin, monkeypatch):
+    # a depleted robot lies down on the charger, charges, then undocks: undock() stands it, as the real one's does
+    twin._where = CHARGER
+    assert twin.liedown()
+    twin.dock()
+    twin.undock()
+    drive(twin, monkeypatch, 0.6)
+    assert twin._command[0] == pytest.approx(0.6)
+
+
 @pytest.mark.skipif(
     not (real.policy_dir() / "golden.json").is_file()
     or not (real.policy_dir() / "policy_m20_5.onnx").is_file(),

@@ -108,9 +108,9 @@ def _triangles(prim: Usd.Prim, world: NDArray[np.float64]) -> NDArray[np.int64]:
     indices = np.asarray(mesh.GetFaceVertexIndicesAttr().Get() or [], dtype=np.int64)
     starts = np.r_[0, np.cumsum(counts)[:-1]] if len(counts) else np.zeros(0, dtype=np.int64)
     fans = [
-        (indices[s], indices[s + k], indices[s + k + 1])
-        for s, n in zip(starts, counts, strict=True)
-        for k in range(1, n - 1)
+        (indices[start], indices[start + corner], indices[start + corner + 1])
+        for start, count in zip(starts, counts, strict=True)
+        for corner in range(1, count - 1)
     ]
     triangles = np.asarray(fans, dtype=np.int64).reshape(-1, 3)
     left_handed = mesh.GetOrientationAttr().Get() == UsdGeom.Tokens.leftHanded
@@ -385,18 +385,20 @@ def simplify_colliders(
     if not stage.GetPrimAtPath(holder):
         UsdGeom.Scope.Define(stage, holder)
     merged = _merge_boxes(boxes, policy.merge_tolerance_m, policy.merge_tolerance_rad)
-    for n, box in enumerate(merged):
-        _author_box(stage, holder.AppendChild(f"box{n:05d}"), box, policy.hull_min_extent_m / 2)
+    for box_index, box in enumerate(merged):
+        _author_box(
+            stage, holder.AppendChild(f"box{box_index:05d}"), box, policy.hull_min_extent_m / 2
+        )
     counts["boxes"] = len(merged)
-    for n, (points, hull) in enumerate(hulls):
-        _author_hull(stage, holder.AppendChild(f"hull{n:05d}"), points, hull)
+    for hull_index, (points, hull) in enumerate(hulls):
+        _author_hull(stage, holder.AppendChild(f"hull{hull_index:05d}"), points, hull)
     counts["hulls"] = len(hulls)
     if ground:
         tiles = _ground_tiles(np.concatenate(ground), low, high, policy)
-        for n, (origin, heights) in enumerate(tiles):
+        for tile_index, (origin, heights) in enumerate(tiles):
             author_heightfield(
                 stage,
-                holder.AppendChild(f"ground{n:05d}"),
+                holder.AppendChild(f"ground{tile_index:05d}"),
                 origin,
                 policy.support_sample_m,
                 heights,

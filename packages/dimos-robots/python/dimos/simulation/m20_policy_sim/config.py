@@ -95,9 +95,14 @@ def real_steer_axes(cfg: dict[str, Any], gait: int, velocity: Any) -> np.ndarray
         ax, ay = float(abs(x)), float(abs(y))
         to, frm = steer["rescale_to"], steer["rescale_from"]
         if ax < to and ay < to and (ax >= frm or ay >= frm):
-            k = f32(to / (ax if abs(y) <= abs(x) else ay))
-            x, y = f32(x * k), f32(y * k)
-    return np.array([float(f32(float(a) / d)) for a, d in zip((x, y, wz), divisor, strict=True)])
+            scale = f32(to / (ax if abs(y) <= abs(x) else ay))
+            x, y = f32(x * scale), f32(y * scale)
+    return np.array(
+        [
+            float(f32(float(axis) / axis_divisor))
+            for axis, axis_divisor in zip((x, y, wz), divisor, strict=True)
+        ]
+    )
 
 
 def tile(values: Any, n: int) -> np.ndarray:

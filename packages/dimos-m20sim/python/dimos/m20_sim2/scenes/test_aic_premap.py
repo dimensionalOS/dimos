@@ -21,7 +21,8 @@ import pytest
 
 from dimos.m20_sim2.scenes import aic_premap
 from dimos.m20_sim2.scenes.aic_locations import Location
-from dimos.m20_sim2.scenes.aic_premap import AIC_MAP_NAME, write_premap
+from dimos.m20_sim2.scenes.aic_premap import AIC_MAP_NAME, AIC_PREMAP, write_premap
+from dimos.m20_sim2.scenes.modules.aic_loop import AIC_LOOP_DIR
 from dimos.mapping.relocalization.utils import map_cloud_stream, stream_key
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
@@ -57,3 +58,28 @@ def test_a_failed_premap_write_keeps_the_last_good_map(tmp_path: Path, monkeypat
     with pytest.raises(RuntimeError):
         write_premap(out, POINTS, CHARGER)
     assert out.read_bytes() == b"last good map"
+
+
+def test_the_premap_is_named_after_the_scene_version_it_maps() -> None:
+    assert AIC_PREMAP.startswith(AIC_LOOP_DIR)
+
+
+def test_a_premap_written_while_another_is_being_written_leaves_both_whole(
+    tmp_path: Path, monkeypatch
+) -> None:
+    out = tmp_path / "loop.db"
+    real_named_pose = aic_premap.named_pose
+    nested: list[bool] = []
+
+    def write_another_meanwhile(*args: object):
+        if not nested:
+            nested.append(True)
+            write_premap(out, POINTS[:1], CHARGER)
+        return real_named_pose(*args)
+
+    monkeypatch.setattr(aic_premap, "named_pose", write_another_meanwhile)
+    write_premap(out, POINTS, CHARGER)
+    assert not [path for path in tmp_path.iterdir() if "building" in path.name]
+    with SqliteStore(path=out, read_only=True) as store:
+        cloud = store.stream(stream_key(map_cloud_stream(AIC_MAP_NAME)), PointCloud2).first().data
+        assert len(cloud.as_numpy()[0]) == len(POINTS)
