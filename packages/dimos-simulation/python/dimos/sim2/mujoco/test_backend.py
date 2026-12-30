@@ -415,7 +415,7 @@ def test_held_free_base_needs_an_accepted_action_before_stepping(
         reader = DeviceState()
         initial = backend.data.qpos.copy()
         for _ in range(10):
-            module._step()
+            module._step(module._tick())
         np.testing.assert_array_equal(initial, backend.data.qpos)
         sample = module._inspect()
         assert sample.header.sequence == 10
@@ -436,13 +436,15 @@ def test_held_free_base_needs_an_accepted_action_before_stepping(
         packet = reader.action(target, valid_for_ns=5 * module.config.dt_ns)
         packet.duration_ns = 0
         module.submit(packet)
-        module._apply_commands()
-        module._step()
+        now_ns = module._tick()
+        module._apply_commands(now_ns)
+        module._step(now_ns)
         np.testing.assert_array_equal(initial, backend.data.qpos)
         module.submit(reader.action(target, valid_for_ns=5 * module.config.dt_ns))
         for _ in range(8):
-            module._apply_commands()
-            module._step()
+            now_ns = module._tick()
+            module._apply_commands(now_ns)
+            module._step(now_ns)
         assert module.status()["accepted_commands"] == 1
         assert module.status()["expired_targets"] == 1
         assert backend.data.ctrl[backend.model.actuator("dog/neck").id] == 0.0
