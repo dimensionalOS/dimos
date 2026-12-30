@@ -24,8 +24,9 @@ from dimos.m20_sim2.blueprints.m20_sim2 import m20_twins
 from dimos.m20_sim2.scenes.modules.aic_loop import AicLoop
 from dimos.m20_sim2.sensors.modules.airy import M20AirySim, M20AirySimConfig
 from dimos.m20_sim2.sensors.modules.lidar_render import M20LidarRenderModule
-from dimos.sim2.conftest import backend, mujoco_usd, poses, world  # noqa: F401
+from dimos.sim2.conftest import backend, mujoco_usd, world  # noqa: F401
 from dimos.sim2.sensors.lidar.airy import AiryScan
+from dimos.sim2.sensors.lidar.conftest import STEP_NS, poses  # noqa: F401
 from dimos.sim2.state import (
     body_ids,
     body_names,
@@ -70,8 +71,11 @@ class Recorder:
 @pytest.mark.parametrize("caster", ["embree", "gpu"])
 def test_one_renderer_casts_both_airys_as_a_renderer_each_does(world, poses, request, caster):
     sides = ("left", "right")
-    shared = M20LidarRenderModule(lidars=sides, lidar_backend=caster)
-    alone = {side: M20LidarRenderModule(lidars=(side,), lidar_backend=caster) for side in sides}
+    shared = M20LidarRenderModule(lidars=sides, lidar_backend=caster, sim_step_ns=STEP_NS)
+    alone = {
+        side: M20LidarRenderModule(lidars=(side,), lidar_backend=caster, sim_step_ns=STEP_NS)
+        for side in sides
+    }
     got = {side: Recorder() for side in sides}
     expected = {side: Recorder() for side in sides}
     for side in sides:
@@ -83,7 +87,7 @@ def test_one_renderer_casts_both_airys_as_a_renderer_each_does(world, poses, req
         request.addfinalizer(module.close_sensor)
     # Two sweeps, both lidars sliding along x, 2 ms a sample.
     for tick in range(101):
-        sample = poses(tick * 2_000_000)
+        sample = poses(tick * STEP_NS)
         rows = body_rows(sample)
         for side in sides:
             rows[body_names(sample).index(lidar_frame(side)), 0] += tick * 0.002
