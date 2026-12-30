@@ -83,7 +83,7 @@ unitree_g1_sim2 = autoconnect(
     SimModule.blueprint(
         backend=MujocoBackend,
         observation_hz=200,
-        # GR00T joins its readings on 20 ms boundaries of the sim's own clock.
+        # Fixed steps that never drop sim time, so each of GR00T's 20 ms periods gets its readings.
         wall_time=False,
     ),
     SimJointEncoderModule.blueprint(sensor=ENCODERS, publish_sim_time=True),

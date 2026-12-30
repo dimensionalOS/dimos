@@ -17,7 +17,6 @@ import contextlib
 from pathlib import Path
 import threading
 from typing import Any
-from unittest.mock import patch
 import uuid
 
 import mujoco
@@ -118,18 +117,14 @@ class Stepped(MujocoBackend):
         self.load(scene, STEP_NS)
 
     def frame(self) -> WorldState:
-        """One complete acquisition, stamped on the given wall origin when there is one."""
+        """One complete acquisition, stamped at its sim time past the given wall origin (0 without one)."""
         self._sequence += 1
         header = SampleHeader(
-            time_ns=round(self.data.time * 1e9),
+            time_ns=(self.wall_origin_ns or 0) + round(self.data.time * 1e9),
             source_id=hashed_id("eval"),
             sequence=self._sequence,
         )
-        if self.wall_origin_ns is None:
-            return capture(self, header, self._revision)
-        stamp = self.wall_origin_ns + header.time_ns
-        with patch("dimos.sim2.physics.interface.time.time_ns", return_value=stamp):
-            return capture(self, header, self._revision)
+        return capture(self, header, self._revision)
 
     def advance(
         self,
@@ -407,8 +402,11 @@ def _pose(world: DeviceState, path: str) -> NDArray[np.float64]:
     return pose
 
 
-def test_held_free_base_needs_an_accepted_action_before_stepping(world, robot_model):
+def test_held_free_base_needs_an_accepted_action_before_stepping(
+    world, robot_model, wall_follows_steps
+):
     module = SimModule(backend=MujocoBackend, scene=world)
+    wall_follows_steps(module)
     backend = module._backend
     assert isinstance(backend, MujocoBackend)
     backend.configure_mounts([SimulatedRobot("dog", robot_model, held_until_commanded=True)], {})
@@ -421,7 +419,7 @@ def test_held_free_base_needs_an_accepted_action_before_stepping(world, robot_mo
             module._step()
         np.testing.assert_array_equal(initial, backend.data.qpos)
         sample = module._inspect()
-        assert sample.header.time_ns == 10 * module.config.dt_ns
+        assert sample.header.sequence == 10
         # A suspended robot is at rest before the first command, not in free fall.
         np.testing.assert_allclose(body_rows(sample)[:, LINEAR_ACCELERATION], 0, atol=1e-9)
         reader.apply(sample)
@@ -454,30 +452,27 @@ def test_held_free_base_needs_an_accepted_action_before_stepping(world, robot_mo
         module.stop()
 
 
-def test_wall_corrections_never_shift_action_time_or_renew_old_sensor_packets(
-    world, robot_model, mocker
+def test_actions_are_scheduled_at_the_sample_stamp_and_old_packets_never_renew_it(
+    world, robot_model
 ):
     with contextlib.closing(Stepped(world, [SimulatedRobot("dog", robot_model)])) as backend:
-        clock = mocker.patch(
-            "dimos.sim2.physics.interface.time.time_ns", return_value=10_000_000_000
-        )
+        backend.wall_origin_ns = 10_000_000_000
         reader = DeviceState()
         before = backend.frame()
         reader.apply(before)
-        assert reader.time == 10.0
-        clock.return_value -= 256_000_000
+        assert reader.ts == measured_ns(before) == before.header.time_ns
         backend.advance(1)
         after = backend.frame()
         reader.apply(after)
-        assert reader.ts == measured_ns(after) == clock.return_value
+        assert reader.ts == measured_ns(after) == after.header.time_ns
         assert after.header.time_ns - before.header.time_ns == round(backend.timestep * 1e9)
         assert (
             reader.action(JointTargets("dog", ("neck",), effort=(0.5,)), valid_for_ns=1).apply_at_ns
             == after.header.time_ns
         )
-        clock.return_value += 1_000_000_000
+        # An old packet arriving late never renews the reader's stamp.
         reader.apply(before)
-        assert clock.return_value - reader.ts == 1_000_000_000
+        assert reader.ts == measured_ns(after)
 
 
 def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to_drive_them(
@@ -519,7 +514,7 @@ def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to
 
     target = JointTargets("dog", ("neck",), effort=(0.5,))
     packet = SimActions.lcm_decode(seen.action(target, valid_for_ns=1).lcm_encode())
-    assert packet.apply_at_ns == round(data.time * 1e9)
+    assert packet.apply_at_ns == backend.wall_origin_ns + round(data.time * 1e9)
     joint_commands, cbor_commands = named_action(packet, entity_paths(backend.frame()))
     assert list(joint_commands[0].joint_names) == ["dog/neck"]
     backend.apply_action(joint_commands, cbor_commands)
@@ -578,7 +573,7 @@ def test_contact_sampling_preserves_trajectory_and_measures_current_capture(worl
             mujoco.mj_step(observed.model, observed.data)
             baseline.frame()
             state = observed.frame()
-            assert measured_ns(state) == 1_000_000_000 + state.header.time_ns
+            assert measured_ns(state) == state.header.time_ns
             mirror.apply(state)
             np.testing.assert_array_equal(observed.data.qpos, baseline.data.qpos)
             np.testing.assert_array_equal(observed.data.qvel, baseline.data.qvel)

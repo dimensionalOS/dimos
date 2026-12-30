@@ -15,6 +15,7 @@
 from itertools import pairwise
 from queue import Queue
 import threading
+import time
 
 import cbor2
 import pytest
@@ -57,7 +58,7 @@ def ticks() -> Queue[WorldState]:
 def make_sim(make_sim, ticks):
     def deploy(**settings):
         settings.setdefault("on_observations", ticks.put)
-        # Its own clock: on wall time a slow machine drops sim time that a command's schedule counts on.
+        # Fixed steps: on wall time a slow machine drops sim time that a command's sim-time effect counts on.
         settings.setdefault("wall_time", False)
         return make_sim(**settings)
 
@@ -77,13 +78,14 @@ def until(ticks):
 
 
 @pytest.fixture
-def stepped(mujoco_usd, world):
+def stepped(mujoco_usd, world, wall_follows_steps):
     """A loaded SimModule that only moves when the test steps it, so no command expires while a slow machine catches up."""
     made: list[SimModule] = []
 
     def load(backend_type=MujocoBackend, **settings) -> SimModule:
         module = SimModule(backend=backend_type, scene=world, **settings)
         module._scene = world
+        wall_follows_steps(module)
         module._load()
         made.append(module)
         return module
@@ -117,8 +119,8 @@ def extensions(state: WorldState) -> list[CborObservation]:
 
 def test_physics_advances_without_any_controller(make_sim, until):
     sim = make_sim()
-    start = sim.inspect().header.time_ns
-    until(lambda: sim.status()["time_ns"] >= start + 100_000_000)
+    start = sim.status()["sim_time_ns"]
+    until(lambda: sim.status()["sim_time_ns"] >= start + 100_000_000)
     assert sim.status()["status"] == "running"
     assert sim.status()["accepted_commands"] == 0
 
@@ -151,16 +153,16 @@ def test_delayed_valid_action_applies_without_rewinding_or_waiting(stepped, comm
 
 def test_nondivisible_export_rate_has_no_rounding_drift(stepped):
     sim = stepped(observation_hz=200)
-    stamps = []
+    steps = []
     for _ in range(20):
         sim._sample_truth()
         while not sim._observations.empty():
             sample = sim._observations.get_nowait()
             assert sample is not None
-            stamps.append(sample.header.time_ns)
+            steps.append(sample.header.sequence)
         sim._step()
     # Each sample is the first 2 ms step at or after a 5 ms mark.
-    assert [b - a for a, b in pairwise(stamps)] == [6_000_000, 4_000_000] * 3 + [6_000_000]
+    assert [b - a for a, b in pairwise(steps)] == [3, 2] * 3 + [3]
 
 
 def test_source_limit_preserves_existing_controllers_and_replay_protection(stepped, command):
@@ -200,7 +202,8 @@ def test_future_action_waits_for_its_time_without_stalling_physics(stepped, comm
     assert before.header.time_ns < action.apply_at_ns
     assert slide(before) == pytest.approx(0)
     assert sim.status()["accepted_commands"] == 0
-    advance(sim, 201)
+    # 500 ms after its stamp, which a capture read a few ns past the step's wall time.
+    advance(sim, 202)
     assert sim.status()["accepted_commands"] == 1
     advance(sim, 500)
     assert slide(sim._inspect()) > 0.1
@@ -241,17 +244,17 @@ def test_a_very_slow_world_answers_requests_without_waiting_for_a_step(make_sim)
     sim = make_sim(wall_time=True, speed=1e-9)
     start = sim.snapshot()
     placed = sim.place("world/world/box_mount/box/box", (0.2, 0.2, 0.4, 0, 0, 0, 1))
-    assert placed.header.time_ns == start.header.time_ns
-    assert sim.inspect().header.time_ns == start.header.time_ns
+    assert placed.header.sequence == start.header.sequence
+    assert sim.inspect().header.sequence == start.header.sequence
     # The fixture's teardown stops it, which a sleeping wall-time loop must also wake for.
 
 
 def test_a_request_never_makes_a_paced_world_step_early(make_sim):
     # A step every ~12 days on its own paced clock: a request may wake the loop but never takes a step.
     sim = make_sim(dt_ns=10**15, observation_hz=1e-7)
-    start = sim.inspect().header.time_ns
+    start = sim.inspect().header.sequence
     for _ in range(5):
-        assert sim.inspect().header.time_ns == start
+        assert sim.inspect().header.sequence == start
 
 
 def run_on_virtual_wall_time(world, mocker, advance, passes=12, **settings):
@@ -259,11 +262,10 @@ def run_on_virtual_wall_time(world, mocker, advance, passes=12, **settings):
     now_ns = [5_000_000_000]
     clock = mocker.patch("dimos.sim2.modules.sim.time")
     clock.monotonic.side_effect = lambda: now_ns[0] / 1e9
+    clock.time_ns.side_effect = lambda: now_ns[0]
     mocker.patch(
         "dimos.sim2.modules.sim.WallClock",
-        lambda dt_ns, max_burst_ns, speed: WallClock(
-            dt_ns, max_burst_ns, speed, lambda: now_ns[0], lambda: now_ns[0]
-        ),
+        lambda dt_ns, max_burst_ns, speed: WallClock(dt_ns, max_burst_ns, speed, lambda: now_ns[0]),
     )
     sim = SimModule(scene=world, backend=MujocoBackend, **settings)
     sim._scene = world
@@ -303,8 +305,8 @@ def test_a_step_is_published_before_the_loop_sleeps_to_the_next(mujoco_usd, worl
     assert all(published == stamp for published, stamp in seen)
 
 
-def test_repeated_rebases_still_publish_every_burst(mujoco_usd, world, mocker):
-    # Every sleep overshoots by 3 steps with a 1-step burst, so every pass drops time and rebases.
+def test_dropping_time_every_pass_still_publishes_every_burst(mujoco_usd, world, mocker):
+    # Every sleep overshoots by 3 steps with a 1-step burst, so every pass drops time.
     sim, seen, _ = run_on_virtual_wall_time(
         world, mocker, lambda seconds: seconds + 0.006, observation_hz=200, max_burst_seconds=0
     )
@@ -332,6 +334,7 @@ def test_time_spent_serving_a_request_is_not_slept_again(mujoco_usd, world, mock
     # A virtual clock: a request arrives 20 ms into a 100 ms step and takes 30 ms to serve.
     clock = mocker.patch("dimos.sim2.modules.sim.time")
     clock.monotonic.return_value = 0.0
+    clock.time_ns.return_value = 0
     sim = SimModule(
         scene=world, backend=MujocoBackend, wall_time=False, dt_ns=100_000_000, observation_hz=10
     )
@@ -363,12 +366,12 @@ def test_time_spent_serving_a_request_is_not_slept_again(mujoco_usd, world, mock
     assert waits == pytest.approx([0.1, 0.05])
 
 
-def test_pacing_off_runs_its_own_clock_even_with_wall_time_on(make_sim, until):
+def test_pacing_off_never_drops_time_and_still_stamps_the_wall_clock(make_sim, until):
+    started_ns = time.time_ns()
     sim = make_sim(wall_time=True, pace_to_wall_time=False)
     until(lambda: sim.status()["sim_time_ns"] > 0)
     status = sim.status()
-    # On its own clock a stamp is the sim time itself; on wall time it would be a wall-clock date.
-    assert status["time_ns"] == status["sim_time_ns"]
+    assert started_ns <= status["time_ns"] <= time.time_ns()
     assert status["dropped_ns"] == 0
 
 
