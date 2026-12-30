@@ -217,6 +217,8 @@ def m20_cameras(
                         bake_texels_per_meter=config.usdcam_bake_texels_per_meter,
                     ),
                     cameras=names,
+                    # usdcam draws the calibration's fisheye, so camera_info carries it as the real driver's does
+                    draws_distortion=True,
                 ),
                 "mujoco": CameraRenderModule.blueprint(
                     renderer=partial(
