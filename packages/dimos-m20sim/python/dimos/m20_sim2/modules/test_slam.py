@@ -12,10 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import math
+
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from dimos.m20_sim2.modules.slam import deskew, stamp_ns_of
+from dimos.m20_sim2.modules.slam import deskew
+from dimos.sim2.constants import NS_PER_SECOND
 
 # The index of the sweep start's pose in tilting_sweep's history.
 START = 2
@@ -76,7 +79,10 @@ def test_a_unix_time_stamp_sent_as_float_seconds_still_finds_the_cast_poses() ->
     points, offsets_ns, times_ns, sim_times_ns, positions, quats, motion_period_ns = tilting_sweep(
         cast_stamp_ns
     )
-    stamp_ns, slack_ns = stamp_ns_of(cast_stamp_ns / 1e9, rounding_slack_ns=0)
+    stamp_s = cast_stamp_ns / 1e9
+    stamp_ns = round(stamp_s * NS_PER_SECOND)
+    # As SimSlam does: the float's spacing bounds how far the stamp can be off.
+    slack_ns = math.ceil(np.spacing(stamp_s) * NS_PER_SECOND)
     assert stamp_ns != cast_stamp_ns
     deskewed = deskew(
         points,

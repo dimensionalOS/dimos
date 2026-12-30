@@ -299,43 +299,6 @@ class _NativeMujocoRenderer:
         self._cameras.clear()
 
 
-def _camera_prim_mount(
-    scene: UsdModel, camera: CameraConfig, bodies: tuple[str, ...]
-) -> tuple[str | None, NDArray[np.float64]]:
-    """The body ``camera``'s USD Camera prim rides (None: the world) and the prim's fixed pose in it."""
-    pxr = load_pxr()
-    root = scene.source_path.parent if scene.source_path else None
-    stage = pxr.Usd.Stage.Open(layer_from(pxr, scene.usd, "camera prims", root))
-    frames = world_frame_prims(stage)
-    names = {path: frame for frame, path in frames.items()}
-    path = frames.get(camera.usd_frame_id)
-    prim = stage.GetPrimAtPath("/" + path) if path else None
-    if not prim or not prim.IsA(pxr.UsdGeom.Camera):
-        raise ValueError(
-            f"camera {camera.frame_id!r} draws from {camera.usd_frame_id!r}, which is not a "
-            f"USD Camera prim of the composed scene"
-        )
-    projection = pxr.UsdGeom.Camera(prim).GetProjectionAttr().Get()
-    if projection != pxr.UsdGeom.Tokens.perspective:
-        raise ValueError(f"camera {camera.frame_id!r} is {projection}; only pinhole cameras render")
-    transforms = pxr.UsdGeom.XformCache()
-
-    def world(frame: Any) -> NDArray[np.float64]:
-        # Gf is row-vector; a scaled ancestor leaves only its rotation.
-        matrix = np.array(transforms.GetLocalToWorldTransform(frame), dtype=float).T
-        u, _, vt = np.linalg.svd(matrix[:3, :3])
-        matrix[:3, :3] = u @ vt
-        return matrix
-
-    carrier = prim
-    while carrier and not carrier.IsPseudoRoot():
-        body = names.get(str(carrier.GetPath())[1:])
-        if body in bodies:
-            return body, np.linalg.inv(world(carrier)) @ world(prim)
-        carrier = carrier.GetParent()
-    return None, world(prim)
-
-
 def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, dome_lux: float) -> None:
     """Import USD lighting omitted by MuJoCo 4.0's USD decoder, as the classic renderer's RGB strengths, each light on its rigid body; a dome of intensity 1 also lights as an image-based light of ``dome_lux`` (0: ambient only), and with one every other light is photometric, its radiance converted at the dome's rate."""
     pxr = load_pxr()
@@ -419,9 +382,9 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, dome_lux: float) -> None:
                     area = float(rect.GetWidthAttr().Get()) * float(rect.GetHeightAttr().Get())
                 else:
                     area = math.pi * float(pxr.UsdLux.DiskLight(prim).GetRadiusAttr().Get()) ** 2
-                x = transform.TransformDir(pxr.Gf.Vec3d(1, 0, 0))
-                y = transform.TransformDir(pxr.Gf.Vec3d(0, 1, 0))
-                strength *= area * pxr.Gf.Cross(x, y).GetLength()
+                x_axis = transform.TransformDir(pxr.Gf.Vec3d(1, 0, 0))
+                y_axis = transform.TransformDir(pxr.Gf.Vec3d(0, 1, 0))
+                strength *= area * pxr.Gf.Cross(x_axis, y_axis).GetLength()
         # Radiance times the emitter's solid angle (a sun) or projected area (a bulb); a panel's strength already has its area.
         emitter = strength * float(light.GetDiffuseAttr().Get()) * float(np.max(color))
         if directional:

@@ -338,7 +338,6 @@ def main() -> None:
             # Each frame is shown at its state's time, so a gap in the recording holds the last frame rather than speeding playback up.
             slot = max(slot + 1, round(Fraction(now_ns - start, NS_PER_SECOND) * rate))
             encoded.pts = slot
-            encoded.time_base = 1 / rate
             video.mux(stream.encode(encoded))
             if args.png and frame_index % args.png_every == 0:
                 Image.fromarray(frame).save(f"{args.png}{frame_index:05d}.png")
