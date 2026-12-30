@@ -23,12 +23,13 @@ import uuid
 
 import numpy as np
 import pytest
+from reactivex.disposable import Disposable
 from reactivex.subject import Subject
 
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
-from dimos.core.module_events import ModuleEvent
+from dimos.core.module_events import ModuleEvent, ModuleEventWatcher
 from dimos.hardware.hardware_module import Mounts
 from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
@@ -36,6 +37,7 @@ from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.description import compose_scene, scene_revision
 from dimos.sim2.modules.hardware import SimHardwareModule
 from dimos.sim2.physics.mujoco import MujocoBackend
@@ -52,6 +54,8 @@ from dimos.sim2.state import named_world_state, unix_time
 
 # A frame age no test reaches.
 NEVER = float(np.finfo(np.float32).max)
+# The physics step the scenes here run at: 2 ms, MuJoCo's usual 500 Hz.
+STEP_NS = 2_000_000
 
 
 def mount(name):
@@ -138,7 +142,7 @@ def test_two_mounted_cameras_share_one_scene_and_keep_topics_rates_and_timestamp
     with ExitStack() as cleanup:
         backend = MujocoBackend()
         cleanup.callback(backend.close)
-        backend.load(scene, 2_000_000)
+        backend.load(scene, STEP_NS)
         observations = cameras.transports[("observations", WorldState)]
         cleanup.callback(observations.stop)
         for name in ("left", "right"):
@@ -155,7 +159,7 @@ def test_two_mounted_cameras_share_one_scene_and_keep_topics_rates_and_timestamp
         for step in range(5):
             bodies = backend.read_bodies()
             acquired = time.time_ns()
-            stamps.append(acquired / 1e9)
+            stamps.append(acquired / NS_PER_SECOND)
             observations.publish(
                 named_world_state(
                     WorldState(
@@ -200,7 +204,7 @@ def test_compressed_camera_sends_jpeg_color_beside_a_raw_camera(cameras, tmp_pat
     with ExitStack() as cleanup:
         backend = MujocoBackend()
         cleanup.callback(backend.close)
-        backend.load(scene, 2_000_000)
+        backend.load(scene, STEP_NS)
         observations = cameras.transports[("observations", WorldState)]
         cleanup.callback(observations.stop)
         for stream, kind in (
@@ -230,10 +234,10 @@ def test_compressed_camera_sends_jpeg_color_beside_a_raw_camera(cameras, tmp_pat
     assert isinstance(raw, Image) and raw.shape == (240, 320, 3)
     assert isinstance(jpeg, CompressedImage) and jpeg.format == "jpeg"
     assert jpeg.frame_id == camera_frame("right") and jpeg.ts == pytest.approx(
-        acquired / 1e9, abs=1e-6
+        acquired / NS_PER_SECOND, abs=1e-6
     )
-    # Far smaller than the raw pixels, and still a picture of the scene.
-    assert len(jpeg.data) < 240 * 320 * 3 / 4
+    # Under a quarter of the raw pixels' bytes, and still a picture of the scene.
+    assert len(jpeg.data) < raw.data.nbytes / 4
     decoded = jpeg.decode()
     assert decoded.shape == (240, 320, 3) and decoded.data.std() > 5
     # JPEG cannot carry metric depth: it stays raw.
@@ -257,7 +261,7 @@ def test_a_camera_with_one_image_has_only_that_stream(cameras, camera_blueprint,
     with ExitStack() as cleanup:
         backend = MujocoBackend()
         cleanup.callback(backend.close)
-        backend.load(scene, 2_000_000)
+        backend.load(scene, STEP_NS)
         observations = cameras.transports[("observations", WorldState)]
         cleanup.callback(observations.stop)
         # The RGB-D camera on the left is served as before, beside it.
@@ -282,7 +286,7 @@ def test_a_camera_with_one_image_has_only_that_stream(cameras, camera_blueprint,
         assert messages["left/color_image"].get().shape == (240, 320, 3)
         assert messages["left/depth_image"].get().shape == (240, 320)
     assert image.frame_id == camera_frame("right") and image.ts == pytest.approx(
-        acquired / 1e9, abs=1e-6
+        acquired / NS_PER_SECOND, abs=1e-6
     )
     if color_only:
         decoded = image.decode()
@@ -386,13 +390,14 @@ def sent(device, port):
 def deploy(mocker, request):
     """Start a renderer as deployed beside ``clients`` (RPC address: module); it serves ``cameras``."""
 
-    def start(clients, cameras, *, deployed=None, scene=EMPTY_SCENE, renderer=None):
+    def start(clients, cameras, *, deployed=None, scene=EMPTY_SCENE, renderer=None, **config):
         module = CameraRenderModule(
             scene=scene,
             renderer=renderer or (lambda: blank_renderer(mocker)),
             cameras=cameras,
             deployed_modules=deployed or cameras,
             stop_timeout=None,
+            **config,
         )
         request.addfinalizer(module.stop)
         discovery = Discovery(mocker, module, clients)
@@ -585,14 +590,19 @@ def test_outputs_built_before_a_failing_one_are_stopped(mocker, deploy):
     color.transport.build.return_value.stop.assert_called_once()
 
 
-def test_a_renderer_that_cannot_start_reports_a_crash(mocker, deploy):
+def test_a_renderer_that_cannot_start_reports_a_crash(mocker, deploy, request):
     not_a_camera = mocker.Mock(instance_name="missing", rpcs=[])
-    module, discovery, _ = deploy({"rpc/missing": not_a_camera}, ("missing",))
-    # The module's own event bus, so the crash it reports can be read here.
-    events = mocker.patch.object(module, "_events")
+    # An RPC address of its own, so the watcher hears only this module.
+    rpc_name = "camera-crash-" + uuid.uuid4().hex
+    events = Queue()
+    watcher = ModuleEventWatcher(events.put, rpc_name)
+    watcher.start()
+    request.addfinalizer(watcher.stop)
+    module, discovery, _ = deploy({"rpc/missing": not_a_camera}, ("missing",), rpc_name=rpc_name)
     discovery.send("module_started", "missing")
-    (call,) = events.publish.call_args_list
-    assert call.args == ("module_crashed",)
+    while (event := events.get()).event != "module_crashed":
+        assert event.event == "module_started"
+    assert "no camera device named 'missing'" in event.error
     assert "no camera device named 'missing'" in module.statistics()["error"]
 
 
@@ -681,3 +691,73 @@ def test_an_unnamed_device_asks_for_a_rebind_by_its_deployed_name(mocker):
         owner.rebind_camera.assert_called_once_with("SimCameraModule")
     finally:
         device.stop()
+
+
+@pytest.fixture
+def busy(mocker, served, request):
+    """The served renderer with its event loop blocked, and its first acquisition held until released."""
+    module, _, discovery = served
+    received = []
+    consuming, release, drained = threading.Event(), threading.Event(), threading.Event()
+
+    def acquire(sample, *, latest):
+        received.append(sample.header.time_ns)
+        if len(received) == 1:
+            consuming.set()
+            assert release.wait()
+        if latest and sample.header.time_ns > 0:
+            drained.set()
+
+    mocker.patch.object(module, "acquire", side_effect=acquire)
+    blocked, unblock = threading.Event(), threading.Event()
+
+    async def busy_loop():
+        blocked.set()
+        assert unblock.wait()
+
+    future = module.spawn(busy_loop())
+    request.addfinalizer(future.result)
+    request.addfinalizer(unblock.set)
+    request.addfinalizer(release.set)
+    assert blocked.wait()
+    return module, discovery.observations, received, consuming, release, drained
+
+
+def test_sensor_retains_ordered_samples_while_dispatch_and_acquisition_are_busy(busy):
+    module, source, received, consuming, release, drained = busy
+    source.on_next(WorldState(header=SampleHeader(time_ns=0)))
+    assert consuming.wait()
+    for tick in range(1, 51):
+        source.on_next(WorldState(header=SampleHeader(time_ns=tick * STEP_NS)))
+    release.set()
+    assert drained.wait()
+    assert received == [tick * STEP_NS for tick in range(51)]
+    assert module.statistics()["dropped_inputs"] == 0
+
+
+def test_sensor_bounds_backlog_and_reports_each_overflow(busy):
+    module, source, received, consuming, release, drained = busy
+    backlog = module.config.observation_backlog
+    source.on_next(WorldState(header=SampleHeader(time_ns=0)))
+    assert consuming.wait()
+    # Two more than the backlog holds: the two oldest waiting are dropped.
+    for tick in range(1, backlog + 3):
+        source.on_next(WorldState(header=SampleHeader(time_ns=tick * STEP_NS)))
+    release.set()
+    assert drained.wait()
+    assert received == [0, *[tick * STEP_NS for tick in range(3, backlog + 3)]]
+    assert module.statistics()["dropped_inputs"] == 2
+
+
+def test_a_failing_interrupt_still_stops_the_worker_and_releases_the_module(served):
+    module, _, _ = served
+    renderer = module.renderer
+    renderer.cancel.side_effect = RuntimeError("renderer gone")
+    released = threading.Event()
+    module.register_disposable(Disposable(released.set))
+    with pytest.raises(RuntimeError, match="renderer gone"):
+        module.stop()
+    # stop() returned after the worker left its loop and closed its renderer.
+    renderer.close.assert_called()
+    assert released.is_set()
+    renderer.cancel.side_effect = None
