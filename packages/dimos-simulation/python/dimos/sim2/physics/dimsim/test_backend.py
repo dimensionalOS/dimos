@@ -226,7 +226,6 @@ def test_one_mounted_velocity_command_works_through_both_engines(
             kp=nan,
             kd=nan,
             effort=nan,
-            ttl=0.5,
         )
         action = SimActions.lcm_decode(target.lcm_encode())
         joint_commands, cbor_commands = named_action(action, entity_paths(first))
