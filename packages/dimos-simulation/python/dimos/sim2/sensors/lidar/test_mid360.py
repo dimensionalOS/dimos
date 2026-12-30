@@ -12,10 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
-from dimos.sim2.sensors.lidar.mid360 import Mid360Returns, Mid360Scan
+from dimos.sim2.sensors.lidar.mid360 import FIRING_PERIOD_NS, Mid360Returns, Mid360Scan
+from dimos.simulation.sensors.mid360.lidar import RETURNS
 
 
 @pytest.fixture
@@ -46,8 +49,23 @@ def test_decimation_keeps_four_channels_and_absolute_firing_times(calibration):
     np.testing.assert_array_equal(lines, next_lines)
 
 
+def test_sweeps_of_any_length_tile_every_firing_once(calibration):
+    scan = Mid360Scan(calibration, downsample=1)
+    # 15 Hz: 66,666,667 ns sweeps, which split firing groups and start between firings.
+    duration = round(1e9 / 15)
+    times = []
+    for sweep in range(6):
+        start = sweep * duration
+        _, offsets, lines = scan.rays(start, duration)
+        assert offsets.min() >= 0 and offsets.max() < duration
+        times.append(start + offsets)
+        np.testing.assert_array_equal(lines, (start + offsets) // FIRING_PERIOD_NS % 4)
+    every = np.concatenate(times)
+    np.testing.assert_array_equal(every, np.arange(len(every)) * FIRING_PERIOD_NS)
+
+
 def test_return_model_drops_misses_and_grazing_rays_without_fabricating_hits():
-    response = Mid360Returns(noise_floor_m=0, noise_per_m=0)
+    response = Mid360Returns(replace(RETURNS, noise_floor_m=0, noise_per_m=0))
     measured = response.measure(
         np.array([2.0, 2.0, -1.0]), np.array([1.0, 0.0, 1.0]), np.random.default_rng(0)
     )

@@ -17,21 +17,12 @@
 from copy import copy
 from typing import TypeVar
 
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.state import measured_ns
 from dimos.types.timestamped import Timestamped
 
 T = TypeVar("T", bound=Timestamped)
-
-
-def same_acquisition(sample: SampleHeader, previous: SampleHeader | None) -> bool:
-    """Whether ``sample`` is the acquisition ``previous`` already was (same source and time)."""
-    return previous is not None and (sample.source_id, sample.time_ns) == (
-        previous.source_id,
-        previous.time_ns,
-    )
 
 
 def public_measurement(sample: WorldState, measurement: T) -> T:

@@ -80,8 +80,10 @@ class PublicationRate:
         with self._lock:
             self._stopped = True
             timer, self._timer = self._timer, None
-        if timer is not None:
-            timer.dispose()
+        # Taken out of the module's disposables too, so a module that rebinds outputs keeps no dead timers.
+        disposables = self._module._disposables
+        if timer is not None and disposables is not None:
+            disposables.remove(timer)
 
     def published(self) -> None:
         with self._lock:

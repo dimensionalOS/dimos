@@ -34,7 +34,7 @@ from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep, _scan_timing
-from dimos.sim2.state import measured_ns, unix_time
+from dimos.sim2.state import BODY_WIDTH, ORIENTATION, measured_ns, named_world_state, unix_time
 
 MS = 1_000_000
 ORIGIN = 1_700_000_000_000_000_000
@@ -72,9 +72,9 @@ def run_with_pause(sim, command, mocker):
     assert status["late_steps"] == 1
     assert status["accepted_commands"] == status["expired_targets"] == 1
     # Physics takes every step, but the pause is in every stamp: the target's 100 ms of wall time ran out during it.
-    assert [s.header.sequence for s in frames] == list(range(51))
-    assert all(measured_ns(s) == s.header.time_ns for s in frames)
-    gaps = [b.header.time_ns - a.header.time_ns for a, b in pairwise(frames)]
+    assert [frame.header.sequence for frame in frames] == list(range(51))
+    assert all(measured_ns(frame) == frame.header.time_ns for frame in frames)
+    gaps = [later.header.time_ns - earlier.header.time_ns for earlier, later in pairwise(frames)]
     assert gaps[20] == pytest.approx(162 * MS, abs=MS)
     assert max(gaps[:20] + gaps[21:]) < 3 * MS
     assert expirations[0] == frames[21].header.time_ns
@@ -99,7 +99,10 @@ async def test_a_host_pause_is_in_every_stamp_and_expires_a_target_on_wall_time(
         encoder = SimJointEncoderModule(sensor=EncoderConfig(None, hz=50), publish_sim_time=True)
         cleanup.callback(encoder.dispose)
         lidar = SimLidarModule(
-            usd=world, sensor=LidarConfig(f"{TOOL}/lidar"), raycaster=MujocoRaycaster
+            usd=world,
+            sensor=LidarConfig(f"{TOOL}/lidar"),
+            raycaster=MujocoRaycaster,
+            sim_step_ns=sim.config.dt_ns,
         )
         cleanup.callback(lidar.dispose)
         lidar.open_sensor(world)
@@ -115,8 +118,7 @@ async def test_a_host_pause_is_in_every_stamp_and_expires_a_target_on_wall_time(
         ):
             cleanup.callback(port.subscribe(output.append))
 
-        # Process queued samples after the run. A worker's current wall time
-        # must never replace a sample's original acquisition timestamp.
+        # Queued samples are processed after the run: a worker's wall time never replaces a sample's acquisition stamp.
         for state in frames:
             await imu.handle_observations(state)
             await encoder.handle_observations(state)
@@ -127,30 +129,34 @@ async def test_a_host_pause_is_in_every_stamp_and_expires_a_target_on_wall_time(
         # Every reading carries its frame's wall-clock capture, so the pause is in them too, sim streams included.
         expected = [(ORIGIN + ms * MS) / NS_PER_SECOND for ms in (0, 20, 40, 202, 220, 240)]
         for readings in (imus, joints, control_imus, control_joints):
-            assert [r.ts for r in readings] == pytest.approx(expected, abs=1e-6)
-        assert [r.position for r in joints] == [r.position for r in control_joints]
-        # The pause left 160 ms of wall time without poses, so the sweep over it is dropped, not cast from stale ones.
-        assert scans == []
+            assert [reading.ts for reading in readings] == pytest.approx(expected, abs=1e-6)
+        assert [joint.position for joint in joints] == [joint.position for joint in control_joints]
+        # Physics took every step, so the sweep over the pause is cast on simulation time, its points stamped across the pause.
+        (scan,) = scans
+        assert scan.ts == pytest.approx(ORIGIN / NS_PER_SECOND, abs=1e-6)
+        assert scan.offset_times_u32().max() > 160 * MS
 
 
 def scan_window(*wall_ms):
+    """Samples 10 ms of simulation apart, measured at ``wall_ms``, as a sweep's pose history holds them."""
     states = deque()
     for tick, wall in enumerate(wall_ms):
-        states.append(
-            WorldState(
-                header=SampleHeader(time_ns=tick * 10 * MS),
-                timestamp=unix_time(ORIGIN + wall * MS),
-            )
+        sample = WorldState(
+            header=SampleHeader(time_ns=ORIGIN + wall * MS, sequence=tick * 5),
+            timestamp=unix_time(ORIGIN + wall * MS),
         )
+        states.append((tick * 10 * MS, sample))
     return states
 
 
-def test_late_observations_do_not_shift_sweep_boundaries():
+def test_late_observations_do_not_shift_sweep_boundaries(mocker):
     sweep = LidarSweep(LidarConfig("lidar"), lambda _: None)
+    sweep.open(mocker.Mock(), 2 * MS)
     starts = []
     for ms in range(0, 313, 6):
         sample = WorldState(
-            header=SampleHeader(time_ns=ms * MS), timestamp=unix_time(ORIGIN + ms * MS)
+            header=SampleHeader(time_ns=ORIGIN + ms * MS, sequence=ms // 2),
+            timestamp=unix_time(ORIGIN + ms * MS),
         )
         start = sweep.due(sample)
         if start is not None:
@@ -195,3 +201,51 @@ def test_queued_later_clock_correction_does_not_invalidate_completed_firings():
     timing = _scan_timing(scan_window(0, 10, 20, 5), 0, np.array([0, 19 * MS]))
     assert timing is not None
     np.testing.assert_array_equal(timing[1], [0, 19 * MS])
+
+
+class PoseRecorder:
+    """A raycaster that records which sample (by sequence) each group of rays is cast from; every ray hits at 1 m."""
+
+    def __init__(self):
+        self.cast_from = []
+
+    def set_poses(self, sample):
+        self.cast_from.append(sample.header.sequence)
+
+    def cast(self, origins, directions, exclude_body=None):
+        return np.ones(len(origins)), -directions
+
+
+def lidar_sweeps(wall_ns):
+    """The sweep starts, their stamps and the samples their rays are cast from, for 300 ms of 2 ms steps measured at ``wall_ns(step)``."""
+    rows = np.zeros((1, BODY_WIDTH))
+    rows[0, ORIENTATION] = (0, 0, 0, 1)
+    recorder = PoseRecorder()
+    sweep = LidarSweep(LidarConfig("lidar", publish_truth=False), lambda _: None)
+    sweep.open(recorder, 2 * MS)
+    starts, stamps = [], []
+    for step in range(151):
+        header = SampleHeader(time_ns=wall_ns(step), sequence=step)
+        sample = named_world_state(
+            WorldState(header=header, timestamp=unix_time(wall_ns(step))), ["lidar"], rows
+        )
+        start = sweep.due(sample)
+        if start is not None:
+            raw, _ = sweep.cast(start)
+            starts.append(start)
+            stamps.append(raw.ts)
+    return starts, stamps, recorder.cast_from
+
+
+def test_a_jittery_wall_clock_moves_no_sweep_and_no_pose_a_sweep_is_cast_from():
+    jitter = np.random.default_rng(0).integers(0, 19 * MS // 10, 151)
+    steady = lidar_sweeps(lambda step: ORIGIN + step * 2 * MS)
+    jittery = lidar_sweeps(lambda step: ORIGIN + step * 2 * MS + int(jitter[step]))
+    # Sweeps start every 100 ms of simulation, each cast from the same steps whatever the wall clock did.
+    assert steady[0] == jittery[0] == [0, 100 * MS, 200 * MS]
+    assert steady[2] == jittery[2]
+    # Only the published stamps follow the wall clock.
+    assert steady[1] == pytest.approx([(ORIGIN + start) / NS_PER_SECOND for start in steady[0]])
+    assert jittery[1] == pytest.approx(
+        [(ORIGIN + start + int(jitter[start // (2 * MS)])) / NS_PER_SECOND for start in steady[0]]
+    )

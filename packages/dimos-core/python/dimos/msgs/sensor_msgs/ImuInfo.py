@@ -41,7 +41,7 @@ from io import BytesIO
 import struct
 
 from dimos.msgs.raw.std_msgs.Header import Header
-from dimos.types.timestamped import Timestamped
+from dimos.types.timestamped import Timestamped, split_timestamp
 
 # lcm-gen's base hash for the struct above; the wire fingerprint mixes in
 # Header's recursively, matching the generated C++ in dimSLAM.
@@ -112,8 +112,7 @@ class ImuInfo(Timestamped):
         header = Header()
         header.seq = 0
         header.frame_id = self.frame_id
-        header.stamp.sec = int(self.ts)
-        header.stamp.nsec = int((self.ts - int(self.ts)) * 1e9)
+        header.stamp.sec, header.stamp.nsec = split_timestamp(self.ts)
 
         buf = BytesIO()
         buf.write(_packed_fingerprint())

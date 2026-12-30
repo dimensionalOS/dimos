@@ -22,6 +22,7 @@ from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.description import scene_gravity, sensor_gravity
 from dimos.sim2.sensors.imu.modules.imu import ImuConfig, ImuModuleConfig, SimImuModule
 from dimos.sim2.state import (
     LINEAR_ACCELERATION,
@@ -54,28 +55,28 @@ def imu(mocker, world):
     )
     client = mocker.Mock()
     client.get_world_usd.return_value = world.usd
-    module._simulation = client
+    module.set_module_ref("_simulation", client)
     yield module
     module.dispose()
 
 
 def test_noise_is_acquired_once_and_timestamp_survives_codec(poses, imu):
     truth = poses()
-    a = imu.measure(truth)
-    b = imu.measure(truth)
-    assert a is b
-    assert a.angular_velocity.x == pytest.approx(0.1)
-    restored = Imu.lcm_decode(a.lcm_encode())
+    first = imu.measure(truth)
+    again = imu.measure(truth)
+    assert first is again
+    assert first.angular_velocity.x == pytest.approx(0.1)
+    restored = Imu.lcm_decode(first.lcm_encode())
     assert restored.ts == 0
     assert (
         restored.frame_id == "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/imu"
     )
-    assert restored.linear_acceleration.z == a.linear_acceleration.z
+    assert restored.linear_acceleration.z == first.linear_acceleration.z
     assert restored.orientation_covariance[0] == -1
     truth.header = SampleHeader(time_ns=5_000_000, source_id=truth.header.source_id)
-    c = imu.measure(truth)
-    assert c.ts == pytest.approx(0.005)
-    assert c.linear_acceleration.z != a.linear_acceleration.z
+    later = imu.measure(truth)
+    assert later.ts == pytest.approx(0.005)
+    assert later.linear_acceleration.z != first.linear_acceleration.z
 
 
 def test_wrong_frame_cannot_feed_imu(poses, imu):
@@ -103,7 +104,7 @@ def ideal_imu(mocker, world):
     )
     client = mocker.Mock()
     client.get_world_usd.return_value = world.usd
-    module._simulation = client
+    module.set_module_ref("_simulation", client)
     yield module
     module.dispose()
 
@@ -158,23 +159,68 @@ def test_the_imus_own_gravity_is_rotated_into_sensor_axes(poses, ideal_imu, worl
     ideal_imu._simulation.get_world_usd.side_effect = AssertionError("not needed")
     measured = ideal_imu.measure(tilted(poses()))
     assert measured is not None
-    a = measured.linear_acceleration
-    assert [a.x, a.y, a.z] == pytest.approx([gravity[2], 0, 0], abs=1e-6)
+    accel = measured.linear_acceleration
+    assert [accel.x, accel.y, accel.z] == pytest.approx([gravity[2], 0, 0], abs=1e-6)
 
 
 def test_the_scenes_gravity_is_the_default_and_one_imu_attribute_miscalibrates_it(
-    poses, ideal_imu, world
+    poses, ideal_imu, world, mocker
 ):
     moon = with_gravity(world.usd, "/PhysicsScene", (0, 0, -1), 1.62)
     ideal_imu._simulation.get_world_usd.return_value = moon
     measured = ideal_imu.measure(tilted(poses()))
     assert measured is not None and measured.linear_acceleration.x == pytest.approx(-1.62, abs=1e-6)
-    ideal_imu.config.usd = UsdModel.from_layer(
+    miscalibrated = SimImuModule(
+        usd=UsdModel.from_layer(
+            with_gravity(world.usd, "/" + IMU, magnitude=2.0), world.source_path
+        ),
+        sensor=ImuConfig(frame_id=IMU, orientation="ideal"),
+    )
+    try:
+        miscalibrated.set_module_ref(
+            "_simulation", mocker.Mock(**{"get_world_usd.return_value": moon})
+        )
+        measured = miscalibrated.measure(tilted(poses()))
+        assert measured is not None and measured.linear_acceleration.x == pytest.approx(-2.0)
+    finally:
+        miscalibrated.dispose()
+
+
+def test_gravity_is_read_again_when_the_scene_changes(poses, ideal_imu, world):
+    ideal_imu._simulation.get_world_usd.return_value = with_gravity(
+        world.usd, "/PhysicsScene", (0, 0, -1), 1.62
+    )
+    truth = tilted(poses())
+    assert ideal_imu.measure(truth).linear_acceleration.x == pytest.approx(-1.62, abs=1e-6)
+    # A restarted simulator on a scene with other gravity sends another model revision.
+    ideal_imu._simulation.get_world_usd.return_value = with_gravity(
+        world.usd, "/PhysicsScene", (0, 0, -1), 3.0
+    )
+    restarted = tilted(poses(time_ns=5_000_000))
+    restarted.model_revision = truth.model_revision + 1
+    assert ideal_imu.measure(restarted).linear_acceleration.x == pytest.approx(-3.0, abs=1e-6)
+
+
+def test_a_zero_gravity_scene_keeps_its_direction_for_an_imu_that_sets_a_magnitude(world):
+    weightless = UsdModel.from_layer(with_gravity(world.usd, "/PhysicsScene", (1, 0, 0), 0.0))
+    imu_usd = UsdModel.from_layer(
         with_gravity(world.usd, "/" + IMU, magnitude=2.0), world.source_path
     )
-    ideal_imu._gravity_world = None
-    measured = ideal_imu.measure(tilted(poses(time_ns=5_000_000)))
-    assert measured is not None and measured.linear_acceleration.x == pytest.approx(-2.0)
+    assert sensor_gravity(imu_usd, IMU, lambda: weightless) == pytest.approx((2.0, 0, 0))
+
+
+def test_a_physics_scene_inside_a_payload_sets_the_gravity(tmp_path):
+    (tmp_path / "physics.usda").write_text(
+        '#usda 1.0\n(defaultPrim = "World")\n'
+        'def Xform "World" {\n    def PhysicsScene "PhysicsScene" {\n'
+        "        vector3f physics:gravityDirection = (0, 0, -1)\n"
+        "        float physics:gravityMagnitude = 1.62\n    }\n}\n"
+    )
+    (tmp_path / "scene.usda").write_text(
+        '#usda 1.0\ndef Xform "world" (prepend payload = @./physics.usda@) {}\n'
+    )
+    scene = UsdModel.from_file(tmp_path / "scene.usda")
+    assert scene_gravity(scene) == pytest.approx((0, 0, -1.62))
 
 
 async def test_rate_warning_counts_only_successfully_published_imu_samples(

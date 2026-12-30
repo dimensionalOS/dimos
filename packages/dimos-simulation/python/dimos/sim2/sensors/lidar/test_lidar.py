@@ -13,12 +13,14 @@
 # limitations under the License.
 
 import numpy as np
+from pydantic import ValidationError
 import pytest
 
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.sensors.lidar.config import LidarConfig
+from dimos.sim2.sensors.lidar.conftest import STEP_NS
 from dimos.sim2.sensors.lidar.modules import lidar as lidar_module
-from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
+from dimos.sim2.sensors.lidar.modules.lidar import LidarModuleConfig, SimLidarModule
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import GpuRaySceneRaycaster
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
@@ -41,6 +43,7 @@ def lidar(world):
         usd=world,
         sensor=LidarConfig("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/lidar"),
         raycaster=MujocoRaycaster,
+        sim_step_ns=STEP_NS,
     )
     module.open_sensor(world)
     yield module
@@ -69,6 +72,7 @@ def test_auto_lidar_falls_back_to_mujoco_when_the_gpu_fails_and_embree_is_missin
         sensor=LidarConfig("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/lidar"),
         raycaster=_UncompilableGpu,
         lidar_backend="auto",
+        sim_step_ns=STEP_NS,
     )
     try:
         module.open_sensor(world)
@@ -81,7 +85,7 @@ def test_auto_lidar_falls_back_to_mujoco_when_the_gpu_fails_and_embree_is_missin
 def test_site_only_frame_is_rejected_at_open(lidar):
     sweep = LidarSweep(LidarConfig("site_only"), lambda _: None)
     with pytest.raises(ValueError, match="site_only.*rigid body"):
-        sweep.open(lidar.raycaster)
+        sweep.open(lidar.raycaster, STEP_NS)
 
 
 def test_scan_uses_timed_geometry_history_and_rejects_gap(poses, lidar):
@@ -128,3 +132,9 @@ def test_raw_scan_retains_motion_while_world_hits_use_each_firing_pose(poses, li
     assert (
         decoded.frame_id == "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/lidar"
     )
+
+
+@pytest.mark.parametrize("settings", [{}, {"sensor": None}, {"sensor": {"scan_hz": 10}}])
+def test_implicit_lidar_model_validates_sensor_before_describing_it(settings):
+    with pytest.raises(ValidationError):
+        LidarModuleConfig.model_validate(settings)

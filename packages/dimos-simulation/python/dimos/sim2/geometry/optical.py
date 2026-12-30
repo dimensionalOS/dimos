@@ -15,8 +15,10 @@
 """The geometry-only MuJoCo scene that cameras and ray casts look at: every body is posed from observations."""
 
 from pathlib import Path
+from typing import Any
 
 import mujoco
+import numpy as np
 
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import materialize_scene
@@ -37,8 +39,12 @@ def build_optical_scene(scene: UsdModel) -> mujoco.MjSpec:
     stage = pxr.Usd.Stage.Open(
         layer_from(pxr, resolve_usd_assets(scene.usd, root), "sensor geometry", root or None)
     )
-    visible_groups = {group for group, shown in enumerate(mujoco.MjvOption().geomgroup) if shown}
-    remove = []
+    shown = mujoco.MjvOption().geomgroup
+    visible_groups = {group for group, visible in enumerate(shown) if visible}
+    hidden_group = int(np.flatnonzero(shown == 0)[0])
+    # Prim paths to deactivate, and rigid-body hulls to keep but hide.
+    remove: list[Any] = []
+    hide: list[Any] = []
     for prim in list(stage.Traverse()):
         if not prim:
             continue
@@ -58,11 +64,18 @@ def build_optical_scene(scene: UsdModel) -> mujoco.MjSpec:
             if imageable.ComputeVisibility() == pxr.UsdGeom.Tokens.invisible or (
                 group is not None and group not in visible_groups
             ):
-                remove.append(prim.GetPath())
+                # A hull that is itself a rigid body stays, hidden, since physics still sends its pose.
+                rigid = prim.HasAPI(pxr.UsdPhysics.RigidBodyAPI)
+                (hide if rigid else remove).append(prim.GetPath())
     # Deactivate, not delete: deleting the local spec would expose a referenced layer's geometry again.
     with pxr.Sdf.ChangeBlock():
         for path in remove:
             pxr.Sdf.CreatePrimInLayer(stage.GetRootLayer(), path).active = False
+    for path in hide:
+        prim = stage.GetPrimAtPath(path)
+        pxr.UsdGeom.Imageable(prim).MakeVisible()
+        prim.AddAppliedSchema("MjcCollisionAPI")
+        prim.GetAttribute("mjc:group").Set(hidden_group)
     local = materialize_scene(UsdModel.from_layer(str(stage.GetRootLayer().ExportToString())))
     spec = mujoco.MjSpec.from_file(str(local.source_path))
     add_named_sites(spec, Path(str(local.source_path)))

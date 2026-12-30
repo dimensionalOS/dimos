@@ -17,10 +17,13 @@
 from collections.abc import Callable
 from functools import partial
 import subprocess
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field
 
+from dimos.robot.assets.model import UsdModel
+from dimos.sim2.devices import meeting
+from dimos.sim2.protocols.devices import SimulatedWorldSpec
 from dimos.sim2.sensors.lidar.config import Raycaster
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import (
     GpuLidarConfig,
@@ -29,7 +32,7 @@ from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import (
 )
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.raycasters.native import ray_scene_native
-from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
+from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster, UncastableSceneError
 from dimos.sim2.sensors.poses import PoseSensorConfig
 from dimos.utils.logging_config import setup_logger
 
@@ -67,16 +70,25 @@ def _native_factory(
     return partial(GpuRaySceneRaycaster, gpu)
 
 
-def lidar_raycaster(backend: Literal["auto", "embree", "gpu"], gpu: GpuLidarConfig) -> Raycaster:
-    return _native_factory(backend, gpu)()
-
-
 class RaycastConfig(PoseSensorConfig):
     """An explicit factory takes precedence over the built-in backend selector."""
 
     raycaster: Callable[[], Raycaster] | None = None
     lidar_backend: Literal["auto", "mujoco", "embree", "gpu"] = "mujoco"
     gpu: GpuLidarConfig = Field(default_factory=GpuLidarConfig)
+    # The simulator's physics step (ns), which a sample's sequence counts: sweeps are scheduled and cast on it. None reads it from the one simulator at start; set it only where no simulator is deployed (replaying recorded samples).
+    sim_step_ns: int | None = Field(default=None, gt=0)
+
+    def simulator_step(self, modules: list[Any]) -> int:
+        """The simulator's step (ns): this config's, else the one deployed simulator's."""
+        if self.sim_step_ns is not None:
+            return self.sim_step_ns
+        worlds = meeting(SimulatedWorldSpec, modules)
+        if len(worlds) != 1:
+            raise ValueError(
+                f"a lidar reads its timing from one simulator, found {len(worlds)}: set sim_step_ns"
+            )
+        return int(worlds[0].get_config()["dt_ns"])
 
     def prepare_raycaster(self) -> Callable[[], Raycaster]:
         """Complete native builds during module build, before acquisition starts."""
@@ -86,5 +98,18 @@ class RaycastConfig(PoseSensorConfig):
             return MujocoRaycaster
         return _native_factory(self.lidar_backend, self.gpu)
 
-    def make_raycaster(self) -> Raycaster:
-        return self.prepare_raycaster()()
+    def load_raycaster(
+        self, factory: Callable[[], Raycaster], scene: UsdModel, excluded: tuple[str, ...]
+    ) -> Raycaster:
+        """A raycaster from ``factory`` loaded with ``scene``; the auto backend falls back to MuJoCo's for a scene the native casters cannot cast."""
+        raycaster = factory()
+        try:
+            raycaster.load(scene, excluded)
+        except UncastableSceneError as error:
+            raycaster.close()
+            if self.raycaster is not None or self.lidar_backend != "auto":
+                raise
+            logger.warning(f"Using MuJoCo for lidar: {error}")
+            raycaster = MujocoRaycaster()
+            raycaster.load(scene, excluded)
+        return raycaster

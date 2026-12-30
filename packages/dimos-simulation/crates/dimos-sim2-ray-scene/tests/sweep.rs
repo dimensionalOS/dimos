@@ -21,9 +21,13 @@ const IDENTITY: Mat3 = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 /// A cube of half size `half` about the origin, as RayScene triangulates a box.
 fn cube(half: f32) -> Mesh {
     let corners: Vec<[f32; 3]> = (0..8)
-        .map(|i| {
-            [(i >> 2 & 1) as f32, (i >> 1 & 1) as f32, (i & 1) as f32]
-                .map(|x| (2.0 * x - 1.0) * half)
+        .map(|corner| {
+            [
+                (corner >> 2 & 1) as f32,
+                (corner >> 1 & 1) as f32,
+                (corner & 1) as f32,
+            ]
+            .map(|side| (2.0 * side - 1.0) * half)
         })
         .collect();
     let faces = [
@@ -40,7 +44,7 @@ fn cube(half: f32) -> Mesh {
         [1, 3, 7],
         [1, 7, 5],
     ];
-    Mesh::new(&corners, &faces)
+    Mesh::new(&corners, &faces).expect("the cube's faces name its corners")
 }
 
 /// One ray's cast.
@@ -176,5 +180,16 @@ fn hits_a_small_sphere_at_range() {
     assert_eq!(
         cast(&scene, &posed, [0.0, 0.006, 0.0], forward, 40.0).0,
         -1.0
+    );
+}
+
+#[test]
+fn a_face_past_the_last_vertex_is_refused() {
+    let vertices = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+    assert!(Mesh::new(&vertices, &[[0, 1, 2]]).is_ok());
+    let refused = Mesh::new(&vertices, &[[0, 1, 3]]);
+    assert_eq!(
+        refused.err().as_deref(),
+        Some("a face names a vertex the mesh does not have")
     );
 }

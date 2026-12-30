@@ -31,7 +31,7 @@ from dimos.msgs.raw.sensor_msgs.PointCloud2 import (
 from dimos.msgs.raw.sensor_msgs.PointField import PointField
 from dimos.msgs.raw.std_msgs.Header import Header
 from dimos.msgs.raw.std_msgs.Time import Time
-from dimos.types.timestamped import Timestamped
+from dimos.types.timestamped import Timestamped, split_timestamp
 
 if TYPE_CHECKING:
     import open3d as o3d  # type: ignore[import-untyped]
@@ -585,8 +585,8 @@ class PointCloud2(Timestamped):
         # A fresh stamp: the generated Header shares one default Time across every
         # message, so writing into it leaks into other encodes. An unstamped cloud
         # encodes as zero, which lcm_decode maps back to None.
-        ts = self.ts or 0.0
-        msg.header.stamp = Time(sec=int(ts), nsec=int((ts - int(ts)) * 1e9))
+        seconds, nanos = split_timestamp(self.ts or 0.0)
+        msg.header.stamp = Time(sec=seconds, nsec=nanos)
 
         points, _ = self.as_numpy()
 

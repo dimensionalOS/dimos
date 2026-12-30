@@ -108,10 +108,10 @@ impl Scene {
                         best = hit;
                     }
                 };
-                for (i, size) in self.planes.iter().enumerate() {
+                for (plane, size) in self.planes.iter().enumerate() {
                     nearer(shapes::plane(
-                        poses.plane_pos[i],
-                        &poses.plane_mat[i],
+                        poses.plane_pos[plane],
+                        &poses.plane_mat[plane],
                         *size,
                         origin,
                         direction,
@@ -120,26 +120,27 @@ impl Scene {
                 if let Some(fixed) = &fixed {
                     nearer(fixed[ray]);
                 }
-                for (i, body) in self.bodies.iter().enumerate() {
-                    if !bodies[i].near(direction) {
+                for (index, body) in self.bodies.iter().enumerate() {
+                    if !bodies[index].near(direction) {
                         continue;
                     }
-                    let rotation = &poses.body_mat[i];
-                    let local_origin = shapes::to_local(rotation, bodies[i].center).map(|x| -x);
+                    let rotation = &poses.body_mat[index];
+                    let local_origin =
+                        shapes::to_local(rotation, bodies[index].center).map(|offset| -offset);
                     let (dist, normal) = body
                         .mesh
                         .cast(local_origin, shapes::to_local(rotation, direction));
                     nearer((dist, shapes::to_world(rotation, normal)));
                 }
-                for (i, geom) in self.rounded.iter().enumerate() {
-                    if !rounded[i].near(direction) {
+                for (index, geom) in self.rounded.iter().enumerate() {
+                    if !rounded[index].near(direction) {
                         continue;
                     }
-                    let pos = poses.rounded_pos[i];
+                    let pos = poses.rounded_pos[index];
                     let (dist, normal) = shapes::rounded(
                         geom.kind,
                         pos,
-                        &poses.rounded_mat[i],
+                        &poses.rounded_mat[index],
                         geom.size,
                         origin,
                         direction,
