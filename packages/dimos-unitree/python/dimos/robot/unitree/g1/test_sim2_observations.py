@@ -63,6 +63,8 @@ pytestmark = pytest.mark.self_hosted
 
 # GR00T's commands last as long as the simulator accepts, so a host stall cannot expire them mid-walk.
 COMMAND_TTL_NS = SimConfig.model_fields["max_command_horizon_ns"].default
+# The simulator's physics step, which a sample's sequence counts.
+STEP_NS = SimConfig.model_fields["dt_ns"].default
 
 
 @pytest.fixture
@@ -235,14 +237,14 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
     with ExitStack() as cleanup:
         backend = MujocoBackend()
         cleanup.callback(backend.close)
-        backend.load(scene, 2_000_000)
+        backend.load(scene, STEP_NS)
         lidar = SimLidarModule(
             scene=scene,
             usd=LIDAR_MODEL,
             instance_name="lidar_mount/lidar",
             sensor=LIDAR,
             lidar_backend="auto",
-            sim_step_ns=2_000_000,
+            sim_step_ns=STEP_NS,
         )
         cleanup.callback(lidar.dispose)
         lidar.build()
@@ -254,9 +256,9 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
             state = named_world_state(
                 WorldState(
                     header=SampleHeader(
-                        time_ns=1_000_000_000 + tick * 2_000_000, sequence=500 + tick
+                        time_ns=1_000_000_000 + tick * STEP_NS, sequence=500 + tick
                     ),
-                    timestamp=unix_time(1_000_000_000 + tick * 2_000_000),
+                    timestamp=unix_time(1_000_000_000 + tick * STEP_NS),
                     model_revision=revision,
                 ),
                 list(backend.body_ids),
