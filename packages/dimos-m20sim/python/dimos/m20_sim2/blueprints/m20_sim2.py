@@ -194,7 +194,7 @@ def m20_cameras(
         ),
         ChoiceAtom(
             name="CameraRenderer",
-            # MuJoCo Filament where usdcam's worker is neither prebuilt nor buildable (an AppImage ships no usdcam yet).
+            # MuJoCo Filament where usdcam's worker is neither prebuilt beside the native modules nor buildable here.
             default="usdcam" if usdcam_worker_available() else "mujoco",
             choices={
                 "usdcam": CameraRenderModule.blueprint(

@@ -144,8 +144,7 @@ def _github_output(line: str) -> None:
 # them, mirroring what the AST scan below accepts (a direct base by that name).
 _HAS_NATIVE_CONFIG = re.compile(r"^class\s+\w+\s*\(\s*NativeModuleConfig\b", re.MULTILINE)
 _SKIP_PREFIXES = ("test_", "demo_", "conftest")
-# A worker a class starts itself declares its install build in its class body, as
-# `native_build: ClassVar[str] = "nix build ..."` beside `native_source_dir: ClassVar[str] = "..."`.
+# A worker a class starts itself declares its install build as a `native_build: ClassVar[str]` in its class body.
 _HAS_NATIVE_WORKER = re.compile(r"^\s+native_build\s*:\s*ClassVar\[str\]", re.MULTILINE)
 
 
