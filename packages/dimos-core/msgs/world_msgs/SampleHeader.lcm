@@ -1,6 +1,6 @@
 package world_msgs;
 
-// Header for high-rate samples, all numbers except frame_id.
+// Header for high-rate samples, all numbers.
 struct SampleHeader {
     // Time on the source clock, nanoseconds
     int64_t time_ns;
@@ -8,6 +8,4 @@ struct SampleHeader {
     int64_t source_id;
     // Counts this producer's samples
     int64_t sequence;
-    // The tf frame the sample is in
-    string frame_id;
 }
