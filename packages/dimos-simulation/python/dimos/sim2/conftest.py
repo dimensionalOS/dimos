@@ -22,6 +22,7 @@ The self-contained USD fixture carries all joints, actuators and sensors.
 
 from contextlib import ExitStack
 from pathlib import Path
+from unittest.mock import patch
 import uuid
 
 import pytest
@@ -84,7 +85,8 @@ def poses(backend, world):
             source_id=hashed_id("sim/observations"),
             frame_id="world",
         )
-        return capture_state(backend, header, scene_revision(world), acquired_at_wall_ns=time_ns)
+        with patch("dimos.sim2.physics.interface.time.time_ns", return_value=time_ns):
+            return capture_state(backend, header, scene_revision(world))
 
     return capture
 
