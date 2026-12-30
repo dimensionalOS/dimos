@@ -124,9 +124,8 @@ class UsdcamRenderer:
     def load(self, scene: UsdModel, cameras: tuple[CameraConfig, ...]) -> None:
         if self._process is not None:
             raise RuntimeError("close the existing camera scene before loading another")
-        if not cameras or len({camera.frame_id for camera in cameras}) != len(cameras):
-            raise ValueError("cameras require distinct, nonempty frame IDs")
-        if any(not camera.frame_id for camera in cameras):
+        frame_ids = {camera.frame_id for camera in cameras}
+        if not cameras or len(frame_ids) != len(cameras) or "" in frame_ids:
             raise ValueError("cameras require distinct, nonempty frame IDs")
         if any(camera.depth for camera in cameras):
             raise ValueError(
@@ -210,9 +209,10 @@ class UsdcamRenderer:
         if not camera_ids:
             return {}
         rows = self._rows(sample)
+        rotations = Rotation.from_quat(rows[:, ORIENTATION]).as_matrix() if len(rows) else []
         poses = [
-            transform(Rotation.from_quat(row[ORIENTATION]).as_matrix(), row[POSITION])
-            for row in rows
+            transform(rotation, row[POSITION])
+            for rotation, row in zip(rotations, rows, strict=True)
         ]
         views = []
         for name in camera_ids:

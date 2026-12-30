@@ -314,17 +314,14 @@ def main() -> None:
             if smooth_yaw is None:
                 smooth_yaw = heading
             smooth_yaw += args.turn * np.angle(np.exp(1j * (heading - smooth_yaw)))
+            target = smooth_target + np.array([0, 0, args.aim_height])
+            eye = smooth_target + Rotation.from_euler("z", smooth_yaw).apply(args.offset)
             views = []
             for renderer in renderers.values():
-                renderer.target = smooth_target + np.array([0, 0, args.aim_height])
-                renderer.eye = smooth_target + Rotation.from_euler("z", smooth_yaw).apply(
-                    args.offset
-                )
-                view_frame = np.ascontiguousarray(
-                    renderer.render(state, (args.body,))[args.body][0]
-                ).copy()
-                views.append(view_frame)
-            frame = np.ascontiguousarray(np.hstack(views))
+                renderer.target, renderer.eye = target, eye
+                views.append(renderer.render(state, (args.body,))[args.body][0])
+            # A new array, so the renderers' own buffers are never drawn on.
+            frame = np.hstack(views)
             now_ns = state.header.time_ns
             command = [c for c in commands if c[0] <= now_ns]
             said = (
