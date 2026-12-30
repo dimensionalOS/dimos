@@ -184,8 +184,9 @@ class PushEnvironment(Environment):
             raise RuntimeError("environment not started")
         # Observe only: the subject's last target is never renewed.
         sim = self._sim
-        # One wall deadline bounds the whole wait, even if physics stops advancing.
-        deadline = monotonic() + budget_s
+        # One wall deadline bounds the whole wait, even if physics stops advancing; an infinite budget
+        # (this test's cases) waits until the target sim time is reached.
+        deadline = math.inf if math.isinf(budget_s) else monotonic() + budget_s
         duration = round(min(budget_s, 1.0) * 1e9)
         observed = len(self._rows)
         try:
