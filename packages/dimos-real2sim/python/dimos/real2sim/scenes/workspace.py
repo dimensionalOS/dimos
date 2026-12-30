@@ -114,20 +114,25 @@ def start_workspace(
         points_sha256=sha256(survey / "points.npy"),
         views=selected,
     )
-    root.mkdir(parents=True)
-    for folder in ("tools", "probes", "reviews"):
-        (root / folder).mkdir()
-    _starter(root / "cameras.usda", photos)
-    report = survey / "survey.json"
-    if report.exists():
-        objects = json.loads(report.read_bytes())["alignment"].get("objects", {})
-        if objects:
-            _save(
-                root / "object_poses.json",
-                {k: {"xyz": v["position_m"], "yaw": v["yaw_rad"]} for k, v in objects.items()},
-            )
-    _save(root / "inventory.json", {})
-    _save(root / "workspace.json", settings.model_dump(mode="json"))
+    if root.exists():
+        raise FileExistsError(root)
+    root.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=root.parent) as temp:
+        staging = Path(temp)
+        for folder in ("tools", "probes", "reviews"):
+            (staging / folder).mkdir()
+        _starter(staging / "cameras.usda", photos)
+        report = survey / "survey.json"
+        if report.exists():
+            objects = json.loads(report.read_bytes())["alignment"].get("objects", {})
+            if objects:
+                _save(
+                    staging / "object_poses.json",
+                    {k: {"xyz": v["position_m"], "yaw": v["yaw_rad"]} for k, v in objects.items()},
+                )
+        _save(staging / "inventory.json", {})
+        _save(staging / "workspace.json", settings.model_dump(mode="json"))
+        staging.rename(root)
     return settings
 
 

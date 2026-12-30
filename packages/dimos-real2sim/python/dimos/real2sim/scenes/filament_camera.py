@@ -143,8 +143,9 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> tuple[dict[str, float]
                 castshadow=False,
             )
             continue
-        if stops:
-            exposures[str(prim.GetPath())] = stops
+        # Zero stops is unit exposure. Leaving intensity at zero disables this
+        # light as soon as any other light enables MuJoCo's photometric mode.
+        exposures[str(prim.GetPath())] = stops
         directional = prim.IsA(UsdLux.DistantLight)
         shaping = UsdLux.ShapingAPI(prim)
         cone = shaping.GetShapingConeAngleAttr().Get() if shaping else None
@@ -161,8 +162,7 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> tuple[dict[str, float]
                 strength *= area * Gf.Cross(x, y).GetLength()
         shadow = UsdLux.ShadowAPI(prim)
         casts_shadow = shadow.GetShadowEnableAttr().Get() if shadow else True
-        if shadow and casts_shadow and shadow.GetShadowEnableAttr().HasAuthoredValueOpinion():
-            shadows = True
+        shadows |= bool(casts_shadow)
         kind = (
             mujoco.mjtLightType.mjLIGHT_DIRECTIONAL
             if directional

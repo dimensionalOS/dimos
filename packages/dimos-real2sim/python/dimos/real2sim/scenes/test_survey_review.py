@@ -42,10 +42,16 @@ def test_preview_does_not_colour_a_hidden_layer_or_move_returns():
     photo = np.tile(np.array([41, 12, 83], np.uint8), (40, 40, 1))
     seen = np.zeros((len(xyz), 4), np.uint8)
     original = xyz.copy()
-    _paint(xyz, view, photo, np.ones((40, 40), bool), seen, np.full(4, np.inf, np.float32))
+    _paint(xyz, xyz, view, photo, np.ones((40, 40), bool), seen, np.full(4, np.inf, np.float32))
     np.testing.assert_array_equal(xyz, original)
     np.testing.assert_array_equal(seen[:, 3], [255, 0, 0, 255])
     np.testing.assert_array_equal(seen[0, :3], photo[0, 0])
+    # The display sample omits the foreground return.
+    subset = np.zeros((1, 4), np.uint8)
+    _paint(
+        xyz, xyz[1:2], view, photo, np.ones((40, 40), bool), subset, np.full(1, np.inf, np.float32)
+    )
+    assert not subset.any()
 
 
 def test_inspector_keeps_all_sim2_solid_outlines_and_reports_unbounded_planes():

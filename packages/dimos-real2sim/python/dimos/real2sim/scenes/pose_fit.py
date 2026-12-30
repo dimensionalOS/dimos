@@ -26,14 +26,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
-from dimos.real2sim.scenes.usd_scene import scene_revision, scene_usd
+from dimos.real2sim.scenes.usd_scene import editable_scene, scene_revision, scene_usd
 from dimos.real2sim.survey.calibration import PhotoSet
 from dimos.real2sim.survey.joint import LandmarkTrack as LandmarkTrack
 from dimos.real2sim.survey.landmarks import CameraView, Name
 from dimos.real2sim.survey.planes import Digest
 from dimos.real2sim.survey.video import sha256
 from dimos.robot.assets.model import UsdModel
-from dimos.utils.usd_utils.pxr import load_pxr
+from dimos.utils.usd_utils.pxr import load_pxr, open_stage
 
 
 class PosePlan(BaseModel):
@@ -119,16 +119,14 @@ def propose_pose(
             raise ValueError("Only fit images may constrain a pose")
         if sha256(folder / "images" / name) != frames[name].sha256:
             raise ValueError("Source image has changed")
-    source = scene_usd(usd.resolve())
+    source = editable_scene(usd.resolve())
     if (
         scene_revision(source.with_hashes()) != plan.scene_revision
         or sha256(calibration) != plan.calibration_sha256
     ):
         raise ValueError("Plan does not match the scene or camera revision")
     pxr = load_pxr()
-    stage = pxr.Usd.Stage.CreateInMemory()
-    if not stage.GetRootLayer().ImportFromString(source.usd):
-        raise ValueError("Unreadable scene")
+    stage = open_stage(source.usd, root=source.asset_root)
     geom = pxr.UsdGeom
     root = stage.GetDefaultPrim()
     prim = stage.GetPrimAtPath(plan.prim)
@@ -144,6 +142,12 @@ def propose_pose(
         raise ValueError("Expected a direct child Xform of an identity root in a Z-up metre scene")
     ops = geom.Xformable(prim).GetOrderedXformOps()
     order = [op.GetOpName() for op in ops]
+    if order == ["xformOp:translate"]:
+        # author.transform omits the identity rotation.
+        yaw = geom.Xformable(prim).AddRotateZOp()
+        yaw.Set(0.0)
+        ops.append(yaw)
+        order.append(yaw.GetOpName())
     if order not in (
         ["xformOp:translate", "xformOp:orient"],
         ["xformOp:translate", "xformOp:rotateZ"],

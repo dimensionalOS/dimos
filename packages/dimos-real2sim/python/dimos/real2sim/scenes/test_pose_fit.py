@@ -30,7 +30,7 @@ from dimos.real2sim.survey.video import Clip, VideoFrame, sha256
 from dimos.utils.usd_utils.pxr import load_pxr
 
 
-@pytest.fixture(params=["orient", "rotateZ"])
+@pytest.fixture(params=["orient", "rotateZ", "layered_translation"])
 def pose_case(tmp_path, request):
     src = tmp_path / "scene.usda"
     src.write_text("""#usda 1.0
@@ -58,6 +58,15 @@ def Xform "world" {
             .replace("quatf xformOp:orient = (1, 0, 0, 0)", "float xformOp:rotateZ = 0")
             .replace("xformOp:orient", "xformOp:rotateZ")
         )
+    if request.param == "layered_translation":
+        (tmp_path / "body.usda").write_text(
+            src.read_text()
+            .replace("quatf xformOp:orient = (1, 0, 0, 0)", "")
+            .replace(', "xformOp:orient"', "")
+        )
+        src.write_text("""#usda 1.0
+(defaultPrim = "world"; metersPerUnit = 1; upAxis = "Z"; subLayers = [@body.usda@])
+""")
     images = tmp_path / "images"
     images.mkdir()
     views = {}

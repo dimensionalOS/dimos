@@ -14,6 +14,7 @@
 
 
 from multiprocessing.connection import Connection
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -21,15 +22,17 @@ import pytest
 pytest.importorskip("av")
 pytest.importorskip("mujoco._usd")
 pytest.importorskip("pxr")
+from dimos.real2sim.scenes.filament_camera import _load_lights
 from dimos.real2sim.scenes.photometry import (
     LightPlan,
+    _expose,
     _power_step,
     difference,
     photo_camera,
     rectify,
     solve_powers,
 )
-from dimos.real2sim.scenes.usd_scene import reviewed_usd, scene_revision, scene_usd
+from dimos.real2sim.scenes.usd_scene import build_scene, reviewed_usd, scene_revision, scene_usd
 from dimos.real2sim.survey.calibration import PhotoSet
 from dimos.real2sim.survey.landmarks import CameraView
 from dimos.robot.assets.model import UsdModel
@@ -100,6 +103,34 @@ def Xform "world"
     tex.write_bytes(b"second")
     with pytest.raises(ValueError, match="asset changed"):
         reviewed_usd(path, revision)
+
+
+def test_exposure_preserves_unedited_lights_and_default_shadows_in_a_sublayer(
+    tmp_path: Path,
+) -> None:
+    lights = tmp_path / "lights.usda"
+    lights.write_text("""#usda 1.0
+def Xform "world" {
+    def SphereLight "bulb" {}
+    def DistantLight "sun" (prepend apiSchemas = ["ShadowAPI"]) {
+        bool inputs:shadow:enable = false
+    }
+}
+""")
+    source = UsdModel.from_layer(
+        """#usda 1.0
+(defaultPrim = "world"; metersPerUnit = 1; upAxis = "Z"; subLayers = [@lights.usda@])
+""",
+        tmp_path / "source.usda",
+    )
+    plan = LightPlan(images=("a", "b"), groups={"fill": ("/world/sun",)}, max_change_stops=2)
+    selected = _expose(source, plan, [1.0])
+    spec = build_scene(selected, kinematic=True)
+    exposures, shadows = _load_lights(spec, selected)
+    assert exposures == {"/world/bulb": 0.0, "/world/sun": 1.0}
+    assert shadows
+    assert spec.light("/world/bulb").castshadow
+    assert not spec.light("/world/sun").castshadow
 
 
 def test_separate_light_groups_cannot_edit_the_same_prim():

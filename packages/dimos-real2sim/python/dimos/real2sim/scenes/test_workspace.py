@@ -88,6 +88,21 @@ def test_survey_poses_are_directly_usable_by_the_author(work: Path) -> None:
     assert np.deg2rad(crate.GetAttribute("xformOp:rotateZ").Get()) == pytest.approx(0.1)
 
 
+def test_workspace_creation_can_be_retried_after_bad_survey(work: Path) -> None:
+    survey = work.parent / "survey"
+    root = work.parent / "retry"
+    report = survey / "survey.json"
+    report.write_text("{")
+    with pytest.raises(json.JSONDecodeError):
+        workspace.start_workspace(survey, root)
+    assert not root.exists()
+    report.write_text('{"alignment":{}}')
+    workspace.start_workspace(survey, root)
+    assert (root / "cameras.usda").is_file()
+    with pytest.raises(FileExistsError):
+        workspace.start_workspace(survey, root)
+
+
 def test_camera_projection_and_fit_only(work: Path) -> None:
     stage = Usd.Stage.Open(str(work / "cameras.usda"))
     cameras = [p for p in stage.Traverse() if p.IsA(UsdGeom.Camera)]

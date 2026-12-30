@@ -23,7 +23,7 @@ pytest.importorskip("mujoco._usd")
 pytest.importorskip("pxr")
 
 from dimos.real2sim.scenes.package import pack_scene
-from dimos.real2sim.scenes.usd_scene import scene_revision, scene_usd
+from dimos.real2sim.scenes.usd_scene import compile_scene, editable_scene, scene_revision, scene_usd
 from dimos.utils.usd_utils.pxr import load_pxr
 
 
@@ -80,9 +80,11 @@ def Xform "world"
         assert package.namelist() == ["scene.usda", "world/sample/ink.png"]
         assert str(tmp_path).encode() not in package.read("scene.usda")
         package.extractall(tmp_path / "consumer")
+    with pytest.raises(ValueError, match="Extract the USDZ"):
+        editable_scene(target)
     packaged = scene_usd(target)
     assert scene_revision(packaged.with_hashes()) == report["scene_revision"]
-    unpacked = scene_usd(tmp_path / "consumer/scene.usda")
+    unpacked = editable_scene(tmp_path / "consumer/scene.usda")
     assert scene_revision(unpacked.with_hashes()) == report["scene_revision"]
     (tmp_path / "consumer/world/sample/ink.png").write_bytes(b"changed")
     assert scene_revision(unpacked.with_hashes()) != report["scene_revision"]
@@ -91,3 +93,64 @@ def Xform "world"
     assert replacement["scene_revision"] != report["scene_revision"]
     assert scene_revision(scene_usd(target).with_hashes()) == replacement["scene_revision"]
     assert scene_revision(packaged.with_hashes()) == report["scene_revision"]
+
+
+def test_static_sublayer_revision_and_inherited_physics_match_delivery(tmp_path: Path) -> None:
+    layer = tmp_path / "part.usda"
+    layer.write_text("""#usda 1.0
+def Xform "world" (prepend apiSchemas = ["MaterialBindingAPI"])
+{
+    def Material "rubber" (prepend apiSchemas = ["PhysicsMaterialAPI"]) {
+        float physics:dynamicFriction = 0.32
+    }
+    prepend rel material:binding:physics = </world/rubber>
+    def Cube "pad" (prepend apiSchemas = ["PhysicsCollisionAPI"]) {
+        double size = 0.5
+    }
+}
+""")
+    root = tmp_path / "root.usda"
+    root.write_text("""#usda 1.0
+(defaultPrim = "world"; metersPerUnit = 1; upAxis = "Z"; subLayers = [@part.usda@])
+""")
+    scene = scene_usd(root)
+    revision = scene_revision(scene.with_hashes())
+    model = compile_scene(scene)
+    report = pack_scene(root, tmp_path / "scene.usdz")
+    assert model.geom("/world/pad").friction[0] == pytest.approx(0.32)
+    assert report["sliding_friction"]["/world/pad"] == pytest.approx(0.32)
+    layer.write_text(layer.read_text().replace("size = 0.5", "size = 0.8"))
+    assert scene_revision(scene_usd(root).with_hashes()) != revision
+
+
+@pytest.mark.parametrize("reference", ["relative", "absolute", "symlink", "lfs"])
+def test_failed_asset_import_never_publishes_partial_package(
+    tmp_path: Path, reference: str
+) -> None:
+    folder = tmp_path / "model"
+    folder.mkdir()
+    outside = tmp_path / "private.txt"
+    outside.write_bytes(b"unrelated file")
+    link = folder / "texture.png"
+    if reference == "symlink":
+        link.symlink_to(outside)
+    elif reference == "lfs":
+        link.write_text("version https://git-lfs.github.com/spec/v1\n")
+    asset = {"relative": "../private.txt", "absolute": str(outside)}.get(reference, link.name)
+    root = folder / "root.usda"
+    root.write_text(
+        """#usda 1.0
+(defaultPrim = "world"; metersPerUnit = 1; upAxis = "Z")
+def Xform "world" {
+    custom asset source = @FILE@
+}
+""".replace("FILE", asset)
+    )
+    target = tmp_path / "scene.usdz"
+    if reference == "lfs":
+        with pytest.raises(RuntimeError, match="still Git LFS pointers"):
+            pack_scene(root, target)
+    else:
+        with pytest.raises(ValueError, match="outside the scene directory"):
+            pack_scene(root, target)
+    assert not target.exists()

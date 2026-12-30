@@ -114,6 +114,7 @@ def _encoded(array: NDArray[Any]) -> str:
 
 
 def _paint(
+    cloud: Returns,
     points: Returns,
     view: CameraView,
     photo: NDArray[np.uint8],
@@ -122,7 +123,7 @@ def _paint(
     best: Returns,
 ) -> None:
     """Preview colour from the nearest camera with an observed, visible ray."""
-    depth = visible_returns(project_returns(view, points), 3, 0.02)
+    depth = visible_returns(project_returns(view, cloud), 3, 0.02)
     f, x, y, _ = view.intrinsics
     xyz = (points - view.center) @ np.asarray(view.camera_from_world).T
     ids = np.flatnonzero((xyz[:, 2] > 0) & (xyz[:, 2] < best))
@@ -216,7 +217,7 @@ def inspect_survey(
         name = photos.fit[i]
         view = photos.views[name]
         rgb, valid = rectify(_frame_pixels(source, frames[name], view), view)
-        _paint(xyz, view, rgb, valid, colors, best)
+        _paint(cloud, xyz, view, rgb, valid, colors, best)
         image = f"view-{i:04d}.png"
         if not cv2.imwrite(str(output / image), rgb[:, :, ::-1]):
             raise OSError(image)

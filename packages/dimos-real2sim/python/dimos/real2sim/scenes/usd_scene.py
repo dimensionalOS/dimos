@@ -21,14 +21,17 @@ from importlib import import_module
 import importlib.util
 from pathlib import Path
 import tempfile
-from typing import Any
 from zipfile import ZipFile
 
 import mujoco
 
 from dimos.constants import CACHE_DIR
 from dimos.robot.assets.model import UsdModel
-from dimos.utils.usd_utils.assets import publish_usd_assets, resolve_usd_assets
+from dimos.utils.usd_utils.assets import (
+    publish_usd_assets,
+    referenced_asset_paths,
+    resolve_usd_assets,
+)
 from dimos.utils.usd_utils.frames import named_frame_paths, world_frame_prims
 from dimos.utils.usd_utils.lfs import pull_lfs_files, pull_usd_assets
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr, open_stage
@@ -99,11 +102,27 @@ def scene_usd(path: Path) -> UsdModel:
     return UsdModel.from_layer(text, path)
 
 
+def editable_scene(path: Path) -> UsdModel:
+    """A loose candidate must keep the same asset root as the source layer."""
+    source = scene_usd(path)
+    if path.suffix.lower() == ".usdz" and referenced_asset_paths(source.usd, source.asset_root):
+        raise ValueError("Extract the USDZ with its assets and edit the entry .usda")
+    return source
+
+
 def scene_revision(scene: UsdModel) -> str:
     """Canonical SHA-256 over the stage and public relative asset names."""
     root = scene.source_path.parent if scene.source_path else None
     canonical, _ = publish_usd_assets(scene.usd, root)
-    return hashlib.sha256(canonical.encode()).hexdigest()
+    digest = hashlib.sha256(canonical.encode())
+    # A sublayer has no owning prim on which with_hashes() can store its digest.
+    if "subLayers" in canonical:
+        stage = open_stage(scene.usd, root=root)
+        if errors := stage.GetCompositionErrors():
+            raise ValueError(f"Unresolved scene dependencies: {errors}")
+        for layer in stage.GetLayerStack(False)[1:]:
+            digest.update(hashlib.sha256(Path(layer.realPath).read_bytes()).digest())
+    return digest.hexdigest()
 
 
 def materialize_scene(scene: UsdModel) -> UsdModel:
@@ -178,27 +197,20 @@ def _sliding_friction(layer: Path) -> dict[str, float]:
     """Sliding friction per prim path from bound physics materials, which MuJoCo's USD reader omits."""
     if layer.suffix.lower() not in USD_SUFFIXES:
         return {}
+    from pxr import UsdShade
+
     pxr = load_pxr()
-    opened = pxr.Sdf.Layer.FindOrOpen(str(layer))
-    if opened is None:
-        return {}
-    materials: dict[str, float] = {}
-    bound: dict[str, str] = {}
-    stack: list[tuple[Any, str | None]] = [(opened.pseudoRoot, None)]
-    while stack:
-        spec, inherited = stack.pop()
-        attribute = spec.properties.get("physics:dynamicFriction") if spec.properties else None
-        if attribute is not None and attribute.default is not None:
-            materials[str(spec.path)] = float(attribute.default)
-        binding = spec.relationships.get("material:binding:physics") if spec.properties else None
-        if binding is None and spec.relationships:
-            binding = spec.relationships.get("material:binding:physics")
-        targets = binding.targetPathList.explicitItems if binding is not None else []
-        here = str(targets[0]) if targets else inherited
-        if here is not None:
-            bound[str(spec.path)] = here
-        stack.extend((child, here) for child in spec.nameChildren)
-    return {path: materials[material] for path, material in bound.items() if material in materials}
+    stage = pxr.Usd.Stage.Open(str(layer))
+    friction = {}
+    for prim in stage.Traverse():
+        if not prim.IsA(pxr.UsdGeom.Gprim):
+            continue
+        material, _ = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial("physics")
+        if material:
+            value = material.GetPrim().GetAttribute("physics:dynamicFriction").Get()
+            if value is not None:
+                friction[str(prim.GetPath())] = float(value)
+    return friction
 
 
 def apply_sliding_friction(spec: mujoco.MjSpec, layer: Path) -> int:

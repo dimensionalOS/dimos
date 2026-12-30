@@ -34,7 +34,7 @@ from dimos.real2sim.scenes.diagnosis import Diagnosis, Findings, surface_colors
 from dimos.real2sim.scenes.filament_camera import FilamentCameraRenderer, PinholeCamera
 from dimos.real2sim.scenes.inspection import inspect_view, review_index, write_rgb
 from dimos.real2sim.scenes.passage import PrimPath
-from dimos.real2sim.scenes.usd_scene import scene_revision, scene_usd
+from dimos.real2sim.scenes.usd_scene import editable_scene, scene_revision, scene_usd
 from dimos.real2sim.survey.appearance import (
     Observation,
     Swatch,
@@ -49,7 +49,7 @@ from dimos.real2sim.survey.lidar import project_returns, read_lidar, visible_ret
 from dimos.real2sim.survey.stereo import stereo_depth, stereo_partner
 from dimos.real2sim.survey.video import _frame_pixels, sha256
 from dimos.robot.assets.model import UsdModel
-from dimos.utils.usd_utils.pxr import load_pxr
+from dimos.utils.usd_utils.pxr import open_stage
 
 RGB = NDArray[np.uint8]
 Depth = NDArray[np.float32]
@@ -375,10 +375,7 @@ class LightPlan(BaseModel):
 
 
 def _expose(scene: UsdModel, plan: LightPlan, stops: list[float | None]) -> UsdModel:
-    pxr = load_pxr()
-    stage = pxr.Usd.Stage.CreateInMemory()
-    if not stage.GetRootLayer().ImportFromString(scene.usd):
-        raise ValueError("Expected a text USD layer")
+    stage = open_stage(scene.usd, root=scene.asset_root)
     for group, offset in zip(plan.groups.values(), stops, strict=True):
         for path in group:
             prim = stage.GetPrimAtPath(path)
@@ -471,7 +468,7 @@ def fit_lighting(
     plan = LightPlan.model_validate_json(plan_path.read_bytes())
     if set(plan.images) - set(photos.fit):
         raise ValueError("Light fitting must use fit images only")
-    scene = scene_usd(usd.resolve())
+    scene = editable_scene(usd.resolve())
     revision = scene_revision(scene.with_hashes())
     lens = photos.views[plan.images[0]]
     size = (min(lens.width, 256), max(1, round(min(lens.width, 256) * lens.height / lens.width)))
