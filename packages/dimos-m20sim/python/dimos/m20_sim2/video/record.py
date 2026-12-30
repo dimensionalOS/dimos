@@ -43,7 +43,6 @@ from dimos.msgs.nav_msgs.Path import Path as NavPath
 from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
 from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.sensor_msgs.BatteryState import BatteryState
-from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.msgs.world_msgs.WorldState import WorldState
@@ -62,10 +61,8 @@ else:
 
 logger = setup_logger()
 
-# A record's length prefix, before its JSON (a clouds record) or its encoded state.
+# A record's length prefix, before its encoded state.
 _LENGTH_BYTES = struct.calcsize("<I")
-# One point of a clouds record: x, y, z as float32.
-_POINT_BYTES = 3 * np.dtype(np.float32).itemsize
 
 # A goal's nav_status at or past PREEMPTED (SUCCEEDED, ABORTED, ...) says it is over.
 SUCCEEDED_OR_OVER = GoalStatus.PREEMPTED
@@ -154,35 +151,6 @@ def load_recording(out: Path) -> dict[str, Any]:
         "status": {},
         "hz": meta["hz"],
     }
-
-
-def write_cloud(file: BinaryIO, kind: str, cloud: PointCloud2, wall: float) -> None:
-    """One record of a ``--clouds`` file: a 4-byte length, its JSON fields, then its points as n x 3 float32."""
-    points = cloud.points_f32()
-    header = json.dumps(
-        {"wall": wall, "kind": kind, "ts": cloud.ts, "frame": cloud.frame_id, "n": len(points)}
-    ).encode()
-    file.write(struct.pack("<I", len(header)) + header + points.tobytes())
-    file.flush()
-
-
-def load_clouds(path: Path) -> list[dict[str, Any]]:
-    """The clouds a ``--clouds`` recording wrote beside its events: each a dict of its event fields and ``points`` (n x 3 float32), a torn last record dropped."""
-    data = path.read_bytes()
-    out, at = [], 0
-    while at + _LENGTH_BYTES <= len(data):
-        (size,) = struct.unpack_from("<I", data, at)
-        if at + _LENGTH_BYTES + size > len(data):
-            break
-        record = json.loads(data[at + _LENGTH_BYTES : at + _LENGTH_BYTES + size])
-        start = at + _LENGTH_BYTES + size
-        end = start + _POINT_BYTES * record["n"]
-        if end > len(data):
-            break
-        record["points"] = np.frombuffer(data[start:end], dtype=np.float32).reshape(-1, 3)
-        out.append(record)
-        at = end
-    return out
 
 
 class FrameSchedule:
@@ -321,11 +289,6 @@ def main() -> None:
         "--events",
         default="",
         help="also write the battery, nav status and orchestrator states, odometry, tf, goals and the global and local plans seen here (json lines)",
-    )
-    parser.add_argument(
-        "--clouds",
-        action="store_true",
-        help="with --events, also write each local_map and ground_support cloud to <events>.clouds (load_clouds reads them; a few MB a second)",
     )
     args = parser.parse_args()
     plan = [tuple(step) for step in json.loads(args.plan.read_text())] if args.plan else PLAN
@@ -477,17 +440,6 @@ def main() -> None:
             make_transport(topic, NavPath).subscribe(
                 partial(lambda which, path: event("path", path_event(which, path)), which)
             )
-    clouds = open(f"{args.events}.clouds", "wb") if args.events and args.clouds else None
-    clouds_lock = threading.Lock()
-
-    def on_cloud(kind: str, cloud: PointCloud2) -> None:
-        with clouds_lock:
-            if clouds is not None and not done.is_set():
-                write_cloud(clouds, kind, cloud, time.time())
-
-    if clouds is not None:
-        for kind in ("local_map", "ground_support"):
-            make_transport(kind, PointCloud2).subscribe(partial(on_cloud, kind))
     observations = make_transport("observations", WorldState)
     unsubscribe = observations.subscribe(on_state)
     goals = [tuple(float(v) for v in goal.split(",")) for goal in args.goals]
@@ -546,9 +498,6 @@ def main() -> None:
     over.put(None)
     if events is not None:
         events.close()
-    if clouds is not None:
-        with clouds_lock:
-            clouds.close()
     unsubscribe()
     observations.stop()
     try:
