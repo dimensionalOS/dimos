@@ -235,7 +235,6 @@ class SimModule(Module):
             self._physics.start()
             self._ready.result()
             self.epoch.publish(Int32(0))
-            self._publication_rate.begin()
             self._publisher = threading.Thread(
                 target=self._publish, name="sim2-observations", daemon=True
             )
@@ -411,6 +410,8 @@ class SimModule(Module):
         if self._sim_ns < self._next_sample_ns:
             return
         sample = self._inspect()
+        # Each acquisition is an input to publish, so a stalled publisher is still judged.
+        self._publication_rate.received()
         try:
             self._observations.put_nowait(sample)
             self._warn_cleared(_FALLING_BEHIND)
