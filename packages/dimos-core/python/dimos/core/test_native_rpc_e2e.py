@@ -30,7 +30,7 @@ from dimos.core.global_config import global_config
 from dimos.core.module_events import ModuleEvent, ModuleEventWatcher
 from dimos.core.native_module import NativeModule, NativeModuleConfig, native_rpc
 from dimos.core.transport_factory import make_transport, rpc_backend
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.utils.testing.waiting import wait_until
 
 pytestmark = pytest.mark.native_e2e
@@ -127,7 +127,7 @@ def test_rust_clock_receives_python_ticks(
         assert module.clock_ns() == -1
 
         def deliver(ns: int) -> bool:
-            ticks.broadcast(None, SampleHeader(clock_id="test", source_id="sim", time_ns=ns))
+            ticks.broadcast(None, SampleHeader(source_id=1, time_ns=ns, sequence=ns))
             return module.clock_ns() == ns
 
         # A publisher can start before its peer has discovered it.

@@ -20,7 +20,7 @@ import math
 from typing import Any
 
 from dimos.core.clock import NS, Clock
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 
 
 def observation_time(msg: Any, clock: Clock) -> float:
@@ -36,12 +36,13 @@ def observation_time(msg: Any, clock: Clock) -> float:
             raise ValueError("Non-finite measurement timestamp")
         return seconds if clock.simulated or seconds != 0 else clock.time()
     header = getattr(msg, "header", msg)
-    if isinstance(header, SampleHeader):
-        if clock.simulated:
-            return float(header.time_ns) / NS
-        wall_ns = getattr(msg, "acquired_at_wall_ns", 0)
-        return wall_ns / NS if wall_ns else clock.time()
-    stamp = getattr(header, "stamp", None)
+    if clock.simulated and isinstance(header, SampleHeader):
+        return float(header.time_ns) / NS
+    stamp = (
+        getattr(msg, "timestamp", None)
+        if isinstance(header, SampleHeader)
+        else getattr(header, "stamp", None)
+    )
     if stamp is not None and hasattr(stamp, "sec") and hasattr(stamp, "nsec"):
         if clock.simulated or stamp.sec or stamp.nsec:
             return float(stamp.sec) + float(stamp.nsec) / NS

@@ -16,7 +16,7 @@
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::lcm_msgs::common_msgs::SampleHeader;
+use crate::lcm_msgs::world_msgs::SampleHeader;
 use tokio::sync::watch;
 
 use crate::lcm_msgs::std_msgs::Time;
@@ -75,7 +75,7 @@ impl Clock {
         let Some(tx) = &self.ticks else {
             return false;
         };
-        if h.clock_id.is_empty() || h.epoch < 0 || h.time_ns < 0 || h.sequence < 0 {
+        if h.time_ns < 0 || h.sequence < 0 {
             return false;
         }
         tx.send_if_modified(|state| {
@@ -83,20 +83,13 @@ impl Clock {
                 return false;
             }
             if let Some(prev) = &state.sample {
-                if prev.clock_id != h.clock_id
-                    || prev.source_id != h.source_id
-                    || h.epoch < prev.epoch
-                {
+                if prev.source_id != h.source_id || h.sequence <= prev.sequence {
                     return false;
                 }
-                // A planner or SLAM map cannot safely rewind. Stop its lifecycle and
-                // require a new graph instead of pairing old data with new commands.
-                if h.epoch != prev.epoch {
+                // A planner or SLAM map cannot rewind with its previous state.
+                if h.time_ns < prev.time_ns {
                     state.reset = true;
                     return true;
-                }
-                if h.time_ns <= prev.time_ns {
-                    return false;
                 }
             }
             state.sample = Some(h);
@@ -227,29 +220,26 @@ mod tests {
     use crate::module::Route;
 
     #[tokio::test]
-    async fn clock_route_timers_and_epoch_boundary() {
+    async fn clock_route_timers_and_rewind() {
         let clock = Clock::simulated();
         let mut timer = clock.interval(Duration::from_millis(20));
-        let tick = |ms, epoch| SampleHeader {
-            clock_id: "physics".into(),
-            source_id: "sim".into(),
+        let tick = |ms, sequence| SampleHeader {
+            source_id: 1,
             time_ns: ms * 1_000_000_i64,
-            epoch,
-            sequence: ms,
-            frame_id: String::new(),
+            sequence,
         };
         assert!(!clock.ready());
         clock.dispatch(&tick(0, 0).encode());
         assert!(clock.ready());
         timer.tick().await;
-        clock.advance(tick(65, 0));
+        clock.advance(tick(65, 1));
         timer.tick().await;
         assert!(!clock.advance(tick(10, 0)));
         assert_eq!(clock.time().nsec, 65_000_000);
         tokio::select! { biased; _ = timer.tick() => panic!("burst"), _ = tokio::task::yield_now() => {} }
-        clock.advance(tick(80, 0));
+        clock.advance(tick(80, 2));
         timer.tick().await;
-        clock.advance(tick(0, 1));
+        clock.advance(tick(0, 3));
         clock.reset().await;
         assert!(!clock.ready());
     }

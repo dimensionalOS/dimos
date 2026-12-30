@@ -32,7 +32,8 @@ from dimos.memory.timestamps import observation_time
 from dimos.memory.utils.time_window import RecordingWindow
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Transform import Transform
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.std_msgs.Time import Time
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.Imu import Imu
@@ -92,8 +93,13 @@ def test_zero_stamp_is_unset_only_on_host(mocker) -> None:
     pose = PoseStamped.lcm_decode(PoseStamped(ts=0.0).lcm_encode())
     assert observation_time(pose, host) == 12345.0
     sim = Clock(True)
-    sim.advance(SampleHeader(clock_id="test", time_ns=15_000_000))
+    sim.advance(SampleHeader(source_id=1, time_ns=15_000_000))
     assert observation_time(pose, sim) == 0.0
+    state = WorldState(
+        timestamp=Time(sec=1_800_000_000, nsec=250_000_000), header=SampleHeader(time_ns=20_000_000)
+    )
+    assert observation_time(state, host) == 1_800_000_000.25
+    assert observation_time(state, sim) == 0.02
 
 
 @pytest.mark.parametrize("ts", [10, 10.0])
@@ -246,17 +252,19 @@ def test_simulated_recording_replays_all_streams_in_one_window(
     coordinator.observe_transports = observe
     with tap.recording(coordinator):
         for ns in [0, 20_000_000]:
-            ticks.publish(SampleHeader(clock_id="test", time_ns=ns))
+            ticks.publish(SampleHeader(source_id=1, time_ns=ns, sequence=ns))
             ports["events"].publish(String("event"))
-            ticks.publish(SampleHeader(clock_id="test", time_ns=ns + 5_000_000))
+            ticks.publish(
+                SampleHeader(source_id=1, time_ns=ns + 5_000_000, sequence=ns + 5_000_000)
+            )
             ports["imu"].publish(Imu(ts=ns / 1e9))
             ports["tf"].publish(
                 TFMessage(Transform(ts=ns / 1e9, frame_id="map", child_frame_id="base"))
             )
             ports["observations"].publish(
                 WorldState(
-                    header=SampleHeader(clock_id="test", time_ns=ns),
-                    acquired_at_wall_ns=1_800_000_000_000_000_000 + ns,
+                    header=SampleHeader(source_id=1, time_ns=ns, sequence=ns),
+                    timestamp=Time(sec=1_800_000_000, nsec=ns),
                 )
             )
     assert not ticks.callbacks

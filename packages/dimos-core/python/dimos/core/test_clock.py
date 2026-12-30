@@ -26,14 +26,14 @@ from dimos.core.module import Module
 from dimos.core.stream import Out
 from dimos.core.transport_factory import make_transport
 from dimos.msgs.geometry_msgs.Transform import Transform
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.protocol.tf.tf import TF
 from dimos.utils.testing.waiting import wait_until
 
 
-def tick(ms, epoch=0, source="world"):
+def tick(ms, sequence=None, source=1):
     return SampleHeader(
-        clock_id=source, source_id="physics", epoch=epoch, time_ns=ms * 1_000_000, sequence=ms
+        source_id=source, time_ns=ms * 1_000_000, sequence=ms if sequence is None else sequence
     )
 
 
@@ -45,7 +45,7 @@ def test_clock_starts_at_zero_and_rejects_reordering_and_foreign_sources():
     assert clock.advance(tick(20))
     assert not clock.advance(tick(19))
     assert not clock.advance(tick(20))
-    assert not clock.advance(tick(500, source="other"))
+    assert not clock.advance(tick(500, source=2))
     assert clock.time() == 0.02
 
 
@@ -85,7 +85,7 @@ async def test_sleep_is_driven_by_ticks_and_cancels_on_close():
         await paused
 
 
-def test_epoch_clears_tf_and_rejects_packets_from_before_reset():
+def test_rewind_clears_tf_and_rejects_packets_from_before_reset():
     clock = Clock(True)
     tf = TF()
     tf.bind_clock(clock)
@@ -93,8 +93,8 @@ def test_epoch_clears_tf_and_rejects_packets_from_before_reset():
     tf.publish(Transform(frame_id="a", child_frame_id="b", ts=0.5))
     assert tf.get("a", "a").ts == 0.5
     assert tf.get("a", "b").ts == 0.5
-    assert clock.advance(tick(0, epoch=1))
-    assert not clock.advance(tick(600))
+    assert clock.advance(tick(0, sequence=501))
+    assert not clock.advance(tick(600, sequence=499))
     assert tf.get("a", "b", warn=False) is None
     assert tf.get("a", "a").ts == 0
 
@@ -119,7 +119,7 @@ def test_module_override_keeps_live_clock_in_simulated_graph(request, backend):
         def received(ms=ms, publisher=publisher):
             if robot.time() == ms / 1000:
                 return True
-            publisher.broadcast(None, tick(ms, epoch=1))
+            publisher.broadcast(None, tick(ms))
             return False
 
         wait_until(received, timeout=3)
@@ -212,7 +212,7 @@ def test_first_binding_is_not_a_reset_and_host_shutdown_interrupts_wait(mocker, 
         try:
             assert blocked.wait(timeout=2)
             if simulated:
-                assert clock.advance(tick(10, epoch=4))
+                assert clock.advance(tick(10, sequence=4))
                 assert not future.result(timeout=2)
             else:
                 clock.close()
@@ -222,11 +222,11 @@ def test_first_binding_is_not_a_reset_and_host_shutdown_interrupts_wait(mocker, 
             clock.close()
 
 
-async def test_epoch_reset_cancels_the_previous_episode_sleep():
+async def test_rewind_cancels_the_previous_episode_sleep():
     clock = Clock(True)
     clock.advance(tick(300))
     timer = asyncio.create_task(clock.sleep_async(0.1))
     await asyncio.sleep(0)
-    clock.advance(tick(0, epoch=1))
+    clock.advance(tick(0, sequence=301))
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(timer, timeout=2)

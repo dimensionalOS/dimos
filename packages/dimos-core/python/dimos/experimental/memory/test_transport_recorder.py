@@ -45,7 +45,7 @@ from dimos.memory.store.mcap import McapStore
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.std_msgs.String import String
@@ -234,12 +234,18 @@ def test_filtered_clock_still_stamps_unstamped_mcap_events(
 ) -> None:
     reader = pytest.importorskip("mcap.reader")
     recorder, _watched, session, prefix = record("imu,event")
-    ticks = f"{prefix}sim/ticks/common_msgs.SampleHeader"
+    ticks = f"{prefix}sim/ticks/world_msgs.SampleHeader"
     imu = f"{prefix}imu/sensor_msgs.Imu"
     event = f"{prefix}event/std_msgs.String"
     for ns in (0, 20_000_000):
         _publish(
-            session, ticks, [SampleHeader(clock_id="test", time_ns=ns + 5_000_000).lcm_encode()]
+            session,
+            ticks,
+            [
+                SampleHeader(
+                    source_id=1, time_ns=ns + 5_000_000, sequence=ns + 5_000_000
+                ).lcm_encode()
+            ],
         )
         _publish(session, imu, [Imu(ts=ns / 1e9).lcm_encode()])
     _publish(session, event, [String("event").lcm_encode()])

@@ -30,20 +30,21 @@ from typing import Any
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from dimos.msgs.raw.control_msgs.CborCommand import CborCommand
-from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
-from dimos.msgs.raw.sensor_msgs.JointState import JointState
+from dimos.msgs.raw.world_msgs.BodyState import BodyState
+from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
+from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
+from dimos.msgs.raw.world_msgs.JointState import JointState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.devices import SimulatedRobot, validate
 from dimos.sim2.physics.dimsim.scene import PURPOSES, is_guide, stage_bodies
 from dimos.sim2.projection import LAYOUT, property_row
-from dimos.sim2.state import BODY_WIDTH, Rows
+from dimos.sim2.state import WORLD, Rows, body_state, entity_id
 from dimos.utils.deno import ensure_deno
 from dimos.utils.usd_utils.frames import world_frame_prims
 from dimos.utils.usd_utils.pxr import frame_name, load_pxr, open_stage
 
-WORLD = Path(__file__).with_name("world.ts")
+WORLD_SCRIPT = Path(__file__).with_name("world.ts")
 
 
 @dataclass(frozen=True)
@@ -104,6 +105,7 @@ class DimSimBackend:
         self._mounts = self._mounted_frames()
         self.joint_ids = tuple(n for servo in self._servos.values() for n in servo.names)
         self.driven_joint_ids = self.joint_ids
+        self._drive_names = {entity_id(name): name for name in self.joint_ids}
         self.root_ids = tuple(b["name"] for b in bodies if "mass" in b)
         if self._devices:
             layout = [
@@ -119,7 +121,7 @@ class DimSimBackend:
             layout.extend(
                 [name, self.body_ids.index(name), [], False, None] for name in self.root_ids
             )
-            self._layout = property_row("world", LAYOUT, layout)
+            self._layout = property_row(WORLD, LAYOUT, layout)
         self._init = dict(
             op="init",
             timestep=dt_ns / 1e9,
@@ -135,8 +137,8 @@ class DimSimBackend:
                 "--quiet",
                 "--no-config",
                 "--frozen",
-                f"--lock={WORLD.with_name('deno.lock')}",
-                str(WORLD),
+                f"--lock={WORLD_SCRIPT.with_name('deno.lock')}",
+                str(WORLD_SCRIPT),
             ],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -273,25 +275,21 @@ class DimSimBackend:
             row[13:15] = acceleration[:i] @ axes[:i]
         self._bodies[servo.tip] = values
 
-    def read_bodies(self) -> Rows:
-        return np.array([self._bodies[name] for name in self.body_ids], dtype=float).reshape(
-            -1, BODY_WIDTH
-        )
+    def read_bodies(self) -> list[BodyState]:
+        return [body_state(name, self._bodies[name]) for name in self.body_ids]
 
-    def read_joints(self, joint_ids: tuple[str, ...]) -> JointState:
+    def read_joints(self, joint_ids: tuple[str, ...]) -> list[JointState]:
         if not set(joint_ids) <= self._joints.keys():
             raise ValueError("unknown planar joint")
-        count = len(joint_ids)
-        return JointState(
-            name_length=count,
-            position_length=count,
-            velocity_length=count,
-            effort_length=count,
-            name=list(joint_ids),
-            position=[self._joints[n][0] for n in joint_ids],
-            velocity=[self._joints[n][1] for n in joint_ids],
-            effort=[0.0] * count,
-        )
+        return [
+            JointState(
+                entity_id=entity_id(name),
+                position=self._joints[name][0],
+                velocity=self._joints[name][1],
+                effort=0.0,
+            )
+            for name in joint_ids
+        ]
 
     def read_cbor_observations(self, stamp_ns: int) -> list[CborObservation]:
         if self._layout is None:
@@ -308,18 +306,14 @@ class DimSimBackend:
             raise ValueError("DimSim does not implement CBOR operations")
         wanted: dict[str, float] = {}
         for cmd in joint_commands:
-            if (
-                cmd.interface_name != "velocity"
-                or not cmd.joint_names
-                or len(cmd.joint_names) != cmd.joint_names_length
-                or len(cmd.values) != cmd.values_length
-                or len(cmd.joint_names) != len(cmd.values)
-            ):
-                raise ValueError("DimSim expects named planar velocity commands")
-            for name, value in zip(cmd.joint_names, cmd.values, strict=True):
-                if name in wanted or not math.isfinite(value):
-                    raise ValueError("duplicate or nonfinite planar velocity")
-                wanted[name] = value
+            if not all(map(math.isnan, (cmd.position, cmd.effort, cmd.kp, cmd.kd))):
+                raise ValueError("DimSim expects planar velocity commands")
+            name = self._drive_names.get(cmd.joint_id)
+            if name is None:
+                raise ValueError(f"unknown planar drive: {cmd.joint_id}")
+            if name in wanted or not math.isfinite(cmd.velocity):
+                raise ValueError("duplicate or nonfinite planar velocity")
+            wanted[name] = cmd.velocity
         self._drive(wanted)
 
     def _drive(self, wanted: dict[str, float]) -> None:

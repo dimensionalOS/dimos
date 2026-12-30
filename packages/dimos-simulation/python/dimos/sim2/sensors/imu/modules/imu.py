@@ -27,7 +27,7 @@ from dimos.core.core import rpc
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.sim2.description import sensor_model
@@ -36,7 +36,7 @@ from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.projection import public_measurement
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.sampling import Acquisition, same_acquisition
-from dimos.sim2.state import ANGULAR_VELOCITY, BODY_WIDTH, LINEAR_ACCELERATION, ORIENTATION
+from dimos.sim2.state import entity_id
 
 
 @dataclass(frozen=True, config=ConfigDict(extra="forbid"))
@@ -101,19 +101,22 @@ class SimImuModule(SimHardwareModule):
         c = replace(self.config.sensor, frame_id=self.tf_frames[self.config.sensor.frame_id])
         if self._gravity_world is None:
             raise ValueError("IMU must be built before acquisition")
-        if c.frame_id not in truth.body_ids:
-            raise ValueError(f"WorldState lacks configured IMU body: {c.frame_id}")
         if self._last is not None and same_acquisition(truth.header, self._last_header):
             return self._last
         if not self._sampling.due(truth.header):
             return None
-        start = truth.body_ids.index(c.frame_id) * BODY_WIDTH
-        row = np.asarray(truth.body_values[start : start + BODY_WIDTH])
-        q = row[ORIENTATION]
+        frame = entity_id(c.frame_id)
+        body = next((b for b in truth.bodies if b.entity_id == frame), None)
+        if body is None:
+            raise ValueError(f"WorldState lacks configured IMU body: {c.frame_id}")
+        orientation = body.pose.orientation
+        q = (orientation.x, orientation.y, orientation.z, orientation.w)
         rotation = Rotation.from_quat(q).as_matrix()
-        gyro = rotation.T @ row[ANGULAR_VELOCITY]
-        accel = rotation.T @ (row[LINEAR_ACCELERATION] - self._gravity_world)
-        rng = np.random.default_rng([c.seed, truth.header.epoch, truth.header.time_ns])
+        omega = body.velocity.angular
+        gyro = rotation.T @ [omega.x, omega.y, omega.z]
+        a = body.acceleration.linear
+        accel = rotation.T @ (np.array([a.x, a.y, a.z]) - self._gravity_world)
+        rng = np.random.default_rng([c.seed, truth.header.sequence, truth.header.time_ns])
         gyro += np.asarray(c.gyro_bias) + rng.normal(0, c.gyro_std, 3)
         accel += np.asarray(c.accel_bias) + rng.normal(0, c.accel_std, 3)
         sample = Imu(

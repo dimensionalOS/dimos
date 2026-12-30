@@ -747,7 +747,7 @@ where
         };
         let stop_call = tokio::select! {
             _ = builder.clock.reset() => {
-                error!("simulation epoch changed, restart the graph before continuing");
+                error!("simulation clock rewound");
                 None
             },
             _ = module.handle() => None,

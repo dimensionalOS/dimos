@@ -143,18 +143,26 @@ fn source_timestamp(
         }};
     }
 
-    if simulated
-        && matches!(
-            payload_type,
-            "dimos.msgs.raw.common_msgs.SampleHeader.SampleHeader"
-                | "dimos.msgs.raw.world_msgs.WorldState.WorldState"
-                | "dimos.msgs.raw.control_msgs.ActionCommand.ActionCommand"
-        )
-    {
-        // Skip the outer fingerprint and read only the common header.
+    const WORLD_STATE: &str = "dimos.msgs.raw.world_msgs.WorldState.WorldState";
+    if matches!(
+        payload_type,
+        "dimos.msgs.raw.world_msgs.SampleHeader.SampleHeader"
+            | WORLD_STATE
+            | "dimos.msgs.raw.world_msgs.SimActions.SimActions"
+    ) {
+        // Read the fixed prefix without deserializing body and joint arrays.
         let mut body = data.get(8..).context("missing LCM fingerprint")?;
-        let header = dimos_module::lcm_msgs::common_msgs::SampleHeader::decode_one(&mut body)?;
-        return Ok(header.time_ns as f64 / 1e9);
+        if payload_type == WORLD_STATE {
+            let stamp = dimos_module::lcm_msgs::std_msgs::Time::decode_one(&mut body)?;
+            if !simulated {
+                return Ok(header_timestamp(stamp.sec, stamp.nsec, fallback, false));
+            }
+        }
+        if simulated {
+            let header = dimos_module::lcm_msgs::world_msgs::SampleHeader::decode_one(&mut body)?;
+            return Ok(header.time_ns as f64 / 1e9);
+        }
+        return Ok(fallback);
     }
     let (sec, nsec) = match payload_type {
         "dimos.msgs.geometry_msgs.PointStamped.PointStamped" => stamped!(PointStamped),
@@ -246,7 +254,7 @@ mod tests {
 
     #[test]
     fn simulated_source_and_receipt_times_stay_in_the_same_window() {
-        use dimos_module::lcm_msgs::world_msgs::WorldState;
+        use dimos_module::lcm_msgs::world_msgs::{SimActions, WorldState};
         let mut stream = json_stream(None);
         stream.codec = Codec::Lcm;
         let receipt = 1_800_000_000.0;
@@ -260,10 +268,29 @@ mod tests {
         for ns in [0, 20_000_000] {
             let mut state = WorldState::default();
             state.header.time_ns = ns;
+            state.timestamp.sec = 1_700_000_000;
+            state.timestamp.nsec = 250_000_000;
+            stream.payload_type = "dimos.msgs.raw.world_msgs.WorldState.WorldState".into();
+            assert_eq!(
+                decode(&stream, &state.encode(), receipt, None).unwrap()[0].ts,
+                1_700_000_000.25
+            );
+            let actions = SimActions {
+                header: state.header.clone(),
+                ..Default::default()
+            };
             let mut imu = Imu::default();
             imu.header.stamp.nsec = ns as i32;
             for (name, payload) in [
                 ("dimos.msgs.sensor_msgs.Imu.Imu", imu.encode()),
+                (
+                    "dimos.msgs.raw.world_msgs.SimActions.SimActions",
+                    actions.encode(),
+                ),
+                (
+                    "dimos.msgs.raw.world_msgs.SampleHeader.SampleHeader",
+                    state.header.encode(),
+                ),
                 (
                     "dimos.msgs.raw.world_msgs.WorldState.WorldState",
                     state.encode(),

@@ -23,7 +23,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use dimos_module::lcm_msgs::common_msgs::SampleHeader;
+use dimos_module::lcm_msgs::world_msgs::SampleHeader;
 use dimos_module::time::Clock;
 use dimos_module::warn_throttled;
 use dimos_module::zenoh::{open_session, SessionSettings};
@@ -144,7 +144,7 @@ async fn run(config: &Config) -> Result<(), Box<dyn std::error::Error + Send + S
         clock: config.clock_topic.as_ref().map(|topic| {
             (
                 format!(
-                    "{}{}/common_msgs.SampleHeader",
+                    "{}{}/world_msgs.SampleHeader",
                     config.key_prefix,
                     topic.trim_matches('/')
                 ),

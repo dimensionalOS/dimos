@@ -85,7 +85,7 @@ without native extensions can use MuJoCo.
 Mounted devices announce their robot and joint layout through the hardware
 composition. The physics owner resolves mounts once at startup. A device
 reads its rows from the same complete observation through `DeviceState`
-and submits named joint targets through `ActionCommand`.
+and submits per-joint targets through `SimActions`.
 
 ## Timing
 
@@ -93,8 +93,8 @@ Every [WorldState](/packages/dimos-core/msgs/world_msgs/WorldState.lcm) carries
 two timestamps, even when a change packet has no rows.
 
 * `header.time_ns` advances by one fixed step per solve. It drives acquisition
-  rates, rolling scan geometry, policy ticks and `ActionCommand` deadlines.
-* `acquired_at_wall_ns` records Unix time at capture for latency analysis.
+  rates, rolling scan geometry, policy ticks and `SimActions` deadlines.
+* `timestamp` records Unix seconds and nanoseconds at capture for latency analysis.
   Both values travel with the sample even if the worker publishes it later.
 
 Set `.global_config(use_sim_time=True)` on a blueprint to follow physics.
@@ -102,7 +102,7 @@ The `sim2-basic` and `unitree-g1-sim2` examples enable it. The framework
 default is off. A module can override the graph with `use_sim_time=False`
 for live input or an external service. Keep one physics owner per transport
 domain and `clock_topic` (default `clock`). Each exported observation sends
-its small `common_msgs.SampleHeader` on this topic. A consumer can miss ticks
+its small `world_msgs.SampleHeader` on this topic. A consumer can miss ticks
 and catch up at the next observation. Delivery across topics is asynchronous.
 
 | Operation | Simulation enabled | Host mode |
@@ -151,31 +151,30 @@ step size. `set_paused(True)` acknowledges between steps. Queued observations
 may still arrive. Sensor rate warnings count publications per simulated
 second. Compare `real_time_factor` with `playback_rate` in the simulator
 status to check host throughput.
-Call `set_paused(False)` to continue. To reset, restart the
-whole graph. New runs get a fresh clock ID and reject previous commands.
-Python clock consumers can register `on_reset` callbacks for epoch changes.
-Stateful native modules stop on an epoch change so that old estimates and
-control commands cannot cross into a new episode.
+Call `set_paused(False)` to continue. A simulated clock follows one numeric
+`source_id` and ignores older or duplicate sequence numbers. When a newer
+tick moves time backwards, Python invokes `on_reset` callbacks and native
+modules stop to avoid carrying estimates into the next episode.
+Source IDs identify producers across runs. They do not isolate separate runs.
 
 ## Observations
 
-Adding `acquired_at_wall_ns` changes the LCM fingerprint. Rebuild readers and
+The new world messages change the LCM fingerprints. Rebuild readers and
 writers together. In a checkout, add `--reinstall-package dimos-core` to the
 `uv sync` command above to regenerate the Python bindings. Convert older
 recordings with their original schema before reading them with this one.
 CBOR properties carry optional data such as hardware layouts and contacts.
 
-* `observations` carries a complete `world_msgs.WorldState`. Every packet includes
-  its ordered names. `body_rows(sample)` views the flat double array as one
-  19-value row per rigid link or sensor frame. Each row has position, quaternion
-  XYZW, linear and angular velocity, then linear and angular acceleration, in
-  world axes at the frame origin. Physical acceleration includes gravity in
-  free fall. Joint truth is a standard named `sensor_msgs.JointState` with
-  actuator effort. Each full packet replaces the entire set of CBOR properties.
-* `header` carries the simulation clock identity, epoch, source, sequence,
-  simulation time in nanoseconds and frame. A sequence measures physics steps.
-  Sampling at a lower rate can skip steps. Host clock changes do not advance or
-  rewind this clock.
+* `observations` carries a complete `world_msgs.WorldState`. Its `bodies` and
+  `joints` are typed arrays keyed by numeric entity ID. ID zero identifies the
+  world. Every full packet includes the CBOR `path` of each body and joint.
+  A body reports its pose, twist and kinematic acceleration at the frame
+  origin in world axes. Linear acceleration is zero at rest and equals
+  gravity in free fall. An IMU subtracts gravity once to obtain specific force.
+  A joint reports ground-truth position, velocity and actuator effort.
+* `header` identifies the producer, its sequence and simulation time in
+  nanoseconds. Sampling at a lower rate can skip physics steps. Entity IDs
+  stay stable within a source and model revision.
 * `publish_changes=True` additionally enables `changes` for subscribers that
   benefit from sparse updates. Subscribe only to that topic on a constrained
   link. It uses the same schema with an explicit base sequence. The publisher
@@ -213,12 +212,13 @@ streams on the target scene before adding incremental delivery.
 
 ## Commands and recovery
 
-Send one `control_msgs.ActionCommand` through the `actions` port or `submit` RPC.
-The source supplies a strictly increasing sequence and the observed clock and
-epoch. `based_on_time_ns` identifies the measurement. `apply_at_ns` schedules
-the command and `valid_until_ns` is exclusive. Late, still valid commands apply
-before the next step. Stale epochs, duplicate sequences, malformed values and
-unsupported operations reject the whole command. A joint keeps its target
+Send a `world_msgs.SimActions` packet through the `actions` port or `submit` RPC.
+The producer sets its source ID and sequence. Its `header.time_ns` identifies
+the observation. The targets apply from `apply_at_ns` until the exclusive
+end `apply_at_ns + duration_ns`, all on the simulation clock. A late packet
+can use only the remaining time. One `JointCommand` per joint gives the
+target position, velocity, gains and feedforward effort. NaN marks unset
+fields. A joint keeps its target
 until replacement or expiry. Expiry holds only the affected joints. A backend
 that implements a CBOR operation executes it once on acceptance. MuJoCo and
 DimSim reject actions containing CBOR commands, including any accompanying
@@ -226,8 +226,8 @@ joint targets.
 
 | Backend | Supported dynamics and controls |
 | --- | --- |
-| `dimos.sim2.physics.mujoco.MujocoBackend` | Native USD import, free bodies and articulated robots. Named position, velocity, kp, kd and feedforward effort interfaces form one motor command. |
-| `dimos.sim2.physics.dimsim.backend.DimSimBackend` | DimSim’s Rapier world, free props and planar bases. Use the discovered mounts, or declare namespaces with `partial(DimSimBackend, robots=("base",))`. Command x, y and yaw through the velocity interface. Hold sets the requested velocities to zero. |
+| `dimos.sim2.physics.mujoco.MujocoBackend` | Native USD import, free bodies and articulated robots. Each joint command carries position, velocity, kp, kd and feedforward effort. |
+| `dimos.sim2.physics.dimsim.backend.DimSimBackend` | DimSim’s Rapier world, free props and planar bases. Use the discovered mounts, or declare namespaces with `partial(DimSimBackend, robots=("base",))`. Command x, y and yaw using the velocity field. Hold sets the requested velocities to zero. |
 
 Use MuJoCo for a G1. The planar backend runs a pinned Rapier dependency in
 Deno as a child of the physics owner. Only an explicit step advances it.
@@ -239,8 +239,7 @@ and stop command exercised on both engines.
 `status()` reports time, real-time factor, late steps, accepted and rejected
 commands, expired targets, dropped observations and publication faults.
 `inspect()` samples the physics owner. `snapshot()` reads the last publication
-without stepping. `place()` changes a free root between steps. A new run gets
-a new clock identity. Sensor `statistics()` distinguish input loss, acquisition
+without stepping. `place()` changes a free root between steps. Sensor `statistics()` distinguish input loss, acquisition
 gaps and processing overruns.
 
 ## Validation

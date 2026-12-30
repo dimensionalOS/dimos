@@ -17,16 +17,28 @@
 
 import asyncio
 from collections.abc import Mapping, Sequence
+import math
 from typing import Any
 
 import pytest
 
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
-from dimos.msgs.raw.sensor_msgs.JointState import JointState
+from dimos.msgs.raw.world_msgs.JointState import JointState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.projection import LAYOUT, DeviceState, JointTargets, property_row
-from dimos.sim2.state import changes_from
+from dimos.sim2.state import (
+    BODY_WIDTH,
+    WORLD,
+    body_state,
+    changes_from,
+    entity_id,
+    model_revision,
+    path_observations,
+    source_id,
+    timestamp,
+    wall_time_ns,
+)
 
 
 def acquisition(
@@ -48,29 +60,22 @@ def acquisition(
         members = [j for j, path in enumerate(names) if path.startswith(name + "/")]
         layout.append([name, i, members, name in robots, (odom or {}).get(name)])
         assert len(pose) in (7, 13, 19)
-        rows.extend([*pose, *([0.0] * (19 - len(pose)))])
-    cbor = [property_row("world", LAYOUT, layout)]
-    cbor.extend(property_row(owner, k, v) for (owner, k), v in (properties or {}).items())
+        rows.append(body_state(name, [*pose, *([0.0] * (BODY_WIDTH - len(pose)))]))
+    cbor = [*path_observations((*bodies, *names)), property_row(WORLD, LAYOUT, layout)]
+    cbor.extend(
+        property_row(entity_id(owner), k, v) for (owner, k), v in (properties or {}).items()
+    )
     sample = WorldState(
-        header=SampleHeader(
-            clock_id="test", source_id="fixture", sequence=stamp_ns, time_ns=stamp_ns
-        ),
-        acquired_at_wall_ns=stamp_ns,
-        model_revision="model",
-        body_ids_length=len(bodies),
-        body_ids=list(bodies),
-        body_values=rows,
-        body_values_length=len(rows),
-        joint_truth=JointState(
-            name_length=count,
-            name=names,
-            position_length=count,
-            velocity_length=count,
-            effort_length=count,
-            position=list((joints or {}).values()),
-            velocity=[0.0] * count,
-            effort=[0.0] * count,
-        ),
+        header=SampleHeader(source_id=source_id("fixture"), sequence=stamp_ns, time_ns=stamp_ns),
+        timestamp=timestamp(stamp_ns),
+        model_revision=model_revision("model"),
+        bodies_length=len(rows),
+        bodies=rows,
+        joints_length=count,
+        joints=[
+            JointState(entity_id=entity_id(name), position=value)
+            for name, value in (joints or {}).items()
+        ],
         cbor_observations_length=len(cbor),
         cbor_observations=cbor,
     )
@@ -86,7 +91,7 @@ def test_mounted_device_keeps_sim_clock_and_commands_named_rows(use_sim_time: bo
         return acquisition(t, {name: (0, 0, 1, 0, 0, 0, 1)}, robots=(name,), joints={hand: t})
 
     first, missed, last = map(frame, (0.0, 0.01, 0.02))
-    last.acquired_at_wall_ns = 1_750_000_000_020_000_001
+    last.timestamp = timestamp(1_750_000_000_020_000_001)
     seen = DeviceState(use_sim_time=use_sim_time)
 
     class Reader:
@@ -95,15 +100,17 @@ def test_mounted_device_keeps_sim_clock_and_commands_named_rows(use_sim_time: bo
             callback(changes_from(missed, last))
 
     seen.subscribe(Reader(), lambda: last)
-    assert seen.ts == (last.header.time_ns if use_sim_time else last.acquired_at_wall_ns)
+    assert seen.ts == (last.header.time_ns if use_sim_time else wall_time_ns(last))
     names, values = seen.joints(name)
     assert names == ["finger"] and values.tolist() == [[0.02, 0.0, 0.0]]
     cmd = seen.action(JointTargets(name, ("finger",), position=(0.04,)))
-    message = ActionCommand.lcm_decode(cmd.lcm_encode())
-    assert message.header.clock_id == last.header.clock_id
-    assert message.apply_at_ns == last.header.time_ns
-    assert message.valid_until_ns > message.apply_at_ns
-    assert list(message.joint_commands[0].joint_names) == [hand]
+    message = SimActions.lcm_decode(cmd.lcm_encode())
+    assert message.header.time_ns == message.apply_at_ns == last.header.time_ns
+    assert message.duration_ns == 100_000_000
+    (joint,) = message.joint_commands
+    assert joint.joint_id == entity_id(hand)
+    assert joint.position == 0.04
+    assert all(math.isnan(value) for value in (joint.velocity, joint.effort, joint.kp, joint.kd))
 
 
 async def test_device_waits_for_first_sample_without_requesting_an_unavailable_snapshot() -> None:

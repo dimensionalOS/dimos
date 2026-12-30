@@ -25,9 +25,10 @@ from scipy.spatial.transform import Rotation
 
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.sim2.geometry.poses import pose_array, poses_by_id
+from dimos.sim2.geometry.poses import pose_array
 from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
 from dimos.sim2.sensors.sampling import Acquisition
+from dimos.sim2.state import entity_id, wall_time_ns
 
 
 def _scan_timing(
@@ -56,7 +57,7 @@ def _scan_timing(
             break
     if not window or window[0].header.time_ns > start_ns or window[-1].header.time_ns < end_ns:
         return None
-    wall = [state.acquired_at_wall_ns for state in window]
+    wall = [wall_time_ns(state) for state in window]
     if any(later < earlier for earlier, later in pairwise(wall)):
         return None
     # Interpolate small differences. Epoch nanoseconds lose precision as floats.
@@ -98,16 +99,21 @@ class LidarSweep:
             raise ValueError("invalid lidar timing/range model")
         # Its frame_id is the lidar's tf frame.
         self.sensor = sensor
+        self._frame = entity_id(sensor.frame_id)
         self._count = count
         self._pattern = sensor.pattern()
         self._response = sensor.response() if sensor.response is not None else None
         self._history: deque[WorldState] = deque()
         self._sampling = Acquisition(sensor.scan_hz)
-        self._epoch = -1
 
-    @property
-    def epoch(self) -> int:
-        return self._epoch
+    def starts_new_history(self, sample: WorldState) -> bool:
+        h = sample.header
+        return h.source_id != self._sampling.source_id or self._sampling.is_rewind(h)
+
+    def sensor_pose(self, sample: WorldState) -> NDArray[np.float64]:
+        """Get the mounting body's pose without decoding names for every firing interval."""
+        body = next(b for b in sample.bodies if b.entity_id == self._frame)
+        return pose_array(body.pose)
 
     def open(self, raycaster: Raycaster) -> None:
         """Cast on ``raycaster``, loaded with (at least) this lidar's excluded bodies."""
@@ -125,13 +131,11 @@ class LidarSweep:
     def due(self, sample: WorldState) -> int | None:
         """Keeps ``sample`` in the pose history; the start (ns) of the sweep it makes due, None when none is due or the history does not reach back to its start."""
         scan_hz = self.sensor.scan_hz
-        # Check the clock even when a scan is not due.
-        due = self._sampling.due(sample.header)
-        if sample.header.epoch < self._epoch:
-            return None
-        if sample.header.epoch != self._epoch:
+        if self.starts_new_history(sample):
             self._history.clear()
-            self._epoch = sample.header.epoch
+        due = self._sampling.due(sample.header)
+        if sample.header.time_ns != self._sampling.last_ns:
+            return None
         if self._history and sample.header.time_ns <= self._history[-1].header.time_ns:
             return None
         self._history.append(sample)
@@ -183,12 +187,12 @@ class LidarSweep:
                 self._count("gaps")
                 return None
             self.raycaster.set_poses(state)
-            pose = pose_array(poses_by_id(state)[sensor.frame_id])
+            pose = self.sensor_pose(state)
             rotation = Rotation.from_quat(pose[3:]).as_matrix()
             world_rays = directions[indices] @ rotation.T
             origins = np.broadcast_to(pose[:3], world_rays.shape).copy()
             distance, normals = self.raycaster.cast(origins, world_rays, sensor.frame_id)
-            rng = np.random.default_rng([sensor.seed, state.header.epoch, stamp])
+            rng = np.random.default_rng([sensor.seed, state.header.sequence, stamp])
             hit = distance >= 0
             if self._response is not None:
                 distance = self._response.measure(

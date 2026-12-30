@@ -25,18 +25,19 @@ from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParse
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.hardware.hardware_module import Mounts
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.sim2.description import compose_scene, scene_revision
 from dimos.sim2.modules.hardware import SimHardwareModule
+from dimos.sim2.physics.interface import capture
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarDevice, SimLidarModule
 from dimos.sim2.sensors.lidar.modules.render_module import LidarRenderModule
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
-from dimos.sim2.state import BODY_WIDTH
+from dimos.sim2.state import entity_id, source_id
 
 pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.
 
@@ -57,10 +58,10 @@ class Recorder:
 
 def moving(poses, tick):
     """A sample 2 ms a tick, both lidars sliding along x and noise on, as sim2's motion test moves one."""
-    sample = poses(tick * 2_000_000)
+    sample = poses(tick * 2_000_000, sequence=tick)
+    bodies = {b.entity_id: b for b in sample.bodies}
     for side in ("left", "right"):
-        index = sample.body_ids.index(lidar_frame(side))
-        sample.body_values[index * BODY_WIDTH] += tick * 0.002
+        bodies[entity_id(lidar_frame(side))].pose.position.x += tick * 0.002
     return sample
 
 
@@ -128,7 +129,13 @@ def test_a_sweep_due_behind_a_queue_waits_and_a_newer_one_replaces_it(world, pos
     assert [m.ts for m in lidar.messages] == [pytest.approx(0.1)]
 
 
-def test_queued_sweep_cannot_cross_a_world_reset(world, poses, request):
+@pytest.mark.parametrize(
+    ("next_tick", "producer", "sequence"),
+    [(0, "sim/observations", 51), (51, "other-producer", 0)],
+)
+def test_queued_sweep_cannot_cross_a_world_reset_or_source_change(
+    world, poses, request, next_tick, producer, sequence
+):
     render = LidarRenderModule(raycaster=MujocoRaycaster, lidars=("left",))
     request.addfinalizer(render.dispose)
     lidar = Recorder()
@@ -137,8 +144,9 @@ def test_queued_sweep_cannot_cross_a_world_reset(world, poses, request):
     request.addfinalizer(render.close_sensor)
     for tick in range(51):
         render.acquire(moving(poses, tick), latest=False)
-    reset = moving(poses, 0)
-    reset.header.epoch += 1
+    reset = moving(poses, next_tick)
+    reset.header.source_id = source_id(producer)
+    reset.header.sequence = sequence
     render.acquire(reset)
     assert not lidar.messages
 
@@ -239,20 +247,16 @@ def test_two_mounted_lidars_publish_their_own_sweeps_in_their_own_frames(lidars)
             cleanup.callback(transport.subscribe(queue.put))
         # A sweep's worth of poses, 5 ms apart from 1 s: the one at 1.1 s makes both lidars' first whole sweep due.
         for tick in range(21):
-            bodies = backend.read_bodies()
             observations.publish(
-                WorldState(
-                    header=SampleHeader(
-                        clock_id="lidar-test",
+                capture(
+                    backend,
+                    SampleHeader(
+                        source_id=source_id("lidar-test"),
                         time_ns=1_000_000_000 + tick * 5_000_000,
-                        frame_id="world",
+                        sequence=tick,
                     ),
+                    scene_revision(scene),
                     acquired_at_wall_ns=3_000_000_000 + tick * 10_000_000,
-                    model_revision=scene_revision(scene),
-                    body_ids_length=len(bodies),
-                    body_ids=list(backend.body_ids),
-                    body_values_length=bodies.size,
-                    body_values=bodies.ravel().tolist(),
                 )
             )
         clouds = {side: queue.get(timeout=30) for side, queue in messages.items()}

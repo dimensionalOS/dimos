@@ -21,7 +21,7 @@ from dimos.core.clock import Clock
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.navigation.go2.replanning_a_star import position_tracker
 from dimos.navigation.go2.replanning_a_star.global_planner import GlobalPlanner
 
@@ -30,7 +30,7 @@ TIMEOUT = 3.0
 
 
 def tick(ms):
-    return SampleHeader(clock_id="test", source_id="fixture", time_ns=ms * 1_000_000, sequence=ms)
+    return SampleHeader(source_id=1, time_ns=ms * 1_000_000, sequence=ms)
 
 
 @pytest.mark.parametrize("rate", [1.0, 0.5, 0.35])
@@ -128,7 +128,7 @@ def test_new_episode_accepts_its_first_pose_at_zero():
         clock.advance(tick(20_000))
         planner.handle_odom(PoseStamped(ts=20, position=[2, 0, 0]))
         first = tick(0)
-        first.epoch = 1
+        first.sequence = 20_001
         clock.advance(first)
         assert planner._current_odom is None
         assert planner._local_planner._odom_received is None

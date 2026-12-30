@@ -22,7 +22,6 @@ from queue import Empty, Full, Queue
 import threading
 import time
 from typing import Any, ClassVar, cast
-import uuid
 
 from pydantic import PositiveInt
 from reactivex.disposable import Disposable
@@ -32,8 +31,8 @@ from dimos.core.module import Module
 from dimos.core.stream import In, Out
 from dimos.core.transport import PubSubTransport
 from dimos.core.transport_factory import make_transport
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import validate_cbor_entries
@@ -47,11 +46,12 @@ from dimos.sim2.devices import meeting
 from dimos.sim2.physics.interface import MountedBackend, PhysicsBackend, capture
 from dimos.sim2.protocols.devices import SimulatedRobotSpec
 from dimos.sim2.publication import PublicationRate
-from dimos.sim2.state import changes_from
+from dimos.sim2.state import WORLD, changes_from, entity_id, source_id
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 WARNING_INTERVAL_S = 5.0
+MAX_ACTION_LOOKAHEAD_NS = 10_000_000_000
 
 
 class SimConfig(SceneConfig):
@@ -82,7 +82,7 @@ class SimModule(Module):
     config: SimConfig
     dedicated_worker: ClassVar[bool] = True
     ready_when_started: ClassVar[bool] = False
-    actions: In[ActionCommand]
+    actions: In[SimActions]
     observations: Out[WorldState]
     changes: Out[WorldState]
 
@@ -95,13 +95,12 @@ class SimModule(Module):
         self._ticks: PubSubTransport[SampleHeader] | None = None
         self._paused = False
         self._playback_rate = self.config.playback_rate
-        self._clock_id = uuid.uuid4().hex
-        self._epoch = self._time_ns = 0
+        self._time_ns = 0
         self._observations: Queue[WorldState] = Queue(4)
         self._published: WorldState | None = None
         self._ready: Future[None] = Future()
-        self._commands: Queue[ActionCommand] = Queue(256)
-        self._pending: list[ActionCommand] = []
+        self._commands: Queue[SimActions] = Queue(256)
+        self._pending: list[SimActions] = []
         self._operations: Queue[tuple[str, tuple[Any, ...], Future[Any]]] = Queue(32)
         self._done = threading.Event()
         self._wake = threading.Event()
@@ -114,7 +113,6 @@ class SimModule(Module):
             "rejected_commands": 0,
             "late_steps": 0,
             "time_ns": 0,
-            "epoch": 0,
             "accepted_commands": 0,
             "late_commands": 0,
             "expired_targets": 0,
@@ -122,7 +120,7 @@ class SimModule(Module):
             "real_time_factor": 0.0,
             "playback_rate": self.config.playback_rate,
         }
-        self._sequences: dict[str, int] = {}
+        self._sequences: dict[int, int] = {}
         self._expires: dict[str, int] = {}
         self._next_sample_ns = 0
         self._next_warning = 0.0
@@ -130,11 +128,8 @@ class SimModule(Module):
 
     @rpc
     def simulation_config(self) -> dict[str, Any]:
-        """Read this run's identity and gravity; available before physics starts."""
-        return {
-            "sim_clock_id": self._clock_id,
-            "sim_gravity_world": self.config.gravity_world,
-        }
+        """Read configured gravity before physics starts."""
+        return {"sim_gravity_world": self.config.gravity_world}
 
     def _start_clock(self) -> None:
         # The physics owner publishes the clock. It must never wait for itself.
@@ -224,7 +219,7 @@ class SimModule(Module):
             raise
 
     @rpc
-    def submit(self, command: ActionCommand) -> None:
+    def submit(self, command: SimActions) -> None:
         self._commands.put_nowait(command)
 
     @rpc
@@ -279,25 +274,23 @@ class SimModule(Module):
         self._backend.load(self._scene, c.dt_ns, c.gravity_world)
         if not set(c.joint_ids) <= set(self._backend.joint_ids):
             raise ValueError("unknown exported joint")
-        self._entities = {"world", *self._backend.body_ids, *self._backend.joint_ids}
+        self._joint_paths = {entity_id(path): path for path in self._backend.joint_ids}
+        self._entities = {WORLD, *map(entity_id, self._backend.body_ids), *self._joint_paths}
         self._set_status(status="running")
         self._ready.set_result(None)
 
-    def _header(self, source: str, frame: str = "") -> SampleHeader:
+    def _header(self, source: str) -> SampleHeader:
         return SampleHeader(
-            clock_id=self._clock_id,
-            epoch=self._epoch,
             time_ns=self._time_ns,
-            source_id=source,
+            source_id=source_id(source),
             sequence=self._time_ns // self.config.dt_ns,
-            frame_id=frame,
         )
 
     def _inspect(self) -> WorldState:
         """Capture one complete acquisition on the physics owner thread."""
         return capture(
             self._backend,
-            self._header("sim/observations", "world"),
+            self._header("sim/observations"),
             self._model_revision,
             self.config.joint_ids,
             use_sim_time=self.clock.simulated,
@@ -313,16 +306,7 @@ class SimModule(Module):
         for command in pending:
             try:
                 h = command.header
-                if h.clock_id != self._clock_id or h.epoch != self._epoch:
-                    raise ValueError("wrong clock or stale epoch")
-                if not h.source_id or h.time_ns < 0:
-                    raise ValueError("invalid action source or timestamp")
-                if (
-                    not 0
-                    <= command.based_on_time_ns
-                    <= command.apply_at_ns
-                    < command.valid_until_ns
-                ):
+                if not 0 <= h.time_ns <= command.apply_at_ns or command.duration_ns <= 0:
                     raise ValueError("invalid action schedule")
                 # Evicting a source would allow replay of its earlier sequences.
                 if (
@@ -333,11 +317,12 @@ class SimModule(Module):
                 if h.sequence <= self._sequences.get(h.source_id, -1):
                     raise ValueError("duplicate or out-of-order command")
                 if command.apply_at_ns > self._time_ns:
-                    if command.apply_at_ns - self._time_ns > 10_000_000_000:
+                    if command.apply_at_ns - self._time_ns > MAX_ACTION_LOOKAHEAD_NS:
                         raise ValueError("command scheduled too far ahead")
                     self._pending.append(command)
                     continue
-                if not self._time_ns < command.valid_until_ns <= self._time_ns + 10_000_000_000:
+                expires_ns = command.apply_at_ns + command.duration_ns
+                if not self._time_ns < expires_ns <= self._time_ns + MAX_ACTION_LOOKAHEAD_NS:
                     raise ValueError("command validity must be in (0, 10] simulation seconds")
                 if command.joint_commands_length != len(command.joint_commands):
                     raise ValueError("invalid joint target count")
@@ -345,14 +330,11 @@ class SimModule(Module):
                     raise ValueError("invalid CBOR command count")
                 if not command.joint_commands and not command.cbor_commands:
                     raise ValueError("empty action")
-                validate_cbor_entries(
-                    command.cbor_commands,
-                    self._entities,
-                )
-                names = {name for row in command.joint_commands for name in row.joint_names}
+                validate_cbor_entries(command.cbor_commands, self._entities)
                 # Backend validates the whole action before changing any native state.
                 self._backend.apply_action(command.joint_commands, command.cbor_commands)
-                self._expires.update((n, command.valid_until_ns) for n in names)
+                for joint in command.joint_commands:
+                    self._expires[self._joint_paths[joint.joint_id]] = expires_ns
                 self._sequences[h.source_id] = h.sequence
                 with self._status_lock:
                     self._status["accepted_commands"] += 1
@@ -377,11 +359,11 @@ class SimModule(Module):
         self._backend.step()
         self._time_ns += self.config.dt_ns
         with self._status_lock:
-            self._status.update(time_ns=self._time_ns, epoch=self._epoch)
+            self._status.update(time_ns=self._time_ns)
 
     def _set_status(self, **fields: Any) -> None:
         with self._status_lock:
-            self._status.update(fields, time_ns=self._time_ns, epoch=self._epoch)
+            self._status.update(fields, time_ns=self._time_ns)
 
     def _sample_truth(self) -> None:
         if self._time_ns >= self._next_sample_ns:

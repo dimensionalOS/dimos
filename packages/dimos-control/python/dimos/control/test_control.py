@@ -51,7 +51,7 @@ from dimos.core.clock import Clock
 from dimos.core.stream import In
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.TwistStamped import TwistStamped
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
 from dimos.msgs.trajectory_msgs.TrajectoryPoint import TrajectoryPoint
@@ -986,7 +986,7 @@ class TestTickLoop:
         loop.start()
         assert states.empty()
         for ms in (0, 20, 85):
-            clock.advance(SampleHeader(clock_id="sim", time_ns=ms * 1_000_000, sequence=ms))
+            clock.advance(SampleHeader(source_id=1, time_ns=ms * 1_000_000, sequence=ms))
             assert states.get(timeout=2).ts == ms / 1_000
         loop.stop()
         assert loop.tick_count == 3

@@ -40,7 +40,7 @@ from dimos.memory.type.observation import Observation
 from dimos.memory.utils.time_window import RecordingWindow
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.robot.all_blueprints import all_blueprints
 from dimos.utils.testing.install import link_dimos
 from dimos.utils.testing.waiting import wait_until
@@ -404,7 +404,7 @@ def test_replay_a_recorded_clock_alongside_sensor_data(tmp_path: Path, dynamic: 
     with SqliteStore(path=path) as store:
         for ns in [0, 20_000_000]:
             store.stream("clock", SampleHeader).append(
-                SampleHeader(clock_id="test", time_ns=ns), ts=ns / 1e9
+                SampleHeader(source_id=1, time_ns=ns, sequence=ns), ts=ns / 1e9
             )
             store.stream("odom", PoseStamped).append(PoseStamped(ts=ns / 1e9), ts=ns / 1e9)
     module = replay_module("" if dynamic else path)(dataset=path)
@@ -427,7 +427,7 @@ def test_replay_preserves_same_tick_commands_and_method_names(tmp_path: Path) ->
         for speed in [0.2, 0.2, 0.0]:
             store.stream("cmd_vel", Twist).append(Twist(linear=[speed, 0.0, 0.0]), ts=0.015)
         store.stream("time", SampleHeader).append(
-            SampleHeader(clock_id="test", time_ns=15_000_000), ts=0.015
+            SampleHeader(source_id=1, time_ns=15_000_000), ts=0.015
         )
         store.stream("sleep", PoseStamped).append(PoseStamped(ts=0.015), ts=0.015)
 
@@ -452,7 +452,9 @@ def test_replay_preserves_same_tick_commands_and_method_names(tmp_path: Path) ->
 def test_namespaced_clock_reaches_transport_subscriber(tmp_path: Path, suffix: str) -> None:
     path = tmp_path / f"ticks.{suffix}"
     graph = GlobalConfig(transport="zenoh", domain_id=uuid.uuid4().hex[:8], clock_topic="sim/ticks")
-    ticks = [SampleHeader(clock_id="test", time_ns=ns) for ns in (0, 20_000_000, 40_000_000)]
+    ticks = [
+        SampleHeader(source_id=1, time_ns=ns, sequence=ns) for ns in (0, 20_000_000, 40_000_000)
+    ]
     if suffix == "db":
         with SqliteStore(path=str(path)) as store:
             stream = store.stream("sim_ticks", SampleHeader, recorded_topic=graph.clock_topic)
@@ -462,7 +464,7 @@ def test_namespaced_clock_reaches_transport_subscriber(tmp_path: Path, suffix: s
         writer = pytest.importorskip("mcap.writer").Writer(str(path))
         writer.start()
         channel = writer.register_channel(
-            topic="dimos/sim/ticks/common_msgs.SampleHeader",
+            topic="dimos/sim/ticks/world_msgs.SampleHeader",
             message_encoding="lcm",
             schema_id=0,
             metadata={"dimos.observation_time": "publish_time"},
@@ -501,7 +503,7 @@ def test_loop_rejects_rewinding_a_recorded_clock(recording: str) -> None:
     with SqliteStore(path=recording) as store:
         for ns in (0, 20_000_000):
             store.stream("clock", SampleHeader).append(
-                SampleHeader(clock_id="test", time_ns=ns), ts=ns / 1e9
+                SampleHeader(source_id=1, time_ns=ns, sequence=ns), ts=ns / 1e9
             )
     module = replay_module(recording)(dataset=recording, loop=True)
     try:
@@ -513,7 +515,7 @@ def test_loop_rejects_rewinding_a_recorded_clock(recording: str) -> None:
 
 def test_loop_can_exclude_clock_from_an_existing_replay_class(recording: str) -> None:
     with SqliteStore(path=recording) as store:
-        store.stream("clock", SampleHeader).append(SampleHeader(clock_id="test"), ts=0)
+        store.stream("clock", SampleHeader).append(SampleHeader(source_id=1), ts=0)
     module = replay_module(recording)(dataset=recording, loop=True, topics="odom")
     calls: list[float] = []
     ticks: list[int] = []

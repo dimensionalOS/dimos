@@ -15,7 +15,7 @@
 import numpy as np
 import pytest
 
-from dimos.msgs.raw.control_msgs.CborCommand import CborCommand
+from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.physics.drives import usd_with_drives
@@ -32,7 +32,7 @@ def test_targets_push_box_and_do_not_move_other_robot(backend, poses, motor_comm
             "world/world/right_mount/cartesian_pusher/joints/slide_x",
         )
     )
-    assert joints.position == pytest.approx([0.65, 0], abs=0.001)
+    assert [joint.position for joint in joints] == pytest.approx([0.65, 0], abs=0.001)
     assert poses_by_id(poses())["world/world/box_mount/box/box"].position.x > 0.15
 
 
@@ -43,7 +43,7 @@ def test_unsupported_cbor_rejects_whole_action_before_joint_mutation(backend, mo
             motor_commands(positions=(0.5,)),
             [
                 CborCommand(
-                    entity_id="world",
+                    entity_id=0,
                     key="unknown",
                     value_length=1,
                     value=b"\x01",
@@ -53,9 +53,9 @@ def test_unsupported_cbor_rejects_whole_action_before_joint_mutation(backend, mo
     np.testing.assert_array_equal(backend.data.ctrl, before)
     for _ in range(100):
         backend.step()
-    assert backend.read_joints(
-        ("world/world/left_mount/cartesian_pusher/joints/slide_x",)
-    ).position == pytest.approx([0])
+    assert backend.read_joints(("world/world/left_mount/cartesian_pusher/joints/slide_x",))[
+        0
+    ].position == pytest.approx(0)
 
 
 def test_invalid_target_batch_is_atomic(backend, motor_commands):
@@ -72,9 +72,9 @@ def test_invalid_target_batch_is_atomic(backend, motor_commands):
         )
     for _ in range(100):
         backend.step()
-    assert backend.read_joints(
-        ("world/world/left_mount/cartesian_pusher/joints/slide_x",)
-    ).position == pytest.approx([0])
+    assert backend.read_joints(("world/world/left_mount/cartesian_pusher/joints/slide_x",))[
+        0
+    ].position == pytest.approx(0)
 
 
 @pytest.mark.parametrize("side,direction", [(0, -1), (1, 1)])
@@ -100,10 +100,34 @@ def test_motor_law_applies_velocity_gains_and_feedforward_each_step(backend, mot
         [],
     )
     backend.step()
-    joints = backend.read_joints(("world/world/left_mount/cartesian_pusher/joints/slide_x",))
-    assert joints.effort[0] == pytest.approx(
-        40 * (0.2 - joints.position[0]) + 3 * (0.2 - joints.velocity[0]) + 1.5
+    (joint,) = backend.read_joints(("world/world/left_mount/cartesian_pusher/joints/slide_x",))
+    assert joint.effort == pytest.approx(
+        40 * (0.2 - joint.position) + 3 * (0.2 - joint.velocity) + 1.5
     )
+
+
+def test_mixed_position_and_effort_commands_restore_authored_gains_per_joint(
+    backend, motor_commands
+):
+    names = (
+        "world/world/left_mount/cartesian_pusher/joints/slide_x",
+        "world/world/right_mount/cartesian_pusher/joints/slide_x",
+    )
+    for order in (names, names[::-1]):
+        rows = motor_commands(
+            names=order,
+            positions=(0.1, np.nan),
+            velocity=np.nan,
+            kp=np.nan,
+            kd=np.nan,
+            effort=np.nan,
+        )
+        rows[1].effort = 1.5
+        backend.apply_action(rows, [])
+        backend.step()
+        servo, motor = backend.read_joints(order)
+        assert servo.effort == pytest.approx(200 * (0.1 - servo.position) - 20 * servo.velocity)
+        assert motor.effort == pytest.approx(1.5)
 
 
 def test_sample_is_owned_and_complete(backend, poses, motor_commands):
@@ -116,38 +140,33 @@ def test_sample_is_owned_and_complete(backend, poses, motor_commands):
     assert set(poses_by_id(sample)) == set(backend.body_ids)
 
 
-@pytest.mark.parametrize(
-    "field,value", [("kp", -1), ("kd", float("nan")), ("effort", float("inf"))]
-)
+@pytest.mark.parametrize("field,value", [("kp", -1), ("kd", -1), ("effort", float("inf"))])
 def test_bad_motor_batch_leaves_actuator_unchanged(backend, motor_commands, field, value):
     targets = motor_commands()
-    next(row for row in targets if row.interface_name == field).values[0] = value
+    setattr(targets[0], field, value)
     before = backend.data.ctrl.copy()
     with pytest.raises(ValueError, match="finite with nonnegative gains"):
         backend.apply_action(targets, [])
     np.testing.assert_array_equal(backend.data.ctrl, before)
 
 
-@pytest.mark.parametrize(
-    "damage", ["missing", "duplicate", "unknown", "count", "values", "names", "different_joints"]
-)
-def test_malformed_interfaces_reject_entire_action(backend, motor_commands, damage):
+def test_nan_omits_damping_and_feedforward_terms(backend, motor_commands):
+    (target,) = motor_commands(kp=40, kd=np.nan, velocity=np.nan, effort=np.nan)
+    backend.apply_action([target], [])
+    backend.step()
+    (joint,) = backend.read_joints(("world/world/left_mount/cartesian_pusher/joints/slide_x",))
+    assert joint.effort == pytest.approx(40 * (0.2 - joint.position))
+
+
+@pytest.mark.parametrize("damage", ["duplicate", "unknown", "missing_position"])
+def test_malformed_joint_commands_reject_entire_action(backend, motor_commands, damage):
     rows = motor_commands()
-    if damage == "missing":
-        rows.pop()
-    elif damage == "duplicate":
+    if damage == "duplicate":
         rows.append(rows[0])
     elif damage == "unknown":
-        rows[0].interface_name = "stiffness_typo"
-    elif damage == "count":
-        rows[0].values_length = 2
-    elif damage == "values":
-        rows[0].values = []
-        rows[0].values_length = 0
-    elif damage == "names":
-        rows[0].joint_names = [""]
+        rows[0].joint_id = 0
     else:
-        rows[1].joint_names = ["world/world/right_mount/cartesian_pusher/joints/slide_x"]
+        rows[0].position = np.nan
     ctrl, gain, bias = (
         backend.data.ctrl.copy(),
         backend.model.actuator_gainprm.copy(),
@@ -160,7 +179,7 @@ def test_malformed_interfaces_reject_entire_action(backend, motor_commands, dama
     np.testing.assert_array_equal(backend.model.actuator_biasprm, bias)
 
 
-def test_interfaces_resolve_names_even_when_rows_are_reordered(backend, motor_commands):
+def test_joint_ids_route_targets_even_when_commands_are_reordered(backend, motor_commands):
     rows = motor_commands(
         names=(
             "world/world/left_mount/cartesian_pusher/joints/slide_x",
@@ -168,17 +187,16 @@ def test_interfaces_resolve_names_even_when_rows_are_reordered(backend, motor_co
         ),
         positions=(0.2, 0.1),
     )
-    rows[0].joint_names.reverse()
-    rows[0].values.reverse()
     backend.apply_action(list(reversed(rows)), [])
     for _ in range(500):
         backend.step()
-    assert backend.read_joints(
+    joints = backend.read_joints(
         (
             "world/world/left_mount/cartesian_pusher/joints/slide_x",
             "world/world/right_mount/cartesian_pusher/joints/slide_x",
         )
-    ).position == pytest.approx([0.2, 0.1], abs=0.001)
+    )
+    assert [joint.position for joint in joints] == pytest.approx([0.2, 0.1], abs=0.001)
 
 
 @pytest.mark.parametrize(
@@ -201,4 +219,4 @@ def test_authored_drive_target_reaches_native_joint_in_si_units(
 
     backend.close()
     backend.load(UsdModel.from_layer(usd), 2_000_000)
-    assert backend.read_joints((joint_id,)).position == pytest.approx([0.25])
+    assert backend.read_joints((joint_id,))[0].position == pytest.approx(0.25)

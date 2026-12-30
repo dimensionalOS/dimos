@@ -27,13 +27,14 @@ from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParse
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.hardware.hardware_module import Mounts
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.sim2.description import compose_scene, scene_revision
 from dimos.sim2.modules.hardware import SimHardwareModule
+from dimos.sim2.physics.interface import capture
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.modules.camera import (
@@ -45,6 +46,7 @@ from dimos.sim2.sensors.camera.modules.camera import (
 from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
 from dimos.sim2.sensors.sampling import Acquisition
+from dimos.sim2.state import source_id, timestamp
 from dimos.utils.testing.waiting import wait_until
 
 pytestmark = pytest.mark.self_hosted
@@ -145,20 +147,18 @@ def test_two_mounted_cameras_share_one_scene_and_keep_topics_rates_and_timestamp
         samples = defaultdict(list)
         stamps = []
         for step in range(5):
-            bodies = backend.read_bodies()
             acquired = time.time_ns()
             stamps.append(acquired / 1e9)
             observations.publish(
-                WorldState(
-                    header=SampleHeader(
-                        clock_id="camera-test", time_ns=step * 100_000_000, frame_id="world"
+                capture(
+                    backend,
+                    SampleHeader(
+                        source_id=source_id("camera-test"),
+                        sequence=step,
+                        time_ns=step * 100_000_000,
                     ),
+                    scene_revision(scene),
                     acquired_at_wall_ns=acquired,
-                    model_revision=scene_revision(scene),
-                    body_ids_length=len(bodies),
-                    body_ids=list(backend.body_ids),
-                    body_values_length=bodies.size,
-                    body_values=bodies.ravel().tolist(),
                 )
             )
             names = ("left", "right") if step % 2 == 0 else ("left",)
@@ -206,17 +206,13 @@ def test_compressed_camera_sends_jpeg_color_beside_a_raw_camera(cameras, tmp_pat
             transport = cameras.transports[(stream, kind)]
             cleanup.callback(transport.stop)
             cleanup.callback(transport.subscribe(messages[stream].put))
-        bodies = backend.read_bodies()
         acquired = time.time_ns()
         observations.publish(
-            WorldState(
-                header=SampleHeader(clock_id="camera-test", time_ns=300_000_000, frame_id="world"),
+            capture(
+                backend,
+                SampleHeader(source_id=source_id("camera-test"), time_ns=300_000_000),
+                scene_revision(scene),
                 acquired_at_wall_ns=acquired,
-                model_revision=scene_revision(scene),
-                body_ids_length=len(bodies),
-                body_ids=list(backend.body_ids),
-                body_values_length=bodies.size,
-                body_values=bodies.ravel().tolist(),
             )
         )
         raw = messages["left/color_image"].get(timeout=10)
@@ -261,17 +257,13 @@ def test_a_camera_with_one_image_has_only_that_stream(cameras, camera_blueprint,
             transport = cameras.transports[(stream, kind)]
             cleanup.callback(transport.stop)
             cleanup.callback(transport.subscribe(messages[stream].put))
-        bodies = backend.read_bodies()
         acquired = time.time_ns()
         observations.publish(
-            WorldState(
-                header=SampleHeader(clock_id="camera-test", time_ns=300_000_000, frame_id="world"),
+            capture(
+                backend,
+                SampleHeader(source_id=source_id("camera-test"), time_ns=300_000_000),
+                scene_revision(scene),
                 acquired_at_wall_ns=acquired,
-                model_revision=scene_revision(scene),
-                body_ids_length=len(bodies),
-                body_ids=list(backend.body_ids),
-                body_values_length=bodies.size,
-                body_values=bodies.ravel().tolist(),
             )
         )
         image = messages[own[0]].get(timeout=10)
@@ -339,8 +331,8 @@ def test_age_limit_applies_before_and_after_a_render(mocker, request, times, ren
         clock.time.side_effect = times
     clock.monotonic.return_value = 10.0
     sample = WorldState(
-        header=SampleHeader(clock_id="test", time_ns=0),
-        acquired_at_wall_ns=100_000_000_000,
+        header=SampleHeader(source_id=source_id("test"), time_ns=0),
+        timestamp=timestamp(100_000_000_000),
     )
     camera.acquire(sample)
     assert camera.renderer.render.call_count == renders

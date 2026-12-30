@@ -41,7 +41,7 @@ from dimos.core.transport_factory import make_transport
 from dimos.memory.codecs.base import codec_for
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.timestamps import observation_time
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:

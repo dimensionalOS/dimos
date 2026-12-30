@@ -43,7 +43,7 @@ from dimos.memory.cli.dataset import open_dataset, open_store, resolve_dataset, 
 from dimos.memory.store.base import Store
 from dimos.memory.tap import check_topics, matching
 from dimos.memory.utils.time_window import RecordingWindow
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.utils.generic import classproperty
 from dimos.utils.logging_config import setup_logger

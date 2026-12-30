@@ -22,7 +22,7 @@ import math
 from threading import Condition, Event
 import time
 
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 
 NS = 1_000_000_000
 
@@ -37,8 +37,8 @@ class Clock:
     def __init__(self, simulated: bool = False) -> None:
         self.simulated = simulated
         self._cv = Condition()
-        self._source: tuple[str, str] | None = None
-        self._epoch = 0
+        self._source: int | None = None
+        self._sequence = -1
         self._generation = 0
         self._ns = 0
         self._closed = False
@@ -51,11 +51,6 @@ class Clock:
         with self._cv:
             return not self._closed and (not self.simulated or self._source is not None)
 
-    @property
-    def epoch(self) -> int:
-        with self._cv:
-            return self._epoch
-
     def on_reset(self, clear: Callable[[], None]) -> None:
         """Register a state owner to discard its previous run's history."""
         with self._cv:
@@ -67,24 +62,21 @@ class Clock:
             self._listeners.append(notify)
 
     def advance(self, h: SampleHeader) -> bool:
-        source = (h.clock_id, h.source_id)
         with self._cv:
             if (
                 not self.simulated
                 or self._closed
-                or not h.clock_id
-                or min(h.epoch, h.sequence, h.time_ns) < 0
-                or self._source not in (None, source)
-                or h.epoch < self._epoch
+                or h.time_ns < 0
+                or self._source not in (None, h.source_id)
+                or h.sequence <= self._sequence
             ):
                 return False
-            reset = self._source is not None and h.epoch > self._epoch
+            # A newer tick can rewind time. Older sequence numbers are delayed packets.
+            reset = h.time_ns < self._ns
             if reset:
                 self._generation += 1
-            if self._source is not None and not reset and h.time_ns <= self._ns:
-                return False
-            self._source = source
-            self._epoch, self._ns = h.epoch, h.time_ns
+            self._source = h.source_id
+            self._sequence, self._ns = h.sequence, h.time_ns
             callbacks = (tuple(self._resets) if reset else ()) + tuple(self._listeners)
             self._notify(reset)
         # User callbacks can take locks held by callers of now().
@@ -173,7 +165,8 @@ class Clock:
         """Reopen a stopped module's clock without stranding existing task references."""
         with self._cv:
             self._source = None
-            self._epoch = self._ns = 0
+            self._sequence = -1
+            self._ns = 0
             self._closed = False
 
     def close(self) -> None:

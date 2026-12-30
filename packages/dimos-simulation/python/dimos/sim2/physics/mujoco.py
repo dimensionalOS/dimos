@@ -20,17 +20,18 @@ massless sensor frames.
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-import uuid
+import math
 
 import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.control_msgs.CborCommand import CborCommand
-from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
-from dimos.msgs.raw.sensor_msgs.JointState import JointState
+from dimos.msgs.raw.world_msgs.BodyState import BodyState
+from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
+from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
+from dimos.msgs.raw.world_msgs.JointState import JointState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
@@ -51,6 +52,9 @@ from dimos.sim2.state import (
     ORIENTATION,
     POSITION,
     Rows,
+    body_state,
+    entity_id,
+    source_id,
 )
 
 
@@ -76,7 +80,6 @@ class MujocoBackend:
         self._last_frame: WorldState | None = None
         if scene is not None:
             self._revision = scene_revision(scene)
-            self._clock = uuid.uuid4().hex
             self._sequence = 0
             self.configure_mounts(list(simulated), object_contact_rates or {})
             self.load(scene, 2_000_000)
@@ -132,6 +135,7 @@ class MujocoBackend:
             if self.model.actuator_trntype[i] == mujoco.mjtTrn.mjTRN_JOINT
         }
         self.driven_joint_ids = tuple(self._drives)
+        self._drive_names = {entity_id(name): name for name in self.driven_joint_ids}
         self.root_ids = tuple(
             self.body_ids[int(self.model.jnt_bodyid[i]) - 1]
             for i in range(self.model.njnt)
@@ -151,108 +155,83 @@ class MujocoBackend:
             raise ValueError(f"unsupported CBOR command: {command.key}")
         if not joint_commands:
             return
-        # ROS JointCommand carries one interface across named joints. Sim2's
-        # motor profile supplies all five interfaces in one atomic action.
-        interfaces = ("position", "velocity", "kp", "kd", "effort")
-        rows: dict[str, dict[str, float]] = {}
+        names: list[str] = []
+        native: dict[int, float] = {}
+        motors: dict[int, tuple[float, float, float]] = {}
         for command in joint_commands:
-            names = list(command.joint_names)
-            if (
-                command.joint_names_length != len(names)
-                or command.values_length != len(command.values)
-                or len(names) != len(command.values)
-                or not names
-                or not all(names)
-                or len(set(names)) != len(names)
-            ):
-                raise ValueError(
-                    "interface requires matching values and unique, nonempty joint IDs"
-                )
-            if command.interface_name not in interfaces or command.interface_name in rows:
-                raise ValueError("unknown or duplicate motor interface")
-            rows[command.interface_name] = dict(zip(names, command.values, strict=True))
-        if self._mounted is not None:
-            if "kp" not in rows and "kd" not in rows:
-                self._apply_native(rows)
-                return
-            if "kp" in rows and "position" not in rows and not any(rows["kp"].values()):
-                rows["position"] = dict.fromkeys(rows["kp"], 0.0)
-            if {"kp", "kd", "position"} <= set(rows):
-                for key in ("effort", "velocity"):
-                    rows.setdefault(key, dict.fromkeys(rows["position"], 0.0))
-        if set(rows) != set(interfaces):
-            raise ValueError("motor action requires position, velocity, kp, kd and effort")
-        names = list(rows["position"])
-        if any(set(row) != set(names) for row in rows.values()):
-            raise ValueError("motor interfaces must address the same joint set")
-        values = np.asarray([[rows[interface][name] for interface in interfaces] for name in names])
-        if not np.isfinite(values).all() or np.any(values[:, 2:4] < 0):
-            raise ValueError("targets must be finite with nonnegative gains")
-        ids = []
-        for name, row in zip(names, values, strict=True):
-            position, _velocity, kp, kd, effort = row
-            if name not in self._drives:
-                raise ValueError(f"not a driven joint: {name}")
-            if (kp or kd) and self.model.actuator_biastype[
-                self._drives[name]
-            ] != mujoco.mjtBias.mjBIAS_AFFINE:
-                raise ValueError(f"{name} has no position servo")
-            joint = self.model.joint(name)
-            if kp and self.model.jnt_limited[joint.id]:
-                bounded = np.clip(position, *joint.range)
-                # USD degrees -> URDF radians -> decimal text can round a
-                # boundary slightly beyond the native importer's limit.
-                if abs(position - bounded) > 1e-10:
-                    raise ValueError(f"target outside joint limits: {name}")
-                row[0] = bounded
+            name = self._drive_names.get(command.joint_id)
+            if name is None:
+                raise ValueError(f"not a driven joint: {command.joint_id}")
             aid = self._drives[name]
-            if (
-                self.model.actuator_forcelimited[aid]
-                and kp == kd == 0
-                and not self.model.actuator_forcerange[aid, 0]
-                <= effort
-                <= self.model.actuator_forcerange[aid, 1]
-            ):
-                raise ValueError(f"effort outside limits: {name}")
-            ids.append(aid)
-        position, velocity, kp, kd, feedforward = values.T
-        self.model.actuator_gainprm[ids] = 0
-        # USD-native servos may constrain *position* controls. Keep the
-        # corresponding gain so ctrlrange remains a position limit.
-        gain = np.where(kp > 0, kp, 1.0) if self._mounted is not None else np.ones_like(kp)
-        self.model.actuator_gainprm[ids, 0] = gain
-        self.model.actuator_biasprm[ids] = 0
-        self.model.actuator_biasprm[ids, 1] = -kp
-        self.model.actuator_biasprm[ids, 2] = -kd
-        self.data.ctrl[ids] = (kp * position + kd * velocity + feedforward) / gain
-        if self._mounted is not None:
-            self._mounted.commanded(names)
+            if aid in native or aid in motors:
+                raise ValueError(f"duplicate joint target: {name}")
+            names.append(name)
+            if math.isnan(command.kp) and math.isnan(command.kd):
+                # A bare position or velocity uses the authored servo gains.
+                targets = (command.position, command.velocity, command.effort)
+                if sum(not math.isnan(value) for value in targets) != 1:
+                    raise ValueError("native actuators require one interface per command")
+                kind = self._native_kind(aid)
+                if kind != "effort" and not math.isnan(command.effort):
+                    # An effort-only target replaces the authored PD law.
+                    motors[aid] = self._motor_target(name, aid, command)
+                    continue
+                value = getattr(command, kind)
+                if not math.isfinite(value):
+                    raise ValueError(f"{name} requires a finite {kind} target")
+                if self.model.actuator_ctrllimited[aid]:
+                    low, high = self.model.actuator_ctrlrange[aid]
+                    if not low <= value <= high:
+                        raise ValueError(f"target outside actuator limits: {name}")
+                native[aid] = value
+            else:
+                motors[aid] = self._motor_target(name, aid, command)
 
-    def _apply_native(self, rows: dict[str, dict[str, float]]) -> None:
-        """A direct device command uses the interface of the authored actuator."""
-        if len(rows) != 1:
-            raise ValueError("native actuators require one interface per command")
-        names = list(next(iter(rows.values())))
-        targets = {}
-        for name in names:
-            if name not in self._drives:
-                raise ValueError(f"not a driven joint: {name}")
-            aid = self._drives[name]
-            kind = self._native_kind(aid)
-            if kind not in rows or not np.isfinite(rows[kind][name]):
-                raise ValueError(f"{name} requires a finite {kind} target")
-            value = rows[kind][name]
-            if self.model.actuator_ctrllimited[aid]:
-                low, high = self.model.actuator_ctrlrange[aid]
-                if not low <= value <= high:
-                    raise ValueError(f"target outside actuator limits: {name}")
-            targets[aid] = value
-        for aid, value in targets.items():
+        # Only commit after all joints, including native targets, have been validated.
+        for aid, value in native.items():
             self.model.actuator_gainprm[aid] = self._gain[aid]
             self.model.actuator_biasprm[aid] = self._bias[aid]
             self.data.ctrl[aid] = value
-        assert self._mounted is not None
-        self._mounted.commanded(names)
+        if motors:
+            ids = list(motors)
+            kp, kd, control = np.asarray(list(motors.values())).T
+            # USD-native servos may constrain position controls. Preserve their units.
+            gain = np.where(kp > 0, kp, 1.0) if self._mounted is not None else np.ones_like(kp)
+            self.model.actuator_gainprm[ids] = 0
+            self.model.actuator_gainprm[ids, 0] = gain
+            self.model.actuator_biasprm[ids] = 0
+            self.model.actuator_biasprm[ids, 1] = -kp
+            self.model.actuator_biasprm[ids, 2] = -kd
+            self.data.ctrl[ids] = control / gain
+        if self._mounted is not None:
+            self._mounted.commanded(names)
+
+    def _motor_target(
+        self, name: str, aid: int, command: JointCommand
+    ) -> tuple[float, float, float]:
+        """Resolve omitted terms of a joint's PD law before changing any actuator."""
+        kp = 0.0 if math.isnan(command.kp) else command.kp
+        kd = 0.0 if math.isnan(command.kd) else command.kd
+        position = 0.0 if not kp and math.isnan(command.position) else command.position
+        velocity = 0.0 if math.isnan(command.velocity) else command.velocity
+        effort = 0.0 if math.isnan(command.effort) else command.effort
+        if min(kp, kd) < 0 or not all(map(math.isfinite, (kp, kd, position, velocity, effort))):
+            raise ValueError("targets must be finite with nonnegative gains")
+        if (kp or kd) and self.model.actuator_biastype[aid] != mujoco.mjtBias.mjBIAS_AFFINE:
+            raise ValueError(f"{name} has no position servo")
+        joint = self.model.joint(name)
+        if kp and self.model.jnt_limited[joint.id]:
+            bounded = np.clip(position, *joint.range)
+            # USD degrees -> URDF radians -> decimal text can round a
+            # boundary slightly beyond the native importer's limit.
+            if abs(position - bounded) > 1e-10:
+                raise ValueError(f"target outside joint limits: {name}")
+            position = bounded
+        if self.model.actuator_forcelimited[aid] and kp == kd == 0:
+            low, high = self.model.actuator_forcerange[aid]
+            if not low <= effort <= high:
+                raise ValueError(f"effort outside limits: {name}")
+        return kp, kd, kp * position + kd * velocity + effort
 
     def _native_kind(self, aid: int) -> str:
         if self.model.actuator_biastype[aid] == mujoco.mjtBias.mjBIAS_NONE:
@@ -282,19 +261,22 @@ class MujocoBackend:
         # Refresh for coherent pose, joint and accelerometer samples at the new time.
         mujoco.mj_forward(self.model, self.data)
 
-    def read_bodies(self) -> Rows:
-        """One detached dense buffer, including fixed sensor frames, at this same step."""
-        model, data = self.model, self.data
+    def read_bodies(self) -> list[BodyState]:
+        """Capture detached poses and kinematic motion at the same step."""
+        data = self.data
         # World-welded bodies have zero physical twist and acceleration, even
         # under gravity. Keep their poses and rows, skip two native calls per
         # fixed body. An offset sensor welded to a moving link still moves.
         values = np.zeros((len(self.body_ids), BODY_WIDTH))
         values[:, POSITION] = data.xpos[1:]
         values[:, ORIENTATION] = data.xquat[1:, (1, 2, 3, 0)]
-        if self._mounted is not None and self._mounted.held:
-            # step() freezes the whole model until the first accepted commands.
-            # Forward dynamics would instead report unsupported bodies in free fall.
-            return values
+        # A held model is static until its first command, even in free space.
+        if self._mounted is None or not self._mounted.held:
+            self._body_motion(values)
+        return [body_state(path, row) for path, row in zip(self.body_ids, values, strict=True)]
+
+    def _body_motion(self, values: Rows) -> None:
+        model, data = self.model, self.data
         mujoco.mj_rnePostConstraint(model, data)
         moving = np.flatnonzero(model.body_weldid[1:])
         velocity, acceleration = np.empty(6), np.empty(6)
@@ -309,27 +291,25 @@ class MujocoBackend:
             row[LINEAR_ACCELERATION], row[ANGULAR_ACCELERATION] = acceleration[3:], acceleration[:3]
         # MuJoCo reports gravity-subtracted acceleration. Export physical acceleration.
         values[moving, LINEAR_ACCELERATION] += model.opt.gravity
-        return values
 
-    def read_joints(self, joint_ids: tuple[str, ...]) -> JointState:
+    def read_joints(self, joint_ids: tuple[str, ...]) -> list[JointState]:
         if joint_ids != self._selection:
             if not set(joint_ids) <= set(self.joint_ids):
                 raise ValueError("only scalar joint coordinates are supported")
             ids = np.asarray([self.model.joint(n).id for n in joint_ids], dtype=int)
             self._q, self._v = self.model.jnt_qposadr[ids], self.model.jnt_dofadr[ids]
             self._selection = joint_ids
-        q, v = self._q, self._v
-        count = len(joint_ids)
-        return JointState(
-            name_length=count,
-            position_length=count,
-            velocity_length=count,
-            effort_length=count,
-            name=list(joint_ids),
-            position=self.data.qpos[q].tolist(),
-            velocity=self.data.qvel[v].tolist(),
-            effort=self.data.qfrc_actuator[v].tolist(),
-        )
+            self._joint_entities = tuple(map(entity_id, joint_ids))
+        return [
+            JointState(entity_id=identity, position=q, velocity=dq, effort=effort)
+            for identity, q, dq, effort in zip(
+                self._joint_entities,
+                self.data.qpos[self._q].tolist(),
+                self.data.qvel[self._v].tolist(),
+                self.data.qfrc_actuator[self._v].tolist(),
+                strict=True,
+            )
+        ]
 
     def read_cbor_observations(self, stamp_ns: int) -> list[CborObservation]:
         if self._mounted is None:
@@ -342,11 +322,9 @@ class MujocoBackend:
             raise RuntimeError("live snapshots belong to SimModule")
         self._sequence += 1
         header = SampleHeader(
-            clock_id=self._clock,
             time_ns=round(self.data.time * 1e9),
-            source_id="eval",
+            source_id=source_id("eval"),
             sequence=self._sequence,
-            frame_id="world",
         )
         # A stepped evaluation may supply a deterministic wall clock.
         stamp = None if self.wall_origin_ns is None else self.wall_origin_ns + header.time_ns

@@ -32,7 +32,7 @@ from dimos.core.rpc_client import ModuleProxyProtocol, RPCClient
 from dimos.core.stream import In, Out
 from dimos.msgs.raw.actionlib_msgs.GoalID import GoalID
 from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.std_msgs.Bool import Bool
 from dimos.msgs.std_msgs.String import String
 from dimos.orchestration import engine
@@ -699,14 +699,14 @@ goto = "Waiting"
     mocker.patch.object(orchestrator._wake, "wait", side_effect=waiting_for_tick)
     try:
         orchestrator.start()
-        orchestrator.clock.advance(SampleHeader(clock_id="test", time_ns=0))
+        orchestrator.clock.advance(SampleHeader(source_id=1, time_ns=0, sequence=0))
         assert waiting.wait(2)
         assert heard[-1]["active"] == ["Job", "Waiting"]
         waiting.clear()
-        orchestrator.clock.advance(SampleHeader(clock_id="test", time_ns=3_999_000_000))
+        orchestrator.clock.advance(SampleHeader(source_id=1, time_ns=3_999_000_000, sequence=1))
         assert waiting.wait(2)
         assert heard[-1]["active"] == ["Job", "Waiting"]
-        orchestrator.clock.advance(SampleHeader(clock_id="test", time_ns=4_000_000_000))
+        orchestrator.clock.advance(SampleHeader(source_id=1, time_ns=4_000_000_000, sequence=2))
         wait_until(lambda: heard[-1]["active"] == ["Job", "Finished"], timeout=2)
         assert heard[-1]["handled"] == "after timer of Waiting"
     finally:

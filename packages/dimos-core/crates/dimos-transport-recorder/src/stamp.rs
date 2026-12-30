@@ -23,15 +23,11 @@ dimos_module_macros::stamp_offsets!();
 pub(crate) fn read(payload: &[u8], simulated: bool) -> Option<u64> {
     let (fingerprint, _) = payload.split_first_chunk::<{ std::mem::size_of::<u64>() }>()?;
     let fingerprint = u64::from_be_bytes(*fingerprint);
-    if starts_with_sample_header(fingerprint) {
-        if !simulated {
-            return None;
+    if simulated {
+        if let Some(at) = sample_time_offset(fingerprint) {
+            let ns = i64::from_be_bytes(payload.get(at..at + 8)?.try_into().ok()?);
+            return u64::try_from(ns).ok();
         }
-        // LCM string length includes the trailing NUL. Skip clock_id and epoch.
-        let len = usize::try_from(int32_at(payload, 8)?).ok()?;
-        let at = 12 + len + 8;
-        let ns = i64::from_be_bytes(payload.get(at..at + 8)?.try_into().ok()?);
-        return u64::try_from(ns).ok();
     }
     let at = stamp_offset(fingerprint)?;
     if let Some(count) = at.count {
@@ -96,30 +92,30 @@ mod tests {
 
     #[test]
     fn simulated_measurements_keep_zero_and_subsecond_stamps() {
-        use dimos_module::lcm_msgs::{common_msgs, control_msgs, world_msgs};
+        use dimos_module::lcm_msgs::world_msgs;
         for ns in [0, 20_000_000] {
-            let header = common_msgs::SampleHeader {
-                clock_id: "physics".into(),
+            let header = world_msgs::SampleHeader {
                 time_ns: ns,
                 ..Default::default()
             };
             let state = world_msgs::WorldState {
                 header: header.clone(),
-                acquired_at_wall_ns: 1_800_000_000_000_000_000,
+                timestamp: std_msgs::Time {
+                    sec: SEC,
+                    nsec: NSEC,
+                },
                 ..Default::default()
             };
-            let command = control_msgs::ActionCommand {
+            let command = world_msgs::SimActions {
                 header: header.clone(),
                 ..Default::default()
             };
             let mut imu = sensor_msgs::Imu::default();
             imu.header.stamp.nsec = ns as i32;
-            for payload in [
-                header.encode(),
-                state.encode(),
-                command.encode(),
-                imu.encode(),
-            ] {
+            assert_eq!(read(&state.encode(), true), Some(ns as u64));
+            assert_eq!(read(&state.encode(), false), Some(STAMP_NS));
+            assert_eq!(read(&state.encode()[..16], true), None);
+            for payload in [header.encode(), command.encode(), imu.encode()] {
                 assert_eq!(read(&payload, true), Some(ns as u64));
                 assert_eq!(read(&payload, false), None);
                 assert_eq!(read(&payload[..10], true), None);

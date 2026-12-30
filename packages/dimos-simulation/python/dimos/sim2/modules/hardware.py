@@ -28,7 +28,7 @@ from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.description import joint_paths
 from dimos.sim2.projection import sample_time_ns
 from dimos.sim2.sensors.sampling import Acquisition
-from dimos.sim2.state import ORIENTATION, POSITION, body_rows
+from dimos.sim2.state import entity_paths
 
 if TYPE_CHECKING:
     from dimos.core.coordination.blueprints import Blueprint
@@ -64,17 +64,20 @@ class SimHardwareModule(HardwareModule):
         if not self._tf_acquisition.due(sample.header):
             return
         stamp = sample_time_ns(sample, self.clock.simulated) / 1e9
-        q = dict(zip(sample.joint_truth.name, sample.joint_truth.position, strict=True))
+        paths = entity_paths(sample)
+        q = {paths[j.entity_id]: j.position for j in sample.joints}
         positions = {name: q[path] for name, path in self._joint_paths.items() if path in q}
         edges = self.static_transforms(stamp) + self.moving_transforms(positions, stamp)
         poses = {"world": np.eye(4)}
         needed = {frame for edge in edges for frame in (edge.frame_id, edge.child_frame_id)}
-        for name, row in zip(sample.body_ids, body_rows(sample), strict=True):
+        for body in sample.bodies:
+            name = paths[body.entity_id]
             if name not in needed:
                 continue
             matrix = np.eye(4)
-            matrix[:3, :3] = Rotation.from_quat(row[ORIENTATION]).as_matrix()
-            matrix[:3, 3] = row[POSITION]
+            q_rot, p = body.pose.orientation, body.pose.position
+            matrix[:3, :3] = Rotation.from_quat((q_rot.x, q_rot.y, q_rot.z, q_rot.w)).as_matrix()
+            matrix[:3, 3] = p.x, p.y, p.z
             poses[name] = matrix
         # USD scopes and joint anchor frames need not be native physics bodies.
         # Fill those frames by FK, retaining physics poses for floating bodies.

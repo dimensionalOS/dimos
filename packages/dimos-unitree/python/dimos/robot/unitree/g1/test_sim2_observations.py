@@ -26,9 +26,8 @@ from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParse
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -45,9 +44,11 @@ from dimos.robot.unitree.g1.modules.sim2_scene import PELVIS, TORSO
 from dimos.sim2.description import compose_scene, scene_revision
 from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.modules.sim import SimModule
+from dimos.sim2.physics.interface import capture
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.modules.camera import SimCameraModule
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
+from dimos.sim2.state import entity_paths, source_id, wall_time_ns
 from dimos.utils.testing.waiting import wait_until
 
 pytestmark = pytest.mark.self_hosted
@@ -78,7 +79,7 @@ def g1_measurements(deployed_g1):
     samples = {}
     with ExitStack() as cleanup:
         for topic, message in (
-            ("actions", ActionCommand),
+            ("actions", SimActions),
             ("camera_mount/camera_info", CameraInfo),
             ("global_map", PointCloud2),
             ("lidar_raw", PointCloud2),
@@ -147,17 +148,19 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
     policy_time = policy.status()["clock_s"]
     latest = sim.inspect()
     assert 0 < policy_time <= latest.header.time_ns / 1e9
-    acquired = latest.acquired_at_wall_ns / 1e9
+    acquired = wall_time_ns(latest) / 1e9
     assert deployed_g1_start <= acquired <= time.time()
     sim_time = latest.header.time_ns / 1e9
     assert all(0 <= sample.ts <= sim_time for sample in samples)
     assert all(0 <= transform.ts <= sim_time for transform in transforms)
     config = G1PolicyConfig()
     for action in actions:
-        assert action.header.clock_id == latest.header.clock_id
-        assert action.based_on_time_ns == action.apply_at_ns <= latest.header.time_ns
-        assert action.based_on_time_ns % config.period_ns == 0
-        assert action.valid_until_ns == action.based_on_time_ns + config.command_ttl_ns
+        assert {cmd.joint_id for cmd in action.joint_commands} == {
+            j.entity_id for j in latest.joints
+        }
+        assert action.header.time_ns == action.apply_at_ns <= latest.header.time_ns
+        assert action.header.time_ns % config.period_ns == 0
+        assert action.duration_ns == config.command_ttl_ns
     buffer = MultiTBuffer()
     buffer.receive_transform(*transforms)
     assert buffer.get(TORSO, raw.frame_id, time_point=raw.ts, time_tolerance=0.1) is not None
@@ -177,13 +180,12 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
     policy.move(Twist(linear=Vector3(0.2, 0, 0)), duration=20)
     wait_until(lambda: sim.status()["time_ns"] > before.header.time_ns + 3_000_000_000, timeout=40)
     after = sim.inspect()
-    joints = after.joint_truth
+    paths = entity_paths(after)
     policy.move(Twist(), duration=1)
     assert poses_by_id(after)[PELVIS].position.z > 0.68
     assert poses_by_id(after)[PELVIS].position.x - poses_by_id(before)[PELVIS].position.x > 0.2
-    assert joints.position[
-        joints.name.index(next(n for n in joints.name if n.endswith("/left_elbow_joint")))
-    ] == pytest.approx(1.1, abs=0.12)
+    elbow = next(j for j in after.joints if paths[j.entity_id].endswith("/left_elbow_joint"))
+    assert elbow.position == pytest.approx(1.1, abs=0.12)
     assert poses_by_id(sim.inspect())[PELVIS].position.z > 0.68
     assert (
         sim.status()["error"] == camera.statistics()["error"] == lidar.statistics()["error"] == ""
@@ -214,17 +216,15 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
         cleanup.callback(lidar.dispose)
         lidar.open_sensor(scene)
         cleanup.callback(lidar.close_sensor)
+        revision = scene_revision(scene)
         for tick in range(51):
-            bodies = backend.read_bodies()
-            state = WorldState(
-                header=SampleHeader(clock_id="g1-mount-test", time_ns=tick * 2_000_000),
+            state = capture(
+                backend,
+                SampleHeader(
+                    source_id=source_id("g1-mount-test"), sequence=tick, time_ns=tick * 2_000_000
+                ),
+                revision,
                 acquired_at_wall_ns=1_000_000_000 + tick * 2_000_000,
-                model_revision=scene_revision(scene),
-                body_ids_length=len(bodies),
-                body_ids=list(backend.body_ids),
-                body_values_length=bodies.size,
-                body_values=bodies.ravel().tolist(),
-                joint_truth=backend.read_joints(backend.joint_ids),
             )
             scan = lidar.measure(state)
         assert scan is not None
@@ -249,7 +249,7 @@ def test_g1_pairs_out_of_order_samples_only_within_the_command_window(request, m
     policy._receive(second(ts=0.04))
     assert [(j.ts, i.ts) for (j, i), _ in compute.call_args_list] == [(0.02, 0.02), (0.04, 0.04)]
     policy._receive(first(ts=0.06))
-    assert policy.clock.advance(SampleHeader(clock_id="test", time_ns=160_000_000))
+    assert policy.clock.advance(SampleHeader(source_id=1, time_ns=160_000_000))
     policy._receive(second(ts=0.06))
     assert compute.call_count == 2
     for step in range(9, 50):
@@ -266,16 +266,15 @@ def test_scripted_move_expires_even_when_sensor_or_clock_is_late(
 ):
     policy = G1PolicyModule(use_sim_time=True)
     request.addfinalizer(policy.dispose)
-    policy._clock_id = "test"
-    policy._joint_ids = tuple(f"joint_{i}" for i in range(29))
+    policy._joint_paths = tuple(f"joint_{i}" for i in range(29))
     command = mocker.spy(policy._task, "set_velocity_command")
     mocker.patch.object(policy._task, "compute", return_value=None)
-    policy.clock.advance(SampleHeader(clock_id="test", time_ns=start_ms * 1_000_000))
+    policy.clock.advance(SampleHeader(source_id=1, time_ns=start_ms * 1_000_000))
     policy.move(Twist(linear=Vector3(0.2, 0, 0)), duration=0.1)
-    policy.clock.advance(SampleHeader(clock_id="test", time_ns=graph_ms * 1_000_000))
+    policy.clock.advance(SampleHeader(source_id=1, sequence=1, time_ns=graph_ms * 1_000_000))
     stamp = pair_ms / 1000
     joints = JointState(
-        ts=stamp, name=list(policy._joint_ids), position=[0.0] * 29, velocity=[0.0] * 29
+        ts=stamp, name=list(policy._joint_paths), position=[0.0] * 29, velocity=[0.0] * 29
     )
     policy.compute(joints, Imu(ts=stamp))
     command.assert_called_once_with(vx, 0.0, 0.0, t_now=stamp)

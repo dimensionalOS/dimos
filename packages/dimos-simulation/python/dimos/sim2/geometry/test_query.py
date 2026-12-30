@@ -16,9 +16,35 @@ import mujoco
 import numpy as np
 import pytest
 
+from dimos.msgs.raw.geometry_msgs.Point import Point
+from dimos.msgs.raw.geometry_msgs.Pose import Pose
+from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion
+from dimos.msgs.raw.world_msgs.BodyState import BodyState
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.geometry.query import MujocoGeometry
+from dimos.sim2.state import entity_id, model_revision
+
+
+def test_typed_pose_rows_follow_numeric_ids_instead_of_wire_order():
+    model = mujoco.MjModel.from_xml_string(
+        '<mujoco><worldbody><body name="left" mocap="true"/><body name="right" mocap="true"/></worldbody></mujoco>'
+    )
+    revision = model_revision("test")
+    geometry = MujocoGeometry(model, revision)
+    bodies = [
+        BodyState(
+            entity_id=entity_id(name), pose=Pose(position=Point(x=x), orientation=Quaternion(w=1))
+        )
+        for name, x in (("right", 2.0), ("left", 1.0))
+    ]
+    state = WorldState(model_revision=revision, bodies_length=len(bodies), bodies=bodies)
+    geometry.set_poses(WorldState.lcm_decode(state.lcm_encode()))
+    np.testing.assert_array_equal(geometry.data.mocap_pos[:, 0], [1.0, 2.0])
+    bodies[0].entity_id = entity_id("other")
+    with pytest.raises(ValueError, match="resolved scene"):
+        geometry.set_poses(state)
 
 
 def test_optical_rays_skip_authored_hidden_collision_geometry():
@@ -29,7 +55,7 @@ def test_optical_rays_skip_authored_hidden_collision_geometry():
         '<geom name="decoration" type="sphere" size=".1" pos="0 2 0" contype="0" conaffinity="0"/>'
         "</worldbody></mujoco>"
     )
-    geometry = MujocoGeometry(model, "test")
+    geometry = MujocoGeometry(model, model_revision("test"))
     geometry.select_surfaces()
     mujoco.mj_forward(model, geometry.data)
     hit = np.array([-1], dtype=np.int32)

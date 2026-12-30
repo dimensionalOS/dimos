@@ -1,0 +1,11 @@
+package world_msgs;
+
+// A simulator-specific command to one entity, named by key, with one CBOR item as its value.
+struct CborCommand {
+    // The entity it is for; 0 is the world
+    int64_t entity_id;
+    // Which command, which also says how value is laid out
+    string key;
+    int32_t value_length;
+    byte value[value_length];
+}

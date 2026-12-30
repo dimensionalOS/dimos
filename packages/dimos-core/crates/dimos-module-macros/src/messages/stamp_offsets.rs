@@ -67,23 +67,34 @@ pub fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
                 .or_insert(stamp.after(FINGERPRINT_BYTES));
         }
     }
-    // A SampleHeader starts with a variable-length clock ID. Its stamp therefore
-    // needs a separate reader, including for messages prefixed by that header.
     let sample_headers = structs.iter().filter_map(|(name, owner)| {
-        let header = "common_msgs.SampleHeader";
-        let prefixed = owner.members.first().is_some_and(|field| {
-            field.dimensions.is_empty() && member_type(owner, field) == header
-        });
-        (name == header || prefixed).then(|| lcm_fingerprint(&structs, name))
+        let header = "world_msgs.SampleHeader";
+        let mut offset = FINGERPRINT_BYTES;
+        if name != header {
+            let mut fields = owner.members.iter();
+            loop {
+                let field = fields.next()?;
+                let ty = member_type(owner, field);
+                if field.dimensions.is_empty() && ty == header {
+                    break;
+                }
+                offset += constant_count(field)? * fixed_size(&structs, &ty)?;
+            }
+        }
+        let fingerprint = lcm_fingerprint(&structs, name);
+        Some(quote!(#fingerprint => Some(#offset)))
     });
     let stamped = by_fingerprint.iter().map(|(fingerprint, stamp)| {
         let (seconds, count) = (stamp.seconds, option_tokens(stamp.count));
         quote!(#fingerprint => (#seconds, #count))
     });
     Ok(quote! {
-        /// Whether the first field after the LCM fingerprint is a SampleHeader.
-        pub fn starts_with_sample_header(fingerprint: u64) -> bool {
-            matches!(fingerprint, #(#sample_headers)|*)
+        /// Offset of the SampleHeader's simulation nanoseconds, including the fingerprint.
+        pub fn sample_time_offset(fingerprint: u64) -> Option<usize> {
+            match fingerprint {
+                #(#sample_headers,)*
+                _ => None,
+            }
         }
 
         /// Where a message type keeps its stamp, as byte offsets into its LCM payload.

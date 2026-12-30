@@ -29,9 +29,8 @@ from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.geometry.mujoco import build_scene
-from dimos.sim2.geometry.query import MujocoGeometry
+from dimos.sim2.geometry.query import MujocoGeometry, scene_poses
 from dimos.sim2.sensors.lidar.raycasters.native import ray_scene_native
-from dimos.sim2.state import ORIENTATION, body_rows
 from dimos.simulation.sim_world.body import COLLISION_GROUP, SCENE_VISUAL_GROUP
 
 UNIT_QUATERNION_TOLERANCE = 16 * float(np.finfo(np.float32).eps)
@@ -331,28 +330,16 @@ class RaySceneRaycaster:
             if _seen(model, geom, (SCENE_VISUAL_GROUP,), blind)
         }
         self.body_ids, self._revision = geometry.body_ids, geometry.revision
-        self._layout: tuple[str, ...] | None = None
-        self._order = np.zeros(0, dtype=np.int64)
+        self._entity_ids = geometry.entity_ids
         # MuJoCo's model (every mesh, with its BVH) is most of a scene's memory and casts nothing here, so it is dropped: the native scene holds the triangles, and each sample poses what moves.
         del geometry, model
         _release_freed_memory()
 
     def set_poses(self, sample: WorldState) -> None:
         """Pose what moves from ``sample``, refusing one of another scene, as MujocoGeometry.set_poses does."""
-        if sample.incremental or sample.model_revision != self._revision:
-            raise ValueError("body pose sample does not match the resolved scene")
-        layout = tuple(sample.body_ids)
-        if self._layout != layout:
-            index = {name: row for row, name in enumerate(layout)}
-            if len(layout) != len(self.body_ids) or index.keys() != set(self.body_ids):
-                raise ValueError("body pose sample does not match the resolved scene")
-            self._order = np.array([index[name] for name in self.body_ids], dtype=np.int64)
-            self._layout = layout
-        rows = body_rows(sample)[self._order, :7]
-        if not np.isfinite(rows).all() or not np.allclose(
-            np.linalg.norm(rows[:, ORIENTATION], axis=1), 1, atol=UNIT_QUATERNION_TOLERANCE
-        ):
-            raise ValueError("invalid body pose")
+        rows = scene_poses(
+            sample, self._revision, self._entity_ids, tolerance=UNIT_QUATERNION_TOLERANCE
+        )
         self._scene.set_poses(rows)
 
     def cast(

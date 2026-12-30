@@ -388,7 +388,7 @@ def test_launch_includes_the_resolved_clock_channel_only_when_enabled(monkeypatc
     assert "clock" not in _launch(monkeypatch, backend)
     launch = _launch(monkeypatch, backend, use_sim_time=True)
     suffix = (
-        "/clock#common_msgs.SampleHeader" if backend == "lcm" else "clock/common_msgs.SampleHeader"
+        "/clock#world_msgs.SampleHeader" if backend == "lcm" else "clock/world_msgs.SampleHeader"
     )
     assert launch["clock"].endswith(suffix)
     assert "use_sim_time" not in (launch["config"] or {})

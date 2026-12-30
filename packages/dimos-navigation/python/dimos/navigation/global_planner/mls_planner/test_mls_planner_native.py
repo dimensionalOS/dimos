@@ -28,8 +28,8 @@ from dimos.core.stream import Stream, Transport
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.geometry_msgs.PoseStamped import PoseStamped as RawPoseStamped
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPlannerNative
 
 
@@ -139,7 +139,7 @@ def test_paused_goal_ids_are_distinct_on_the_wire(request: pytest.FixtureRequest
     request.addfinalizer(module.stop)
     transport = _GoalTransport()
     module.goal.transport = transport
-    module.clock.advance(SampleHeader(clock_id="test", time_ns=18_000_000))
+    module.clock.advance(SampleHeader(source_id=1, time_ns=18_000_000))
     with ThreadPoolExecutor(max_workers=4) as pool:
         replies = list(pool.map(module.go_to, [PoseStamped() for _ in range(10)]))
     stamps = [RawPoseStamped.lcm_decode(goal.lcm_encode()).header.stamp for goal in transport.sent]

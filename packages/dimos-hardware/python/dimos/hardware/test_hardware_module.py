@@ -51,7 +51,7 @@ from dimos.hardware.hardware_module import (
 )
 from dimos.msgs.files.File import File
 from dimos.msgs.geometry_msgs.Transform import Transform
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.assets.model import UsdModel
@@ -737,7 +737,7 @@ def _providing(**kwargs: Any) -> tuple[Arm, _Wire, list[File]]:
 def test_file_service_stamps_announcements_and_replies_in_graph_time() -> None:
     arm, requests, replies = _providing(use_sim_time=True, check_usd_skeleton=False)
     try:
-        arm.clock.advance(SampleHeader(clock_id="test", time_ns=15_000_000))
+        arm.clock.advance(SampleHeader(source_id=1, time_ns=15_000_000))
         requests.send(String(HARDWARE_USD))
         requests.send(String("missing.usda"))
         assert [reply.ts for reply in replies] == [0.0, 0.015, 0.015]

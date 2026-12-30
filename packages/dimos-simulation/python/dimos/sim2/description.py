@@ -28,6 +28,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.devices import meeting
 from dimos.sim2.protocols.devices import HardwareSpec
 from dimos.sim2.scene import check_spawn_fits, overlay_usds
+from dimos.sim2.state import model_revision
 from dimos.utils.safe_thread_map import safe_thread_map
 from dimos.utils.usd_utils.assets import publish_usd_assets, resolve_usd_assets
 from dimos.utils.usd_utils.frames import world_frame_prims
@@ -116,12 +117,12 @@ def compose_usds(described: Sequence[tuple[str, str | None]]) -> UsdModel:
     return UsdModel.from_layer(overlay_usds(roots[0], mounted))
 
 
-def scene_revision(scene: UsdModel) -> str:
+def scene_revision(scene: UsdModel) -> int:
     # Physics and a renderer may fetch the same files into different host caches.
     # Reuse the file server's public asset names so cache paths are not identity.
     root = scene.source_path.parent if scene.source_path else None
     canonical, _ = publish_usd_assets(scene.usd, root)
-    return sha256(canonical.encode()).hexdigest()
+    return model_revision(canonical)
 
 
 def materialize_scene(scene: UsdModel) -> UsdModel:

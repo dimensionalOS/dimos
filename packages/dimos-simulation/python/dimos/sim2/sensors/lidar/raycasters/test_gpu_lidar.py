@@ -36,8 +36,7 @@ from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import (
 )
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
-from dimos.sim2.sensors.lidar.raycasters.test_ray_scene import pushers  # noqa: F401
-from dimos.sim2.state import BODY_WIDTH
+from dimos.sim2.state import entity_id, timestamp
 from dimos.simulation.sensors.airy import pattern as airy
 
 LIDAR_FRAME = "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/lidar"
@@ -89,8 +88,8 @@ def test_packed_cloud_encodes_its_bytes_and_decodes_its_points():
 
 
 @pytest.mark.self_hosted  # MuJoCo's native USD importer and a GPU with ray queries.
-def test_gpu_rays_hit_what_embree_rays_hit(pushers):
-    world, sample = pushers
+def test_gpu_rays_hit_what_embree_rays_hit(world, poses):
+    sample = poses()
     rng = np.random.default_rng(0)
     directions = rng.normal(size=(5000, 3))
     directions /= np.linalg.norm(directions, axis=1, keepdims=True)
@@ -110,8 +109,8 @@ def test_gpu_rays_hit_what_embree_rays_hit(pushers):
 
 
 @pytest.mark.self_hosted  # MuJoCo's native USD importer and a GPU with ray queries.
-def test_a_gpu_sweep_is_the_airys_rays_cast_from_each_pose(pushers):
-    world, sample = pushers
+def test_a_gpu_sweep_is_the_airys_rays_cast_from_each_pose(world, poses):
+    sample = poses()
     gpu, embree = GpuRaySceneRaycaster(), RaySceneRaycaster()
     for caster in (gpu, embree):
         caster.load(world)
@@ -125,7 +124,7 @@ def test_a_gpu_sweep_is_the_airys_rays_cast_from_each_pose(pushers):
     down = np.diag([1.0, -1.0, -1.0])
     turned = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
     rotations = np.stack([down, turned @ down])
-    poses = gpu.scene_poses(sample)
+    scene_poses = gpu.scene_poses(sample)
     data = lidar.sweep(
         {
             "steps": steps.astype(np.uint64),
@@ -133,7 +132,7 @@ def test_a_gpu_sweep_is_the_airys_rays_cast_from_each_pose(pushers):
             "buckets": buckets,
             "sensor_pos": positions,
             "sensor_mat": rotations.reshape(2, 9),
-            "poses": [poses, poses],
+            "poses": [scene_poses, scene_poses],
             "seed": (0, 0, 0),
             "range_std": 0.0,
             "min_range": 0.0,
@@ -216,9 +215,9 @@ def test_the_gpu_renderer_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves
         cpu_scan = None
         for tick in range(51):
             sample = poses(tick * 2_000_000)
-            sample.acquired_at_wall_ns = 4_000_000_000 + tick * 5_000_000
-            index = sample.body_ids.index(LIDAR_FRAME)
-            sample.body_values[index * BODY_WIDTH] += tick * 0.002
+            sample.timestamp = timestamp(4_000_000_000 + tick * 5_000_000)
+            body = next(b for b in sample.bodies if b.entity_id == entity_id(LIDAR_FRAME))
+            body.pose.position.x += tick * 0.002
             gpu.acquire(sample, latest=True)
             scan = cpu.measure(sample)
             if scan is not None:
