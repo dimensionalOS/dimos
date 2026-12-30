@@ -130,6 +130,11 @@ def _m20_links(spawn: Mount) -> tuple[str, ...]:
     return tuple(frames[link] for link in links)
 
 
+def _airy_range_m() -> float:
+    """The Airy twins' scan range (m)."""
+    return M20AirySimConfig.model_validate({}).sensor.max_range
+
+
 def _lidar_frames(spawn: Mount) -> tuple[str, ...]:
     """The Airy twins' lidar frames on ``spawn``'s M20, front then rear."""
     airy = M20AirySimConfig.model_validate({}).sensor.frame_id
@@ -293,6 +298,8 @@ def m20_sim2_in(
     relocalization_every_sweeps: int = 10,
     # the voxel map's whole-map cloud (global_map, the real blueprint's every 50th sweep): nothing here reads it (the planner plans on local_map), so it is off; turn it on to view or record it
     global_map: bool = False,
+    # how far out the voxel map traces and keeps returns (so how far its local_map reaches), as a share of the Airys' scan range: lower spares CPU, higher maps farther
+    local_map_range_fraction: float = 0.85,
 ) -> MetaBlueprint:
     """The M20's twins on ``spawn`` in ``scene`` with the robot's navigation stack, relocalization against ``premap`` and the patrol orchestrator, on the robot's frames: world (the planners' and the premap's), map (odometry, its start at the spawn point), the body under the spawn point's name. With ``cameras``, the camera twins are ``camera_config``'s (their size, rate and calibration)."""
     base_frame = f"{spawn.name}/{constants.BASE_FRAME}"
@@ -321,7 +328,10 @@ def m20_sim2_in(
                     module: {"base_frame": base_frame}
                     for module in (MLSPlannerNative, LocalPlannerNative, TrajectoryFollowerNative)
                 },
-                **({} if global_map else {RayTracingVoxelMap: {"global_emit_every": 0}}),
+                RayTracingVoxelMap: {
+                    "max_range": local_map_range_fraction * _airy_range_m(),
+                    **({} if global_map else {"global_emit_every": 0}),
+                },
             },
         ),
         # the real blueprint's continuous relocalization and its values against the premap, mapped in the scene's own frame (its root), so the fix world -> premap is world -> scene root: one tf tree
