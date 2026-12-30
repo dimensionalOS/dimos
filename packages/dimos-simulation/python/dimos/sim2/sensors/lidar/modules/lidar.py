@@ -27,7 +27,9 @@ from dimos.core.stream import Out
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.devices import meeting
 from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
+from dimos.sim2.protocols.devices import SimulatedWorldSpec
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import GpuLidarSweep, GpuRaySceneRaycaster
@@ -38,6 +40,7 @@ from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
 from dimos.sim2.sensors.model import sensor_model
 from dimos.sim2.sensors.poses import _PoseSensorModule, renderer_names, watch_renderer
+from dimos.sim2.sensors.sampling import simulator_step
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -126,7 +129,9 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
 
     def _configure(self, modules: list[Any]) -> None:
         if self._thread is None:
-            self._step_ns = self.config.simulator_step(modules)
+            self._step_ns = simulator_step(
+                self.config.sim_step_ns, meeting(SimulatedWorldSpec, modules)
+            )
         super()._configure(modules)
 
     @rpc

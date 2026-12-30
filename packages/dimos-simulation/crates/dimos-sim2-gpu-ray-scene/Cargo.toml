@@ -11,7 +11,7 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 # The Python extension module (PyInit_sim2_gpu_ray_scene); the tests build without it, so they link no libpython.
-python = ["dep:pyo3", "dep:numpy", "dep:pyo3-build-config"]
+python = ["dep:pyo3", "dep:numpy"]
 
 [dependencies]
 bytemuck = { version = "1", features = ["derive"] }
@@ -19,6 +19,3 @@ numpy = { workspace = true, optional = true }
 pollster = "0.4"
 pyo3 = { workspace = true, optional = true, features = ["extension-module", "abi3-py310"] }
 wgpu = { version = "31", default-features = false, features = ["vulkan", "metal", "wgsl", "std"] }
-
-[build-dependencies]
-pyo3-build-config = { version = "0.25", optional = true }

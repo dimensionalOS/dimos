@@ -22,6 +22,7 @@ from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.conftest import STEP_NS
 from dimos.sim2.description import scene_gravity, sensor_gravity
 from dimos.sim2.sensors.imu.modules.imu import ImuConfig, ImuModuleConfig, SimImuModule
 from dimos.sim2.state import (
@@ -52,6 +53,7 @@ def imu(mocker, world):
             accel_std=0.02,
             seed=4,
         ),
+        sim_step_ns=STEP_NS,
     )
     client = mocker.Mock()
     client.get_world_usd.return_value = world.usd
@@ -73,9 +75,11 @@ def test_noise_is_acquired_once_and_timestamp_survives_codec(poses, imu):
     )
     assert restored.linear_acceleration.z == first.linear_acceleration.z
     assert restored.orientation_covariance[0] == -1
-    truth.header = SampleHeader(time_ns=5_000_000, source_id=truth.header.source_id)
+    truth.header = SampleHeader(
+        time_ns=6_000_000, source_id=truth.header.source_id, sequence=6_000_000 // STEP_NS
+    )
     later = imu.measure(truth)
-    assert later.ts == pytest.approx(0.005)
+    assert later.ts == pytest.approx(0.006)
     assert later.linear_acceleration.z != first.linear_acceleration.z
 
 
@@ -93,6 +97,21 @@ def test_wrong_frame_cannot_feed_imu(poses, imu):
         imu.measure(truth)
 
 
+def test_one_reading_per_observation_whatever_the_wall_clock_spacing(poses, imu):
+    """At 200 Hz on 2 ms steps the simulator observes every 2 or 3 steps; wall stamps 4 and 6 ms apart (the other phase) put two in one 5 ms period."""
+    truth = poses()
+    sequences = [0, 3, 5, 8, 10, 13, 15, 18]
+    wall_ns = [1_700_000_000_000_000_000 + ms * 1_000_000 for ms in (0, 4, 10, 14, 20, 24, 30, 34)]
+    readings = []
+    for sequence, stamp in zip(sequences, wall_ns, strict=True):
+        truth.header = SampleHeader(
+            time_ns=stamp, source_id=truth.header.source_id, sequence=sequence
+        )
+        readings.append(imu.measure(truth))
+    assert [reading is not None for reading in readings] == [True] * len(sequences)
+    assert [reading.ts for reading in readings] == [stamp / 1e9 for stamp in wall_ns]
+
+
 @pytest.fixture
 def ideal_imu(mocker, world):
     module = SimImuModule(
@@ -101,6 +120,7 @@ def ideal_imu(mocker, world):
             frame_id="world/world/left_mount/cartesian_pusher/base_link/carriage/tool/imu",
             orientation="ideal",
         ),
+        sim_step_ns=STEP_NS,
     )
     client = mocker.Mock()
     client.get_world_usd.return_value = world.usd
@@ -175,6 +195,7 @@ def test_the_scenes_gravity_is_the_default_and_one_imu_attribute_miscalibrates_i
             with_gravity(world.usd, "/" + IMU, magnitude=2.0), world.source_path
         ),
         sensor=ImuConfig(frame_id=IMU, orientation="ideal"),
+        sim_step_ns=STEP_NS,
     )
     try:
         miscalibrated.set_module_ref(
@@ -196,7 +217,7 @@ def test_gravity_is_read_again_when_the_scene_changes(poses, ideal_imu, world):
     ideal_imu._simulation.get_world_usd.return_value = with_gravity(
         world.usd, "/PhysicsScene", (0, 0, -1), 3.0
     )
-    restarted = tilted(poses(time_ns=5_000_000))
+    restarted = tilted(poses(time_ns=6_000_000))
     restarted.model_revision = truth.model_revision + 1
     assert ideal_imu.measure(restarted).linear_acceleration.x == pytest.approx(-3.0, abs=1e-6)
 
@@ -230,10 +251,10 @@ async def test_rate_warning_counts_only_successfully_published_imu_samples(
     publish = mocker.patch.object(imu.imu, "publish")
     warning = mocker.patch("dimos.sim2.publication.logger.warning")
     for tick in range(10):
-        await imu.handle_observations(poses(time_ns=tick * 5_000_000))
+        await imu.handle_observations(poses(time_ns=tick * 10_000_000))
     publish.side_effect = RuntimeError("transport failed")
     with pytest.raises(RuntimeError, match="transport failed"):
-        await imu.handle_observations(poses(time_ns=50_000_000))
+        await imu.handle_observations(poses(time_ns=100_000_000))
     publication_clock.advance_to(5)
     assert warning.call_count == 1
     assert warning.call_args.kwargs["output"] == "imu"

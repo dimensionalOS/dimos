@@ -479,6 +479,9 @@ class SimModule(Module):
         except Exception as error:
             # Thread boundary: preserve the error for RPC/status and unblock startup.
             self._set_status(status="fault", error=repr(error))
+            # Before ready, start() reports the failure; a fault while running is announced here, unless stopping caused it.
+            if self._ready.done() and self._ready.exception() is None and not self._done.is_set():
+                self._events.publish("module_crashed", error=error)
             _settle(self._ready, error)
         finally:
             with self._operations_lock:

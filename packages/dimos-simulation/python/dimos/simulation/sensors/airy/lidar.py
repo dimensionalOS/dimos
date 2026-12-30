@@ -17,11 +17,7 @@
 from __future__ import annotations
 
 from dimos.simulation.sensors.airy.pattern import AiryPattern
-from dimos.simulation.sensors.constants import (
-    AIRY_DATASHEET_RANGE_M,
-    AIRY_MAX_RANGE_M,
-    DATASHEET_REFLECTIVITY,
-)
+from dimos.simulation.sensors.constants import DATASHEET_REFLECTIVITY
 from dimos.simulation.sensors.lidar import Raycaster, ReturnModel, SimLidar
 
 HOUSING_HALF_EXTENTS = (0.03, 0.03, 0.0315)
@@ -29,8 +25,9 @@ LENS_HEIGHT = 0.04532
 
 RETURNS = ReturnModel(
     blind_range=0.1,
-    max_range=AIRY_MAX_RANGE_M,
-    reference_range_m=AIRY_DATASHEET_RANGE_M,
+    # RoboSense Airy datasheet: 60 m on bright targets (120 m across), 30 m on a 10% one.
+    max_range=60.0,
+    reference_range_m=30.0,
     reference_reflectivity=DATASHEET_REFLECTIVITY,
     noise_floor_m=0.01,
     noise_per_m=0.0005,
@@ -38,9 +35,6 @@ RETURNS = ReturnModel(
     incidence_deg=(0.0, 78.0, 80.0, 81.0, 84.0, 87.0, 88.0),
     incidence_p_return=(1.0, 1.0, 0.4, 0.25, 0.2, 0.15, 0.0),
 )
-
-# How far it sees a dim (10%) target: the range the scene is cropped and premapped to.
-DIM_TARGET_RANGE_M = float(RETURNS.detection_range(RETURNS.reference_reflectivity))
 
 
 def sim_airy(raycaster: Raycaster, seed: int) -> SimLidar:
