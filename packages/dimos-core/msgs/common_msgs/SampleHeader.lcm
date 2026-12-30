@@ -6,7 +6,6 @@ struct SampleHeader {
     int64_t time_ns;
     // Random per sim start
     int64_t clock_id;
-    int64_t epoch;
     // The producer's name hashed: the first 8 bytes of the sha256 of its UTF-8 name, as a big-endian signed int64
     int64_t source_id;
     int64_t sequence;

@@ -125,7 +125,7 @@ class SimModule(Module):
         self._physics: threading.Thread | None = None
         self._publisher: threading.Thread | None = None
         self._clock_id = random_clock_id()
-        self._epoch = self._time_ns = 0
+        self._time_ns = 0
         self._observations: Queue[WorldState | None] = Queue(self.config.observation_buffer)
         self._published: WorldState | None = None
         self._ready: Future[None] = Future()
@@ -143,7 +143,6 @@ class SimModule(Module):
             "rejected_commands": 0,
             "late_steps": 0,
             "time_ns": 0,
-            "epoch": 0,
             "accepted_commands": 0,
             "late_commands": 0,
             "expired_targets": 0,
@@ -315,7 +314,6 @@ class SimModule(Module):
         """Capture one complete acquisition on the physics owner thread."""
         header = SampleHeader(
             clock_id=self._clock_id,
-            epoch=self._epoch,
             time_ns=self._time_ns,
             source_id=hashed_id("sim/observations"),
             sequence=self._time_ns // self.config.dt_ns,
@@ -334,8 +332,8 @@ class SimModule(Module):
         for command in pending:
             try:
                 header = command.header
-                if header.clock_id != self._clock_id or header.epoch != self._epoch:
-                    raise ValueError("wrong clock or stale epoch")
+                if header.clock_id != self._clock_id:
+                    raise ValueError("wrong clock")
                 if not header.source_id or header.time_ns < 0:
                     raise ValueError("invalid action source or timestamp")
                 if (
@@ -398,11 +396,11 @@ class SimModule(Module):
         self._backend.step()
         self._time_ns += self.config.dt_ns
         with self._status_lock:
-            self._status.update(time_ns=self._time_ns, epoch=self._epoch)
+            self._status.update(time_ns=self._time_ns)
 
     def _set_status(self, **fields: Any) -> None:
         with self._status_lock:
-            self._status.update(fields, time_ns=self._time_ns, epoch=self._epoch)
+            self._status.update(fields, time_ns=self._time_ns)
 
     def _sample_truth(self) -> None:
         if self._time_ns < self._next_sample_ns:

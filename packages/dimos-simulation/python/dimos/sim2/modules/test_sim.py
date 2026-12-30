@@ -114,7 +114,6 @@ def test_physics_advances_without_any_controller(make_sim, until):
     until(lambda: sim.status()["time_ns"] >= start + 100_000_000)
     assert sim.status()["status"] == "running"
     assert sim.status()["accepted_commands"] == 0
-    assert sim.status()["epoch"] == 0
 
 
 def test_independent_controllers_in_one_burst_reach_physics(stepped, command):
@@ -241,7 +240,7 @@ def test_place_is_atomic_and_does_not_restart_time(make_sim):
         )
     placed = sim.place("world/world/box_mount/box/box", (0.2, 0.2, 0.4, 0, 0, 0, 1))
     assert position(placed, "world/world/box_mount/box/box") == pytest.approx((0.2, 0.2, 0.4))
-    assert placed.header.epoch == before.header.epoch
+    assert placed.header.clock_id == before.header.clock_id
     assert placed.header.time_ns >= before.header.time_ns
 
 
@@ -256,7 +255,7 @@ def test_placement_reaches_observers_without_a_controller(make_sim) -> None:
     after = samples.get()
     while after.header.sequence <= placed.header.sequence:
         after = samples.get()
-    assert after.header.epoch == before.header.epoch
+    assert after.header.clock_id == before.header.clock_id
     assert after.header.time_ns > placed.header.time_ns
     assert position(after, box)[:2] == pytest.approx((0.2, 0.2))
     assert sim.status()["accepted_commands"] == 0
