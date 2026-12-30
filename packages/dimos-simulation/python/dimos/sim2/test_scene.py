@@ -20,6 +20,7 @@ from unittest.mock import Mock
 
 from pydantic import Field
 import pytest
+from pytest_mock import MockerFixture
 
 # Before importing the sim, whose spawn points register a USD schema on import.
 pytest.importorskip("pxr")
@@ -312,7 +313,7 @@ def _targets(stage: Any, prim_path: str, relationship: str) -> list[Any]:
 
 
 def _owner(stage: Any, path: Any) -> str:
-    return stage.GetPrimAtPath(path).GetAttribute("dimos_owner").Get()
+    return str(stage.GetPrimAtPath(path).GetAttribute("dimos_owner").Get())
 
 
 def test_a_mounted_part_keeps_every_material_and_member_it_binds_beside_its_default_prim() -> None:
@@ -403,7 +404,9 @@ def test_viewer_pose_samples_only_declared_scene_objects_and_repeats_still_ones(
     assert len(poses.sent) == 2
 
 
-def test_a_failed_scene_install_leaves_no_partial_file(mocker, tmp_path):
+def test_a_failed_scene_install_leaves_no_partial_file(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
     mocker.patch.object(Path, "replace", side_effect=OSError("full disk"))
     with pytest.raises(OSError, match="full disk"):
         scene._write_whole(tmp_path / "layer.usda", b"layer")

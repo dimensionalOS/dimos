@@ -59,8 +59,8 @@ class Topic(Transport[Any]):
 def start_scene(scene: "SimScene") -> tuple[Topic, Topic]:
     """Start ``scene`` with each of its streams on its own in-process topic, returning (observations, scene_object_poses)."""
     topics = {name: Topic() for name in {**scene.inputs, **scene.outputs}}
-    for name, stream in {**scene.inputs, **scene.outputs}.items():
-        stream.transport = topics[name]
+    for name, topic in topics.items():
+        scene.set_transport(name, topic)
     # Complete samples only, so the mirror never asks the world for a snapshot.
     scene.world = Mock(snapshot=Mock(side_effect=AssertionError("no snapshot expected")))
     scene.start()
