@@ -67,10 +67,11 @@ Reaching off the machine is opt-in
 
 Every one of these unpins the listener back to zenoh's all-interfaces default.
 
-On `main`, `--domain-id office2` (or `DIMOS_DOMAIN_ID=office2`; legacy `--zenoh-domain` / `ZENOH_DOMAIN`
-are accepted as aliases) isolates streams and RPCs across transports: Zenoh prefixes keys under
+In checkouts that support `--domain-id`, use `--domain-id office2` or `DIMOS_DOMAIN_ID=office2`
+to isolate streams and RPCs across transports. The legacy aliases `--zenoh-domain` and
+`ZENOH_DOMAIN` are still accepted. Zenoh prefixes keys under
 `dimos-domains/office2/`, LCM hashes non-empty domains into 5000 deterministic UDP multicast ports
-(`12700..17699`), and [DDS](#dds-transport) maps them to integer domains. When unset, dimOS
+(`12700..17699`), and [DDS](#dds-transport) maps them to integer domains. If you leave the ID unset, dimOS
 deterministically derives a default domain ID from the machine ID and workspace directory (Git
 repo/worktree root, or cwd outside Git), and reads a workspace root `.env` from subdirectories as
 well. Sibling checkouts/worktrees and separate machines are isolated by default on Zenoh (and
@@ -397,9 +398,13 @@ See [Zenoh](#zenoh) for backend selection, connection settings, and per-topic Qo
 ### DDS Transport
 
 For Data Distribution Service (DDS), match the domain of the other participant.
-In dimOS 0.0.16.post1, DDS defaults to domain `0`. On `main`, `DDSConfig`
-derives its default from `global_config.domain_id` at construction. An empty
-ID maps to `0`, decimal IDs `0` through `101` without leading zeros map directly,
+In the dimOS 0.0.16.post1 wheel, `DDSConfig.domain_id` defaults to the integer `0`.
+The wheel's global configuration has a `zenoh_domain` field and no `domain_id` field.
+
+In checkouts that support `--domain-id`, `DDSConfig` derives its default from
+`global_config.domain_id` at construction. If the ID is unset, dimOS derives it
+from the machine ID and workspace directory. An explicitly empty ID (`--domain-id ""`)
+selects unscoped DDS domain `0`. Decimal IDs `0` through `101` without leading zeros map directly,
 and other IDs hash to `1..101`. To pin one stream, pass the integer explicitly,
 e.g. `DDSTransport("sensors/temperature", SensorReading, domain_id=7)`.
 
