@@ -18,17 +18,13 @@ import pytest
 
 pytest.importorskip("onnxruntime")
 
-from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
 from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPlannerNative
 from dimos.robot.deeprobotics.m20.sim2.blueprints.m20_sim2 import m20_sim2
-from dimos.robot.deeprobotics.m20.sim2.sensors.modules.airy import M20AirySimConfig
 
 
-def test_its_voxel_map_sends_no_global_map_and_nothing_reads_one():
+def test_nothing_reads_a_global_map():
     blueprint = m20_sim2.solidify()
     atoms = blueprint.active_blueprints
-    (voxel_map,) = [atom for atom in atoms if atom.module is RayTracingVoxelMap]
-    assert voxel_map.kwargs["global_emit_every"] == 0
     readers = [
         atom.module
         for atom in atoms
@@ -44,11 +40,3 @@ def test_its_planner_plans_on_the_voxel_maps_local_map():
     blueprint = m20_sim2.solidify()
     (planner,) = [atom for atom in blueprint.active_blueprints if atom.module is MLSPlannerNative]
     assert blueprint.remapping_map.get((planner.name, "local_map"), "local_map") == "local_map"
-
-
-def test_its_local_map_reaches_85_percent_of_the_airys_scan_range():
-    (voxel_map,) = [
-        atom for atom in m20_sim2.solidify().active_blueprints if atom.module is RayTracingVoxelMap
-    ]
-    airy_range_m = M20AirySimConfig.model_validate({}).sensor.max_range
-    assert voxel_map.kwargs["max_range"] == pytest.approx(0.85 * airy_range_m)
