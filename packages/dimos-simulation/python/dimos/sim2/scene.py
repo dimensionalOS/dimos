@@ -344,4 +344,3 @@ class SpawnMounts(Mounts):
 
 
 LOGISTICS = Path(__file__).parent / "assets" / "logistics.usda"
-TOY = Path(__file__).parent / "assets" / "toy.usda"

@@ -40,6 +40,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.description import compose_scene, scene_revision
 from dimos.sim2.modules.hardware import SimHardwareModule
+from dimos.sim2.modules.sim import SimConfig
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.modules.camera import (
@@ -54,8 +55,12 @@ from dimos.sim2.state import named_world_state, unix_time
 
 # A frame age no test reaches.
 NEVER = float(np.finfo(np.float32).max)
-# The physics step the scenes here run at: 2 ms, MuJoCo's usual 500 Hz.
-STEP_NS = 2_000_000
+# The physics step the scenes here run at: the simulator's default.
+STEP_NS = SimConfig.model_fields["dt_ns"].default
+# The default camera, whose image sizes and intrinsics the checks below expect.
+DEFAULT_VIEW = CameraConfig("view")
+COLOR_SHAPE = (DEFAULT_VIEW.height, DEFAULT_VIEW.width, 3)
+DEPTH_SHAPE = (DEFAULT_VIEW.height, DEFAULT_VIEW.width)
 
 
 def mount(name):
@@ -189,10 +194,11 @@ def test_two_mounted_cameras_share_one_scene_and_keep_topics_rates_and_timestamp
     )
     assert cameras.get_instance(device_name("left")).statistics()["acquisitions"] == 5
     assert cameras.get_instance(device_name("right")).statistics()["acquisitions"] == 3
-    assert samples["left", "color_image"][0].shape == (240, 320, 3)
-    assert samples["right", "depth_image"][0].shape == (240, 320)
+    assert samples["left", "color_image"][0].shape == COLOR_SHAPE
+    assert samples["right", "depth_image"][0].shape == DEPTH_SHAPE
     np.testing.assert_allclose(
-        samples["left", "camera_info"][0].K, [188.36, 0, 160, 0, 188.36, 120, 0, 0, 1]
+        samples["left", "camera_info"][0].K,
+        [DEFAULT_VIEW.fx, 0, DEFAULT_VIEW.cx, 0, DEFAULT_VIEW.fy, DEFAULT_VIEW.cy, 0, 0, 1],
     )
 
 
@@ -231,7 +237,7 @@ def test_compressed_camera_sends_jpeg_color_beside_a_raw_camera(cameras, tmp_pat
         raw = messages["left/color_image"].get()
         jpeg = messages["right/color_image"].get()
         depth = messages["right/depth_image"].get()
-    assert isinstance(raw, Image) and raw.shape == (240, 320, 3)
+    assert isinstance(raw, Image) and raw.shape == COLOR_SHAPE
     assert isinstance(jpeg, CompressedImage) and jpeg.format == "jpeg"
     assert jpeg.frame_id == camera_frame("right") and jpeg.ts == pytest.approx(
         acquired / NS_PER_SECOND, abs=1e-6
@@ -239,9 +245,9 @@ def test_compressed_camera_sends_jpeg_color_beside_a_raw_camera(cameras, tmp_pat
     # Under a quarter of the raw pixels' bytes, and still a picture of the scene.
     assert len(jpeg.data) < raw.data.nbytes / 4
     decoded = jpeg.decode()
-    assert decoded.shape == (240, 320, 3) and decoded.data.std() > 5
+    assert decoded.shape == COLOR_SHAPE and decoded.data.std() > 5
     # JPEG cannot carry metric depth: it stays raw.
-    assert depth.shape == (240, 320) and depth.data.dtype == np.float32
+    assert depth.shape == DEPTH_SHAPE and depth.data.dtype == np.float32
     assert cameras.get_instance(device_name("right")).jpeg_quality() == 75
     assert cameras.get_instance(device_name("left")).jpeg_quality() is None
 
@@ -283,16 +289,16 @@ def test_a_camera_with_one_image_has_only_that_stream(cameras, camera_blueprint,
             )
         )
         image = messages[own[0]].get()
-        assert messages["left/color_image"].get().shape == (240, 320, 3)
-        assert messages["left/depth_image"].get().shape == (240, 320)
+        assert messages["left/color_image"].get().shape == COLOR_SHAPE
+        assert messages["left/depth_image"].get().shape == DEPTH_SHAPE
     assert image.frame_id == camera_frame("right") and image.ts == pytest.approx(
         acquired / NS_PER_SECOND, abs=1e-6
     )
     if color_only:
         decoded = image.decode()
-        assert decoded.shape == (240, 320, 3) and decoded.data.std() > 5
+        assert decoded.shape == COLOR_SHAPE and decoded.data.std() > 5
     else:
-        assert image.shape == (240, 320) and image.data.dtype == np.float32
+        assert image.shape == DEPTH_SHAPE and image.data.dtype == np.float32
     ports = {
         port.name for port in cameras.get_instance(device_name("right")).get_stream_descriptors()
     }
@@ -357,8 +363,7 @@ def blank_renderer(mocker):
     """A renderer drawing blank frames on demand."""
     renderer = mocker.Mock()
     renderer.render.side_effect = lambda sample, names: {
-        name: (np.zeros((240, 320, 3), np.uint8), np.zeros((240, 320), np.float32))
-        for name in names
+        name: (np.zeros(COLOR_SHAPE, np.uint8), np.zeros(DEPTH_SHAPE, np.float32)) for name in names
     }
     return renderer
 
