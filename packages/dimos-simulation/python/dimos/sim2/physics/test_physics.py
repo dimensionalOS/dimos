@@ -238,6 +238,8 @@ def test_a_velocity_drive_starts_at_its_authored_velocity(backend, world):
     backend.close()
     backend.load(UsdModel.from_layer(usd_with_drive(world.usd, slide, 0, 5, 0, 0.1)), 2_000_000)
     assert backend.data.ctrl[backend.model.actuator(slide).id] == pytest.approx(0.1)
+    # The first sample's effort already drives toward that velocity (damping 5 times 0.1 m/s), before any step.
+    assert backend.read_joints((slide,)).effort == pytest.approx([0.5])
 
 
 def test_a_ball_joint_is_a_body_pose_not_a_scalar_joint(mujoco_usd, world):
