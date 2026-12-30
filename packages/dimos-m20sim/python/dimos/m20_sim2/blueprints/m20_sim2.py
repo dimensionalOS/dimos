@@ -247,7 +247,7 @@ def m20_twins(
     battery: SimBatteryConfig | None = None,
     walk_only: bool = False,
     textured: bool = False,
-) -> MetaBlueprint:
+) -> Blueprint | MetaBlueprint:
     """The M20's twins on ``spawn``: the controller (with ``battery``, its body ``textured`` for cameras) and Yesense, enough to walk it on cmd_vel, and unless ``walk_only`` both Airys (with the one renderer that casts their sweeps) and SLAM (the cameras are m20_cameras)."""
     controller = M20ControllerSim.blueprint(
         attached_to=spawn.name,
