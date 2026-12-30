@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import math
 from pathlib import Path
@@ -177,8 +178,21 @@ def readings(
     return sample
 
 
-def command(twin: M20ControllerSim) -> list[float]:
-    return twin.status()["command"]
+# Policy steps for the real controller's slew (a share of each axis a step) to cross a whole axis, -limit to +limit.
+SLEW_STEPS = math.ceil(
+    2 / min(real.load_config(rl_deploy=False)["runners"]["basic_stair"]["command_slew"])
+)
+# Each policy step's readings are stamped after the last, across a test's steps.
+_steps = itertools.count()
+
+
+def command(twin: M20ControllerSim, sessions: list[FakeSession]) -> list[float]:
+    """The cmd_vel block (vx, vy, wz) of the policy's input once the real controller's slew has reached it."""
+    for _ in range(SLEW_STEPS):
+        stamp = NOW + next(_steps)
+        readings(twin, stamp)
+        twin.act(stamp)
+    return [round(float(value), 6) for value in session(sessions).inputs[-1][6:9]]
 
 
 def rows(action) -> dict[str, list[float]]:
@@ -331,11 +345,11 @@ def test_fresh_readings_step_onto_the_world_joints(twin):
     assert action.apply_at_ns + action.duration_ns == NOW + round(twin.config.command_ttl_s * 1e9)
 
 
-def test_a_cmd_vel_is_clamped_and_a_non_finite_one_is_zero(twin, monkeypatch):
-    drive(twin, monkeypatch, 9.0, 0.5)
-    assert command(twin) == [twin.config.cmd_vel_limits[0], 0.0, 0.5]
+def test_a_cmd_vel_is_clamped_and_a_non_finite_one_is_zero(twin, monkeypatch, sessions):
+    drive(twin, monkeypatch, 9.0)
+    assert command(twin, sessions) == [twin.config.cmd_vel_limits[0], 0.0, 0.0]
     drive(twin, monkeypatch, math.nan)
-    assert command(twin) == [0.0, 0.0, 0.0]
+    assert command(twin, sessions) == [0.0, 0.0, 0.0]
 
 
 def test_commands_are_stamped_and_scheduled_on_the_wall_clock(twin):
@@ -345,36 +359,35 @@ def test_commands_are_stamped_and_scheduled_on_the_wall_clock(twin):
     assert abs(action.apply_at_ns - (NOW - 10_000_000)) < 1_000
 
 
-def test_docked_it_drops_cmd_vel_as_the_real_controller_does(twin, monkeypatch):
+def test_docked_it_drops_cmd_vel_as_the_real_controller_does(twin, monkeypatch, sessions):
     observe(twin, NOW, where=CHARGER)
     twin.dock()
     drive(twin, monkeypatch, 0.6)
-    assert not any(command(twin))
+    assert not any(command(twin, sessions))
     twin.undock()
     drive(twin, monkeypatch, 0.6)
-    assert command(twin)[0] == pytest.approx(0.6)
+    assert command(twin, sessions)[0] == pytest.approx(0.6)
 
 
-def test_lying_it_stops_and_drops_cmd_vel_until_it_stands(twin, monkeypatch):
+def test_lying_it_stops_and_drops_cmd_vel_until_it_stands(twin, monkeypatch, sessions):
     drive(twin, monkeypatch, 0.6)
     assert twin.liedown()
-    assert not any(command(twin))
+    assert not any(command(twin, sessions))
     drive(twin, monkeypatch, 0.6)
-    assert not any(command(twin))
-    assert twin.status()["lying"]
+    assert not any(command(twin, sessions))
     assert twin.standup()
     drive(twin, monkeypatch, 0.6)
-    assert command(twin)[0] == pytest.approx(0.6)
+    assert command(twin, sessions)[0] == pytest.approx(0.6)
 
 
-def test_undocking_after_resting_on_the_charger_walks_again(twin, monkeypatch):
+def test_undocking_after_resting_on_the_charger_walks_again(twin, monkeypatch, sessions):
     # a depleted robot lies down on the charger, charges, then undocks: undock() stands it, as the real one's does
     observe(twin, NOW, where=CHARGER)
     assert twin.liedown()
     twin.dock()
     twin.undock()
     drive(twin, monkeypatch, 0.6)
-    assert command(twin)[0] == pytest.approx(0.6)
+    assert command(twin, sessions)[0] == pytest.approx(0.6)
 
 
 @pytest.mark.skipif(

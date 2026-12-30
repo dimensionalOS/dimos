@@ -62,8 +62,8 @@ def test_docked_it_charges_to_full_then_reports_full():
     battery.update(walked_m=0.0, dt_s=1.0 / CONFIG.charge_per_s, xy=ON_CHARGER)
     assert battery.percentage == 1.0
     assert battery.power_supply_status == BatteryState.POWER_SUPPLY_STATUS_FULL
-    battery.docked = False
-    battery.update(walked_m=1.0, dt_s=0.0, xy=ON_CHARGER)
+    # walked off the charger: full no longer, a metre's drain
+    battery.update(walked_m=1.0, dt_s=0.0, xy=AWAY)
     assert battery.percentage == pytest.approx(0.99)
 
 
