@@ -523,3 +523,94 @@ def test_a_renderer_draws_the_scene_the_simulator_runs(mocker, request):
     mocker.patch.object(module, "_start_sensor")
     _PoseSensorModule._configure(module, [world])
     assert module._scene.usd == world.get_world_usd.return_value
+
+
+def test_a_quick_restart_whose_stop_never_came_is_served_as_restarted(served, mocker):
+    module, devices = served
+    restarted = fake_device(mocker, "b", jpeg_quality=40)
+    mocker.patch.object(module, "module_client", return_value=restarted)
+    module._on_device_event(ModuleEvent("module_started", "b", "rpc/b2", 1))
+    module.acquire(sample_at(0))
+    assert isinstance(sent(restarted, "color_image")[0], CompressedImage)
+    assert sent(devices["b"], "color_image") == []
+
+
+def test_a_failed_rebind_keeps_the_camera_served_as_it_was(served):
+    module, devices = served
+    devices["b"].get_stream_descriptors.side_effect = RuntimeError("device unreachable")
+    module.rebind_camera("b")
+    module.acquire(sample_at(0))
+    assert len(sent(devices["b"], "color_image")) == 1
+    assert "device unreachable" in module.statistics()["error"]
+
+
+def test_a_replacement_camera_that_cannot_load_leaves_the_others_rendering(served, mocker):
+    module, devices = served
+    restarted = fake_device(mocker, "b")
+    restarted.camera_config.return_value = CameraConfig("b", hz=5, stamp_tolerance=NEVER)
+    mocker.patch.object(module, "module_client", return_value=restarted)
+    render = module.renderer.render.side_effect
+
+    def make_renderer():
+        renderer = mocker.Mock()
+        renderer.render.side_effect = render
+
+        def load(scene, cameras):
+            if any(camera.hz == 5 for camera in cameras):
+                raise RuntimeError("cannot load camera b")
+
+        renderer.load.side_effect = load
+        return renderer
+
+    mocker.patch.object(module.config, "renderer", make_renderer)
+    module._on_device_event(ModuleEvent("module_started", "b", "rpc/b2", 1))
+    module.acquire(sample_at(0))
+    assert len(sent(devices["a"], "color_image")) == 1
+    assert sent(restarted, "color_image") == []
+    assert "cannot load camera b" in module.statistics()["error"]
+
+
+def test_a_rewired_camera_keeps_its_capture_schedule(served):
+    module, devices = served
+    module.acquire(sample_at(0))
+    module.rebind_camera("a")
+    # 50 ms later, inside a 10 Hz camera's period.
+    module.acquire(sample_at(50_000_000))
+    assert len(sent(devices["a"], "camera_info")) == 1
+
+
+def test_a_rewired_camera_leaves_no_timer_with_the_module(served, mocker):
+    module, devices = served
+    module.acquire(sample_at(0))
+    timers = len(module._disposables.disposable)
+    devices["a"].camera_config.return_value = CameraConfig("a", hz=5, stamp_tolerance=NEVER)
+    # The changed camera reloads the scene, into the same stand-in renderer.
+    mocker.patch.object(module.config, "renderer", lambda: module.renderer)
+    module.rebind_camera("a")
+    module.acquire(sample_at(500_000_000))
+    assert len(module._disposables.disposable) == timers
+
+
+def test_a_stop_while_starting_leaves_no_outputs_open(mocker, request):
+    module = CameraRenderModule(renderer=MujocoRenderer, cameras=("a", "b"))
+    request.addfinalizer(module.stop)
+    devices = [fake_device(mocker, name) for name in ("a", "b")]
+    # The renderer is stopped while it reads the second device.
+    devices[1].jpeg_quality.side_effect = lambda: module.stop()
+    mocker.patch.object(module, "watch_modules")
+    module._configure(devices)
+    assert module._frames == {}
+    for device in devices:
+        for descriptor in device.get_stream_descriptors.return_value:
+            descriptor.transport.build.return_value.stop.assert_called_once()
+
+
+def test_an_unnamed_device_asks_for_a_rebind_by_its_deployed_name(mocker):
+    device = SimCameraModule(sensor=CameraConfig("camera_optical"))
+    owner = mocker.Mock()
+    try:
+        device._bind_renderer(owner)
+        device.set_transport("camera_info", mocker.Mock())
+        owner.rebind_camera.assert_called_once_with("SimCameraModule")
+    finally:
+        device.dispose()

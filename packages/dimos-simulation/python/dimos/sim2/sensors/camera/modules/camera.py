@@ -109,7 +109,8 @@ class _SimCameraDevice(SimHardwareModule):
         """Its renderer publishes on this device's transports, so a running renderer is told to use the new one."""
         changed = super().set_transport(stream_name, transport)
         if (renderer := self._renderer) is not None:
-            renderer.rebind_camera(self.config.instance_name)
+            # The name this device was deployed under, which the renderer keys its devices by.
+            renderer.rebind_camera(self.config.instance_name or type(self).__name__)
         return changed
 
     @rpc
