@@ -158,8 +158,7 @@ class CameraRenderModule(_PoseSensorModule):
         if frame is None:
             return
         del self._cameras[frame], self._sampling[frame], self._jpeg_quality[frame]
-        if (rate := self._publication_rates.pop(frame, None)) is not None:
-            rate.stop()
+        self._publication_rates.pop(frame, None)
         _stop(self._outputs.pop(frame))
 
     def _unbind_all(self) -> None:
@@ -259,7 +258,7 @@ class CameraRenderModule(_PoseSensorModule):
         if self._rebinds:
             self._apply_rebinds()
         for rate in self._publication_rates.values():
-            rate.begin()
+            rate.received()
         if not latest:
             return
         due = tuple(

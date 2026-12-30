@@ -257,7 +257,6 @@ class SimModule(Module):
             self._physics.start()
             self._ready.result()
             self.epoch.publish(Int32(self._epoch))
-            self._publication_rate.begin()
             self._publisher = threading.Thread(
                 target=self._publish, name="sim2-observations", daemon=True
             )
@@ -440,6 +439,8 @@ class SimModule(Module):
             return
         sample = self._inspect()
         self._sampled_at = time.monotonic()
+        # Each acquisition is an input to publish, so a stalled publisher is still judged.
+        self._publication_rate.received()
         try:
             self._observations.put_nowait(sample)
         except Full:
