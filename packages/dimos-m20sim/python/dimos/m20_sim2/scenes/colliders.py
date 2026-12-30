@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import fnmatch
+import itertools
 from typing import Any, Literal
 
 import numpy as np
@@ -94,9 +95,7 @@ def _world_points(prim: Usd.Prim, xforms: UsdGeom.XformCache) -> NDArray[np.floa
         local = np.asarray(points, dtype=np.float64)
     elif prim.IsA(UsdGeom.Cube):
         half = (UsdGeom.Cube(prim).GetSizeAttr().Get() or 2.0) / 2
-        local = np.array(
-            [[x, y, z] for x in (-half, half) for y in (-half, half) for z in (-half, half)]
-        )
+        local = np.array(list(itertools.product((-half, half), repeat=3)))
     else:
         return None
     placed: NDArray[np.float64] = local @ world[:3, :3] + world[3, :3]
@@ -229,11 +228,11 @@ def _rasterize(
         inside = (w0 >= -_SQRT_EPS) & (w1 >= -_SQRT_EPS) & (w2 >= -_SQRT_EPS)
         if not inside.any():
             continue
-        z = (w0 * tri[0, 2] + w1 * tri[1, 2] + w2 * tri[2, 2]).astype(np.float32)
+        height = (w0 * tri[0, 2] + w1 * tri[1, 2] + w2 * tri[2, 2]).astype(np.float32)
         if ceiling is not None:
-            inside &= ~(z > ceiling[lo[0] : hi[0], lo[1] : hi[1]])
+            inside &= ~(height > ceiling[lo[0] : hi[0], lo[1] : hi[1]])
         window = heights[lo[0] : hi[0], lo[1] : hi[1]]
-        np.fmax(window, np.where(inside, z, np.nan), out=window)
+        np.fmax(window, np.where(inside, height, np.nan), out=window)
     return heights
 
 
@@ -319,7 +318,7 @@ def _author_hull(
     flip = np.einsum("ij,ij->i", np.cross(second - first, third - first), first - middle) < 0
     faces[flip] = faces[flip][:, ::-1]
     mesh = UsdGeom.Mesh.Define(stage, path)
-    mesh.CreatePointsAttr([Gf.Vec3f(*p) for p in points[used].tolist()])
+    mesh.CreatePointsAttr([Gf.Vec3f(*point) for point in points[used].tolist()])
     mesh.CreateFaceVertexCountsAttr([3] * len(faces))
     mesh.CreateFaceVertexIndicesAttr(faces.reshape(-1).astype(int).tolist())
     mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
