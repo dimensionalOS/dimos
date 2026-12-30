@@ -34,7 +34,7 @@ from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
 from dimos.core.native_module import prebuilt_native_dir
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.constants import RGB_BYTES
 from dimos.sim2.description import scene_revision

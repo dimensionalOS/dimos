@@ -23,8 +23,8 @@ import numpy as np
 import pytest
 
 from dimos.core.native_module import prebuilt_native_dir
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.sensors.camera.config import CameraConfig
@@ -95,7 +95,7 @@ def test_a_camera_rides_its_body_from_where_the_usd_puts_it(
     renderer = make()
     renderer.load(world, (COLOR,))
     # Its bodies are named as the world's samples name them: a sample of the world is drawn.
-    assert len(requests()[0]["bodies"]) == len(poses().body_ids)
+    assert len(requests()[0]["bodies"]) == poses().bodies_length
 
     def optical(sample):
         renderer.render(sample, (LEFT,))
@@ -222,13 +222,7 @@ def _sample(scene: UsdModel, box_y: float):
     rows[0, :3] = (0, box_y, 0.25)
     return named_world_state(
         WorldState(
-            header=SampleHeader(
-                clock_id=hashed_id("test"),
-                epoch=0,
-                time_ns=0,
-                source_id=hashed_id("test"),
-                frame_id="world",
-            ),
+            header=SampleHeader(time_ns=0, source_id=hashed_id("test")),
             model_revision=scene_revision(scene),
         ),
         ["world/box", "world/post"],
