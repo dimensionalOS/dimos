@@ -134,11 +134,16 @@ def _psnr(decoded: np.ndarray, original: np.ndarray) -> float:
     )
 
 
+def _blank() -> Image:
+    """A frame of the size the bitrate test encodes: NVENC refuses frames much smaller."""
+    return Image.from_numpy(np.zeros((360, 640, 3), np.uint8), format=ImageFormat.RGB)
+
+
 def _opens(encoder: str) -> bool:
     """Whether this machine opens ``encoder`` (a GPU's needs its hardware)."""
     stream = H264Stream(H264Settings(encoder=encoder), fps=10.0)
     try:
-        stream.encode(Image.from_numpy(np.zeros((36, 64, 3), np.uint8), format=ImageFormat.RGB))
+        stream.encode(_blank())
     except RuntimeError:
         return False
     stream.flush()
@@ -237,5 +242,5 @@ def test_buffered_h264_packets_keep_their_own_frames_stamps_and_flush_on_stop():
 
 def test_with_no_encoder_forced_the_first_that_opens_encodes():
     stream = H264Stream(H264Settings(), fps=10.0)
-    stream.encode(Image.from_numpy(np.zeros((36, 64, 3), np.uint8), format=ImageFormat.RGB))
+    stream.encode(_blank())
     assert stream.encoder == next(encoder for encoder in H264_ENCODERS if _opens(encoder))
