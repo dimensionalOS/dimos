@@ -42,7 +42,7 @@ def acquisition(
     layout = []
     rows = []
     for body, (name, pose) in enumerate(bodies.items()):
-        layout.append([name, body, [], name in robots])
+        layout.append([name, body, name in robots])
         assert len(pose) in (7, 13, 19)
         rows.extend([*pose, *([0.0] * (19 - len(pose)))])
     template = WorldState(

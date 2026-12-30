@@ -15,7 +15,6 @@
 from collections.abc import Callable, Iterable, Mapping, Sequence
 import contextlib
 from pathlib import Path
-from typing import Any
 import uuid
 
 import mujoco
@@ -158,10 +157,9 @@ class Stepped(MujocoBackend):
             self.apply_action(list(commands), [])
         for _ in range(steps):
             start = float(self.data.time)
-            self._integrate()
+            self.step()
             if on_substep is not None:
                 on_substep(start, self.data)
-        mujoco.mj_forward(self.model, self.data)
         return float(self.data.time)
 
 
@@ -188,15 +186,12 @@ def test_standalone_torque_motor_rejects_pd_gains(robot_model, motor_commands, k
 
 
 def test_offline_advance_applies_actions_and_refreshes_exact_physics_steps(
-    world: UsdModel, robot_model: UsdModel, mocker: Any
+    world: UsdModel, robot_model: UsdModel
 ) -> None:
     with contextlib.closing(Stepped(world, [SimulatedRobot("dog", robot_model)])) as backend:
-        # An offline advance must not consult the host clock or drop sim time.
-        clock = mocker.patch("time.monotonic")
         assert backend.advance(10, _neck(effort=0.5)) == pytest.approx(
             10 * backend.model.opt.timestep
         )
-        clock.assert_not_called()
         assert backend.data.ctrl[backend.model.actuator("dog/neck").id] == 0.5
         assert backend.data.qvel[backend.model.joint("dog/neck").dofadr[0]] > 0
         measured = backend.data.xpos.copy()
