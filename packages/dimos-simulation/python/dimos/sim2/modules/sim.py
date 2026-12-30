@@ -35,6 +35,7 @@ from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import validate_cbor_entries
+from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.description import (
     SceneConfig,
     compose_scene,
@@ -88,8 +89,6 @@ class SimConfig(SceneConfig):
     max_command_horizon_ns: PositiveInt = 10_000_000_000
     # Acquisitions held for a slow publisher before the oldest is dropped; more rides out longer stalls.
     observation_buffer: PositiveInt = 4
-    # Seconds between repeats of one warning; lower it to see each one while debugging.
-    warning_interval_s: PositiveFloat = 5.0
     # The wall-clock window of the real-time factor, and the factor below which it warns.
     real_time_window_s: PositiveFloat = 1.0
     min_real_time_factor: PositiveFloat = 0.9
@@ -163,13 +162,15 @@ class SimModule(Module):
             "expired_targets": 0,
             "dropped_observations": 0,
             "real_time_factor": 0.0,
+            "repeated_warnings": 0,
         }
         self._sequences: dict[str, int] = {}
         self._expires: dict[str, int] = {}
         self._next_sample_ns = 0
         # Monotonic seconds of the last acquisition, so a forced one after dropped time keeps to observation_hz.
         self._sampled_at = -math.inf
-        self._next_warning: dict[str, float] = {}
+        # Each warning's last logged key: a warning logs again only when its key changes.
+        self._warned: dict[str, Any] = {}
         # On wall time, sim time runs at speed times the wall clock, and so does the expected publication rate.
         self._publication_rate = PublicationRate(
             self,
@@ -273,10 +274,11 @@ class SimModule(Module):
         try:
             self._commands.put_nowait(command)
         except Full:
+            reason = "too many commands arriving at once"
             with self._status_lock:
                 self._status["rejected_commands"] += 1
-                self._status["last_rejection"] = "too many commands arriving at once"
-            self._warn("Simulation command rejected", reason="too many commands arriving at once")
+                self._status["last_rejection"] = reason
+            self._warn("Simulation command rejected", reason, reason=reason)
 
     @rpc
     def inspect(self) -> WorldState:
@@ -406,7 +408,7 @@ class SimModule(Module):
                 with self._status_lock:
                     self._status["rejected_commands"] += 1
                     self._status["last_rejection"] = str(error)
-                self._warn("Simulation command rejected", reason=str(error))
+                self._warn("Simulation command rejected", str(error), reason=str(error))
 
     def _step(self, now_ns: int) -> None:
         expired = tuple(name for name, end in self._expires.items() if end <= now_ns)
@@ -416,7 +418,7 @@ class SimModule(Module):
                 del self._expires[name]
             with self._status_lock:
                 self._status["expired_targets"] += len(expired)
-            self._warn("Simulation joint targets expired; holding still", joints=expired)
+            self._warn("Simulation joint targets expired; holding still", expired, joints=expired)
         self._backend.step()
         self._sim_ns += self.config.dt_ns
         # Status pairs the new sim time with the wall time the step finished.
@@ -456,11 +458,15 @@ class SimModule(Module):
         except Empty:
             pass
 
-    def _warn(self, message: str, **fields: Any) -> None:
-        now = time.monotonic()
-        if now >= self._next_warning.get(message, 0.0):
+    def _warn(self, message: str, key: Any = None, **fields: Any) -> None:
+        """Log ``message`` when it first appears or its ``key`` changes; a repeat only counts in status."""
+        with self._status_lock:
+            repeat = message in self._warned and self._warned[message] == key
+            if repeat:
+                self._status["repeated_warnings"] += 1
+            self._warned[message] = key
+        if not repeat:
             logger.warning(message, **fields)
-            self._next_warning[message] = now + self.config.warning_interval_s
 
     def _run(self) -> None:
         waker = cast("Waker", self._waker)
@@ -511,6 +517,8 @@ class SimModule(Module):
                 self._set_status(dropped_ns=self._wall.dropped_ns)
                 self._warn(
                     "Simulation fell behind wall time; dropped sim time to catch up",
+                    # Logs again once per further whole second dropped.
+                    self._wall.dropped_ns // NS_PER_SECOND,
                     dropped_ns=self._wall.dropped_ns,
                 )
             for _ in range(steps):

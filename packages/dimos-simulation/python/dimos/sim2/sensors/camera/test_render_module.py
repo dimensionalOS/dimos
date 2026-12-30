@@ -17,11 +17,13 @@
 from collections import defaultdict
 from contextlib import ExitStack
 from queue import Queue
+import threading
 import time
 import uuid
 
 import numpy as np
 import pytest
+from reactivex.subject import Subject
 
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import autoconnect
@@ -46,8 +48,6 @@ from dimos.sim2.sensors.camera.modules.camera import (
 )
 from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
-from dimos.sim2.sensors.poses import _PoseSensorModule
-from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import named_world_state, unix_time
 
 # A frame age no test reaches.
@@ -103,7 +103,9 @@ def camera_blueprint(world, request):
         left,
         right,
         CameraRenderModule.blueprint(
-            renderer=MujocoRenderer, cameras=(device_name("left"), device_name("right"))
+            renderer=MujocoRenderer,
+            stop_timeout=None,
+            cameras=(device_name("left"), device_name("right")),
         ),
     ).global_config(
         viewer="none",
@@ -302,7 +304,7 @@ def test_a_depth_device_cannot_have_a_color_only_sensor(world, tmp_path, monkeyp
     blueprint = autoconnect(
         SimCameraModule.blueprint(sensor=CameraConfig("camera_optical", depth=False)),
         CameraRenderModule.blueprint(
-            scene=world, renderer=MujocoRenderer, cameras=("SimCameraModule",)
+            scene=world, renderer=MujocoRenderer, stop_timeout=None, cameras=("SimCameraModule",)
         ),
     ).global_config(
         viewer="none", n_workers=1, zenoh_domain="sim2-depth-mismatch-" + uuid.uuid4().hex
@@ -318,7 +320,7 @@ def test_renderer_cannot_take_a_camera_assigned_to_another_owner(world, tmp_path
     blueprint = autoconnect(
         SimCameraModule.blueprint(sensor=CameraConfig("camera_optical"), renderer_name="other"),
         CameraRenderModule.blueprint(
-            scene=world, renderer=MujocoRenderer, cameras=("SimCameraModule",)
+            scene=world, renderer=MujocoRenderer, stop_timeout=None, cameras=("SimCameraModule",)
         ),
     ).global_config(
         viewer="none", n_workers=1, zenoh_domain="sim2-wrong-renderer-" + uuid.uuid4().hex
@@ -327,56 +329,40 @@ def test_renderer_cannot_take_a_camera_assigned_to_another_owner(world, tmp_path
         ModuleCoordinator.build(blueprint)
 
 
-@pytest.mark.parametrize(("times", "renders"), [([100.2], 0), ([100.0, 100.2], 1)])
-def test_age_limit_applies_before_and_after_a_render(mocker, request, times, renders):
-    camera = CameraRenderModule(renderer=MujocoRenderer, cameras=("a",))
-    request.addfinalizer(camera.stop)
-    camera._cameras["a"] = CameraConfig("a", hz=10)
-    camera._sampling["a"] = Acquisition(10)
-    camera.renderer = mocker.Mock()
-    camera.renderer.render.return_value = {"a": (None, None)}
-    clock = mocker.patch("dimos.sim2.sensors.camera.modules.render_module.time")
-    clock.time.side_effect = times
-    clock.monotonic.return_value = 10.0
-    sample = WorldState(
-        header=SampleHeader(time_ns=0),
-        timestamp=unix_time(100_000_000_000),
-    )
-    camera.acquire(sample)
-    assert camera.renderer.render.call_count == renders
-    assert camera.statistics()["stale_images"] == 1
-    assert camera.statistics()["acquisitions"] == 0
+EMPTY_SCENE = UsdModel.from_layer('#usda 1.0\ndef Xform "world" {}\n')
 
 
-def test_mounted_camera_finds_its_namespaced_owner(mocker):
-    device = SimCameraModule(
-        instance_name="robot/left/camera", sensor=CameraConfig("camera_optical")
-    )
-    owner = mocker.Mock(instance_name="robot/CameraRenderModule", rpcs=["camera_statistics"])
-    try:
-        assert device.camera_config(owner.instance_name).frame_id.startswith("robot/left/")
-        device._bind_renderer(owner)
-        device.statistics()
-        owner.camera_statistics.assert_called_once()
-        with pytest.raises(ValueError, match="belongs"):
-            device.camera_config("other/CameraRenderModule")
-    finally:
-        device.dispose()
+class Discovery:
+    """The module events ``module`` watches, sent by hand; ``clients`` holds the module at each RPC address."""
+
+    def __init__(self, mocker, module, clients):
+        self.watchers = []
+        mocker.patch.object(
+            module, "watch_modules", side_effect=lambda callback, *_: self.watchers.append(callback)
+        )
+        mocker.patch.object(
+            module, "module_client", side_effect=lambda event: clients[event.rpc_name]
+        )
+
+    def send(self, event, name, rpc_name=None, rpcs=()):
+        for watcher in list(self.watchers):
+            watcher(ModuleEvent(event, name, rpc_name or f"rpc/{name}", 0, rpcs=rpcs))
 
 
-def test_deferred_start_cannot_launch_a_stopped_sensor(mocker):
-    camera = CameraRenderModule(renderer=MujocoRenderer, cameras=("a",))
-    camera.stop()
-    open_sensor = mocker.patch.object(camera, "open_sensor")
-    camera._start_sensor()
-    assert camera._thread is None
-    open_sensor.assert_not_called()
+def blank_renderer(mocker):
+    """A renderer drawing blank frames on demand."""
+    renderer = mocker.Mock()
+    renderer.render.side_effect = lambda sample, names: {
+        name: (np.zeros((240, 320, 3), np.uint8), np.zeros((240, 320), np.float32))
+        for name in names
+    }
+    return renderer
 
 
-def fake_device(mocker, frame, *, jpeg_quality=None):
+def fake_device(mocker, frame, *, jpeg_quality=None, camera=None):
     """A camera device's RPCs as the renderer reads them: its camera, JPEG quality and output transports."""
     device = mocker.Mock(instance_name=frame, rpcs=["camera_config"])
-    device.camera_config.return_value = CameraConfig(frame, hz=10, stamp_tolerance=NEVER)
+    device.camera_config.return_value = camera or CameraConfig(frame, hz=10, stamp_tolerance=NEVER)
     device.jpeg_quality.return_value = jpeg_quality
     device.get_stream_descriptors.return_value = [
         mocker.Mock(transport=mocker.Mock()) for _ in ("color_image", "depth_image", "camera_info")
@@ -397,34 +383,112 @@ def sent(device, port):
 
 
 @pytest.fixture
-def served(mocker, request):
-    """A renderer serving the fake devices "a" and "b", rendering blank frames on demand."""
-    module = CameraRenderModule(
-        scene=UsdModel.from_layer('#usda 1.0\ndef Xform "world" {}\n'),
-        renderer=MujocoRenderer,
-        cameras=("a", "b"),
-    )
-    request.addfinalizer(module.stop)
+def deploy(mocker, request):
+    """Start a renderer as deployed beside ``clients`` (RPC address: module); it serves ``cameras``."""
+
+    def start(clients, cameras, *, deployed=None, scene=EMPTY_SCENE, renderer=None):
+        module = CameraRenderModule(
+            scene=scene,
+            renderer=renderer or (lambda: blank_renderer(mocker)),
+            cameras=cameras,
+            deployed_modules=deployed or cameras,
+            stop_timeout=None,
+        )
+        request.addfinalizer(module.stop)
+        discovery = Discovery(mocker, module, clients)
+        ready = threading.Event()
+        mocker.patch.object(module, "announce_ready", side_effect=ready.set)
+        # Tests mostly hand samples to acquire() while the worker waits for its next one; ``observations`` reaches the worker.
+        observations = Subject()
+        request.addfinalizer(observations.dispose)
+        mocker.patch.object(
+            module.observations,
+            "subscribe",
+            side_effect=lambda receive: observations.subscribe(receive).dispose,
+        )
+        module.start()
+        discovery.observations = observations
+        return module, discovery, ready
+
+    return start
+
+
+@pytest.fixture
+def served(mocker, deploy):
+    """A renderer serving the fake devices "a" and "b" once both have started, its scene loaded."""
     devices = {name: fake_device(mocker, name) for name in ("a", "b")}
-    mocker.patch.object(module, "watch_modules")
-    mocker.patch.object(module, "_start_sensor")
-    module._configure(list(devices.values()))
-    # As if open_sensor had loaded both cameras.
-    module._loaded = tuple(module._cameras.values())
-    module.renderer = mocker.Mock()
-    module.renderer.render.side_effect = lambda sample, names: {
-        name: (np.zeros((240, 320, 3), np.uint8), np.zeros((240, 320), np.float32))
-        for name in names
-    }
-    return module, devices
+    module, discovery, ready = deploy(
+        {f"rpc/{name}": device for name, device in devices.items()}, ("a", "b")
+    )
+    for name in devices:
+        discovery.send("module_started", name)
+    assert ready.wait()
+    return module, devices, discovery
 
 
 def sample_at(time_ns):
     return WorldState(header=SampleHeader(time_ns=time_ns), timestamp=unix_time(time.time_ns()))
 
 
+@pytest.mark.parametrize(("times", "renders"), [([100.2], 0), ([100.0, 100.2], 1)])
+def test_age_limit_applies_before_and_after_a_render(mocker, deploy, times, renders):
+    device = fake_device(mocker, "a", camera=CameraConfig("a", hz=10))
+    module, discovery, ready = deploy({"rpc/a": device}, ("a",))
+    discovery.send("module_started", "a")
+    assert ready.wait()
+    clock = mocker.patch("dimos.sim2.sensors.camera.modules.render_module.time")
+    clock.time.side_effect = times
+    clock.monotonic.return_value = 10.0
+    sample = WorldState(
+        header=SampleHeader(time_ns=0),
+        timestamp=unix_time(100_000_000_000),
+    )
+    module.acquire(sample)
+    assert module.renderer.render.call_count == renders
+    assert module.statistics()["stale_images"] == 1
+    assert module.statistics()["acquisitions"] == 0
+
+
+def started_device(mocker, renderer_name, **config):
+    """A camera device started beside a renderer deployed as ``renderer_name``, which is a mock that has started."""
+    device = SimCameraModule(
+        sensor=CameraConfig("camera_optical"),
+        deployed_modules=(renderer_name, config.get("instance_name") or "SimCameraModule"),
+        **config,
+    )
+    owner = mocker.Mock(instance_name=renderer_name)
+    discovery = Discovery(mocker, device, {f"rpc/{renderer_name}": owner})
+    for name in device.inputs:
+        device.set_transport(name, mocker.Mock())
+    device.start()
+    discovery.send("module_started", renderer_name, rpcs=("camera_statistics",))
+    return device, owner
+
+
+def test_mounted_camera_finds_its_namespaced_owner(mocker):
+    device, owner = started_device(
+        mocker, "robot/CameraRenderModule", instance_name="robot/left/camera"
+    )
+    try:
+        assert device.camera_config(owner.instance_name).frame_id.startswith("robot/left/")
+        device.statistics()
+        owner.camera_statistics.assert_called_once()
+        with pytest.raises(ValueError, match="belongs"):
+            device.camera_config("other/CameraRenderModule")
+    finally:
+        device.stop()
+
+
+def test_a_stopped_renderer_never_launches_its_sensor(mocker, deploy):
+    renderer = mocker.Mock()
+    module, discovery, _ = deploy({"rpc/a": fake_device(mocker, "a")}, ("a",), renderer=renderer)
+    module.stop()
+    discovery.send("module_started", "a")
+    renderer.assert_not_called()
+
+
 def test_one_camera_failing_to_send_leaves_the_others_served(served):
-    module, devices = served
+    module, devices, _ = served
     color = devices["a"].get_stream_descriptors.return_value[0].transport.build.return_value
     color.publish.side_effect = RuntimeError("no broker")
     module.acquire(sample_at(0))
@@ -435,7 +499,7 @@ def test_one_camera_failing_to_send_leaves_the_others_served(served):
 
 
 def test_a_restarted_simulator_keeps_cameras_rendering(served):
-    module, devices = served
+    module, devices, _ = served
     module.acquire(sample_at(500_000_000))
     # The restarted simulator's clock begins again at zero.
     module.acquire(sample_at(0))
@@ -443,21 +507,29 @@ def test_a_restarted_simulator_keeps_cameras_rendering(served):
 
 
 def test_a_frame_rendered_while_shutting_down_is_not_sent(served):
-    module, devices = served
+    module, devices, discovery = served
     render = module.renderer.render.side_effect
+    interrupted, rendered = threading.Event(), threading.Event()
+    module.renderer.cancel.side_effect = interrupted.set
+    stopping = threading.Thread(target=module.stop)
 
     def render_then_stop(sample, names):
-        module._done.set()
+        # stop() has begun once it interrupts the renderer; it then waits for this frame.
+        stopping.start()
+        assert interrupted.wait()
+        rendered.set()
         return render(sample, names)
 
     module.renderer.render.side_effect = render_then_stop
-    module.acquire(sample_at(0))
+    discovery.observations.on_next(sample_at(0))
+    assert rendered.wait()
+    stopping.join()
     assert sent(devices["a"], "color_image") == sent(devices["b"], "color_image") == []
 
 
 def test_a_stopped_device_is_no_longer_served(served):
-    module, devices = served
-    module._on_device_event(ModuleEvent("module_stopped", "b", "rpc/b", 0))
+    module, devices, discovery = served
+    discovery.send("module_stopped", "b")
     module.acquire(sample_at(0))
     assert len(sent(devices["a"], "color_image")) == 1
     assert sent(devices["b"], "color_image") == []
@@ -465,22 +537,31 @@ def test_a_stopped_device_is_no_longer_served(served):
         descriptor.transport.build.return_value.stop.assert_called_once()
 
 
-def test_a_restarted_device_is_served_on_its_new_outputs_and_quality(served, mocker):
-    module, devices = served
-    restarted = fake_device(mocker, "b", jpeg_quality=40)
-    mocker.patch.object(module, "module_client", return_value=restarted)
-    module._on_device_event(ModuleEvent("module_stopped", "b", "rpc/b", 0))
-    module._on_device_event(ModuleEvent("module_started", "b", "rpc/b2", 1))
+@pytest.fixture
+def restarted(mocker, served):
+    """Device "b" as it is after a restart at a new RPC address."""
+    module, devices, discovery = served
+    device = fake_device(mocker, "b", jpeg_quality=40)
+    module.module_client.side_effect = lambda event: (
+        device if event.rpc_name == "rpc/b2" else devices[event.name]
+    )
+    return device
+
+
+def test_a_restarted_device_is_served_on_its_new_outputs_and_quality(served, restarted):
+    module, devices, discovery = served
+    discovery.send("module_stopped", "b")
+    discovery.send("module_started", "b", "rpc/b2")
     module.acquire(sample_at(0))
     (color,) = sent(restarted, "color_image")
     assert isinstance(color, CompressedImage)
     assert sent(devices["b"], "color_image") == []
     # The same camera: the loaded scene still has it.
-    assert module.statistics().get("scene_loads") is None
+    assert module.statistics()["scene_loads"] == 1
 
 
 def test_a_rewired_output_is_where_frames_go_next(served, mocker):
-    module, devices = served
+    module, devices, _ = served
     old = devices["a"].get_stream_descriptors.return_value
     devices["a"].get_stream_descriptors.return_value = new = [
         mocker.Mock(transport=mocker.Mock()) for _ in old
@@ -494,49 +575,53 @@ def test_a_rewired_output_is_where_frames_go_next(served, mocker):
     old[0].transport.build.return_value.stop.assert_called_once()
 
 
-def test_outputs_built_before_a_failing_one_are_stopped(mocker, request):
-    module = CameraRenderModule(renderer=MujocoRenderer, cameras=("a",))
-    request.addfinalizer(module.stop)
+def test_outputs_built_before_a_failing_one_are_stopped(mocker, deploy):
     device = fake_device(mocker, "a")
     color, depth, _ = device.get_stream_descriptors.return_value
     depth.transport.build.side_effect = RuntimeError("no such topic")
-    with pytest.raises(RuntimeError, match="no such topic"):
-        module._bind("a", device)
+    module, discovery, _ = deploy({"rpc/a": device}, ("a",))
+    discovery.send("module_started", "a")
+    assert "no such topic" in module.statistics()["error"]
     color.transport.build.return_value.stop.assert_called_once()
 
 
-def test_a_renderer_that_cannot_start_reports_a_crash(mocker, request):
-    module = CameraRenderModule(renderer=MujocoRenderer, cameras=("missing",))
-    request.addfinalizer(module.stop)
+def test_a_renderer_that_cannot_start_reports_a_crash(mocker, deploy):
+    not_a_camera = mocker.Mock(instance_name="missing", rpcs=[])
+    module, discovery, _ = deploy({"rpc/missing": not_a_camera}, ("missing",))
+    # The module's own event bus, so the crash it reports can be read here.
     events = mocker.patch.object(module, "_events")
-    module._begin_scene([])
+    discovery.send("module_started", "missing")
     (call,) = events.publish.call_args_list
     assert call.args == ("module_crashed",)
     assert "no camera device named 'missing'" in module.statistics()["error"]
 
 
-def test_a_renderer_draws_the_scene_the_simulator_runs(mocker, request):
-    module = CameraRenderModule(renderer=MujocoRenderer, cameras=("a",))
-    request.addfinalizer(module.stop)
+def test_a_renderer_draws_the_scene_the_simulator_runs(mocker, deploy):
     world = mocker.Mock(rpcs=["get_world_usd", "snapshot"])
     world.get_world_usd.return_value = '#usda 1.0\ndef Xform "explicit" {}\n'
-    mocker.patch.object(module, "_start_sensor")
-    _PoseSensorModule._configure(module, [world])
-    assert module._scene.usd == world.get_world_usd.return_value
+    module, discovery, ready = deploy(
+        {"rpc/world": world, "rpc/a": fake_device(mocker, "a")},
+        ("a",),
+        deployed=("world", "a"),
+        scene=None,
+    )
+    discovery.send("module_started", "world")
+    discovery.send("module_started", "a")
+    assert ready.wait()
+    (scene, _), _ = module.renderer.load.call_args
+    assert scene.usd == world.get_world_usd.return_value
 
 
-def test_a_quick_restart_whose_stop_never_came_is_served_as_restarted(served, mocker):
-    module, devices = served
-    restarted = fake_device(mocker, "b", jpeg_quality=40)
-    mocker.patch.object(module, "module_client", return_value=restarted)
-    module._on_device_event(ModuleEvent("module_started", "b", "rpc/b2", 1))
+def test_a_quick_restart_whose_stop_never_came_is_served_as_restarted(served, restarted):
+    module, devices, discovery = served
+    discovery.send("module_started", "b", "rpc/b2")
     module.acquire(sample_at(0))
     assert isinstance(sent(restarted, "color_image")[0], CompressedImage)
     assert sent(devices["b"], "color_image") == []
 
 
 def test_a_failed_rebind_keeps_the_camera_served_as_it_was(served):
-    module, devices = served
+    module, devices, _ = served
     devices["b"].get_stream_descriptors.side_effect = RuntimeError("device unreachable")
     module.rebind_camera("b")
     module.acquire(sample_at(0))
@@ -544,16 +629,14 @@ def test_a_failed_rebind_keeps_the_camera_served_as_it_was(served):
     assert "device unreachable" in module.statistics()["error"]
 
 
-def test_a_replacement_camera_that_cannot_load_leaves_the_others_rendering(served, mocker):
-    module, devices = served
-    restarted = fake_device(mocker, "b")
+def test_a_replacement_camera_that_cannot_load_leaves_the_others_rendering(
+    served, restarted, mocker
+):
+    module, devices, discovery = served
     restarted.camera_config.return_value = CameraConfig("b", hz=5, stamp_tolerance=NEVER)
-    mocker.patch.object(module, "module_client", return_value=restarted)
-    render = module.renderer.render.side_effect
 
     def make_renderer():
-        renderer = mocker.Mock()
-        renderer.render.side_effect = render
+        renderer = blank_renderer(mocker)
 
         def load(scene, cameras):
             if any(camera.hz == 5 for camera in cameras):
@@ -563,7 +646,7 @@ def test_a_replacement_camera_that_cannot_load_leaves_the_others_rendering(serve
         return renderer
 
     mocker.patch.object(module.config, "renderer", make_renderer)
-    module._on_device_event(ModuleEvent("module_started", "b", "rpc/b2", 1))
+    discovery.send("module_started", "b", "rpc/b2")
     module.acquire(sample_at(0))
     assert len(sent(devices["a"], "color_image")) == 1
     assert sent(restarted, "color_image") == []
@@ -571,7 +654,7 @@ def test_a_replacement_camera_that_cannot_load_leaves_the_others_rendering(serve
 
 
 def test_a_rewired_camera_keeps_its_capture_schedule(served):
-    module, devices = served
+    module, devices, _ = served
     module.acquire(sample_at(0))
     module.rebind_camera("a")
     # 50 ms later, inside a 10 Hz camera's period.
@@ -579,25 +662,22 @@ def test_a_rewired_camera_keeps_its_capture_schedule(served):
     assert len(sent(devices["a"], "camera_info")) == 1
 
 
-def test_a_stop_while_starting_leaves_no_outputs_open(mocker, request):
-    module = CameraRenderModule(renderer=MujocoRenderer, cameras=("a", "b"))
-    request.addfinalizer(module.stop)
+def test_a_stop_while_starting_leaves_no_outputs_open(mocker, deploy):
     devices = [fake_device(mocker, name) for name in ("a", "b")]
+    module, discovery, _ = deploy({f"rpc/{d.instance_name}": d for d in devices}, ("a", "b"))
     # The renderer is stopped while it reads the second device.
     devices[1].jpeg_quality.side_effect = lambda: module.stop()
-    mocker.patch.object(module, "watch_modules")
-    module._configure(devices)
+    discovery.send("module_started", "a")
+    discovery.send("module_started", "b")
     for device in devices:
         for descriptor in device.get_stream_descriptors.return_value:
             descriptor.transport.build.return_value.stop.assert_called_once()
 
 
 def test_an_unnamed_device_asks_for_a_rebind_by_its_deployed_name(mocker):
-    device = SimCameraModule(sensor=CameraConfig("camera_optical"))
-    owner = mocker.Mock()
+    device, owner = started_device(mocker, "CameraRenderModule")
     try:
-        device._bind_renderer(owner)
         device.set_transport("camera_info", mocker.Mock())
         owner.rebind_camera.assert_called_once_with("SimCameraModule")
     finally:
-        device.dispose()
+        device.stop()

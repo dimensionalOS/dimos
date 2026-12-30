@@ -65,7 +65,7 @@ from dimos.sim2.devices import SIM_STREAMS, on_mount
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
-from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
+from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer, MujocoRenderSettings
 from dimos.sim2.sensors.imu.modules.imu import ImuConfig
 from dimos.utils.data import get_generated_data_dir
 from dimos.visualization.vis_module import vis_module
@@ -176,7 +176,7 @@ def m20_cameras(spawn: Mount, config: M20CamerasConfig | None = None) -> MetaBlu
             shared={*raws.values(), *(f"{name}_info" for name in raws)},
         ),
         CameraRenderModule.blueprint(
-            renderer=partial(MujocoRenderer, dome_lux=config.dome_lux),
+            renderer=partial(MujocoRenderer, MujocoRenderSettings(dome_lux=config.dome_lux)),
             cameras=tuple(
                 f"{spawn.name}/{mount.name}/{M20CameraSim.name}" for mount in CAMERA_MOUNTS.values()
             ),

@@ -32,8 +32,7 @@ pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.
 
 
 @pytest.fixture
-def pushers() -> tuple[UsdModel, WorldState]:
-    pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
+def pushers(mujoco_usd) -> tuple[UsdModel, WorldState]:
     world = UsdModel.from_file(
         Path(dimos.sim2.description.__file__).parent / "fixtures" / "pushers.usda"
     )
@@ -153,8 +152,7 @@ def Xform "world"
 """
 
 
-def test_static_meshes_taken_before_compiling_cast_as_mujoco_casts_them():
-    pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
+def test_static_meshes_taken_before_compiling_cast_as_mujoco_casts_them(mujoco_usd):
     world = UsdModel.from_layer(_MESHES)
     taken = take_world_meshes(build_optical_scene(world))
     # The floor's and the wall's triangles, never the transparent glass's or the hidden hull's.

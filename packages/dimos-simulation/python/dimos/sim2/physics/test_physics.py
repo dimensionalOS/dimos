@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2._sim2_test_helpers import device_entity
 from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.physics.mujoco import MujocoBackend, usd_without_static_looks
 from dimos.sim2.projection import DeviceState
@@ -278,7 +279,7 @@ def test_a_drive_on_a_joint_with_a_frame_name_starts_at_its_target(mujoco_usd, w
 def test_a_world_without_robots_still_lists_its_free_objects(poses):
     world = DeviceState()
     world.apply(poses())
-    assert world.entity("box") is not None
+    assert device_entity(world, "box") is not None
 
 
 def test_physics_leaves_out_only_the_looks_of_what_never_moves():

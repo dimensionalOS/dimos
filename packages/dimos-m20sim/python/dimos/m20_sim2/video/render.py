@@ -37,6 +37,7 @@ from dimos.robot.deeprobotics.m20 import constants
 from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.renderers import mujoco_native
+from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderSettings
 from dimos.sim2.state import ORIENTATION, POSITION, body_names, body_rows
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.pxr import open_stage
@@ -207,7 +208,7 @@ def main() -> None:
     recorded = open_stage(recording["usd"])
     if not any(prim.GetName() == M20_LOOK for prim in recorded.Traverse()):
         parser.error("the recording's M20 has no textured look: record it with RobotCameras=on")
-    renderer = ChaseRenderer(dome_lux=args.dome_lux)
+    renderer = ChaseRenderer(MujocoRenderSettings(dome_lux=args.dome_lux))
     renderer.load(UsdModel.from_layer(recording["usd"]), (view,))
     states = [WorldState.lcm_decode(b) for b in recording["states"]]
     if args.frames:

@@ -26,6 +26,7 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.modules.sensor import SimSensor
 from dimos.sim2.projection import ROBOT, DeviceState
 from dimos.sim2.scene import LOGISTICS, SpawnMounts, scene_spawn_points, scene_usd
@@ -102,7 +103,7 @@ class SimScene(SimSensor):
                     Transform(
                         frame_id=root,
                         child_frame_id=child,
-                        ts=world.ts / 1e9,
+                        ts=world.ts / NS_PER_SECOND,
                         translation=in_root.translation,
                         rotation=in_root.rotation,
                     )

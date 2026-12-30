@@ -57,11 +57,8 @@ class Mounts:
         self.held: set[str] = set()
         layout: list[LayoutEntity] = []
         for name, body in self._roots.items():
-            robot = self._robots.get(name)
             joints = [model.joint(index).name for index in self._joints_of(body)]
-            layout.append(
-                (name, body - 1, joints, robot is not None, robot.odom_frame if robot else None)
-            )
+            layout.append((name, body - 1, joints, name in self._robots))
         for joint in joint_ids:
             owners = [robot for robot in self._robots if joint.startswith(robot + "/")]
             if owners:
@@ -75,9 +72,7 @@ class Mounts:
                 found = resolved(list(joint_ids), f"{robot.robot_id}/{joint}")
                 if found is not None:
                     self.initial[found] = drive
-        self._contact_rates = {
-            r.robot_id: r.contact_rate_hz for r in simulated if r.contact_rate_hz > 0
-        }
+        self._contact_rates: dict[str, float] = {}
         # Selectors resolve once at load, so a typo or an overlap fails at startup.
         objects = self._roots.keys() - self._robots.keys()
         for pattern, rate in (object_contact_rates or {}).items():
@@ -98,9 +93,7 @@ class Mounts:
         self._contact_owner = (
             {
                 body: frozenset(
-                    robot_id
-                    for robot_id in self._contact_next
-                    if self._descends(body, self._roots[robot_id])
+                    name for name in self._contact_next if self._descends(body, self._roots[name])
                 )
                 for body in range(self.model.nbody)
             }

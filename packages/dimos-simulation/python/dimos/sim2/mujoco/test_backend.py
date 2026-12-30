@@ -26,6 +26,9 @@ import pytest
 
 # Every scene here requires the optional native USD importer.
 pytest.importorskip("pxr")
+from dimos.utils.usd_utils.pxr import load_pxr
+
+load_pxr()
 pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
 
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
@@ -38,6 +41,7 @@ from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2._sim2_test_helpers import JointTargets, device_action, device_entity, device_joints
 from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.sim2.description import compose_usds, scene_revision
 from dimos.sim2.devices import SimulatedRobot
@@ -47,11 +51,9 @@ from dimos.sim2.mujoco.world import compile_world
 from dimos.sim2.physics.interface import capture, named_action
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import (
-    ODOM_FRAME,
     ROBOT,
     DeviceState,
     Entity,
-    JointTargets,
 )
 from dimos.sim2.scene import LOGISTICS, TOY, layer_file, scene_usd, usd_layer
 from dimos.sim2.state import (
@@ -242,28 +244,25 @@ def test_offline_substeps_observe_each_solve_without_altering_motion(
         np.testing.assert_array_equal(raw.data.qacc_warmstart, measured.data.qacc_warmstart)
 
 
-def test_robots_mounted_in_a_scene_compile_into_one_world_free_or_held_by_their_mount(
+def test_robots_mounted_in_a_scene_compile_into_one_world_free_of_their_mount(
     robot_model: UsdModel,
 ) -> None:
     composed = _composed(
-        _scene(free=_spot(-1.0, 0.0, 1.0), mounted=_spot(1.0, 0.0, 1.0)),
-        {"free": robot_model, "mounted": robot_model},
+        _scene(left=_spot(-1.0, 0.0, 1.0), right=_spot(1.0, 0.0, 1.0)),
+        {"left": robot_model, "right": robot_model},
     )
-    robots = [
-        SimulatedRobot("free", robot_model),
-        SimulatedRobot("mounted", robot_model, free=False),
-    ]
+    robots = [SimulatedRobot("left", robot_model), SimulatedRobot("right", robot_model)]
     model = compile_world(usd_layer(composed), robots).compile()
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
-    assert data.body("free/base").xpos.tolist() == pytest.approx([-1, 0, 1.0])
-    assert data.body("mounted/base").xpos.tolist() == pytest.approx([1, 0, 1.0])
-    assert model.joint("mounted/neck") is not None
+    assert data.body("left/base").xpos.tolist() == pytest.approx([-1, 0, 1.0])
+    assert data.body("right/base").xpos.tolist() == pytest.approx([1, 0, 1.0])
+    assert model.joint("right/neck") is not None
     assert model.ncam == 0, "the physics world has no cameras; a camera renders its own copy"
     for _ in range(300):
         mujoco.mj_step(model, data)
-    assert data.body("free/base").xpos[2] < 0.5, "the free robot is welded to the room"
-    assert data.body("mounted/base").xpos[2] > 0.5, "the mounted robot fell off its mount"
+    for robot in ("left", "right"):
+        assert data.body(f"{robot}/base").xpos[2] < 0.5, f"{robot} is welded to the room"
 
     with pytest.raises(ValueError, match=f"no body '{robot_model.root_link}' in the world"):
         compile_world(usd_layer(_scene()), [SimulatedRobot("dog", robot_model)])
@@ -290,7 +289,7 @@ def test_a_backend_runs_the_usd_it_was_given_and_reports_a_robot_at_its_base(
     assert int(backend.model.body_rootid[base.id]) == base.id
     mirror = DeviceState()
     mirror.apply(backend.frame())
-    dog = mirror.entity("dog")
+    dog = device_entity(mirror, "dog")
     assert dog is not None and dog.pose is not None
     assert dog.pose[:3] == pytest.approx(backend.data.xpos[base.id], abs=1e-6)
     assert dog.pose[:3] == pytest.approx([TOY_BASE[0], TOY_BASE[1], mount + TOY_BASE[2]], abs=1e-6)
@@ -343,7 +342,7 @@ def test_the_sim_builds_its_world_from_the_blueprints_hardware() -> None:
         # The physics thread's own state, answered on request: the first published one comes a moment after physics starts.
         mirror.apply(sim_module.inspect())
         # A robot's id is its namespace, the tf frame of the mount it sits on (its name).
-        assert mirror.entity("dog") is not None
+        assert device_entity(mirror, "dog") is not None
     finally:
         coordinator.stop()
 
@@ -390,7 +389,7 @@ def test_the_world_usd_is_served_while_physics_is_still_compiling(
 
 def _seen(world: DeviceState, path: str) -> Entity:
     """The entity at ``path``, which the world must have announced."""
-    entity = world.entity(path)
+    entity = device_entity(world, path)
     assert entity is not None, f"the world announced no {path!r}"
     return entity
 
@@ -427,21 +426,21 @@ def test_held_free_base_needs_an_accepted_action_before_stepping(
         with pytest.raises(ValueError, match="one interface"):
             backend.apply_action(
                 named_action(
-                    reader.action(ambiguous, valid_for_ns=5 * module.config.dt_ns),
+                    device_action(reader, ambiguous, valid_for_ns=5 * module.config.dt_ns),
                     entity_paths(sample),
                 )[0],
                 [],
             )
         assert backend.data.ctrl[backend.model.actuator("dog/neck").id] == 0.0
         target = JointTargets("dog", ("neck",), effort=(0.5,))
-        packet = reader.action(target, valid_for_ns=5 * module.config.dt_ns)
+        packet = device_action(reader, target, valid_for_ns=5 * module.config.dt_ns)
         packet.duration_ns = 0
         module.submit(packet)
         now_ns = module._tick()
         module._apply_commands(now_ns)
         module._step(now_ns)
         np.testing.assert_array_equal(initial, backend.data.qpos)
-        module.submit(reader.action(target, valid_for_ns=5 * module.config.dt_ns))
+        module.submit(device_action(reader, target, valid_for_ns=5 * module.config.dt_ns))
         for _ in range(8):
             now_ns = module._tick()
             module._apply_commands(now_ns)
@@ -469,7 +468,9 @@ def test_actions_are_scheduled_at_the_sample_stamp_and_old_packets_never_renew_i
         assert reader.ts == measured_ns(after) == after.header.time_ns
         assert after.header.time_ns - before.header.time_ns == round(backend.timestep * 1e9)
         assert (
-            reader.action(JointTargets("dog", ("neck",), effort=(0.5,)), valid_for_ns=1).apply_at_ns
+            device_action(
+                reader, JointTargets("dog", ("neck",), effort=(0.5,)), valid_for_ns=1
+            ).apply_at_ns
             == after.header.time_ns
         )
         # An old packet arriving late never renews the reader's stamp.
@@ -480,14 +481,13 @@ def test_actions_are_scheduled_at_the_sample_stamp_and_old_packets_never_renew_i
 def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to_drive_them(
     world: UsdModel, robot_model: UsdModel
 ) -> None:
-    backend = Stepped(world, [SimulatedRobot("dog", robot_model, odom_frame="world")])
+    backend = Stepped(world, [SimulatedRobot("dog", robot_model)])
     backend.wall_origin_ns = 7_000_000_000
     seen = DeviceState()
     seen.apply(WorldState.lcm_decode(backend.frame().lcm_encode()))
     dog = _seen(seen, "dog")
     assert dog.cbor[ROBOT] is True
-    assert dog.cbor[ODOM_FRAME] == "world"
-    assert seen.joints("dog")[0] == ["neck"]
+    assert device_joints(seen, "dog")[0] == ["neck"]
     assert _pose(seen, "crate")[:3] == pytest.approx([0, 2, 0.5])
     assert seen.time == pytest.approx(7.0)
 
@@ -515,7 +515,7 @@ def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to
     assert crate.acceleration == pytest.approx(np.zeros(6), abs=1e-2)
 
     target = JointTargets("dog", ("neck",), effort=(0.5,))
-    packet = SimActions.lcm_decode(seen.action(target, valid_for_ns=1).lcm_encode())
+    packet = SimActions.lcm_decode(device_action(seen, target, valid_for_ns=1).lcm_encode())
     assert packet.apply_at_ns == backend.wall_origin_ns + round(data.time * 1e9)
     joint_commands, cbor_commands = named_action(packet, entity_paths(backend.frame()))
     assert list(joint_commands[0].joint_names) == ["dog/neck"]
@@ -555,68 +555,20 @@ def test_a_motor_command_drives_a_servo_with_its_own_gains(robot_model: UsdModel
     actuator = backend.model.actuator("dog/neck").id
     assert backend.model.actuator_gainprm[actuator, 0] == 0.05
     assert tuple(backend.model.actuator_biasprm[actuator, 1:3]) == (-0.05, -0.005)
-    assert published.joints("dog")[1][0, 0] == pytest.approx(0.5, abs=0.02)
-
-
-def test_contact_sampling_preserves_trajectory_and_measures_current_capture(world, robot_model):
-    with (
-        contextlib.closing(Stepped(world, [SimulatedRobot("dog", robot_model)])) as baseline,
-        contextlib.closing(
-            Stepped(world, [SimulatedRobot("dog", robot_model, contact_rate_hz=50)])
-        ) as observed,
-    ):
-        baseline.wall_origin_ns = observed.wall_origin_ns = 1_000_000_000
-        mirror = DeviceState()
-        stamps = set()
-        contact_samples = []
-        for _ in range(500):
-            # Plain mj_step, so advance()'s extra forward pass cannot hide a change to the integration.
-            mujoco.mj_step(baseline.model, baseline.data)
-            mujoco.mj_step(observed.model, observed.data)
-            baseline.frame()
-            state = observed.frame()
-            assert measured_ns(state) == state.header.time_ns
-            mirror.apply(state)
-            np.testing.assert_array_equal(observed.data.qpos, baseline.data.qpos)
-            np.testing.assert_array_equal(observed.data.qvel, baseline.data.qvel)
-            np.testing.assert_array_equal(
-                observed.data.qacc_warmstart, baseline.data.qacc_warmstart
-            )
-            sample = ContactSnapshot.model_validate(mirror.entity("dog").cbor[CONTACT_STATE])
-            if sample.ts in stamps:
-                continue
-            stamps.add(sample.ts)
-            assert sample.ts == pytest.approx(mirror.time, abs=1e-9)
-            assert sample.pose[:3] == pytest.approx(observed.data.qpos[:3], abs=1e-9)
-            contact_samples.extend(sample.contacts)
-        # 50 Hz over a second of steps, deadlines on the 20 ms grid from 0 s to 1 s inclusive.
-        assert len(stamps) == 51
-        assert contact_samples
-        ground = [c for c in contact_samples if c.body_a == "world"]
-        assert ground
-        assert all(c.normal_on_b == pytest.approx((0, 0, 1)) for c in ground)
-        assert max(c.normal_force_n for c in ground) > 10
-        assert all(prop.key != CONTACT_STATE for prop in baseline.frame().cbor_observations)
-        # A new sample must explicitly clear contacts after lifting the robot.
-        observed.data.qpos[2] += 10
-        observed.advance(10)
-        mirror.apply(observed.frame())
-        airborne = ContactSnapshot.model_validate(mirror.entity("dog").cbor[CONTACT_STATE])
-        assert airborne.contacts == ()
-        assert airborne.ts > sample.ts
+    assert device_joints(published, "dog")[1][0, 0] == pytest.approx(0.5, abs=0.02)
 
 
 @pytest.mark.parametrize("selector", ["crate", "cr*", "*"])
 def test_scene_object_contacts_measure_support_independent_of_robot(
     world: UsdModel, robot_model: UsdModel, selector: str
 ) -> None:
-    robots = [SimulatedRobot("dog", robot_model, contact_rate_hz=50)]
+    robots = [SimulatedRobot("dog", robot_model)]
     with (
         contextlib.closing(Stepped(world, robots)) as plain,
         contextlib.closing(Stepped(world, robots, object_contact_rates={selector: 25})) as watched,
     ):
         mirror = DeviceState()
-        samples: dict[str, set[float]] = {"dog": set(), "crate": set()}
+        stamps: set[float] = set()
         for _ in range(500):
             plain.advance(1)
             watched.advance(1)
@@ -624,20 +576,16 @@ def test_scene_object_contacts_measure_support_independent_of_robot(
             mirror.apply(watched.frame())
             np.testing.assert_array_equal(watched.data.qpos, plain.data.qpos)
             np.testing.assert_array_equal(watched.data.qvel, plain.data.qvel)
-            for name in samples:
-                entity = mirror.entity(name)
-                assert entity is not None
-                snapshot = ContactSnapshot.model_validate(entity.cbor[CONTACT_STATE])
-                assert snapshot.entity == name
-                samples[name].add(snapshot.ts)
-        assert [len(stamps) for stamps in samples.values()] == [51, 26]
-        state = plain.frame()
-        contacts = [
-            entity_paths(state)[prop.entity_id]
-            for prop in state.cbor_observations
-            if prop.key == CONTACT_STATE
-        ]
-        assert contacts == ["scene/dog/toy/Geometry/base"]
+            # Sampling contacts works on a scratch copy, so it never disturbs the solver's warm start.
+            np.testing.assert_array_equal(watched.data.qacc_warmstart, plain.data.qacc_warmstart)
+            crate = device_entity(mirror, "crate")
+            assert crate is not None
+            snapshot = ContactSnapshot.model_validate(crate.cbor[CONTACT_STATE])
+            assert snapshot.entity == "crate"
+            stamps.add(snapshot.ts)
+        # 25 Hz over a second of steps, deadlines on the 40 ms grid from 0 s to 1 s inclusive.
+        assert len(stamps) == 26
+        assert all(prop.key != CONTACT_STATE for prop in plain.frame().cbor_observations)
         # The 20 cm crate drops from its initial 50 cm centre height onto the floor.
         assert snapshot.pose[2] == pytest.approx(0.1, abs=0.005)
         assert (
@@ -658,7 +606,7 @@ def test_scene_object_contacts_measure_support_independent_of_robot(
         watched.data.qpos[crate_height] += 1
         watched.advance(20)
         mirror.apply(watched.frame())
-        crate = mirror.entity("crate")
+        crate = device_entity(mirror, "crate")
         assert crate is not None
         lifted = ContactSnapshot.model_validate(crate.cbor[CONTACT_STATE])
         assert lifted.ts > snapshot.ts and lifted.contacts == ()

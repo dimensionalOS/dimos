@@ -42,6 +42,7 @@ from dimos.sim2.modules.sim import SimConfig, SimModule
 from dimos.sim2.physics.interface import capture as capture_state
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.state import entity_ids, hashed_id, naming
+from dimos.utils.usd_utils.pxr import load_pxr
 
 
 @pytest.fixture
@@ -79,7 +80,9 @@ def world() -> UsdModel:
 
 @pytest.fixture(scope="session")
 def mujoco_usd() -> None:
-    """Only native scene compilation needs this optional MuJoCo extension."""
+    """Only native scene compilation needs this optional MuJoCo extension, loaded through load_pxr (after Drake)."""
+    pytest.importorskip("pxr")
+    load_pxr()
     pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
 
 
