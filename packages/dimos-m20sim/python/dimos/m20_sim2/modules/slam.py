@@ -55,11 +55,6 @@ from dimos.utils.usd_utils.frames import usd_frame_pose
 logger = setup_logger()
 
 
-def stamp_ns_of(ts: float, rounding_slack_ns: int) -> tuple[int, int]:
-    """A sweep's float-seconds stamp in ns, and how far that can be off the ns it was cast at: a float's spacing at a Unix time is a few hundred ns, plus ``rounding_slack_ns``."""
-    return round(ts * NS_PER_SECOND), rounding_slack_ns + math.ceil(np.spacing(ts) * NS_PER_SECOND)
-
-
 def deskew(
     points: NDArray[np.float32],
     offsets_ns: NDArray[np.uint32],
@@ -211,7 +206,11 @@ class SimSlam(TfModule):
         while self._pending and self._poses:
             cloud = self._pending[0]
             offsets = cloud.offset_times_u32()
-            stamp_ns, slack_ns = stamp_ns_of(cloud.ts, self.config.rounding_slack_ns)
+            stamp_ns = round(cloud.ts * NS_PER_SECOND)
+            # A float-seconds Unix stamp can be off the ns it was cast at by its float spacing, a few hundred ns.
+            slack_ns = self.config.rounding_slack_ns + math.ceil(
+                np.spacing(cloud.ts) * NS_PER_SECOND
+            )
             if offsets is None or len(offsets) == 0:
                 self._pending.popleft()
                 self.deskewed_cloud.publish(cloud)

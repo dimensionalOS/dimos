@@ -126,7 +126,9 @@ def _oriented_box(points: NDArray[np.float64], axes: NDArray[np.float64] | None 
         _, axes = np.linalg.eigh(np.cov(centered.T) if len(points) > 3 else np.eye(3))
     unit: NDArray[np.float64] = axes / np.linalg.norm(axes, axis=0)
     up = int(np.argmax(np.abs(unit[2])))
-    rest = sorted((i for i in range(3) if i != up), key=lambda i: -abs(unit[0, i]))
+    rest = sorted(
+        (column for column in range(3) if column != up), key=lambda column: -abs(unit[0, column])
+    )
     axes = unit[:, [*rest, up]]
     for axis in (0, 2):
         if axes[axis, axis] < 0:
@@ -151,7 +153,7 @@ def _merge_boxes(boxes: list[_Box], tolerance: float, turn_tolerance: float) -> 
     while changed:
         changed = False
         for axis in range(3):
-            others = [i for i in range(3) if i != axis]
+            others = [other for other in range(3) if other != axis]
             groups: dict[tuple[Any, ...], list[_Box]] = {}
             for box in boxes:
                 local = box.rotation.T @ box.center
