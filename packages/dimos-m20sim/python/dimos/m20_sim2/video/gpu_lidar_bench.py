@@ -32,6 +32,9 @@ from scipy.spatial.transform import Rotation
 from dimos.core.global_config import global_config
 from dimos.core.transport_factory import make_transport
 from dimos.m20_sim2.modules.controller import M20ControllerSimConfig
+from dimos.m20_sim2.modules.robot import M20_MOUNTS
+from dimos.m20_sim2.scenes.modules.aic_loop import AicLoop
+from dimos.m20_sim2.sensors.modules.airy import M20AirySimConfig
 from dimos.m20_sim2.video.record import load_recording
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.world_msgs.WorldState import WorldState
@@ -59,9 +62,12 @@ class GpuLidarBenchConfig(BaseModel):
     """The bench's defaults, each a command-line option."""
 
     # The lidar the sweeps are cast from (its tf frame in the recording).
-    frame: str = "robot_open/front_lidar/lidar/lidar_link"
+    frame: str = (
+        f"{AicLoop.mounts.robot_open.name}/{M20_MOUNTS.front_lidar.name}/"
+        f"{M20AirySimConfig.model_validate({}).sensor.frame_id}"
+    )
     # The robot's bodies (this tf prefix) cast no return, as the module leaves its own body out.
-    robot: str = "robot_open/"
+    robot: str = f"{AicLoop.mounts.robot_open.name}/"
     # The AiryScan thinnings timed: every step, then every other.
     keep_every: list[int] = [1, 2]
     # Pose batches a sweep: the controller's step rate over the sweep rate, as the twin casts.
