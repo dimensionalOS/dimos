@@ -25,7 +25,6 @@ from pathlib import Path
 from queue import Queue
 import signal
 import struct
-import sys
 import threading
 import time
 from typing import Any, BinaryIO, TextIO
@@ -53,12 +52,6 @@ from dimos.robot.deeprobotics.m20.sim2.scenes.modules.aic_loop import AicLoop
 from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.state import ORIENTATION, POSITION, body_names, body_rows
 from dimos.utils.logging_config import setup_logger
-
-if sys.version_info >= (3, 11):
-    pass
-else:
-    pass
-
 
 logger = setup_logger()
 

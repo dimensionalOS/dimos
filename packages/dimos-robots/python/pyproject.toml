@@ -25,7 +25,7 @@ dependencies = [
     "dimos-arms==0.1.0",
     "dimos-contracts==0.1.0",
     "dimos-control==0.1.0",
-    "dimos-core==0.1.0",
+    "dimos-core[usd]==0.1.0", # with USD: the M20 sim's scenes and bodies are USD
     "dimos-hardware==0.1.0",
     "dimos-mapping==0.1.0",
     "dimos-navigation==0.1.0",
@@ -46,7 +46,7 @@ dependencies = [
     "reactivex",
     "scipy",
     "tomli; python_version < '3.11'", # tomllib fallback (simulation/m20_policy_sim/config.py, robot/deeprobotics/m20/sim2's patrol and scene-location files)
-    # The M20 sim's scenes are simplified with pxr (robot/deeprobotics/m20/sim2/scenes/simplify.py); dimos-core[usd] sets the range.
+    # pxr, which the M20 sim imports itself (robot/deeprobotics/m20/sim2/scenes/simplify.py); dimos-core[usd] sets the range.
     "usd-core; sys_platform != 'linux' or platform_machine != 'aarch64' or python_version >= '3.11'",
 ]
 

@@ -94,7 +94,7 @@ def _world_points(prim: Usd.Prim, xforms: UsdGeom.XformCache) -> NDArray[np.floa
             return None
         local = np.asarray(points, dtype=np.float64)
     elif prim.IsA(UsdGeom.Cube):
-        half = (UsdGeom.Cube(prim).GetSizeAttr().Get() or 2.0) / 2
+        half = UsdGeom.Cube(prim).GetSizeAttr().Get() / 2
         local = np.array(list(itertools.product((-half, half), repeat=3)))
     else:
         return None

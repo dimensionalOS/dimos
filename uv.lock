@@ -50,7 +50,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-23T16:58:29.766421Z"
+exclude-newer = "2026-12-23T17:06:11.083769Z"
 exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
@@ -3504,7 +3504,7 @@ dependencies = [
     { name = "dimos-arms" },
     { name = "dimos-contracts" },
     { name = "dimos-control" },
-    { name = "dimos-core" },
+    { name = "dimos-core", extra = ["usd"] },
     { name = "dimos-hardware" },
     { name = "dimos-mapping" },
     { name = "dimos-navigation" },
@@ -3553,7 +3553,7 @@ requires-dist = [
     { name = "dimos-arms", editable = "packages/dimos-arms/python" },
     { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-control", editable = "packages/dimos-control/python" },
-    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "dimos-core", extras = ["usd"], editable = "packages/dimos-core/python" },
     { name = "dimos-hardware", editable = "packages/dimos-hardware/python" },
     { name = "dimos-mapping", editable = "packages/dimos-mapping/python" },
     { name = "dimos-navigation", editable = "packages/dimos-navigation/python" },
