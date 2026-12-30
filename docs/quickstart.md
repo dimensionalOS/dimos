@@ -136,8 +136,8 @@ The page opens at `http://127.0.0.1:7780/`. The [web guide](/packages/dimos-web/
 | `dimos --replay run unitree-go2` | Quadruped navigation replay with SLAM, costmap, and A-star planning |
 | `dimos --simulation run unitree-go2-agentic` | Quadruped LLM agent plus MCP server in simulation (needs `OPENAI_API_KEY`) |
 | `dimos --simulation run unitree-g1` | G1 on `main`. See [Simulation](#simulation-mujoco) for the release command. |
-| `dimos --replay run drone-basic` | Drone video and telemetry replay |
-| `dimos --replay run drone-agentic` | Drone with an LLM agent and flight skills, replayed |
+| `dimos --replay run drone-basic --connection-string=replay` | Drone video and telemetry replay |
+| `dimos --replay run drone-agentic --connection-string=replay` | Drone with an LLM agent and flight skills, replayed |
 | `dimos run demo-camera` | Webcam demo, no robot needed |
 | `dimos run oak-camera-vis` | Luxonis OAK-D colour and depth in Rerun |
 | `dimos run keyboard-teleop-xarm7 --choice arm=mock` | Keyboard teleop with a mock xArm7 |
