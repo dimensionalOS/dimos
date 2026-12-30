@@ -130,11 +130,6 @@ def _m20_links(spawn: Mount) -> tuple[str, ...]:
     return tuple(frames[link] for link in links)
 
 
-def _airy_range_m() -> float:
-    """The Airy twins' scan range (m)."""
-    return M20AirySimConfig.model_validate({}).sensor.max_range
-
-
 def _lidar_frames(spawn: Mount) -> tuple[str, ...]:
     """The Airy twins' lidar frames on ``spawn``'s M20, front then rear."""
     airy = M20AirySimConfig.model_validate({}).sensor.frame_id
@@ -330,7 +325,8 @@ def m20_sim2_in(
                     for module in (MLSPlannerNative, LocalPlannerNative, TrajectoryFollowerNative)
                 },
                 RayTracingVoxelMap: {
-                    "max_range": local_map_range_fraction * _airy_range_m(),
+                    "max_range": local_map_range_fraction
+                    * M20AirySimConfig.model_validate({}).sensor.max_range,
                     **({} if global_map else {"global_emit_every": 0}),
                 },
             },
