@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from dimos.robot.assets.model import UsdModel
+from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.mujoco.world import compile_world
 
 _MATERIALS = """#usda 1.0
@@ -71,3 +73,18 @@ def test_friction_comes_from_materials_in_sublayers_and_references(
     model = compile_world(tmp_path / "scene.usda").compile()
     assert model.geom("/scene/floor").friction[0] == pytest.approx(0.3)
     assert model.geom("/scene/crate/box").friction[0] == pytest.approx(0.2)
+
+
+def test_a_plain_scene_slides_with_the_same_friction_as_a_mounted_one(
+    mujoco_usd: None, tmp_path: Path
+) -> None:
+    for name, text in {
+        "materials.usda": _MATERIALS,
+        "crate.usda": _CRATE,
+        "scene.usda": _SCENE,
+    }.items():
+        (tmp_path / name).write_text(text)
+    plain = build_scene(UsdModel.from_file(tmp_path / "scene.usda"), 2_000_000).compile()
+    mounted = compile_world(tmp_path / "scene.usda").compile()
+    for geom in ("/scene/floor", "/scene/crate/box"):
+        assert plain.geom(geom).friction[0] == pytest.approx(mounted.geom(geom).friction[0])

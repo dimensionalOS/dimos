@@ -22,10 +22,9 @@ Those row indices stay local to the observation; actions address the packet's jo
 
 import asyncio
 from collections.abc import AsyncIterator, Callable
-from copy import copy
 from dataclasses import dataclass, field
 from threading import RLock
-from typing import Any, TypeVar
+from typing import Any
 import uuid
 
 import cbor2
@@ -50,7 +49,6 @@ from dimos.sim2.state import (
     hashed_id,
     joint_rows,
 )
-from dimos.types.timestamped import Timestamped
 
 WORLD = 0
 ROBOT = "robot"
@@ -61,16 +59,6 @@ LAYOUT = "hardware_layout"
 def property_row(entity: str, key: str, value: Any) -> NamedCbor:
     """A backend's property of the entity at path ``entity`` ("world" for the world)."""
     return NamedCbor(entity, key, cbor2.dumps(value))
-
-
-T = TypeVar("T", bound=Timestamped)
-
-
-def public_measurement(sample: WorldState, measurement: T) -> T:
-    """Relabel a reading without changing the cached control sample or redrawing noise."""
-    public = copy(measurement)
-    public.ts = sample.acquired_at_wall_ns / 1e9
-    return public
 
 
 @dataclass
