@@ -16,12 +16,13 @@
 """Small fully named acquisitions for device tests without an engine."""
 
 from collections.abc import Mapping, Sequence
+import math
 from typing import Any
 
 import numpy as np
 
-from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.projection import LAYOUT, DeviceState, JointTargets, property_row
 from dimos.sim2.sensors.sampling import Acquisition
@@ -31,7 +32,9 @@ from dimos.sim2.state import (
     changes_from,
     entity_ids,
     hashed_id,
+    measured_ns,
     named_world_state,
+    unix_time,
 )
 
 
@@ -43,7 +46,6 @@ def acquisition(
     robots: Sequence[str] = (),
     odom: Mapping[str, str] | None = None,
     properties: Mapping[tuple[str, str], Any] | None = None,
-    clock: str = "test",
 ) -> WorldState:
     """A complete wire sample. Poses are xyzw and all unspecified rates are zero."""
     stamp_ns = round(stamp * 1e9)
@@ -60,12 +62,11 @@ def acquisition(
     cbor.extend(property_row(owner, k, v) for (owner, k), v in (properties or {}).items())
     template = WorldState(
         header=SampleHeader(
-            clock_id=hashed_id(clock),
             source_id=hashed_id("fixture"),
             sequence=stamp_ns,
             time_ns=stamp_ns,
         ),
-        acquired_at_wall_ns=stamp_ns,
+        timestamp=unix_time(stamp_ns),
         model_revision=hashed_id("model"),
     )
     sample = named_world_state(
@@ -89,7 +90,7 @@ def test_mounted_device_keeps_sim_clock_and_commands_its_joints_by_id() -> None:
         return acquisition(t, {name: (0, 0, 1, 0, 0, 0, 1)}, robots=(name,), joints={hand: t})
 
     first, missed, last = map(frame, (0.0, 0.01, 0.02))
-    last.acquired_at_wall_ns = 1_750_000_000_020_000_001
+    last.timestamp = unix_time(1_750_000_000_020_000_001)
     seen = DeviceState()
 
     class Reader:
@@ -98,15 +99,16 @@ def test_mounted_device_keeps_sim_clock_and_commands_its_joints_by_id() -> None:
             callback(changes_from(missed, last))
 
     seen.subscribe(Reader(), lambda: last)
-    assert seen.ts == last.acquired_at_wall_ns
+    assert seen.ts == measured_ns(last)
     names, values = seen.joints(name)
     assert names == ["finger"] and values.tolist() == [[0.02, 0.0, 0.0]]
     cmd = seen.action(JointTargets(name, ("finger",), position=(0.04,)), valid_for_ns=1)
-    message = ActionCommand.lcm_decode(cmd.lcm_encode())
-    assert message.header.clock_id == last.header.clock_id
-    assert message.apply_at_ns == last.header.time_ns
-    assert message.valid_until_ns > message.apply_at_ns
-    assert list(message.joint_commands[0].joint_ids) == [entity_ids(last)[hand]]
+    message = SimActions.lcm_decode(cmd.lcm_encode())
+    assert message.header.time_ns == message.apply_at_ns == last.header.time_ns
+    assert message.duration_ns == 1
+    (joint,) = message.joint_commands
+    assert (joint.joint_id, joint.position) == (entity_ids(last)[hand], 0.04)
+    assert all(math.isnan(value) for value in (joint.velocity, joint.effort, joint.kp, joint.kd))
 
 
 def test_device_takes_its_first_sample_without_requesting_an_unavailable_snapshot() -> None:
@@ -182,13 +184,14 @@ def test_a_restarted_simulator_keeps_its_readers_sampling() -> None:
     seen = DeviceState()
     timer = Acquisition(50)
 
-    def due(ms: int, clock: str) -> bool:
-        seen.apply(acquisition(ms / 1000, {"imu": (0, 0, 1, 0, 0, 0, 1)}, clock=clock))
+    def due(ms: int) -> bool:
+        seen.apply(acquisition(ms / 1000, {"imu": (0, 0, 1, 0, 0, 0, 1)}))
         return seen.due(timer)
 
-    assert due(10, "first")
-    # The new clock restarts at zero, before the first clock's next period.
-    assert due(0, "restarted")
+    assert due(10)
+    # The next run numbers its packets and its time from zero again, before the first run's next period.
+    seen.restart()
+    assert due(0)
 
 
 def test_a_world_without_mounted_hardware_still_projects_its_bodies() -> None:

@@ -38,6 +38,7 @@ from dimos.sim2.scene import (
     spawn_volume_paths,
 )
 from dimos.sim2.sensors.sampling import Acquisition
+from dimos.sim2.state import unix_time
 from dimos.sim2.test_projection import acquisition
 from dimos.utils.usd_utils.frames import usd_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace
@@ -396,7 +397,7 @@ def test_viewer_pose_samples_only_declared_scene_objects_and_repeats_still_ones(
     # A host clock correction must not move the 25 Hz sampling boundary.
     for elapsed, wall_ns, count in ((1.01, 1_170_000_000, 1), (1.04, 950_000_000, 2)):
         frame = acquisition(elapsed, bodies)
-        frame.acquired_at_wall_ns = wall_ns
+        frame.timestamp = unix_time(wall_ns)
         world.apply(frame)
         assert capture.call_count == count
     poses = sim._object_transforms(world)

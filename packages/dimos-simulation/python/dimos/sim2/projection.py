@@ -22,6 +22,7 @@ Those row indices stay local to the observation; actions address the packet's jo
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+import math
 from threading import RLock
 from typing import Any
 import uuid
@@ -30,9 +31,9 @@ import cbor2
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.sensors.sampling import Acquisition
@@ -42,10 +43,13 @@ from dimos.sim2.state import (
     WORLD_ID,
     WORLD_PATH,
     WorldMirror,
+    body_ids,
     body_rows,
     entity_paths,
     hashed_id,
+    joint_ids,
     joint_rows,
+    measured_ns,
 )
 
 WORLD = 0
@@ -112,7 +116,8 @@ class DeviceState:
         self._joint_ids.clear()
         self._last.clear()
         paths = entity_paths(packet)
-        for name, body, joint_ids, robot, odom in cbor2.loads(layout):
+        bodies, joints = body_ids(packet), joint_ids(packet)
+        for name, body, joint_rows_of_body, robot, odom in cbor2.loads(layout):
             body_entity = len(self.entities)
             entry = Entity(name)
             if robot:
@@ -120,11 +125,11 @@ class DeviceState:
             if odom is not None:
                 entry.cbor[ODOM_FRAME] = odom
             self.entities[body_entity] = entry
-            self.ids[name] = self._owners[packet.body_ids[body]] = body_entity
+            self.ids[name] = self._owners[bodies[body]] = body_entity
             self._body_indices[body_entity] = body
             self._members[name] = []
-            for joint in joint_ids:
-                canonical = paths[packet.joint_ids[joint]]
+            for joint in joint_rows_of_body:
+                canonical = paths[joints[joint]]
                 path = (
                     canonical
                     if robot and canonical.startswith(f"{name}/")
@@ -134,10 +139,10 @@ class DeviceState:
                     joint_entity = len(self.entities)
                     self.entities[joint_entity] = Entity(path)
                     self.ids[path] = joint_entity
-                    self._joint_ids[path] = packet.joint_ids[joint]
+                    self._joint_ids[path] = joints[joint]
                     self._joint_indices[joint_entity] = joint
                 # A joint owns its own properties, as validate_state accepts.
-                self._owners[packet.joint_ids[joint]] = self.ids[path]
+                self._owners[joints[joint]] = self.ids[path]
                 self._members[name].append(self.ids[path])
         self._layout = layout
 
@@ -155,7 +160,7 @@ class DeviceState:
                 layout = cbor2.dumps(
                     [
                         [paths[body], row, [], False, None]
-                        for row, body in enumerate(packet.body_ids)
+                        for row, body in enumerate(body_ids(packet))
                     ]
                 )
             names = {key: props.pop(key) for key in [key for key in props if key[1] == PATH]}
@@ -164,12 +169,12 @@ class DeviceState:
                 or layout != self._layout
                 or names != self._names
                 or previous.model_revision != packet.model_revision
-                or list(previous.body_ids) != list(packet.body_ids)
-                or list(previous.joint_ids) != list(packet.joint_ids)
+                or body_ids(previous) != body_ids(packet)
+                or joint_ids(previous) != joint_ids(packet)
             ):
                 self._index(packet, layout)
                 self._names = names
-            stamp = packet.acquired_at_wall_ns
+            stamp = measured_ns(packet)
             self.time = stamp / 1e9
             self.ts = stamp
             self.frame = packet.header.sequence + 1
@@ -218,8 +223,8 @@ class DeviceState:
                 [item.joint for item in members], dtype=np.float64
             ).reshape(-1, JOINT_WIDTH)
 
-    def action(self, target: "JointTargets", *, valid_for_ns: int) -> ActionCommand:
-        """Schedule measured-device control on the current simulation clock, valid for ``valid_for_ns`` (the caller's control period)."""
+    def action(self, target: "JointTargets", *, valid_for_ns: int) -> SimActions:
+        """Schedule measured-device control on the current simulation clock, applied for ``valid_for_ns`` (the caller's control period)."""
         with self.lock:
             state = self._mirrored.current
             if state is None:
@@ -227,35 +232,28 @@ class DeviceState:
             header = state.header
             self._sequence += 1
             joints = [self._joint_ids[f"{target.entity}/{name}"] for name in target.names]
-            rows = [
-                JointCommand(
-                    interface_name=name,
-                    joint_ids_length=len(joints),
-                    joint_ids=joints,
-                    values_length=len(values),
-                    values=values,
-                )
-                for name, values in _interface_values(target, len(joints))
-            ]
-            return ActionCommand(
+            rows = joint_commands(joints, target)
+            return SimActions(
                 header=SampleHeader(
-                    clock_id=header.clock_id,
                     time_ns=header.time_ns,
                     source_id=hashed_id(f"{target.entity}/{self._source}"),
                     sequence=self._sequence,
-                    frame_id=target.entity,
                 ),
-                based_on_time_ns=header.time_ns,
                 apply_at_ns=header.time_ns,
-                valid_until_ns=header.time_ns + valid_for_ns,
+                duration_ns=valid_for_ns,
                 joint_commands_length=len(rows),
                 joint_commands=rows,
             )
 
+    def restart(self) -> None:
+        """Start over with the simulator's next run, which numbers its packets again."""
+        with self.lock:
+            self._mirrored.restart()
+
 
 @dataclass(frozen=True)
 class JointTargets:
-    """Device-local, before resolving a mount's named joints into ROS interfaces."""
+    """Device-local, before resolving a mount's named joints into their entity ids."""
 
     entity: str
     names: tuple[str, ...]
@@ -266,12 +264,19 @@ class JointTargets:
     kd: tuple[float, ...] | None = None
 
 
-def _interface_values(target: JointTargets, count: int) -> list[tuple[str, list[float]]]:
-    rows = []
+def joint_commands(joints: list[int], target: JointTargets) -> list[JointCommand]:
+    """One JointCommand per joint of ``joints`` (``target.names`` resolved), NaN where ``target`` sets nothing."""
+    columns = {}
     for field_name in ("position", "velocity", "effort", "kp", "kd"):
         values = getattr(target, field_name)
-        if values is not None:
-            if len(values) != count or not np.isfinite(values).all():
-                raise ValueError(f"{field_name} requires one finite value per joint")
-            rows.append((field_name, list(values)))
-    return rows
+        if values is None:
+            values = [math.nan] * len(joints)
+        elif len(values) != len(joints) or not np.isfinite(values).all():
+            raise ValueError(f"{field_name} requires one finite value per joint")
+        columns[field_name] = values
+    return [
+        JointCommand(
+            joint_id=joint, **{name: float(values[row]) for name, values in columns.items()}
+        )
+        for row, joint in enumerate(joints)
+    ]
