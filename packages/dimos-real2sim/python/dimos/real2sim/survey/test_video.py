@@ -27,6 +27,7 @@ from dimos.real2sim.survey.test_landmarks import cameras, project
 from dimos.real2sim.survey.video import (
     Clip,
     VideoFrame,
+    _bridges,
     colmap_lens,
     extract_views,
     marker_review,
@@ -34,6 +35,12 @@ from dimos.real2sim.survey.video import (
     review_sheet,
     sha256,
 )
+
+
+def test_distant_recovery_uses_the_registered_index_on_both_sides() -> None:
+    names = list("abcdefgh")
+    pairs = list(_bridges(names, set(names[1:-1]), window=1, stride=3))
+    assert pairs == [("b", "a"), ("e", "a"), ("h", "b"), ("h", "e"), ("h", "g")]
 
 
 def test_fixed_lens_uses_pixel_centres_and_disallows_silent_projection_changes() -> None:
@@ -46,6 +53,25 @@ def test_fixed_lens_uses_pixel_centres_and_disallows_silent_projection_changes()
     for change in ({"fy": 632}, {"distortion": (0, 0.1, 0, 0, 0)}):
         with pytest.raises(ValueError, match="SIMPLE_RADIAL"):
             colmap_lens(lens.model_copy(update=change), 800, 600)
+
+
+@pytest.mark.parametrize("width", [160, 4112])
+def test_review_native_resolution_and_exact_time_boundaries(tmp_path: Path, width: int) -> None:
+    movie = tmp_path / "capture.nut"
+    with av.open(str(movie), "w") as stream:
+        channel = stream.add_stream("ffv1", rate=30)
+        channel.width, channel.height = width, 64
+        channel.pix_fmt = "yuv420p"
+        for index in range(11):
+            frame = av.VideoFrame.from_ndarray(np.zeros((64, width, 3), np.uint8), format="rgb24")
+            frame.pts = 3000 + index
+            stream.mux(channel.encode(frame))
+        stream.mux(channel.encode())
+    clip = extract_views(movie, tmp_path / "fit", max_size=0)
+    reserved = extract_views(movie, tmp_path / "review", max_size=clip.width, include=((0, 10),))
+    assert clip.frames[0].timestamp_s == 100
+    assert [frame.frame_index for frame in reserved.frames] == [0, 10]
+    assert reserved.width == width
 
 
 def test_keep_best_frames_at_source_times_and_reject_mutated_views(tmp_path: Path) -> None:

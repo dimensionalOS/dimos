@@ -15,6 +15,7 @@
 """Run the installed optional feature extractor, PnP and metric transformation."""
 
 from contextlib import closing
+from importlib.util import find_spec
 import json
 from pathlib import Path
 import sqlite3
@@ -24,7 +25,6 @@ import numpy as np
 import pytest
 
 av = pytest.importorskip("av")
-pc = pytest.importorskip("pycolmap")
 
 from dimos.real2sim.survey.alignment import Alignment
 from dimos.real2sim.survey.calibration import Anchors, PhotoSet, measure_markers
@@ -32,7 +32,11 @@ from dimos.real2sim.survey.check_views import _localize, _neighbors, _pose, _tra
 from dimos.real2sim.survey.demo_tagged import fixture
 from dimos.real2sim.survey.prepare import Calibration, prepare
 from dimos.real2sim.survey.registration import CameraIntrinsics
-from dimos.real2sim.survey.video import sha256
+from dimos.real2sim.survey.video import load_colmap, sha256
+
+if find_spec("pycolmap") is None:
+    pytest.skip("No pycolmap wheel on this platform", allow_module_level=True)
+pc = load_colmap()
 
 
 def test_fit_references_bracket_the_query_even_when_the_thumbnails_disagree() -> None:

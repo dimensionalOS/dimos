@@ -17,7 +17,6 @@
 
 from __future__ import annotations
 
-import importlib
 import json
 from pathlib import Path
 from typing import Annotated, Literal
@@ -30,7 +29,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from dimos.real2sim.survey.landmarks import CameraView, Pixel, Point, Reconstruction, Vec3
-from dimos.real2sim.survey.video import Clip, sha256
+from dimos.real2sim.survey.video import Clip, load_colmap, sha256
 
 Positive = Annotated[float, Field(gt=0)]
 Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
@@ -258,7 +257,7 @@ def segment(points: Point, views: list[CameraView]) -> tuple[Point, Point, dict[
 def sparse_tracks(folder: Path, model: Reconstruction, exclude: tuple[str, ...] = ()) -> Point:
     """Triangulated points with three reliable observations in the selected cameras."""
     path = folder / "sparse" / str(model.model_id)
-    pc = importlib.import_module("pycolmap")
+    pc = load_colmap()
     sparse = pc.Reconstruction(path)
     names = {i: sparse.image(i).name for i in sparse.reg_image_ids()}
     if set(names.values()) != model.views.keys() or sparse.num_points3D() != model.points:

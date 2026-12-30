@@ -20,13 +20,17 @@ does not assign metres, fabricate depth or install anything on the robot.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import closing
+from fractions import Fraction
 import hashlib
 import importlib
+import os
 from pathlib import Path
 import shutil
 import sqlite3
+import sys
+from types import ModuleType
 from typing import TYPE_CHECKING, Literal
 
 import numpy as np
@@ -46,6 +50,20 @@ from dimos.real2sim.survey.registration import CameraIntrinsics
 
 if TYPE_CHECKING:
     import cv2
+
+
+def load_colmap() -> ModuleType:
+    """Load pycolmap after MuJoCo USD without binding to USD's global native symbols."""
+    if "mujoco._usd" not in sys.modules or not hasattr(os, "RTLD_DEEPBIND"):
+        return importlib.import_module("pycolmap")
+    # On Linux the MuJoCo USD plug-in loads libusd globally. Without local
+    # preference pycolmap 4.2 aborts inside OpenColorIO on the first SIFT image.
+    flags = sys.getdlopenflags()
+    try:
+        sys.setdlopenflags(flags | os.RTLD_DEEPBIND)
+        return importlib.import_module("pycolmap")
+    finally:
+        sys.setdlopenflags(flags)
 
 
 class VideoFrame(BaseModel):
@@ -105,15 +123,16 @@ def extract_views(
     """Keep the sharpest image per time interval with its original presentation time."""
     import cv2
 
-    if not 0 < hz <= 12 or (max_size != 0 and not 320 <= max_size <= 4096):
+    if not 0 < hz <= 12 or max_size < 0:
         raise ValueError("Check extraction rate and maximum image dimension")
     if any(start < 0 or end < start for start, end in (*exclude, *include)):
         raise ValueError("Expected inclusive nonnegative frame intervals")
     images = folder / "images"
     images.mkdir(parents=True, exist_ok=False)
     selected: list[VideoFrame] = []
-    first: float | None = None
-    last: float | None = None
+    rate = Fraction(str(hz))
+    first: Fraction | None = None
+    last: Fraction | None = None
     geometry: tuple[int, int, int] | None = None
     best: VideoFrame | None = None
     bucket = -1
@@ -123,16 +142,20 @@ def extract_views(
         if not container.streams.video:
             raise ValueError("No video track")
         for index, frame in enumerate(container.decode(video=0)):
-            if frame.time is None or (last is not None and frame.time <= last):
+            if frame.pts is None or frame.time_base is None:
+                raise ValueError("Video requires presentation timestamps")
+            # Keep exact timestamps through bucketing, even for clips with a large PTS origin.
+            timestamp = frame.pts * frame.time_base
+            if last is not None and timestamp <= last:
                 raise ValueError("Video requires increasing presentation timestamps")
-            last = float(frame.time)
+            last = timestamp
             if first is None:
                 first = last
             if any(start <= index <= end for start, end in exclude):
                 continue
             if include and not any(start <= index <= end for start, end in include):
                 continue
-            slot = int((last - first) * hz)
+            slot = int((last - first) * rate)
             if slot != bucket:
                 if best is not None:
                     (images / best.image).write_bytes(jpeg)
@@ -147,6 +170,8 @@ def extract_views(
             bgr = np.asarray(frame.to_ndarray(format="bgr24"), dtype=np.uint8)
             scale = max_size / max(frame.width, frame.height) if max_size else 1.0
             if scale < 1:
+                if round(min(frame.width, frame.height) * scale) < 1:
+                    raise ValueError("Maximum image dimension is too small for this aspect ratio")
                 bgr = np.asarray(
                     cv2.resize(bgr, (0, 0), fx=scale, fy=scale, interpolation=cv2.INTER_AREA),
                     dtype=np.uint8,
@@ -165,7 +190,7 @@ def extract_views(
                 image=f"frame_{index:08d}.jpg",
                 frame_index=index,
                 sha256=hashlib.sha256(jpeg).hexdigest(),
-                timestamp_s=last,
+                timestamp_s=float(last),
                 sharpness=sharpness,
             )
     if best is None or geometry is None:
@@ -232,7 +257,7 @@ def reconstruct(folder: Path, *, threads: int = 4, revisits: int = 0) -> Reconst
         raise FileExistsError("Use a new folder to keep an independent camera solution")
     # Loading COLMAP registers a separate OpenMP runtime on macOS. Leave
     # extraction and review usable in processes that also load Torch.
-    pc = importlib.import_module("pycolmap")
+    pc = load_colmap()
     sparse = folder / "sparse"
     sparse.mkdir()
     extraction = pc.FeatureExtractionOptions(num_threads=threads)
@@ -269,6 +294,20 @@ def reconstruct(folder: Path, *, threads: int = 4, revisits: int = 0) -> Reconst
             device=pc.Device.cpu,
         )
     return _solve(folder, clip, threads, False)
+
+
+def _bridges(
+    names: list[str], known: set[str], window: int, stride: int
+) -> Iterator[tuple[str, str]]:
+    """Pair every miss with nearby views and a strided sample of registered views on either side."""
+    for i, first in enumerate(names):
+        for j in range(i):
+            second = names[j]
+            if (first in known) == (second in known):
+                continue
+            registered = i if first in known else j
+            if i - j <= window or registered % stride == 1 % stride:
+                yield first, second
 
 
 def recover(
@@ -312,14 +351,9 @@ def recover(
         source.backup(dest)
     path = output / "bridges.txt"
     with path.open("x") as stream:
-        for i, first in enumerate(names):
-            for j in range(i):
-                second = names[j]
-                if (first in known) != (second in known) and (
-                    i - j <= window or j % stride == 1 % stride
-                ):
-                    stream.write(f"{first} {second}\n")
-    pc = importlib.import_module("pycolmap")
+        for first, second in _bridges(names, known, window, stride):
+            stream.write(f"{first} {second}\n")
+    pc = load_colmap()
     pc.match_image_pairs(
         database,
         matching_options=pc.FeatureMatchingOptions(num_threads=threads, guided_matching=True),
@@ -331,7 +365,7 @@ def recover(
 
 
 def _solve(folder: Path, clip: Clip, threads: int, retry: bool) -> Reconstruction:
-    pc = importlib.import_module("pycolmap")
+    pc = load_colmap()
     database, images, sparse = folder / "features.db", folder / "images", folder / "sparse"
     options = pc.IncrementalPipelineOptions(num_threads=threads, random_seed=42, min_model_size=6)
     options.mapper.init_min_tri_angle = 10

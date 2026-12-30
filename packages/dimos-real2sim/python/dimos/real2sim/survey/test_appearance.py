@@ -61,6 +61,23 @@ def test_front_plane_does_not_take_occluders_or_missing_returns(swatch):
         sample_surface(swatch, lens.model_copy(update={"center": (0, 0, 3)}), photo, mask, depth)
 
 
+def test_bilinear_samples_reject_partial_occluders_and_black_borders(swatch: Swatch) -> None:
+    lens = CameraView(
+        center=(0, 0, 0),
+        camera_from_world=np.eye(3).tolist(),
+        intrinsics=(16, 8.25, 8, 0),
+        width=16,
+        height=16,
+    )
+    depth = np.full((16, 16), 2, np.float32)
+    depth[:, 4] = 1
+    mask = np.ones(depth.shape, bool)
+    mask[:, 8] = False
+    photo = np.full((*depth.shape, 3), 88, np.uint8)
+    _, visible = sample_surface(swatch, lens, photo, mask, depth)
+    assert np.flatnonzero(~visible[0]).tolist() == [3, 4, 7, 8, 15]
+
+
 def test_fill_never_counts_as_observed_or_copies_hidden_pixels(swatch):
     mask = np.ones((16, 16), bool)
     mask[7, 7] = False

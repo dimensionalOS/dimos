@@ -18,7 +18,6 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from contextlib import closing
-import importlib
 import json
 from pathlib import Path
 import shutil
@@ -33,7 +32,7 @@ from dimos.real2sim.survey.calibration import PhotoSet
 from dimos.real2sim.survey.landmarks import CameraView, Pixel, Point
 from dimos.real2sim.survey.planes import cameras
 from dimos.real2sim.survey.prepare import arc_camera, basis_hashes
-from dimos.real2sim.survey.video import Clip, extract_views, sha256, thumbnail
+from dimos.real2sim.survey.video import Clip, extract_views, load_colmap, sha256, thumbnail
 
 if TYPE_CHECKING:
     import cv2
@@ -264,7 +263,7 @@ def check_views(
     if any(frame.sha256 in fit_bytes for frame in reserved.frames):
         raise ValueError("A reserved frame repeats a fit image")
 
-    pc = importlib.import_module("pycolmap")
+    pc = load_colmap()
     model = pc.Reconstruction(folder / "sparse" / str(reconstruction.model_id))
     times = {f.image: f.timestamp_s for f in fit.frames}
     registered = sorted(

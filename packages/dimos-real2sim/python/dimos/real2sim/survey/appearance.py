@@ -91,27 +91,26 @@ def sample_surface(
         np.float32
     )
     pixels = cv2.remap(photo, uv[:, :, 0], uv[:, :, 1], cv2.INTER_LINEAR)
-    observed_depth = cv2.remap(depth, uv[:, :, 0], uv[:, :, 1], cv2.INTER_NEAREST)
-    visible = cv2.remap(valid.astype(np.uint8), uv[:, :, 0], uv[:, :, 1], cv2.INTER_NEAREST).astype(
-        bool
-    )
-    # The depth fetch is at the nearest *pixel centre*. At grazing angles a
-    # subpixel offset can span centimetres along the optical axis. Intersect
-    # that actual ray with the measured plane before testing for occlusion.
+    # Test the plane at each source pixel centre. Every ray contributing to
+    # the bilinear RGB sample must be visible, including at the image edge.
     normal = np.asarray(view.camera_from_world) @ np.cross(swatch.down, swatch.right)
-    rays = (np.rint(uv) - np.array([cx - 0.5, cy - 0.5])) / f
-    denominator = rays @ normal[:2] + normal[2]
+    horizontal = (np.arange(view.width) + 0.5 - cx) * normal[0] / f
+    vertical = (np.arange(view.height) + 0.5 - cy) * normal[1] / f
+    denominator = horizontal + vertical[:, None] + normal[2]
     plane_depth = np.divide(
         xyz[0, 0] @ normal,
         denominator,
         out=np.zeros_like(denominator),
         where=denominator != 0,
     )
-    visible &= (
-        (observed_depth > 0)
-        & (z > 0)
-        & (np.abs(plane_depth - observed_depth) <= swatch.tolerance_m)
+    usable = (
+        valid
+        & (depth > 0)
+        & (plane_depth > 0)
+        & (np.abs(plane_depth - depth) <= swatch.tolerance_m)
     )
+    weight = cv2.remap(usable.astype(np.float32), uv[:, :, 0], uv[:, :, 1], cv2.INTER_LINEAR)
+    visible = (z > 0) & (weight == 1)
     return np.asarray(pixels, dtype=np.uint8), np.asarray(visible, dtype=bool)
 
 

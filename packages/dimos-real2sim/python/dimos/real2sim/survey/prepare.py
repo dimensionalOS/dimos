@@ -182,7 +182,10 @@ def _align(
     ):
         raise ValueError("Use different static features for fitting and checking")
     ties = plan.fit | plan.check
-    if len({t.lidar_m for t in ties.values()}) != len(ties):
+    check_positions = {tie.lidar_m for tie in plan.check.values()}
+    if len({t.lidar_m for t in ties.values()}) != len(ties) or any(
+        tie.lidar_m in check_positions for arc in plan.arcs for tie in arc.fit.values()
+    ):
         raise ValueError("Repeated LiDAR position in fit or check")
     tracked = {k: triangulate(model, t.pixels) for k, t in plan.fit.items()}
     frame = calibrate(capture, plan.anchors).frame if plan.anchors else None
@@ -225,15 +228,19 @@ def _align(
         transform, alternatives = propose_alignment(samples, points, up, scale=scale)
 
     tree = cKDTree(points)
-    distances = tree.query(transform.apply(tracks))[0]
+    # Surveyed ties and tags can establish a transform without a single reliable SfM track.
+    percentiles = None
+    if len(tracks):
+        distances = tree.query(transform.apply(tracks))[0]
+        percentiles = dict(
+            zip(("p50", "p90", "p99"), np.percentile(distances, [50, 90, 99]).tolist(), strict=True)
+        )
     report: dict[str, Any] = {
         "method": method,
         "lidar_from_sfm": transform.model_dump(),
         "alternatives": alternatives,
         "stereo_pairs": pairs,
-        "sparse_track_distance_m": dict(
-            zip(("p50", "p90", "p99"), np.percentile(distances, [50, 90, 99]).tolist(), strict=True)
-        ),
+        "sparse_track_distance_m": percentiles,
     }
     views = {name: transform.camera(view) for name, view in model.views.items()}
     if plan.arcs or plan.objects:

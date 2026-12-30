@@ -221,7 +221,15 @@ def test_check_tie_measures_the_exported_camera_solution(
     plan = Calibration(
         fit=fixed, check={"probe": tie(np.zeros(3))}, arcs=(CameraArc(first=0, last=4, fit=biased),)
     )
+    reused = CameraArc(first=0, last=4, fit={**biased, "other_id": plan.check["probe"]})
+    with pytest.raises(ValueError, match="Repeated LiDAR position"):
+        _align(tmp_path, model, points, plan.model_copy(update={"arcs": (reused,)}))
     photos, report = _align(tmp_path, model, points, plan)
+    assert report["sparse_track_distance_m"]["p50"] == pytest.approx(0)
+    monkeypatch.setattr("dimos.real2sim.survey.prepare.sparse_tracks", lambda *_: np.array([]))
+    without_tracks, partial = _align(tmp_path, model, points, plan)
+    assert without_tracks == photos
+    assert partial["sparse_track_distance_m"] is None
     assert photos.views[frames[0].image].center[0] == pytest.approx(-0.425)
     assert report["ties"]["probe"]["residual_m"] == pytest.approx(0.025)
     assert report["ties"]["p0"]["residual_m"] == pytest.approx(0, abs=1e-10)
