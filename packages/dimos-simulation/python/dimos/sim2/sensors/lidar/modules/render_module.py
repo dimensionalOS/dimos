@@ -187,10 +187,8 @@ class LidarRenderModule(_PoseSensorModule):
         self._factory = self.config.prepare_raycaster()
 
     def open_sensor(self, scene: UsdModel) -> None:
-        # build() prepares the factory; a module opened without it prepares one now.
-        factory = getattr(self, "_factory", None) or self.config.prepare_raycaster()
         try:
-            self._open_scene(scene, factory)
+            self._open_scene(scene, self._factory)
         except BaseException:
             self.close_sensor()
             raise

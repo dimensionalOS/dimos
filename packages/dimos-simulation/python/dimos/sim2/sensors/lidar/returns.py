@@ -34,14 +34,11 @@ class LidarReturns:
         ranges: NDArray[np.float64],
         cos_incidence: NDArray[np.float64],
         rng: np.random.Generator,
-        reflectivity: float | NDArray[np.float64] | None = None,
     ) -> NDArray[np.float64]:
-        """Measured ranges (negative: no return) of hits on targets of ``reflectivity`` (the model's default_reflectivity when None)."""
+        """Measured ranges (negative: no return) of hits on targets of the model's default_reflectivity."""
         model = self.model
         cosine = np.clip(np.abs(cos_incidence), 0.0, 1.0)
-        reach = model.detection_range(
-            model.default_reflectivity if reflectivity is None else reflectivity
-        )
+        reach = model.detection_range(model.default_reflectivity)
         keep = np.isfinite(ranges) & (ranges > model.blind_range) & (ranges <= reach)
         incidence = np.degrees(np.arccos(cosine))
         keep &= rng.random(len(ranges)) < np.interp(

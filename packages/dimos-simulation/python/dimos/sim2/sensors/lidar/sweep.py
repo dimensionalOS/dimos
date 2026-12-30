@@ -40,12 +40,9 @@ def _scan_timing(
     start_ns: int,
     offsets: NDArray[np.int64],
     *,
-    duration_ns: int | None = None,
+    duration_ns: int,
 ) -> tuple[float, NDArray[np.uint32]] | None:
-    """Map simulation firing times onto the wall clock through the recorded acquisitions bracketing this sweep."""
-    # Even an empty scan covers the entire scheduled period.
-    if duration_ns is None:
-        duration_ns = int(offsets.max()) if offsets.size else 0
+    """Map simulation firing times onto the wall clock through the recorded acquisitions bracketing this sweep, which lasts ``duration_ns`` (its whole scheduled period, even when it has no firings)."""
     end_ns = start_ns + duration_ns
     window: list[Held] = []
     for held in history:

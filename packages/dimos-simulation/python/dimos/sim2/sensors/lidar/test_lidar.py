@@ -43,6 +43,7 @@ def lidar(world, mujoco_usd):
         raycaster=MujocoRaycaster,
         sim_step_ns=STEP_NS,
     )
+    module.build()
     module.open_sensor(world)
     yield module
     module.close_sensor()

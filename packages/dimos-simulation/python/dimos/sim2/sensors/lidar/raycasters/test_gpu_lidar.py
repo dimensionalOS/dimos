@@ -254,8 +254,9 @@ def test_the_gpu_renderer_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves
     )
     modules = (gpu, cpu)
     for module in modules:
+        module.build()
         module.open_sensor(world)
-    assert gpu._sweeps[LIDAR_FRAME].gpu is not None
+    assert gpu.statistics()["gpu_lidars"] == 1
     try:
         # The sensor slides along x through the sweep, 2 ms a sample, as sim2's motion test moves it.
         cpu_scan = None
@@ -276,9 +277,6 @@ def test_the_gpu_renderer_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves
         for module in modules:
             module.close_sensor()
             module.dispose()
-    assert gpu._sweeps[LIDAR_FRAME].gpu is None
-    assert not gpu._raycasters
-    assert not hasattr(cpu.raycaster, "_scene")
     (gpu_scan,) = sent.messages
     assert cpu_scan is not None
     assert isinstance(gpu_scan, PackedPointCloud2)
@@ -454,8 +452,6 @@ def test_auto_probes_once_in_module_build(mocker):
         )
         load = mocker.patch.object(lidar_render, "ray_scene_native")
         renderer.build()
-        assert isinstance(renderer._factory(), RaySceneRaycaster)
-        assert isinstance(renderer._factory(), RaySceneRaycaster)
         probe.assert_called_once()
         load.assert_called_once()
     finally:

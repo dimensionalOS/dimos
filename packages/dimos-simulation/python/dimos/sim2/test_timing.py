@@ -110,6 +110,7 @@ async def test_a_host_pause_is_in_every_stamp_and_expires_a_target_on_wall_time(
             sim_step_ns=sim.config.dt_ns,
         )
         cleanup.callback(lidar.dispose)
+        lidar.build()
         lidar.open_sensor(world)
         cleanup.callback(lidar.close_sensor)
 
@@ -188,7 +189,7 @@ def test_late_observations_do_not_shift_sweep_boundaries(mocker):
 
 def test_scan_start_and_offsets_follow_the_recorded_samples_at_variable_speed():
     window = scan_window(0, 20, 190, 200)
-    result = _scan_timing(window, 5 * MS, np.array([0, 5, 10, 15, 20]) * MS)
+    result = _scan_timing(window, 5 * MS, np.array([0, 5, 10, 15, 20]) * MS, duration_ns=20 * MS)
     assert result is not None
     start, offsets = result
     assert start == (ORIGIN + 10 * MS) / 1e9
@@ -199,8 +200,8 @@ def test_scan_start_and_offsets_follow_the_recorded_samples_at_variable_speed():
 def test_unrepresentable_scan_is_dropped_and_the_next_one_recovers(bad_stamp):
     window = scan_window(0, bad_stamp, 5010, 5020)
     offsets = np.array([0, 5, 10]) * MS
-    assert _scan_timing(window, 0, offsets) is None
-    result = _scan_timing(window, 20 * MS, offsets)
+    assert _scan_timing(window, 0, offsets, duration_ns=10 * MS) is None
+    result = _scan_timing(window, 20 * MS, offsets, duration_ns=10 * MS)
     assert result is not None
     assert result[0] == (ORIGIN + 5010 * MS) / 1e9
     np.testing.assert_array_equal(result[1], offsets)
@@ -215,7 +216,7 @@ def test_clock_correction_after_the_last_hit_but_inside_the_sweep_drops_scan(hit
 
 
 def test_queued_later_clock_correction_does_not_invalidate_completed_firings():
-    timing = _scan_timing(scan_window(0, 10, 20, 5), 0, np.array([0, 19 * MS]))
+    timing = _scan_timing(scan_window(0, 10, 20, 5), 0, np.array([0, 19 * MS]), duration_ns=19 * MS)
     assert timing is not None
     np.testing.assert_array_equal(timing[1], [0, 19 * MS])
 
