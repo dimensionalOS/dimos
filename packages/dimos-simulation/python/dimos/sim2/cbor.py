@@ -20,15 +20,15 @@ from io import BytesIO
 
 import cbor2
 
-from dimos.msgs.raw.control_msgs.CborCommand import CborCommand
+from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 
 
 def validate_cbor_entries(
-    entries: Sequence[CborObservation | CborCommand], entity_ids: set[str]
+    entries: Sequence[CborObservation | CborCommand], entity_ids: set[int]
 ) -> None:
     """Reject ambiguous addressing or malformed CBOR; payload semantics belong to the addressed key."""
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[int, str]] = set()
     for prop in entries:
         identity = (prop.entity_id, prop.key)
         if prop.entity_id not in entity_ids or not prop.key:
