@@ -81,6 +81,7 @@ def test_one_renderer_casts_both_airys_as_a_renderer_each_does(world, poses, req
         shared.add_lidar(airy(side), got[side], Recorder(), side)
         alone[side].add_lidar(airy(side), expected[side], Recorder(), side)
     for module in (shared, *alone.values()):
+        module.build()
         module.open_sensor(world)
         request.addfinalizer(module.dispose)
         request.addfinalizer(module.close_sensor)
