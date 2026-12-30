@@ -50,11 +50,6 @@ class SimSensor(HardwareModule):
         pull_model_assets(self.config.usd)
         super().start()
 
-    @property
-    def frame_id(self) -> str:
-        """The sensor's frame: its USD's root link, under its namespace."""
-        return self.tf_frames[self.config.usd.root_link]
-
     def mirror_world(self) -> DeviceState:
         if self.world is None:
             raise ValueError(

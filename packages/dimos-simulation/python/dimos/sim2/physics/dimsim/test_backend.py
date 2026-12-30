@@ -322,6 +322,18 @@ def test_interrupt_unblocks_a_call_waiting_on_a_stalled_worker() -> None:
     assert len(failures) == 1 and isinstance(failures[0], RuntimeError)
 
 
+def test_close_after_a_request_to_a_dead_worker_does_not_raise() -> None:
+    backend = DimSimBackend()
+    backend._world = subprocess.Popen(
+        [sys.executable, "-c", "pass"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    )
+    backend._world.wait()
+    # The request stays buffered, as the worker is gone before it is flushed.
+    with pytest.raises(RuntimeError, match="DimSim exited"):
+        backend.step()
+    backend.close()
+
+
 def test_a_reply_larger_than_a_pipe_buffer_arrives_whole() -> None:
     props = "".join(
         f'def Cube "c{index}" (prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsRigidBodyAPI"])\n'

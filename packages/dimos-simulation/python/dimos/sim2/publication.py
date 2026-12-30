@@ -62,6 +62,7 @@ class PublicationRate:
         self._lock = Lock()
         self._since: float | None = None
         self._published = 0
+        self._slow = False
 
     def received(self) -> None:
         """An input arrived: the first starts the window, so loading assets does not count as lost throughput."""
@@ -84,9 +85,11 @@ class PublicationRate:
             elapsed = now - self._since
             count = self._published
             self._since, self._published = now, 0
+            expected = self._hz * elapsed
+            was_slow, self._slow = self._slow, count < expected * self._config.min_rate_fraction
         actual_hz = count / elapsed
-        expected = self._hz * elapsed
-        if count < expected * self._config.min_rate_fraction:
+        # Warn once per slowdown; a window back at rate re-arms it.
+        if self._slow and not was_slow:
             logger.warning(
                 "Sim2 output is below its requested publication rate",
                 module=self._module.config.instance_name or type(self._module).__name__,

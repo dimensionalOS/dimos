@@ -63,7 +63,9 @@ def test_tolerable_jitter_and_faster_output_do_not_warn(owner, publication_clock
     warning.assert_not_called()
 
 
-def test_a_stalled_output_warns_on_each_window_its_inputs_end(owner, publication_clock, warning):
+def test_a_stalled_output_warns_once_while_its_inputs_keep_arriving(
+    owner, publication_clock, warning
+):
     rate = PublicationRate(owner, "imu", 200)
     rate.received()
     publication_clock.advance_to(4.99)
@@ -74,12 +76,10 @@ def test_a_stalled_output_warns_on_each_window_its_inputs_end(owner, publication
     assert warning.call_count == 1
     assert warning.call_args.kwargs["actual_hz"] == 0
     assert warning.call_args.kwargs["publication_shortfall"] == 1000
-    publication_clock.advance_to(9.99)
-    rate.received()
+    for second in range(10, 60, 5):
+        publication_clock.advance_to(second)
+        rate.received()
     assert warning.call_count == 1
-    publication_clock.advance_to(10)
-    rate.received()
-    assert warning.call_count == 2
 
 
 def test_no_input_means_nothing_is_owed(owner, publication_clock, warning):
@@ -89,7 +89,7 @@ def test_no_input_means_nothing_is_owed(owner, publication_clock, warning):
     warning.assert_not_called()
 
 
-def test_recovery_is_measured_independently_of_previous_window(owner, publication_clock, warning):
+def test_a_slowdown_after_recovery_warns_again(owner, publication_clock, warning):
     rate = PublicationRate(owner, "lidar", 10)
     rate.received()
     publication_clock.advance_to(5)
@@ -100,6 +100,9 @@ def test_recovery_is_measured_independently_of_previous_window(owner, publicatio
     publication_clock.advance_to(10)
     rate.received()
     assert warning.call_count == 1
+    publication_clock.advance_to(15)
+    rate.received()
+    assert warning.call_count == 2
 
 
 def test_low_frequency_output_has_enough_samples_before_warning(owner, publication_clock, warning):
