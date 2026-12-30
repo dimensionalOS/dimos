@@ -28,11 +28,11 @@ from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.module_events import ModuleEvent
 from dimos.hardware.hardware_module import Mounts
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import compose_scene, scene_revision
 from dimos.sim2.modules.hardware import SimHardwareModule
@@ -48,7 +48,7 @@ from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
 from dimos.sim2.sensors.poses import _PoseSensorModule
 from dimos.sim2.sensors.sampling import Acquisition
-from dimos.sim2.state import hashed_id, named_world_state
+from dimos.sim2.state import named_world_state, unix_time
 
 # A frame age no test reaches.
 NEVER = float(np.finfo(np.float32).max)
@@ -157,12 +157,8 @@ def test_two_mounted_cameras_share_one_scene_and_keep_topics_rates_and_timestamp
             observations.publish(
                 named_world_state(
                     WorldState(
-                        header=SampleHeader(
-                            clock_id=hashed_id("camera-test"),
-                            time_ns=step * 100_000_000,
-                            frame_id="world",
-                        ),
-                        acquired_at_wall_ns=acquired,
+                        header=SampleHeader(time_ns=step * 100_000_000),
+                        timestamp=unix_time(acquired),
                         model_revision=scene_revision(scene),
                     ),
                     list(backend.body_ids),
@@ -218,10 +214,8 @@ def test_compressed_camera_sends_jpeg_color_beside_a_raw_camera(cameras, tmp_pat
         observations.publish(
             named_world_state(
                 WorldState(
-                    header=SampleHeader(
-                        clock_id=hashed_id("camera-test"), time_ns=300_000_000, frame_id="world"
-                    ),
-                    acquired_at_wall_ns=acquired,
+                    header=SampleHeader(time_ns=300_000_000),
+                    timestamp=unix_time(acquired),
                     model_revision=scene_revision(scene),
                 ),
                 list(backend.body_ids),
@@ -274,10 +268,8 @@ def test_a_camera_with_one_image_has_only_that_stream(cameras, camera_blueprint,
         observations.publish(
             named_world_state(
                 WorldState(
-                    header=SampleHeader(
-                        clock_id=hashed_id("camera-test"), time_ns=300_000_000, frame_id="world"
-                    ),
-                    acquired_at_wall_ns=acquired,
+                    header=SampleHeader(time_ns=300_000_000),
+                    timestamp=unix_time(acquired),
                     model_revision=scene_revision(scene),
                 ),
                 list(backend.body_ids),
@@ -347,8 +339,8 @@ def test_age_limit_applies_before_and_after_a_render(mocker, request, times, ren
     clock.time.side_effect = times
     clock.monotonic.return_value = 10.0
     sample = WorldState(
-        header=SampleHeader(clock_id=hashed_id("test"), time_ns=0),
-        acquired_at_wall_ns=100_000_000_000,
+        header=SampleHeader(time_ns=0),
+        timestamp=unix_time(100_000_000_000),
     )
     camera.acquire(sample)
     assert camera.renderer.render.call_count == renders
@@ -427,11 +419,8 @@ def served(mocker, request):
     return module, devices
 
 
-def sample_at(time_ns, clock="test"):
-    return WorldState(
-        header=SampleHeader(clock_id=hashed_id(clock), time_ns=time_ns),
-        acquired_at_wall_ns=time.time_ns(),
-    )
+def sample_at(time_ns):
+    return WorldState(header=SampleHeader(time_ns=time_ns), timestamp=unix_time(time.time_ns()))
 
 
 def test_one_camera_failing_to_send_leaves_the_others_served(served):
@@ -447,9 +436,9 @@ def test_one_camera_failing_to_send_leaves_the_others_served(served):
 
 def test_a_restarted_simulator_keeps_cameras_rendering(served):
     module, devices = served
-    module.acquire(sample_at(500_000_000, clock="first run"))
+    module.acquire(sample_at(500_000_000))
     # The restarted simulator's clock begins again at zero.
-    module.acquire(sample_at(0, clock="second run"))
+    module.acquire(sample_at(0))
     assert len(sent(devices["a"], "camera_info")) == 2
 
 

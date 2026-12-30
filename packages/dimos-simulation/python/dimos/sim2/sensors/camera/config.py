@@ -23,7 +23,7 @@ from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
 from dimos.hardware.sensors.camera.spec import OPTICAL_ROTATION
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.sensors.model import sensor_model
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr

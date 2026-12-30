@@ -17,7 +17,7 @@
 import mujoco
 import numpy as np
 
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.constants import ORIENTATION, UNIT_QUATERNION_TOLERANCE
 from dimos.sim2.state import body_names, body_rows
 

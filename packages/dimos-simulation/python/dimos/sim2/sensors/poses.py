@@ -31,7 +31,7 @@ from dimos.core.module import Module
 from dimos.core.module_events import ModuleEvent
 from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import In
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import SceneConfig, compose_scene, when_scene_modules_started
 from dimos.sim2.devices import meeting
