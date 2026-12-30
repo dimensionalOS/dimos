@@ -85,7 +85,10 @@ class _NativeMujocoRenderer:
         # Depth ignores lighting, so a depth-only renderer reads none of the scene's lights.
         if any(camera.color for camera in cameras):
             _load_lights(spec, scene)
-        if not spec.lights:
+        if spec.lights:
+            # A USD scene is lit only by its own lights; a camera has no headlight of its own.
+            spec.visual.headlight.active = 0
+        else:
             # A scene with no authored light is lit by the camera's headlight alone, which MuJoCo's default leaves too dark.
             spec.visual.headlight.ambient = _UNLIT_AMBIENT
             spec.visual.headlight.diffuse = _UNLIT_DIFFUSE
@@ -102,10 +105,7 @@ class _NativeMujocoRenderer:
         self.geometry = MujocoGeometry(spec.compile(), scene_revision(scene))
         self.geometry.select_surfaces()
         normalize_legacy_lights(self.geometry.model)
-        self._views = {
-            camera.frame_id: _camera_prim_mount(scene, camera, self.geometry.body_ids)
-            for camera in cameras
-        }
+        self._views = {camera.frame_id: self._camera_view(scene, camera) for camera in cameras}
         # MuJoCo scales clipping by the scene extent; keep a 1 cm near plane.
         self.geometry.model.vis.map.znear = 0.01 / self.geometry.model.stat.extent
         self._cameras = {camera.frame_id: camera for camera in cameras}
@@ -113,6 +113,44 @@ class _NativeMujocoRenderer:
             camera.frame_id: self.geometry.model.camera(f"sim2_view_{view}").id
             for view, camera in enumerate(cameras)
         }
+
+    def _camera_view(
+        self, scene: UsdModel, camera: CameraConfig
+    ) -> tuple[str | None, NDArray[np.float64]]:
+        """The body ``camera``'s USD Camera prim rides (None: the world) and the prim's fixed pose in it; a renderer that places its views by hand overrides this."""
+        pxr = load_pxr()
+        root = scene.source_path.parent if scene.source_path else None
+        stage = pxr.Usd.Stage.Open(layer_from(pxr, scene.usd, "camera prims", root))
+        frames = world_frame_prims(stage)
+        names = {path: frame for frame, path in frames.items()}
+        path = frames.get(camera.usd_frame_id)
+        prim = stage.GetPrimAtPath("/" + path) if path else None
+        if not prim or not prim.IsA(pxr.UsdGeom.Camera):
+            raise ValueError(
+                f"camera {camera.frame_id!r} draws from {camera.usd_frame_id!r}, which is not a "
+                f"USD Camera prim of the composed scene"
+            )
+        projection = pxr.UsdGeom.Camera(prim).GetProjectionAttr().Get()
+        if projection != pxr.UsdGeom.Tokens.perspective:
+            raise ValueError(
+                f"camera {camera.frame_id!r} is {projection}; only pinhole cameras render"
+            )
+        transforms = pxr.UsdGeom.XformCache()
+
+        def world(frame: Any) -> NDArray[np.float64]:
+            # Gf is row-vector; a scaled ancestor leaves only its rotation.
+            matrix = np.array(transforms.GetLocalToWorldTransform(frame), dtype=float).T
+            left_singular, _, right_singular = np.linalg.svd(matrix[:3, :3])
+            matrix[:3, :3] = left_singular @ right_singular
+            return matrix
+
+        carrier = prim
+        while carrier and not carrier.IsPseudoRoot():
+            body = names.get(str(carrier.GetPath())[1:])
+            if body in self.geometry.body_ids:
+                return body, np.linalg.inv(world(carrier)) @ world(prim)
+            carrier = carrier.GetParent()
+        return None, world(prim)
 
     def _set_cameras(self, sample: WorldState, camera_ids: tuple[str, ...]) -> None:
         self.geometry.set_poses(sample)
@@ -148,11 +186,11 @@ class _NativeMujocoRenderer:
             width = height = 0
             for start in range(0, len(cameras), columns):
                 row = cameras[start : start + columns]
-                x = 0
+                left = 0
                 for camera in row:
-                    self._rects[camera.frame_id] = (x, height, camera.width, camera.height)
-                    x += camera.width
-                width = max(width, x)
+                    self._rects[camera.frame_id] = (left, height, camera.width, camera.height)
+                    left += camera.width
+                width = max(width, left)
                 height += max(camera.height for camera in row)
             # MuJoCo 4 recreates its offscreen swapchain when the viewport extents change, so RGB and depth share one atlas size.
             for kind, dtype, pixel_format in (
@@ -192,12 +230,15 @@ class _NativeMujocoRenderer:
             if not rects:
                 continue
             # Each due subset is anchored at the atlas's upper-right corner, so the largest viewport X/Y in OpenGL stays the same whichever cameras are due.
-            dx = atlas.shape[1] - max(x + w for x, y, w, h in rects.values())
-            dy = -min(y for x, y, w, h in rects.values())
-            rects = {name: (x + dx, y + dy, w, h) for name, (x, y, w, h) in rects.items()}
+            shift_right = atlas.shape[1] - max(left + width for left, _, width, _ in rects.values())
+            shift_up = -min(top for _, top, _, _ in rects.values())
+            rects = {
+                name: (left + shift_right, top + shift_up, width, height)
+                for name, (left, top, width, height) in rects.items()
+            }
             views = []
             cameras = {}
-            for name, (x, y, w, h) in rects.items():
+            for name, (left, top, width, height) in rects.items():
                 camera = mujoco.MjvCamera()
                 camera.type = mujoco.mjtCamera.mjCAMERA_FIXED
                 camera.fixedcamid = self._camera_ids[name]
@@ -205,10 +246,10 @@ class _NativeMujocoRenderer:
                 request = mjrf.RenderRequest()
                 request.scene = self._scene
                 request.target = self._targets[kind]
-                request.viewport.left = x
-                request.viewport.bottom = atlas.shape[0] - y - h
-                request.viewport.width = w
-                request.viewport.height = h
+                request.viewport.left = left
+                request.viewport.bottom = atlas.shape[0] - top - height
+                request.viewport.width = width
+                request.viewport.height = height
                 # Built field by field: MuJoCo 4's own conversion drops an off-center principal point.
                 request.camera = mjrf.Camera(
                     pos=gl_camera.pos,
@@ -233,8 +274,8 @@ class _NativeMujocoRenderer:
             frame = self._context.render(views, [self._reads[kind]])
             self._context.wait_for_frame(frame)
             for name, gl_camera in cameras.items():
-                x, y, w, h = rects[name]
-                pixels = atlas[y : y + h, x : x + w]
+                left, top, width, height = rects[name]
+                pixels = atlas[top : top + height, left : left + width]
                 rgb, depth = result[name]
                 if kind == "color":
                     rgb = pixels
@@ -255,43 +296,6 @@ class _NativeMujocoRenderer:
         self._rects.clear()
         self._atlases.clear()
         self._cameras.clear()
-
-
-def _camera_prim_mount(
-    scene: UsdModel, camera: CameraConfig, bodies: tuple[str, ...]
-) -> tuple[str | None, NDArray[np.float64]]:
-    """The body ``camera``'s USD Camera prim rides (None: the world) and the prim's fixed pose in it."""
-    pxr = load_pxr()
-    root = scene.source_path.parent if scene.source_path else None
-    stage = pxr.Usd.Stage.Open(layer_from(pxr, scene.usd, "camera prims", root))
-    frames = world_frame_prims(stage)
-    names = {path: frame for frame, path in frames.items()}
-    path = frames.get(camera.usd_frame_id)
-    prim = stage.GetPrimAtPath("/" + path) if path else None
-    if not prim or not prim.IsA(pxr.UsdGeom.Camera):
-        raise ValueError(
-            f"camera {camera.frame_id!r} draws from {camera.usd_frame_id!r}, which is not a "
-            f"USD Camera prim of the composed scene"
-        )
-    projection = pxr.UsdGeom.Camera(prim).GetProjectionAttr().Get()
-    if projection != pxr.UsdGeom.Tokens.perspective:
-        raise ValueError(f"camera {camera.frame_id!r} is {projection}; only pinhole cameras render")
-    transforms = pxr.UsdGeom.XformCache()
-
-    def world(frame: Any) -> NDArray[np.float64]:
-        # Gf is row-vector; a scaled ancestor leaves only its rotation.
-        matrix = np.array(transforms.GetLocalToWorldTransform(frame), dtype=float).T
-        u, _, vt = np.linalg.svd(matrix[:3, :3])
-        matrix[:3, :3] = u @ vt
-        return matrix
-
-    carrier = prim
-    while carrier and not carrier.IsPseudoRoot():
-        body = names.get(str(carrier.GetPath())[1:])
-        if body in bodies:
-            return body, np.linalg.inv(world(carrier)) @ world(prim)
-        carrier = carrier.GetParent()
-    return None, world(prim)
 
 
 def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> None:
@@ -353,9 +357,9 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> None:
                     area = float(rect.GetWidthAttr().Get()) * float(rect.GetHeightAttr().Get())
                 else:
                     area = math.pi * float(pxr.UsdLux.DiskLight(prim).GetRadiusAttr().Get()) ** 2
-                x = transform.TransformDir(pxr.Gf.Vec3d(1, 0, 0))
-                y = transform.TransformDir(pxr.Gf.Vec3d(0, 1, 0))
-                strength *= area * pxr.Gf.Cross(x, y).GetLength()
+                x_axis = transform.TransformDir(pxr.Gf.Vec3d(1, 0, 0))
+                y_axis = transform.TransformDir(pxr.Gf.Vec3d(0, 1, 0))
+                strength *= area * pxr.Gf.Cross(x_axis, y_axis).GetLength()
         shadow = pxr.UsdLux.ShadowAPI(prim)
         casts_shadow = shadow.GetShadowEnableAttr().Get() if shadow else True
         kind = (

@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import numpy as np
+from pydantic import ValidationError
 import pytest
 
 from dimos.hardware.hardware_module import hardware_frame_ids, hardware_usd
@@ -82,3 +83,20 @@ def test_an_off_center_usd_camera_frames_the_principal_point_where_camera_info_d
     assert right == pytest.approx((camera.width - camera.cx) / camera.fx)
     assert top == pytest.approx(camera.cy / camera.fy)
     assert bottom == pytest.approx(-(camera.height - camera.cy) / camera.fy)
+
+
+@pytest.mark.parametrize("frame_id", ["camera", "camera_link", "front-camera_optical"])
+def test_a_frame_id_the_device_cannot_name_is_a_config_error(frame_id):
+    with pytest.raises(ValidationError, match="frame_id"):
+        CameraModuleConfig(sensor=CameraConfig(frame_id))
+
+
+@pytest.mark.parametrize("sensor", [{}, {"frame_id": "front_optical", "zoom": 2}])
+def test_a_bad_sensor_is_a_config_error(sensor):
+    with pytest.raises(ValidationError, match="sensor"):
+        CameraModuleConfig(sensor=sensor)
+
+
+def test_a_missing_sensor_is_a_config_error():
+    with pytest.raises(ValidationError, match="sensor"):
+        CameraModuleConfig()

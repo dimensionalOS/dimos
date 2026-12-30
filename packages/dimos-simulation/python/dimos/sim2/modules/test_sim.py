@@ -98,8 +98,9 @@ def stepped(mujoco_usd, world, wall_follows_steps):
 def advance(module: SimModule, steps: int = 1) -> None:
     """Take ``steps`` physics steps, applying the commands due before each, as the physics thread does."""
     for _ in range(steps):
-        module._apply_commands()
-        module._step()
+        now_ns = module._tick()
+        module._apply_commands(now_ns)
+        module._step(now_ns)
 
 
 def slide(state: WorldState, *, velocity: bool = False) -> float:
@@ -160,7 +161,7 @@ def test_nondivisible_export_rate_has_no_rounding_drift(stepped):
             sample = sim._observations.get_nowait()
             assert sample is not None
             steps.append(sample.header.sequence)
-        sim._step()
+        sim._step(sim._tick())
     # Each sample is the first 2 ms step at or after a 5 ms mark.
     assert [b - a for a, b in pairwise(steps)] == [3, 2] * 3 + [3]
 
@@ -312,6 +313,24 @@ def test_dropping_time_every_pass_still_publishes_every_burst(mujoco_usd, world,
     )
     assert sim.status()["dropped_ns"] > 0
     assert all(published == stamp for published, stamp in seen[1:])
+
+
+def test_dropping_time_every_pass_publishes_no_faster_than_observation_hz(
+    mujoco_usd, world, mocker
+):
+    # Every pass drops time, and each pass is far shorter than a 10 Hz observation period.
+    sim, seen, _ = run_on_virtual_wall_time(
+        world,
+        mocker,
+        lambda seconds: seconds + 0.006,
+        passes=60,
+        observation_hz=10,
+        max_burst_seconds=0,
+    )
+    assert sim.status()["dropped_ns"] > 0
+    published = sorted({stamp for stamp, _ in seen})
+    elapsed_s = (seen[-1][1] - seen[0][1]) / 1e9
+    assert 1 < len(published) <= elapsed_s * sim.config.observation_hz + 1
 
 
 def test_a_request_wake_between_steps_does_not_read_as_running_slow(mujoco_usd, world, mocker):
@@ -693,9 +712,9 @@ def test_a_provider_that_crashed_before_start_returned_fails_start(mocker):
 
 
 def test_contacts_work_with_a_published_joint_subset(mujoco_usd, world):
-    # Measuring contacts loads the world as the mounted path does, which names joints by prim path.
+    # Measuring contacts keeps the joint names a world without it has.
     module = SimModule(
-        backend=MujocoBackend, scene=world, joint_ids=(f"/{SLIDE}",), object_contact_rates={"*": 50}
+        backend=MujocoBackend, scene=world, joint_ids=(SLIDE,), object_contact_rates={"*": 50}
     )
     try:
         module._configure_backend([])

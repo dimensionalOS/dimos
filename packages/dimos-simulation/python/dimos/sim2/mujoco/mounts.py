@@ -29,7 +29,8 @@ from dimos.sim2.contacts import CONTACT_STATE, ContactForce, ContactSnapshot
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.mujoco.names import resolve, resolved, short_names
 from dimos.sim2.physics.drives import UsdDrive, usd_drives
-from dimos.sim2.projection import LAYOUT, property_row
+from dimos.sim2.physics.interface import JointLayout, LayoutEntity
+from dimos.sim2.projection import property_row
 from dimos.sim2.state import WORLD_PATH
 from dimos.utils.usd_utils.pxr import frame_name
 
@@ -54,7 +55,7 @@ class Mounts:
         self._contacts: dict[str, NamedCbor] = {}
         self._joint_owners: dict[str, str] = {}
         self.held: set[str] = set()
-        layout: list[tuple[str, int, list[str], bool, str | None]] = []
+        layout: list[LayoutEntity] = []
         for name, body in self._roots.items():
             robot = self._robots.get(name)
             joints = [model.joint(index).name for index in self._joints_of(body)]
@@ -65,8 +66,7 @@ class Mounts:
             owners = [robot for robot in self._robots if joint.startswith(robot + "/")]
             if owners:
                 self._joint_owners[joint] = max(owners, key=len)
-        self._layout = layout
-        self._layouts: dict[tuple[str, ...], NamedCbor] = {}
+        self.layout = JointLayout(layout)
         self.initial: dict[str, UsdDrive] = {}
         for robot in simulated:
             for joint, drive in usd_drives(
@@ -128,20 +128,6 @@ class Mounts:
             if name in self._joint_owners:
                 self.held.discard(self._joint_owners[name])
 
-    def layout(self, joint_ids: tuple[str, ...]) -> NamedCbor:
-        """The layout row, each entity's joints given by their index in the published ``joint_ids``."""
-        if joint_ids not in self._layouts:
-            index = {joint: position for position, joint in enumerate(joint_ids)}
-            self._layouts[joint_ids] = property_row(
-                WORLD_PATH,
-                LAYOUT,
-                [
-                    [name, body, [index[joint] for joint in joints if joint in index], robot, odom]
-                    for name, body, joints, robot, odom in self._layout
-                ],
-            )
-        return self._layouts[joint_ids]
-
     def observations(
         self, data: mujoco.MjData, stamp_ns: int, joint_ids: tuple[str, ...]
     ) -> list[NamedCbor]:
@@ -154,7 +140,7 @@ class Mounts:
             mujoco.mj_copyData(self._contact_data, self.model, data)
             mujoco.mj_forward(self.model, self._contact_data)
             self._publish_contacts(due, stamp_ns / 1e9, now_ns)
-        return [self.layout(joint_ids), *self._contacts.values()]
+        return [self.layout.row(joint_ids), *self._contacts.values()]
 
     def _entity_roots(self) -> dict[str, int]:
         model = self.model
