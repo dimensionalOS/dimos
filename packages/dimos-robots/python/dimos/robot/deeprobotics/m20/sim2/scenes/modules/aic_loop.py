@@ -50,6 +50,8 @@ AIC_LOOP_DATASET = Path("lite_recorder/aic_loop1")
 # The recording's sim scene checkpoint, published (bin/data-push) at version 3966 (2026-12-30: Jeff's bench and planter edits, looks published alongside it), every layer and asset its scene.usda names copied as they were. Same frame as the earlier v3189, v3692 and v3831 checkpoints.
 AIC_LOOP_SOURCE = Path("6f4909e1a7f0607fd05c898782e82962/aic_loop1_v3966") / "scene.usda"
 AIC_LOOP_DIR = "m20_sim2/aic_loop1_v3966"
+# --colliders-only's output: the same square with every visual mesh and light dropped, for sizing and timing a colliders-only physics scene (not yet what AicLoop serves).
+AIC_LOOP_COLLIDERS_ONLY_DIR = "m20_sim2/aic_loop1_v3966_colliders_only"
 # The recording's walk around the block (its camera's poses, in the scene's frame): the scene is kept along it, and mapped from it.
 AIC_WALK = AIC_LOOP_DATASET / "sim_live" / "traj.npz"
 
@@ -173,8 +175,16 @@ def main() -> None:
         default=0.1,
         help="room (m) around the M20's own bounds in its spawn volume, so it fits as it settles and its legs swing",
     )
+    parser.add_argument(
+        "--colliders-only",
+        action="store_true",
+        help=f"drop every visual mesh and light, writing to {AIC_LOOP_COLLIDERS_ONLY_DIR} "
+        "instead: a lidar casting against SCENE_VISUAL_GROUP sees nothing in this scene today",
+    )
     args = parser.parse_args()
-    out = args.out or get_generated_data_dir(AIC_LOOP_DIR)
+    out = args.out or get_generated_data_dir(
+        AIC_LOOP_COLLIDERS_ONLY_DIR if args.colliders_only else AIC_LOOP_DIR
+    )
     spawn = load_aic_locations(args.locations).spawn
     if spawn.path != ROBOT_OPEN.path:
         parser.error(
@@ -185,6 +195,7 @@ def main() -> None:
     how = replace(
         along_walk(AIC_LOOP, args.walk.expanduser() if args.walk else get_data(AIC_WALK)),
         spawns=(replace(spawn, low=low, high=high),),
+        visuals=not args.colliders_only,
     )
     source = args.source.expanduser() if args.source else get_data(AIC_LOOP_SOURCE)
     # a pinned checkpoint names its version and content hash beside its root layer
