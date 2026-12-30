@@ -17,7 +17,9 @@ import pytest
 
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.sensors.lidar.config import LidarConfig
+from dimos.sim2.sensors.lidar.modules import lidar as lidar_module
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
+from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import GpuRaySceneRaycaster
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
 from dimos.sim2.state import (
@@ -44,6 +46,36 @@ def lidar(world):
     yield module
     module.close_sensor()
     module.dispose()
+
+
+class _UncompilableGpu(GpuRaySceneRaycaster):
+    """A GPU raycaster on a machine whose GPU cannot compile its shaders."""
+
+    def __init__(self) -> None:
+        """No GPU scene to make: load() fails first."""
+
+    def load(self, *_scene: object) -> None:
+        raise RuntimeError("shader compilation failed")
+
+    def close(self) -> None:
+        """Nothing was loaded."""
+
+
+def test_auto_lidar_falls_back_to_mujoco_when_the_gpu_fails_and_embree_is_missing(world, mocker):
+    mocker.patch.object(lidar_module, "ray_scene_native", side_effect=ImportError("no Embree"))
+    module = SimLidarModule(
+        scene=world,
+        usd=world,
+        sensor=LidarConfig("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/lidar"),
+        raycaster=_UncompilableGpu,
+        lidar_backend="auto",
+    )
+    try:
+        module.open_sensor(world)
+        assert isinstance(module.raycaster, MujocoRaycaster)
+    finally:
+        module.close_sensor()
+        module.dispose()
 
 
 def test_site_only_frame_is_rejected_at_open(lidar):
