@@ -517,9 +517,7 @@ def test_a_dome_image_light_gives_every_other_light_a_photometric_intensity():
     lit = mujoco.MjSpec()
     _load_lights(lit, scene, dome_lux=30_000.0)
     lights = {light.name: light for light in lit.lights}
-    # Filament goes photometric once any light has intensity, so the bulb and the sun must not go dark.
-    # A dome of radiance 1 gives a floor 30000 lux, so radiance converts at 30000 / pi:
-    # the bulb's candela is that times its projected area, the sun's lux that times its solid angle.
+    # Lit at the dome's rate (lux / pi per unit radiance): the bulb by its projected area, the sun by its solid angle.
     per_radiance = 30_000.0 / np.pi
     assert lights["/world/bulb"].intensity == pytest.approx(per_radiance * 4.0 * np.pi * 0.25)
     sun_solid_angle = 2 * np.pi * (1 - np.cos(np.radians(0.5)))
