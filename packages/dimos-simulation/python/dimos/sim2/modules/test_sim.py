@@ -12,7 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from itertools import pairwise
+from itertools import dropwhile, pairwise
+import math
 from queue import Queue
 import threading
 import time
@@ -258,85 +259,100 @@ def test_a_request_never_makes_a_paced_world_step_early(make_sim):
         assert sim.inspect().header.sequence == start
 
 
-def run_on_virtual_wall_time(world, mocker, advance, passes=12, **settings):
-    """Run the wall-time loop for ``passes`` sleeps on a virtual clock that each sleep moves by ``advance(seconds)``; per sleep, the newest published stamp and the sim's stamp."""
-    now_ns = [5_000_000_000]
+def started_on_virtual_time(world, mocker, now_ns, read_wall_clock=None, **settings):
+    """A SimModule run in this process on a clock that moves only when the test moves ``now_ns[0]``; every published stamp goes on its queue."""
     clock = mocker.patch("dimos.sim2.modules.sim.time")
     clock.monotonic.side_effect = lambda: now_ns[0] / 1e9
-    clock.time_ns.side_effect = lambda: now_ns[0]
+    clock.time_ns.side_effect = read_wall_clock or (lambda: now_ns[0])
     mocker.patch(
         "dimos.sim2.modules.sim.WallClock",
         lambda dt_ns, max_burst_ns, speed: WallClock(dt_ns, max_burst_ns, speed, lambda: now_ns[0]),
     )
+    mocker.patch.object(Module, "start")
     sim = SimModule(scene=world, backend=MujocoBackend, **settings)
-    sim._scene = world
-    sim._waker = Waker()
-    factors: list[float] = []
-    set_status = sim._set_status
+    mocker.patch.object(sim, "actions")
+    mocker.patch.object(sim, "epoch")
+    published: Queue[int] = Queue()
+    observations = mocker.patch.object(sim, "observations")
+    observations.publish.side_effect = lambda state: published.put(state.header.time_ns)
+    return sim, published
 
-    def record(**fields):
-        if "real_time_factor" in fields:
-            factors.append(fields["real_time_factor"])
-        set_status(**fields)
 
-    mocker.patch.object(sim, "_set_status", side_effect=record)
-    published: list[int] = []
-    seen: list[tuple[int, int]] = []
+def run_on_virtual_wall_time(
+    world, mocker, advance, passes=12, each_step_published=True, **settings
+):
+    """Run the wall-time loop for ``passes`` sleeps on a virtual clock that each sleep moves by ``advance(seconds)``; per sleep, the status, and every published stamp."""
+    now_ns = [5_000_000_000]
+    sim, published = started_on_virtual_time(world, mocker, now_ns, **settings)
+    sleep = Waker.wait
+    parked = threading.Event()
+    statuses: list[dict] = []
+    newest = [0]
 
-    def wait(_, seconds):
-        while not sim._observations.empty():
-            published.append(sim._observations.get_nowait().header.time_ns)
-        seen.append((published[-1], sim._time_ns))
-        if len(seen) >= passes:
-            sim._done.set()
+    def wait(waker, seconds):
+        status = sim.status()
+        if each_step_published:
+            # Blocks until the last step's state is published; one never published hangs until pytest's timeout.
+            while newest[0] < status["time_ns"]:
+                newest[0] = published.get()
+        statuses.append(status)
+        if len(statuses) >= passes:
+            parked.set()
+            sleep(waker, math.inf)
+            return
         now_ns[0] += round(advance(seconds) * 1e9)
 
     mocker.patch.object(Waker, "wait", wait)
     try:
-        sim._run()
+        sim.start()
+        parked.wait()
+        assert sim.status()["error"] == ""
+        return sim, statuses, published
     finally:
         sim.stop()
-    assert sim.status()["error"] == ""
-    return sim, seen, factors
 
 
 def test_a_step_is_published_before_the_loop_sleeps_to_the_next(mujoco_usd, world, mocker):
     # Each sleep is a whole slow step long, so a state left unpublished would wait that long.
-    _, seen, _ = run_on_virtual_wall_time(world, mocker, lambda seconds: seconds, speed=0.001)
-    assert all(published == stamp for published, stamp in seen)
+    _, statuses, _ = run_on_virtual_wall_time(world, mocker, lambda seconds: seconds, speed=0.001)
+    assert len(statuses) == 12
 
 
 def test_dropping_time_every_pass_still_publishes_every_burst(mujoco_usd, world, mocker):
     # Every sleep overshoots by 3 steps with a 1-step burst, so every pass drops time.
-    sim, seen, _ = run_on_virtual_wall_time(
+    _, statuses, _ = run_on_virtual_wall_time(
         world, mocker, lambda seconds: seconds + 0.006, observation_hz=200, max_burst_seconds=0
     )
-    assert sim.status()["dropped_ns"] > 0
-    assert all(published == stamp for published, stamp in seen[1:])
+    assert statuses[-1]["dropped_ns"] > 0
 
 
 def test_dropping_time_every_pass_publishes_no_faster_than_observation_hz(
     mujoco_usd, world, mocker
 ):
     # Every pass drops time, and each pass is far shorter than a 10 Hz observation period.
-    sim, seen, _ = run_on_virtual_wall_time(
+    sim, statuses, published = run_on_virtual_wall_time(
         world,
         mocker,
         lambda seconds: seconds + 0.006,
         passes=60,
+        each_step_published=False,
         observation_hz=10,
         max_burst_seconds=0,
     )
-    assert sim.status()["dropped_ns"] > 0
-    published = sorted({stamp for stamp, _ in seen})
-    elapsed_s = (seen[-1][1] - seen[0][1]) / 1e9
-    assert 1 < len(published) <= elapsed_s * sim.config.observation_hz + 1
+    assert statuses[-1]["dropped_ns"] > 0
+    stamps = {published.get(), published.get()}
+    while not published.empty():
+        stamps.add(published.get_nowait())
+    elapsed_s = (statuses[-1]["time_ns"] - statuses[0]["time_ns"]) / 1e9
+    # An acquisition the publisher could not keep up with is dropped, but was still taken.
+    taken = len(stamps) + statuses[-1]["dropped_observations"]
+    assert taken <= elapsed_s * sim.config.observation_hz + 1
 
 
 def test_a_request_wake_between_steps_does_not_read_as_running_slow(mujoco_usd, world, mocker):
     # Every other sleep ends halfway, as a request's wake does: the world is then half a step behind its schedule.
     halves = iter([1, 0.5] * 50)
-    sim, _, factors = run_on_virtual_wall_time(
+    sim, statuses, _ = run_on_virtual_wall_time(
         world,
         mocker,
         lambda seconds: seconds * next(halves),
@@ -345,41 +361,53 @@ def test_a_request_wake_between_steps_does_not_read_as_running_slow(mujoco_usd, 
         observation_hz=10,
         real_time_window_s=0.05,
     )
+    factors = list(dropwhile(lambda factor: factor == 0, (s["real_time_factor"] for s in statuses)))
     assert factors
     assert min(factors) >= sim.config.min_real_time_factor
 
 
 def test_time_spent_serving_a_request_is_not_slept_again(mujoco_usd, world, mocker):
     # A virtual clock: a request arrives 20 ms into a 100 ms step and takes 30 ms to serve.
-    clock = mocker.patch("dimos.sim2.modules.sim.time")
-    clock.monotonic.return_value = 0.0
-    clock.time_ns.return_value = 0
-    sim = SimModule(
-        scene=world, backend=MujocoBackend, wall_time=False, dt_ns=100_000_000, observation_hz=10
+    now_ns = [0]
+    serving_cost_ns = [0]
+
+    def read_wall_clock():
+        # Serving a request reads the clock to stamp its answer: the request's cost passes there.
+        now_ns[0] += serving_cost_ns[0]
+        serving_cost_ns[0] = 0
+        return now_ns[0]
+
+    sim, _ = started_on_virtual_time(
+        world,
+        mocker,
+        now_ns,
+        read_wall_clock,
+        wall_time=False,
+        dt_ns=100_000_000,
+        observation_hz=10,
     )
-    sim._scene = world
-    sim._waker = Waker()
-    serve = sim._process_operations
-    arrived = []
+    sleep = Waker.wait
+    asleep = threading.Event()
+    parked = threading.Event()
     waits = []
 
-    def process_operations():
-        if arrived and len(waits) == 1:
-            clock.monotonic.return_value += 0.03
-        serve()
-
-    def wait(_, seconds):
+    def wait(waker, seconds):
         waits.append(seconds)
         if len(waits) == 1:
-            clock.monotonic.return_value += 0.02
-            arrived.append(True)
+            now_ns[0] += 20_000_000
+            asleep.set()
+            sleep(waker, math.inf)
         else:
-            sim._done.set()
+            parked.set()
+            sleep(waker, math.inf)
 
-    mocker.patch.object(sim, "_process_operations", side_effect=process_operations)
     mocker.patch.object(Waker, "wait", wait)
     try:
-        sim._run()
+        sim.start()
+        asleep.wait()
+        serving_cost_ns[0] = 30_000_000
+        sim.inspect()
+        parked.wait()
     finally:
         sim.stop()
     assert waits == pytest.approx([0.1, 0.05])
@@ -670,12 +698,32 @@ def test_the_world_usd_names_its_assets_by_absolute_path(tmp_path, monkeypatch):
 
 
 def test_a_flood_of_commands_is_rejected_at_the_door(mocker):
+    warning = mocker.patch("dimos.sim2.modules.sim.logger.warning")
     module = SimModule(backend=MujocoBackend, max_arriving_commands=2)
     flood = mocker.Mock()
     for _ in range(5):
         module.submit(flood)
     assert module.status()["rejected_commands"] == 3
     assert module.status()["last_rejection"] == "too many commands arriving at once"
+    # One warning for the flood; its repeats only count.
+    warning.assert_called_once_with(
+        "Simulation command rejected", reason="too many commands arriving at once"
+    )
+    assert module.status()["repeated_warnings"] == 2
+    module.stop()
+
+
+def test_a_warning_logs_again_only_when_its_reason_changes(mocker):
+    warning = mocker.patch("dimos.sim2.modules.sim.logger.warning")
+    module = SimModule(backend=MujocoBackend)
+    for reason in ("stale", "stale", "unknown joint", "stale", "stale"):
+        module._warn("Simulation command rejected", reason, reason=reason)
+    assert [call.kwargs["reason"] for call in warning.call_args_list] == [
+        "stale",
+        "unknown joint",
+        "stale",
+    ]
+    assert module.status()["repeated_warnings"] == 2
     module.stop()
 
 

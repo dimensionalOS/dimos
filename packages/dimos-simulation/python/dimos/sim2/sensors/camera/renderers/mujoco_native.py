@@ -37,6 +37,7 @@ from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.renderers.mujoco import (
     _NO_COLOR,
     _NO_DEPTH,
+    MujocoRenderSettings,
     _shared_views,
     normalize_legacy_lights,
 )
@@ -48,9 +49,6 @@ import_module("mujoco.studio.window")
 
 # A hemisphere's half-angle, the cone a USD rect or disk light emits into, in degrees.
 _HEMISPHERE_DEG = math.degrees(math.pi / 2)
-# Headlight strength (RGB, 0 to 1) for a scene with no authored light.
-_UNLIT_AMBIENT = (0.45, 0.45, 0.45)
-_UNLIT_DIFFUSE = (0.7, 0.7, 0.7)
 
 
 class _NativeMujocoRenderer:
@@ -61,7 +59,8 @@ class _NativeMujocoRenderer:
     The public adapter copies shared pixels before returning a publication.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, settings: MujocoRenderSettings | None = None) -> None:
+        self._settings = settings or MujocoRenderSettings()
         self._cameras: dict[str, CameraConfig] = {}
         self._camera_ids: dict[str, int] = {}
         self._views: dict[str, tuple[str | None, NDArray[np.float64]]] = {}
@@ -84,14 +83,14 @@ class _NativeMujocoRenderer:
         spec = build_optical_scene(scene)
         # Depth ignores lighting, so a depth-only renderer reads none of the scene's lights.
         if any(camera.color for camera in cameras):
-            _load_lights(spec, scene)
+            _load_lights(spec, scene, self._settings.light_falloff)
         if spec.lights:
             # A USD scene is lit only by its own lights; a camera has no headlight of its own.
             spec.visual.headlight.active = 0
         else:
             # A scene with no authored light is lit by the camera's headlight alone, which MuJoCo's default leaves too dark.
-            spec.visual.headlight.ambient = _UNLIT_AMBIENT
-            spec.visual.headlight.diffuse = _UNLIT_DIFFUSE
+            spec.visual.headlight.ambient = self._settings.unlit_ambient
+            spec.visual.headlight.diffuse = self._settings.unlit_diffuse
         for view, camera in enumerate(cameras):
             # The full pinhole model (sensor size, both focal lengths, principal point), so CameraInfo's intrinsics are what renders; lengths are in pixels, as only their ratios set the view.
             spec.worldbody.add_camera(
@@ -106,8 +105,10 @@ class _NativeMujocoRenderer:
         self.geometry.select_surfaces()
         normalize_legacy_lights(self.geometry.model)
         self._views = {camera.frame_id: self._camera_view(scene, camera) for camera in cameras}
-        # MuJoCo scales clipping by the scene extent; keep a 1 cm near plane.
-        self.geometry.model.vis.map.znear = 0.01 / self.geometry.model.stat.extent
+        # MuJoCo scales clipping by the scene extent.
+        self.geometry.model.vis.map.znear = (
+            self._settings.near_clip_m / self.geometry.model.stat.extent
+        )
         self._cameras = {camera.frame_id: camera for camera in cameras}
         self._camera_ids = {
             camera.frame_id: self.geometry.model.camera(f"sim2_view_{view}").id
@@ -173,7 +174,7 @@ class _NativeMujocoRenderer:
         self._load_geometry(scene, cameras)
         try:
             self._context = mjrf.Context(mjrf.ContextConfig())
-            self._context.set_clear_color([0.0, 0.0, 0.0])
+            self._context.set_clear_color(list(self._settings.background))
             native_scene = self._scene = self._context.create_scene(mjrf.SceneParams())
             native_scene.configure_from_model(self.geometry.model)
             # Depth edges must contain a single surface, never averaged distances.
@@ -264,7 +265,10 @@ class _NativeMujocoRenderer:
                     orthographic=gl_camera.orthographic,
                 )
                 request.post_processing = kind == "color"
-                request.shadows = request.reflections = request.skybox = request.haze = False
+                request.shadows = self._settings.shadows
+                request.reflections = self._settings.reflections
+                request.skybox = self._settings.skybox
+                request.haze = self._settings.haze
                 request.headlight = kind == "color" and bool(model.vis.headlight.active)
                 request.headlight_intensity = self._cameras[name].headlight_intensity
                 if kind == "depth":
@@ -298,8 +302,8 @@ class _NativeMujocoRenderer:
         self._cameras.clear()
 
 
-def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> None:
-    """Import USD lighting omitted by MuJoCo 4.0's USD decoder, as the classic renderer's RGB strengths (not photometric), each light on its rigid body."""
+def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, falloff: tuple[float, float, float]) -> None:
+    """Import USD lighting omitted by MuJoCo 4.0's USD decoder, as the classic renderer's RGB strengths (not photometric), each light on its rigid body; point and spot lights fade with ``falloff``."""
     pxr = load_pxr()
     root = scene.source_path.parent if scene.source_path else None
     stage = pxr.Usd.Stage.Open(layer_from(pxr, scene.usd, "camera lights", root))
@@ -360,8 +364,6 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> None:
                 x_axis = transform.TransformDir(pxr.Gf.Vec3d(1, 0, 0))
                 y_axis = transform.TransformDir(pxr.Gf.Vec3d(0, 1, 0))
                 strength *= area * pxr.Gf.Cross(x_axis, y_axis).GetLength()
-        shadow = pxr.UsdLux.ShadowAPI(prim)
-        casts_shadow = shadow.GetShadowEnableAttr().Get() if shadow else True
         kind = (
             mujoco.mjtLightType.mjLIGHT_DIRECTIONAL
             if directional
@@ -377,18 +379,19 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel) -> None:
             diffuse=color * strength * float(light.GetDiffuseAttr().Get()),
             specular=color * strength * float(light.GetSpecularAttr().Get()),
             cutoff=float(cone) if cone is not None else _HEMISPHERE_DEG,
-            attenuation=(1, 0, 1) if not directional else (1, 0, 0),
-            castshadow=bool(casts_shadow),
+            # A distant light is as bright everywhere.
+            attenuation=(1, 0, 0) if directional else falloff,
         )
 
 
 def _serve(connection_fd: int, pixels_fd: int) -> None:
     connection = Connection(connection_fd)
-    renderer = _NativeMujocoRenderer()
+    renderer: _NativeMujocoRenderer | None = None
     memory = None
     images: dict[str, tuple[NDArray[np.uint8], NDArray[np.float32]]] = {}
     try:
-        scene, cameras = connection.recv()
+        scene, cameras, settings = connection.recv()
+        renderer = _NativeMujocoRenderer(settings)
         renderer.load(scene, cameras)
         memory = mmap.mmap(pixels_fd, os.fstat(pixels_fd).st_size)
         os.close(pixels_fd)
@@ -406,7 +409,8 @@ def _serve(connection_fd: int, pixels_fd: int) -> None:
     except Exception as error:
         connection.send((False, repr(error)))
     finally:
-        renderer.close()
+        if renderer is not None:
+            renderer.close()
         images.clear()
         if memory is not None:
             memory.close()

@@ -44,6 +44,7 @@ if TYPE_CHECKING:
 
 
 class SimHardwareConfig(HardwareModuleConfig):
+    # Transforms per second of sim time: raise it for consumers that need smoother joint frames, lower it to cut TF traffic.
     tf_hz: float = Field(default=50, gt=0)
 
 
