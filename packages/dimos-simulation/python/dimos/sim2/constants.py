@@ -24,6 +24,8 @@ KQ_NOTE_CRITICAL = 0x20
 KQ_MAX_TIMER_S = (2**63 - 1) // 10**9
 # How far an orientation quaternion's length may be from 1: 16 float32 rounding steps, a margin for poses from float32 code (sim2's own float64 poses are ~1e-15 off).
 UNIT_QUATERNION_TOLERANCE = 16 * float(np.finfo(np.float32).eps)
+# Nanoseconds in a second, a unit.
+NS_PER_SECOND = 1_000_000_000
 # Bytes of a header or entity id: an int64.
 ID_BYTES = np.dtype(np.int64).itemsize
 # Entity paths remembered decoded: more than any scene has entities, so a steady stream never decodes one twice.

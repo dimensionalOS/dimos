@@ -492,6 +492,14 @@ def _fetch_archive(reference_hash: str, store: Path) -> None:
         _remove_tree(staging)
 
 
+def _stopped_install(unpacked: Path) -> bool:
+    """Whether ``unpacked`` is our macOS install stopped between its rename and its chmod; others' entries are used as they are."""
+    if sys.platform != "darwin" or unpacked.is_symlink() or not unpacked.is_dir():
+        return False
+    status = unpacked.stat()
+    return status.st_uid == os.getuid() and bool(status.st_mode & 0o222)
+
+
 def _get_stored_data(reference: Path, explicit: Path | None) -> Path:
     """Resolve ``<hash>/<path in the archive>`` in the store, downloading the archive once."""
     reference_hash = reference.parts[0]
@@ -499,20 +507,13 @@ def _get_stored_data(reference: Path, explicit: Path | None) -> Path:
     unpacked = store / reference_hash
     if ".." in reference.parts:
         raise ValueError(f"Reference leaves its archive: {reference}")
-    # Only a macOS fetch of ours, stopped between its rename and its chmod, leaves a top writable; others' entries are used as they are.
-    stopped = (
-        sys.platform == "darwin"
-        and not unpacked.is_symlink()
-        and unpacked.is_dir()
-        and unpacked.stat().st_uid == os.getuid()
-        and unpacked.stat().st_mode & 0o222
-    )
-    if explicit is None and (not unpacked.is_dir() or stopped):
+    if explicit is None and (not unpacked.is_dir() or _stopped_install(unpacked)):
         store.mkdir(parents=True, exist_ok=True)
         with FileLock(store / f".{reference_hash}.lock"):
             if not unpacked.is_dir():  # another process may have fetched it meanwhile
                 _fetch_archive(reference_hash, store)
-            elif stopped:
+            # Checked again under the lock, as the entry may have changed while waiting for it.
+            elif _stopped_install(unpacked):
                 unpacked.chmod(unpacked.stat().st_mode & ~0o222)
     path = store / reference
     if not path.resolve().is_relative_to(unpacked.resolve()):

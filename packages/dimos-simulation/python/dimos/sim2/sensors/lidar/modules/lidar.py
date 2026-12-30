@@ -23,8 +23,8 @@ from pydantic import model_validator
 from dimos.core.core import rpc
 from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import Out
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.sim2.publication import PublicationRate

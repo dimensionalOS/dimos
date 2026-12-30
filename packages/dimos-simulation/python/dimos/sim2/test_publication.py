@@ -15,7 +15,7 @@
 import pytest
 
 from dimos.core.module import Module
-from dimos.sim2.publication import PublicationRate
+from dimos.sim2.publication import PublicationRate, PublicationRateConfig
 
 
 @pytest.fixture
@@ -47,7 +47,7 @@ def test_slow_output_reports_rate_and_shortfall_after_loading(owner, publication
         actual_hz=25,
         published=125,
         publication_shortfall=125,
-        window_s=5,
+        window_s=PublicationRateConfig().window_s,
     )
 
 

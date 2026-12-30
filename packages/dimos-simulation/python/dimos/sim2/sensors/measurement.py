@@ -17,17 +17,19 @@
 from copy import copy
 from typing import TypeVar
 
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.world_msgs.WorldState import WorldState
+from dimos.sim2.constants import NS_PER_SECOND
+from dimos.sim2.state import measured_ns
+from dimos.types.timestamped import Timestamped
 
-T = TypeVar("T")
+T = TypeVar("T", bound=Timestamped)
 
 
 def same_acquisition(sample: SampleHeader, previous: SampleHeader | None) -> bool:
-    """Whether ``sample`` is the acquisition ``previous`` already was (same clock, epoch and time)."""
-    return previous is not None and (sample.clock_id, sample.epoch, sample.time_ns) == (
-        previous.clock_id,
-        previous.epoch,
+    """Whether ``sample`` is the acquisition ``previous`` already was (same source and time)."""
+    return previous is not None and (sample.source_id, sample.time_ns) == (
+        previous.source_id,
         previous.time_ns,
     )
 
@@ -35,5 +37,5 @@ def same_acquisition(sample: SampleHeader, previous: SampleHeader | None) -> boo
 def public_measurement(sample: WorldState, measurement: T) -> T:
     """Relabel a reading without changing the cached control sample or redrawing noise."""
     public = copy(measurement)
-    public.ts = sample.acquired_at_wall_ns / 1e9
+    public.ts = measured_ns(sample) / NS_PER_SECOND
     return public

@@ -65,8 +65,7 @@ def to_ros_stamp(ts: TimeLike) -> ROSTime:
         return ts
 
     timestamp = to_timestamp(ts)
-    sec = int(timestamp)
-    nanosec = int((timestamp - sec) * 1_000_000_000)
+    sec, nanosec = split_timestamp(timestamp)
     return ROSTime(sec=sec, nanosec=nanosec)
 
 

@@ -17,17 +17,23 @@
 import numpy as np
 import pytest
 
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.state import (
     BODY_WIDTH,
     WorldMirror,
+    body_ids,
     body_names,
+    body_rows,
     changes_from,
     hashed_id,
+    joint_ids,
     joint_names,
+    joint_rows,
     named_world_state,
+    unix_time,
+    world_state,
 )
 
 # frame()'s ids: its bodies, then its joint, from 1.
@@ -38,12 +44,11 @@ def frame(sequence: int, x: float = 0, *, acceleration: float = 0, effort: float
     values = [x, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, *([0.0] * 6), acceleration, *([0.0] * 5)]
     template = WorldState(
         header=SampleHeader(
-            clock_id=hashed_id("test"),
             source_id=hashed_id("sim"),
             sequence=sequence,
             time_ns=sequence * 2_000_000,
         ),
-        acquired_at_wall_ns=1_750_000_000_000_000_001 + sequence,
+        timestamp=unix_time(1_750_000_000_000_000_001 + sequence),
         model_revision=hashed_id("kitchen"),
     )
     return named_world_state(
@@ -66,19 +71,32 @@ def wire(sample: WorldState) -> WorldState:
     return WorldState.lcm_decode(sample.lcm_encode())
 
 
+def measured(sample: WorldState) -> tuple[int, int]:
+    return sample.timestamp.sec, sample.timestamp.nsec
+
+
+def with_body_ids(sample: WorldState, ids: list[int]) -> WorldState:
+    """``sample`` with its body rows given ``ids``."""
+    joints, properties = joint_rows(sample), sample.cbor_observations
+    base = sample.base_sequence if sample.incremental else None
+    return world_state(
+        sample, ids, body_rows(sample), joint_ids(sample), joints, properties, base=base
+    )
+
+
 def test_empty_delta_preserves_exact_wall_time_even_when_the_clock_steps_back() -> None:
     first, second = frame(3), frame(4)
-    second.acquired_at_wall_ns = first.acquired_at_wall_ns - 1_000_001
+    second.timestamp = unix_time(1_750_000_000_000_000_001 - 1_000_001)
     mirror = WorldMirror()
     mirror.apply(wire(first))
     delta = wire(changes_from(first, second))
-    assert delta.incremental and not delta.body_ids and not delta.joint_ids
+    assert delta.incremental and not body_ids(delta) and not joint_ids(delta)
     assert not delta.cbor_observations
-    assert delta.acquired_at_wall_ns == second.acquired_at_wall_ns
+    assert measured(delta) == measured(second)
     result = mirror.apply(delta)
     assert result is not None
     assert result.header.time_ns == 8_000_000
-    assert result.acquired_at_wall_ns == second.acquired_at_wall_ns
+    assert measured(result) == measured(second)
 
 
 def test_omitted_last_movement_recovers_and_ignores_out_of_order_packets() -> None:
@@ -88,10 +106,10 @@ def test_omitted_last_movement_recovers_and_ignores_out_of_order_packets() -> No
     mirror.apply(wire(initial))
     # The update that moved the tin is missing. The next one has no body rows.
     empty = wire(changes_from(moved, stopped))
-    assert empty.incremental and empty.base_sequence == 5 and not empty.body_ids
+    assert empty.incremental and empty.base_sequence == 5 and not body_ids(empty)
     result = mirror.apply(empty)
     assert result is not None
-    assert result.body_values[0] == 0.6 and result.header.sequence == 10
+    assert body_rows(result)[0, 0] == 0.6 and result.header.sequence == 10
     assert mirror.recoveries == 1
     assert mirror.apply(wire(moved)) is None
     assert mirror.apply(empty) is None
@@ -107,7 +125,7 @@ def test_late_join_and_recovery_without_an_rpc() -> None:
     assert mirror.apply(wire(changes_from(second, third))) is None
     assert mirror.current is None
     assert mirror.apply(wire(third)) is not None
-    assert mirror.current is not None and mirror.current.body_values[0] == 0.3
+    assert mirror.current is not None and body_rows(mirror.current)[0, 0] == 0.3
 
 
 def test_gap_can_recover_the_precise_base_then_apply_the_delta() -> None:
@@ -129,12 +147,12 @@ def test_acceleration_and_effort_only_changes_are_delivered() -> None:
     assert old is not None and old.lcm_encode() == a.lcm_encode()
 
 
-def test_incompatible_epoch_or_layout_forces_a_complete_frame() -> None:
+def test_another_source_or_layout_forces_a_complete_frame() -> None:
     first, second = frame(5), frame(7)
-    second.body_ids.reverse()
+    second = with_body_ids(second, body_ids(second)[::-1])
     assert not changes_from(first, second).incremental
     second = frame(7)
-    second.header.epoch = 1
+    second.header.source_id = hashed_id("restarted")
     assert not changes_from(first, second).incremental
     second = frame(7)
     second.model_revision = hashed_id("table")
@@ -145,8 +163,7 @@ def test_unknown_row_never_updates_a_known_baseline() -> None:
     first, second = frame(5), frame(7, 1)
     mirror = WorldMirror()
     mirror.apply(first)
-    delta = changes_from(first, second)
-    delta.body_ids = [JOINT + 1]
+    delta = with_body_ids(changes_from(first, second), [JOINT + 1])
     with pytest.raises(ValueError, match="unknown row"):
         mirror.apply(wire(delta))
     assert mirror.current is None
@@ -157,16 +174,26 @@ def test_unknown_row_never_updates_a_known_baseline() -> None:
 )
 def test_malformed_state_is_rejected(damage: str) -> None:
     sample = frame(8)
+    bodies = body_rows(sample)
     if damage == "duplicate":
-        sample.body_ids[0] = sample.body_ids[1]
+        sample = with_body_ids(sample, [TIN, TIN])
     if damage == "count":
-        sample.joint_values_length += 1
+        sample.joints_length += 1
     if damage == "nonfinite":
-        sample.body_values[0] = float("nan")
+        bodies[0, 0] = float("nan")
     if damage == "quaternion":
-        sample.body_values[6] = 0
+        bodies[0, 6] = 0
+    if damage in ("nonfinite", "quaternion"):
+        sample = world_state(
+            sample,
+            body_ids(sample),
+            bodies,
+            joint_ids(sample),
+            joint_rows(sample),
+            sample.cbor_observations,
+        )
     if damage == "wall":
-        sample.acquired_at_wall_ns = -1
+        sample.timestamp.sec = -1
     if damage == "base":
         sample.incremental = True
         sample.base_sequence = sample.header.sequence
@@ -174,7 +201,7 @@ def test_malformed_state_is_rejected(damage: str) -> None:
         WorldMirror().apply(sample)
 
 
-def test_stale_keyframe_cannot_undo_a_gap_even_across_a_reset() -> None:
+def test_stale_keyframe_cannot_undo_a_gap_and_a_restart_starts_over() -> None:
     initial, moved, stopped = frame(2), frame(5, 0.6), frame(7, 0.6)
     mirror = WorldMirror()
     mirror.apply(wire(initial))
@@ -184,9 +211,10 @@ def test_stale_keyframe_cannot_undo_a_gap_even_across_a_reset() -> None:
     assert mirror.current is None
     assert mirror.apply(wire(stopped)) is not None
     reset, newer = frame(0), frame(1, 0.2)
-    reset.header.epoch = newer.header.epoch = 1
+    # A restarted simulator numbers its packets again, and its changes need its own complete frame first.
+    assert mirror.apply(wire(newer)) is None
+    mirror.restart()
     assert mirror.apply(wire(changes_from(reset, newer))) is None
-    assert mirror.apply(wire(frame(100))) is None
     assert mirror.current is None
     assert mirror.apply(wire(newer)) is not None
 
@@ -258,11 +286,11 @@ def test_replacement_producer_has_its_own_sequence_numbers() -> None:
 def test_a_complete_packet_names_every_row_and_a_change_packet_keeps_the_names() -> None:
     first, second = frame(1), frame(2, 0.5)
     assert (body_names(first), joint_names(first)) == (["tin", "cart"], ["joint"])
-    assert list(first.body_ids) == [TIN, CART] and list(first.joint_ids) == [JOINT]
+    assert body_ids(first) == [TIN, CART] and joint_ids(first) == [JOINT]
     mirror = WorldMirror()
     mirror.apply(wire(first))
     delta = wire(changes_from(first, second))
-    assert delta.incremental and list(delta.body_ids) == [TIN] and not delta.cbor_observations
+    assert delta.incremental and body_ids(delta) == [TIN] and not delta.cbor_observations
     result = mirror.apply(delta)
     assert result is not None and body_names(result) == ["tin", "cart"]
 

@@ -20,8 +20,8 @@ from numpy.typing import NDArray
 from dimos.msgs.raw.geometry_msgs.Point import Point
 from dimos.msgs.raw.geometry_msgs.Pose import Pose
 from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
-from dimos.sim2.state import ORIENTATION, POSITION, body_names, body_rows
+from dimos.msgs.world_msgs.WorldState import WorldState
+from dimos.sim2.state import ORIENTATION, POSITION, body_ids, body_names, body_rows
 
 
 def pose_array(pose: Pose) -> NDArray[np.float64]:
@@ -31,7 +31,8 @@ def pose_array(pose: Pose) -> NDArray[np.float64]:
 
 
 def poses_by_id(sample: WorldState) -> dict[str, Pose]:
-    if sample.incremental or len(set(sample.body_ids)) != len(sample.body_ids):
+    ids = body_ids(sample)
+    if sample.incremental or len(set(ids)) != len(ids):
         raise ValueError("complete body poses require unique IDs and matching count")
     rows = body_rows(sample)
     if not np.isfinite(rows).all() or not np.allclose(

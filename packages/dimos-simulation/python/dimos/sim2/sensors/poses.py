@@ -16,12 +16,14 @@
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
 from queue import Empty, Full, Queue
 import threading
 import time
 from typing import Any, ClassVar
 
+from pydantic import Field
 from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
@@ -29,9 +31,11 @@ from dimos.core.module import Module
 from dimos.core.module_events import ModuleEvent
 from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import In
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import SceneConfig, compose_scene, when_scene_modules_started
+from dimos.sim2.devices import meeting
+from dimos.sim2.protocols.devices import SimulatedWorldSpec
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -72,7 +76,10 @@ def watch_renderer(
 
 
 class PoseSensorConfig(SceneConfig):
-    pass
+    # Observations kept while acquisition is busy; the oldest is dropped past this. Raise it for a sensor that needs a longer pose history.
+    observation_backlog: int = Field(default=128, gt=0)
+    # Seconds stop() waits for the worker after interrupting it: raise it for a renderer that is slow to tear down.
+    stop_timeout: float = Field(default=5.0, gt=0)
 
 
 class _PoseSensorModule(Module, ABC):
@@ -83,7 +90,8 @@ class _PoseSensorModule(Module, ABC):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        self._queue: Queue[WorldState] = Queue(128)
+        # None wakes the worker to stop.
+        self._queue: Queue[WorldState | None] = Queue(self.config.observation_backlog)
         self._done = threading.Event()
         self._thread: threading.Thread | None = None
         self._lifecycle_lock = threading.Lock()
@@ -103,13 +111,17 @@ class _PoseSensorModule(Module, ABC):
         # Rolling sensors need history, before the async handler's LATEST mailbox.
         self.register_disposable(Disposable(self.observations.subscribe(self._on_observations)))
 
-        when_scene_modules_started(self, self._begin_scene, self._fail_scene)
+        when_scene_modules_started(self, self._begin_scene, self._fail)
 
-    def _fail_scene(self, error: Exception) -> None:
-        # A scene provider crashed before the scene was built: logged and kept in statistics(), as a worker failure is.
-        logger.error("Simulated sensor has no scene", sensor=type(self).__name__, error=repr(error))
+    def _fail(self, error: Exception) -> None:
+        """Log ``error``, keep it in statistics() and report this module crashed, since start() has already returned."""
+        logger.error(
+            "Simulated sensor failed", sensor=type(self).__name__, error=repr(error), exc_info=True
+        )
         with self._stats_lock:
             self._stats["error"] = repr(error)
+        if not self._done.is_set():
+            self._events.publish("module_crashed", error=error)
 
     def _begin_scene(self, modules: list[Any]) -> None:
         if self._done.is_set():
@@ -117,19 +129,20 @@ class _PoseSensorModule(Module, ABC):
         try:
             self._configure(modules)
         except Exception as error:
-            with self._stats_lock:
-                self._stats["error"] = repr(error)
-            raise
+            self._fail(error)
 
     def _configure(self, modules: list[Any]) -> None:
         if self._thread is not None:
             return
         scene = self.config.scene
-        self._scene = (
-            (UsdModel.from_file(scene) if isinstance(scene, Path) else scene)
-            if scene is not None
-            else compose_scene(modules, self.config)
-        )
+        worlds = meeting(SimulatedWorldSpec, modules)
+        if scene is not None:
+            self._scene = UsdModel.from_file(scene) if isinstance(scene, Path) else scene
+        elif len(worlds) == 1:
+            # The simulator's own scene, so the poses it sends match it even when it was given one explicitly.
+            self._scene = UsdModel.from_layer(worlds[0].get_world_usd())
+        else:
+            self._scene = compose_scene(modules, self.config)
         self._start_sensor()
 
     def _start_sensor(self) -> None:
@@ -140,7 +153,7 @@ class _PoseSensorModule(Module, ABC):
             worker.start()
             self._thread = worker
 
-    def _on_observations(self, sample: WorldState) -> None:
+    def _on_observations(self, sample: WorldState | None) -> None:
         try:
             self._queue.put_nowait(sample)
         except Full:
@@ -158,24 +171,13 @@ class _PoseSensorModule(Module, ABC):
             self.open_sensor(self._scene)
             try:
                 self.announce_ready()
-                while not self._done.is_set():
-                    try:
-                        sample = self._queue.get(timeout=0.1)
-                    except Empty:
-                        continue
+                while (sample := self._queue.get()) is not None and not self._done.is_set():
                     self.acquire(sample, latest=self._queue.empty())
             finally:
                 self.close_sensor()
         except Exception as error:
-            # Worker boundary: logged as an error (a scene that will not load fails loudly) and kept in statistics().
-            logger.error(
-                "Simulated sensor stopped",
-                sensor=type(self).__name__,
-                error=repr(error),
-                exc_info=True,
-            )
-            with self._stats_lock:
-                self._stats["error"] = repr(error)
+            # Worker boundary: a scene that will not load fails loudly, as a crash of this module.
+            self._fail(error)
 
     @abstractmethod
     def open_sensor(self, scene: UsdModel) -> None:
@@ -218,9 +220,15 @@ class _PoseSensorModule(Module, ABC):
         with self._lifecycle_lock:
             self._done.set()
             worker = self._thread
-        self.interrupt_sensor()
-        if worker is not None:
-            worker.join(timeout=5)
-            if worker.is_alive():
-                raise RuntimeError("sensor worker did not stop")
-        super().stop()
+        # Each step runs even if an earlier one raises, so a failed interrupt or join still releases the module.
+        with ExitStack() as cleanup:
+            cleanup.callback(super().stop)
+            if worker is not None:
+                cleanup.callback(self._join, worker)
+            self._on_observations(None)
+            self.interrupt_sensor()
+
+    def _join(self, worker: threading.Thread) -> None:
+        worker.join(timeout=self.config.stop_timeout)
+        if worker.is_alive():
+            raise RuntimeError("sensor worker did not stop")

@@ -200,6 +200,7 @@ class mjtTextureRole:
 class mjtLightType:
     mjLIGHT_DIRECTIONAL: int
     mjLIGHT_SPOT: int
+    mjLIGHT_POINT: int
 
 class mjtJoint:
     mjJNT_FREE: int
@@ -216,9 +217,6 @@ class mjtWrap:
     mjWRAP_SITE: int
     mjWRAP_SPHERE: int
     mjWRAP_CYLINDER: int
-
-class mjtIntegrator:
-    mjINT_IMPLICITFAST: int
 
 class mjtBias:
     mjBIAS_NONE: int

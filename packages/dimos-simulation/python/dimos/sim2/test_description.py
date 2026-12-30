@@ -20,6 +20,7 @@ from dimos.sim2.description import (
     SceneConfig,
     compose_scene,
     materialize_scene,
+    scene_gravity,
     scene_revision,
     when_scene_modules_started,
 )
@@ -143,3 +144,22 @@ def test_a_scene_from_a_relative_path_resolves_its_files_beside_it(tmp_path, mon
     pxr = load_pxr()
     stage = pxr.Usd.Stage.Open(str(cached.source_path))
     assert stage.GetPrimAtPath("/world/object").GetTypeName() == "Cube"
+
+
+@pytest.mark.parametrize(
+    "physics_scene, gravity",
+    [
+        ("", (0.0, 0.0, -9.81)),
+        ('def PhysicsScene "physics" {}', (0.0, 0.0, -9.81)),
+        (
+            'def PhysicsScene "physics" {\n'
+            "    vector3f physics:gravityDirection = (1, 0, 0)\n"
+            "    float physics:gravityMagnitude = 1.62\n}",
+            (1.62, 0.0, 0.0),
+        ),
+    ],
+)
+def test_gravity_comes_from_the_scenes_physics_scene_prim(physics_scene, gravity):
+    pytest.importorskip("pxr")
+    usd = f'#usda 1.0\n(defaultPrim = "world")\ndef Xform "world" {{}}\n{physics_scene}\n'
+    assert scene_gravity(UsdModel.from_layer(usd)) == pytest.approx(gravity)

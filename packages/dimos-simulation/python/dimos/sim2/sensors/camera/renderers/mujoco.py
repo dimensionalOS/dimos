@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from numpy.typing import NDArray
 
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.sensors.camera.config import CameraConfig
 
@@ -92,11 +92,14 @@ class MujocoRenderer:
         self._images: dict[str, tuple[NDArray[np.uint8], NDArray[np.float32]]] = {}
         self._cancelled = threading.Event()
 
-    def _receive(self, timeout: float) -> Any:
-        if self._connection is None or not self._connection.poll(timeout):
-            self.cancel()
-            raise TimeoutError("Filament renderer did not answer within its deadline")
-        ok, result = self._connection.recv()
+    def _receive(self) -> Any:
+        """The worker's answer; cancel() ends a wait by ending the worker."""
+        if self._connection is None:
+            raise RuntimeError("Filament renderer is closed")
+        try:
+            ok, result = self._connection.recv()
+        except EOFError as error:
+            raise RuntimeError("Filament renderer exited") from error
         if not ok:
             raise RuntimeError(f"Filament renderer: {result}")
         return result
@@ -116,8 +119,7 @@ class MujocoRenderer:
         self._connection = Connection(parent.detach())
         size = sum(c.width * c.height * (3 * c.color + 4 * c.depth) + 3 for c in cameras)
         try:
-            # Inherited file descriptors need no named SHM resource tracker and
-            # disappear even if either process crashes. Pixels never enter the pipe.
+            # Pixels go through an inherited file, never the pipe: it needs no named SHM tracker and vanishes if either process crashes.
             with tempfile.TemporaryFile() as pixels:
                 pixels.truncate(size)
                 self._memory = mmap.mmap(pixels.fileno(), size)
@@ -141,7 +143,7 @@ class MujocoRenderer:
                 raise RuntimeError("camera load cancelled")
             # Copy just the description fields, not cached USD objects.
             self._connection.send((replace(scene), cameras))
-            self._receive(60.0)
+            self._receive()
         except BaseException:
             child.close()
             self.close()
@@ -157,7 +159,7 @@ class MujocoRenderer:
         if not camera_ids:
             return {}
         self._connection.send((sample.lcm_encode(), camera_ids))
-        self._receive(5.0)
+        self._receive()
         return {
             name: (self._images[name][0].copy(), self._images[name][1].copy())
             for name in camera_ids

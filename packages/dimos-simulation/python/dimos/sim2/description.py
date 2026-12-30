@@ -16,9 +16,11 @@
 
 from collections.abc import Callable, Sequence
 from hashlib import sha256
+import math
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from pydantic import Field
 
 from dimos.core.module import Module, ModuleConfig
@@ -26,7 +28,7 @@ from dimos.core.module_events import ModuleEvent
 from dimos.core.rpc_client import RPCClient
 from dimos.hardware.hardware_file_client import fetch_hardware_files
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.constants import ID_BYTES
+from dimos.sim2.constants import ID_BYTES, STANDARD_GRAVITY
 from dimos.sim2.devices import meeting
 from dimos.sim2.protocols.devices import HardwareSpec
 from dimos.sim2.scene import check_same_units, check_spawn_fits, layer_file, overlay_usds
@@ -157,6 +159,79 @@ def materialize_scene(scene: UsdModel) -> UsdModel:
     return UsdModel.from_file(layer_file(resolve_usd_assets(scene.usd, root), "scene"))
 
 
+def scene_gravity(scene: UsdModel) -> tuple[float, float, float]:
+    """The world's gravity in m/s², from the scene's UsdPhysics Scene prim (standard gravity, down, when it has none)."""
+    pxr = load_pxr()
+    root = scene.source_path.parent if scene.source_path else None
+    stage = pxr.Usd.Stage.Open(layer_from(pxr, scene.usd, "gravity", root), pxr.Usd.Stage.LoadNone)
+    physics_scene = next((p for p in stage.Traverse() if p.IsA(pxr.UsdPhysics.Scene)), None)
+    if physics_scene is None:
+        return STANDARD_GRAVITY
+    authored = _authored_gravity(physics_scene)
+    return _gravity(pxr, stage, *authored)
+
+
+def sensor_gravity(
+    sensor: UsdModel, frame: str, scene: Callable[[], UsdModel]
+) -> tuple[float, float, float]:
+    """The gravity a sensor believes in, in m/s²: the physics:gravityDirection and physics:gravityMagnitude authored on its prim ``frame``, each defaulting to the scene's (so authoring one models a miscalibrated sensor)."""
+    pxr = load_pxr()
+    root = sensor.source_path.parent if sensor.source_path else None
+    stage = pxr.Usd.Stage.Open(layer_from(pxr, sensor.usd, "sensor gravity", root))
+    prim = next((p for p in stage.Traverse() if frame_path(p) == frame), None)
+    if prim is None:
+        raise ValueError(f"sensor USD has no prim for frame {frame!r}")
+    direction, magnitude = _authored_gravity(prim)
+    if direction is not None and magnitude is not None:
+        return _gravity(pxr, stage, direction, magnitude)
+    world = np.asarray(scene_gravity(scene()))
+    length = float(np.linalg.norm(world))
+    if direction is None:
+        direction = tuple(world / length) if length else (0.0, 0.0, -1.0)
+    meters = length if magnitude is None else _meters(pxr, stage, magnitude)
+    x, y, z = np.asarray(direction, float) / np.linalg.norm(direction) * meters
+    return float(x), float(y), float(z)
+
+
+def _authored_gravity(prim: Any) -> tuple[tuple[float, ...] | None, float | None]:
+    """A prim's authored physics:gravityDirection (nonzero) and physics:gravityMagnitude (nonnegative), None where unset or a UsdPhysics default."""
+    direction_attr = prim.GetAttribute("physics:gravityDirection")
+    magnitude_attr = prim.GetAttribute("physics:gravityMagnitude")
+    direction = (
+        direction_attr.Get() if direction_attr and direction_attr.HasAuthoredValue() else None
+    )
+    magnitude = (
+        magnitude_attr.Get() if magnitude_attr and magnitude_attr.HasAuthoredValue() else None
+    )
+    if direction is not None and not any(direction):
+        direction = None
+    if magnitude is not None and not (math.isfinite(magnitude) and magnitude >= 0):
+        magnitude = None
+    return (tuple(direction) if direction is not None else None), magnitude
+
+
+def _meters(pxr: Any, stage: Any, magnitude: float) -> float:
+    """``magnitude`` in the stage's units per s², as m/s² (a stage without unit metadata is in meters, as sim2's world is)."""
+    authored = stage.HasAuthoredMetadata("metersPerUnit")
+    return float(magnitude) * (pxr.UsdGeom.GetStageMetersPerUnit(stage) if authored else 1.0)
+
+
+def _gravity(
+    pxr: Any, stage: Any, direction: tuple[float, ...] | None, magnitude: float | None
+) -> tuple[float, float, float]:
+    """Gravity in m/s² with UsdPhysics' defaults: down the up axis (z unless the stage says y), at standard gravity."""
+    if direction is None:
+        y_up = stage.HasAuthoredMetadata("upAxis") and pxr.UsdGeom.GetStageUpAxis(stage) == "Y"
+        direction = (0.0, -1.0, 0.0) if y_up else (0.0, 0.0, -1.0)
+    meters = (
+        float(np.linalg.norm(STANDARD_GRAVITY))
+        if magnitude is None
+        else _meters(pxr, stage, magnitude)
+    )
+    x, y, z = np.asarray(direction, float) / np.linalg.norm(direction) * meters
+    return float(x), float(y), float(z)
+
+
 def joint_paths(scene: UsdModel) -> dict[str, str]:
     """Map a device's declared joint names to its USD prim paths, before namespace."""
     pxr = load_pxr()
@@ -167,17 +242,3 @@ def joint_paths(scene: UsdModel) -> dict[str, str]:
         for prim in stage.Traverse()
         if prim.IsA(pxr.UsdPhysics.Joint)
     }
-
-
-def sensor_model(kind: str, frame: str) -> UsdModel:
-    """A single rigid sensor frame under its hardware root, before mounting."""
-    pxr = load_pxr()
-    stage = pxr.Usd.Stage.CreateInMemory()
-    pxr.UsdGeom.SetStageMetersPerUnit(stage, 1)
-    pxr.UsdGeom.SetStageUpAxis(stage, pxr.UsdGeom.Tokens.z)
-    top = pxr.UsdGeom.Xform.Define(stage, f"/{kind}").GetPrim()
-    stage.SetDefaultPrim(top)
-    path = top.GetPath().AppendChild(pxr.Tf.MakeValidIdentifier(frame))
-    body = pxr.UsdGeom.Xform.Define(stage, path).GetPrim()
-    pxr.UsdPhysics.RigidBodyAPI.Apply(body)
-    return UsdModel.from_layer(str(stage.GetRootLayer().ExportToString()))

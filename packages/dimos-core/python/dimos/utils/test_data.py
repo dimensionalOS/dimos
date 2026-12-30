@@ -1099,3 +1099,34 @@ def test_a_stored_archive_another_user_owns_is_read_as_it_is(
     assert data._get_stored_data(Path("abc123/scene.usda"), None).read_text() == "#usda 1.0\n"
     chmod.assert_not_called()
     fetch.assert_not_called()
+
+
+def test_an_install_stopped_while_waiting_for_the_lock_is_still_made_read_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> None:
+    monkeypatch.setenv("DIMOS_DATA_CACHE", str(tmp_path))
+    monkeypatch.setattr(data.sys, "platform", "darwin")
+    fetch = mocker.patch.object(data, "_fetch_archive")
+    unpacked = tmp_path / "abc123"
+
+    class StoppedFetcher:
+        """The lock another fetcher held: it renamed the archive into place, then stopped before its chmod."""
+
+        def __init__(self, *_: object) -> None:
+            pass
+
+        def __enter__(self) -> None:
+            unpacked.mkdir(mode=0o755)
+            (unpacked / "scene.usda").write_text("#usda 1.0\n")
+
+        def __exit__(self, *_: object) -> None:
+            pass
+
+    mocker.patch.object(data, "FileLock", StoppedFetcher)
+    try:
+        assert data._get_stored_data(Path("abc123/scene.usda"), None).read_text() == "#usda 1.0\n"
+        assert not unpacked.stat().st_mode & 0o222
+        fetch.assert_not_called()
+    finally:
+        # So pytest can clean it up.
+        unpacked.chmod(0o755)

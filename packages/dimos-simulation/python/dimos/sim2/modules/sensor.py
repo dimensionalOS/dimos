@@ -22,7 +22,8 @@ from dimos.core.coordination.blueprints import Blueprint
 from dimos.core.core import rpc
 from dimos.core.stream import In
 from dimos.hardware.hardware_module import HardwareModule, Mount
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.std_msgs.Int32 import Int32
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.devices import on_mount
 from dimos.sim2.projection import DeviceState
 from dimos.sim2.protocols.devices import SimulatedWorldSpec
@@ -35,6 +36,8 @@ class SimSensor(HardwareModule):
     # Only what reads the world needs one in its blueprint (a scene without viewer poses does not).
     world: SimulatedWorldSpec | None = None
     observations: In[WorldState]
+    # Each message is the simulator starting a run, which numbers its packets again.
+    epoch: In[Int32]
 
     @classmethod
     def attach(cls, mount: Mount, **kwargs: Any) -> Blueprint:
@@ -61,4 +64,5 @@ class SimSensor(HardwareModule):
         self.register_disposable(
             Disposable(world.subscribe(self.observations, self.world.snapshot))
         )
+        self.register_disposable(Disposable(self.epoch.subscribe(lambda _: world.restart())))
         return world

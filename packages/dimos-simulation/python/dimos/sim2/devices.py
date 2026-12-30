@@ -17,7 +17,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass
 import math
 from typing import Any, TypeVar, cast
@@ -25,7 +25,6 @@ from typing import Any, TypeVar, cast
 from dimos.core.coordination.blueprints import (
     Blueprint,
     BlueprintProtocol,
-    ChoiceAtom,
     MetaBlueprint,
 )
 from dimos.hardware.hardware_module import Mount
@@ -65,11 +64,6 @@ def validate(simulated: Iterable[SimulatedRobot]) -> None:
         )
 
 
-def sim(backends: Mapping[str, Blueprint | MetaBlueprint], default: str) -> ChoiceAtom:
-    """The ``sim`` choice between physics backends: ``dimos run <blueprint> --choice sim=dimsim``."""
-    return ChoiceAtom(name="sim", choices=dict(backends), default=default)
-
-
 def meeting(spec: type[object], modules: Iterable[Any]) -> list[Any]:
     """The running modules that answer every rpc of ``spec``."""
     rpcs = set(get_protocol_method_signatures(spec))
@@ -79,7 +73,7 @@ def meeting(spec: type[object], modules: Iterable[Any]) -> list[Any]:
 BlueprintT = TypeVar("BlueprintT", bound=BlueprintProtocol)
 
 # Every namespaced robot and sensor reaches the one simulated world on these.
-SIM_STREAMS = frozenset({"observations", "actions", "tf_static"})
+SIM_STREAMS = frozenset({"observations", "actions", "epoch", "tf_static"})
 
 
 def on_mount(blueprint: BlueprintT, mount: Mount, shared: Iterable[str] = ()) -> BlueprintT:
