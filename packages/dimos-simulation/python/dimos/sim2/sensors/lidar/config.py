@@ -16,13 +16,16 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from typing import Literal, Protocol, runtime_checkable
 
 import numpy as np
 from numpy.typing import NDArray
 
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+
+# The native ray caster the auto backend casts a lidar's sweeps on: a pattern names it with an ``auto_backend`` attribute, else the GPU.
+NativeBackend = Literal["gpu", "embree"]
 
 
 @runtime_checkable

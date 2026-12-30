@@ -27,7 +27,7 @@ from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.sensors.lidar.body_poses import pose_array, poses_by_id
-from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
+from dimos.sim2.sensors.lidar.config import LidarConfig, NativeBackend, Raycaster
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import measured_ns
 
@@ -94,6 +94,7 @@ class LidarSweep:
         self.sensor = sensor
         self._count = count
         self._pattern = sensor.pattern()
+        self.auto_backend: NativeBackend = getattr(self._pattern, "auto_backend", "gpu")
         self._response = sensor.response() if sensor.response is not None else None
         self._history: deque[Held] = deque()
         self._sampling = Acquisition(sensor.scan_hz)

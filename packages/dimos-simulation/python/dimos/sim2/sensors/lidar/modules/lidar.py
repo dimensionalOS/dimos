@@ -14,7 +14,6 @@
 
 """Rolling lidar acquisition from pose history and generic ray queries."""
 
-from collections.abc import Callable
 from dataclasses import replace
 from typing import Any, ClassVar, cast
 
@@ -30,9 +29,9 @@ from dimos.sim2.devices import meeting
 from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.sim2.protocols.devices import SimulatedWorldSpec
 from dimos.sim2.publication import PublicationRate
-from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
+from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import GpuLidarSweep
-from dimos.sim2.sensors.lidar.raycasters.lidar_render import RaycastConfig
+from dimos.sim2.sensors.lidar.raycasters.lidar_render import RaycastConfig, RaycasterFactories
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
 from dimos.sim2.sensors.model import sensor_model
 from dimos.sim2.sensors.poses import _PoseSensorModule, renderer_names, watch_renderer
@@ -130,16 +129,16 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
     @rpc
     def build(self) -> None:
         super().build()
-        self._factory = self.config.prepare_raycaster()
+        self._factories = self.config.prepare_raycaster()
 
     def open_sensor(self, scene: UsdModel) -> None:
         try:
-            self._open_scene(scene, self._factory)
+            self._open_scene(scene, self._factories)
         except BaseException:
             self.close_sensor()
             raise
 
-    def _open_scene(self, scene: UsdModel, factory: Callable[[], Raycaster]) -> None:
+    def _open_scene(self, scene: UsdModel, factories: RaycasterFactories) -> None:
         # The sweep's sensor names its frame as tf does, under this device's namespace.
         sensor = self._sweep.sensor
         excluded = sensor.excluded_bodies
@@ -148,7 +147,9 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
             excluded = (*excluded, sensor.frame_id)
         if self._step_ns is None:
             raise ValueError("the simulator's step is unknown: set sim_step_ns")
-        self.raycaster = self.config.load_raycaster(factory, scene, excluded)
+        self.raycaster = self.config.load_raycaster(
+            factories, scene, excluded, self._sweep.auto_backend
+        )
         self._sweep.open(self.raycaster, self._step_ns)
 
     def measure(self, sample: WorldState) -> tuple[PointCloud2, PointCloud2 | None] | None:
