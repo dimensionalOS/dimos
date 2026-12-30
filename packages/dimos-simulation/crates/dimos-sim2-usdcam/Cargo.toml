@@ -12,4 +12,5 @@ path = "src/main.rs"
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
 usdcam = { version = "0.2.20", default-features = false }
