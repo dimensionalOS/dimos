@@ -31,7 +31,14 @@ from numpy.typing import NDArray
 
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.cbor import NamedCbor
-from dimos.sim2.constants import NS_PER_SECOND
+from dimos.sim2.constants import (
+    ANGULAR_ACCELERATION,
+    ANGULAR_VELOCITY,
+    LINEAR_ACCELERATION,
+    LINEAR_VELOCITY,
+    ORIENTATION,
+    POSITION,
+)
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import (
     PATH,
@@ -73,12 +80,9 @@ class DeviceState:
 
     def __init__(self) -> None:
         self.lock = RLock()
-        self.frame = 0
-        self.time = 0.0
         self.ts = 0
         self.entities: dict[int, Entity] = {}
         self.ids: dict[str, int] = {}
-        self.received: list[tuple[int, str, Any]] = []
         self._mirrored = WorldMirror()
         self._listeners: list[Callable[[DeviceState], None]] = []
         self._body_indices: dict[int, int] = {}
@@ -140,7 +144,7 @@ class DeviceState:
             props = {(it.entity_id, it.key): bytes(it.value) for it in packet.cbor_observations}
             layout = props.pop((WORLD_ID, LAYOUT), None)
             if layout is None:
-                # A world with no mounted hardware sends no layout: each body is its own entity.
+                # A producer that sends no layout names no joint's body, so each body is its own entity and joints go unprojected.
                 paths = entity_paths(packet)
                 layout = cbor2.dumps(
                     [
@@ -160,23 +164,20 @@ class DeviceState:
                 self._index(packet, layout)
                 self._names = names
             stamp = measured_ns(packet)
-            self.time = stamp / NS_PER_SECOND
             self.ts = stamp
-            self.frame = packet.header.sequence + 1
             rows = body_rows(packet)
             for entity, index in self._body_indices.items():
                 entry = self.entities[entity]
                 row = rows[index]
                 entry.pose, entry.velocity, entry.acceleration, entry.ts = (
-                    row[:7],
-                    row[7:13],
-                    row[13:],
+                    row[POSITION.start : ORIENTATION.stop],
+                    row[LINEAR_VELOCITY.start : ANGULAR_VELOCITY.stop],
+                    row[LINEAR_ACCELERATION.start : ANGULAR_ACCELERATION.stop],
                     stamp,
                 )
             values = joint_rows(packet)
             for entity, index in self._joint_indices.items():
                 self.entities[entity].joint = values[index]
-            self.received = []
             for owner, key in self._last.keys() - props.keys():
                 if owner in self._owners:
                     self.entities[self._owners[owner]].cbor.pop(key, None)
@@ -186,7 +187,6 @@ class DeviceState:
                 value = cbor2.loads(raw)
                 entity = self._owners[owner]
                 self.entities[entity].cbor[key] = value
-                self.received.append((entity, key, value))
             self._last = props
         for listener in self._listeners:
             listener(self)

@@ -22,11 +22,10 @@ from pathlib import Path
 import tempfile
 from typing import Any
 
-import numpy as np
-
 from dimos.constants import CACHE_DIR
 from dimos.hardware.hardware_module import Mount, Mounts
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.constants import LAYER_FILE_HASH_DIGITS, SPAWN_FIT_SLACK
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.frames import SPAWN_API, applies_api
 from dimos.utils.usd_utils.joints import weld
@@ -48,7 +47,8 @@ _CACHE = CACHE_DIR / "sim2-usd"
 
 
 def layer_file(layer: str, called: str = "layer") -> Path:
-    out = _CACHE / f"{called}-{hashlib.sha256(layer.encode()).hexdigest()[:16]}.usda"
+    digest = hashlib.sha256(layer.encode()).hexdigest()[:LAYER_FILE_HASH_DIGITS]
+    out = _CACHE / f"{called}-{digest}.usda"
     if not out.exists():
         _write_whole(out, layer.encode())
     return out
@@ -109,8 +109,6 @@ def _first_link(pxr: Pxr, stage: Stage, path: Any) -> Prim:
 # Spawn points: a scene's ``DimosSpawnAPI`` prims (schema/generatedSchema.usda), each a pose plus the guide-purpose volume it accepts.
 
 _SCHEMA = Path(__file__).parent / "schema"
-# Volumes are float scales, so a part exactly as big as its spot may overshoot it by float32 rounding.
-_FIT_SLACK = float(np.finfo(np.float32).eps)
 
 
 @dataclass(frozen=True)
@@ -240,7 +238,8 @@ def check_spawn_fits(root_usd: str, mounted: Sequence[tuple[str, str]]) -> None:
             continue
         low, high = size
         if any(
-            low[axis] < spot.low[axis] - _FIT_SLACK or high[axis] > spot.high[axis] + _FIT_SLACK
+            low[axis] < spot.low[axis] - SPAWN_FIT_SLACK
+            or high[axis] > spot.high[axis] + SPAWN_FIT_SLACK
             for axis in range(3)
         ):
             too_big.append(

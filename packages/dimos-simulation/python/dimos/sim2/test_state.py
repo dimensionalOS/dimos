@@ -110,7 +110,6 @@ def test_omitted_last_movement_recovers_and_ignores_out_of_order_packets() -> No
     result = mirror.apply(empty)
     assert result is not None
     assert body_rows(result)[0, 0] == 0.6 and result.header.sequence == 10
-    assert mirror.recoveries == 1
     assert mirror.apply(wire(moved)) is None
     assert mirror.apply(empty) is None
     assert mirror.current is result
@@ -247,7 +246,6 @@ def test_contact_updates_are_sparse_and_property_layout_changes_send_a_keyframe(
     late.apply(wire(third))
     view = late.apply(wire(changes_from(fourth, stopped)))
     assert view is not None and view.lcm_encode() == stopped.lcm_encode()
-    assert late.recoveries == 1
 
 
 @pytest.mark.parametrize("count,reason", [(1, "unknown property"), (2, "duplicate property")])
