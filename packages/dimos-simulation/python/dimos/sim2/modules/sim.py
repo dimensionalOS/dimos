@@ -35,7 +35,7 @@ from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import validate_cbor_entries
-from dimos.sim2.constants import NS_PER_SECOND
+from dimos.sim2.constants import NS_PER_SECOND, STARTUP_LOG_DECIMALS
 from dimos.sim2.description import (
     SceneConfig,
     compose_scene,
@@ -320,9 +320,9 @@ class SimModule(Module):
         self._backend.load(self._scene, config.dt_ns)
         logger.info(
             "Simulation world built",
-            compose_s=round(self._compose_s, 3),
-            hash_s=round(hashed - started, 3),
-            load_s=round(time.monotonic() - hashed, 3),
+            compose_s=round(self._compose_s, STARTUP_LOG_DECIMALS),
+            hash_s=round(hashed - started, STARTUP_LOG_DECIMALS),
+            load_s=round(time.monotonic() - hashed, STARTUP_LOG_DECIMALS),
         )
         if not set(config.joint_ids) <= set(self._backend.joint_ids):
             raise ValueError("unknown exported joint")
