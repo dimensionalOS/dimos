@@ -179,14 +179,10 @@ def test_bake_turns_on_the_scene_render_settings_bake(world, tmp_path, stub_work
         f'def Xform "world" (prepend references = @{original}@</world>) {{\n'
         '    def RenderSettings "look" {\n        custom float dimos:look:ao = 0.5\n    }\n}\n'
     )
-    make(bake=True, cache_max_gb=16, bake_lamps_per_texel=2, bake_texels_per_meter=7).load(
-        looked, (COLOR,)
-    )
+    make(bake=True).load(looked, (COLOR,))
     stage = pxr.Usd.Stage.Open(requests()[-1]["usd"])
     look = stage.GetPrimAtPath("/world/look")
     assert look.GetAttribute("dimos:look:bake").Get() is True
-    assert look.GetAttribute("dimos:look:bakeLampsPerTexel").Get() == 2
-    assert look.GetAttribute("dimos:look:bakeTexelsPerMeter").Get() == pytest.approx(7)
     assert look.GetAttribute("dimos:look:ao").Get() == pytest.approx(0.5)
 
 
@@ -497,5 +493,6 @@ def test_a_camera_s_declared_look_is_drawn_and_the_overrides_win(stub_worker):
     assert contact_shadow(look=(("contactShadow", 0.0),), contact_shadows=True) is None
     assert contact_shadow(contact_shadows=False) == 0
     assert requests()[-1]["look"] == {}
-    make(reflections=False, fisheye_face_scale=1.0).load(UsdModel.from_layer(_STAGE), (post,))
-    assert requests()[-1]["look"] == {"reflections": None, "fisheye_face_scale": 1.0}
+    make(reflections=False).load(UsdModel.from_layer(_STAGE), (post,))
+    # usdcam turns its reflections off with none given.
+    assert requests()[-1]["look"] == {"reflections": None}

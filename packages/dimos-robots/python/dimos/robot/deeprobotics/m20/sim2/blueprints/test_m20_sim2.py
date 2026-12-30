@@ -15,7 +15,8 @@
 """What m20-sim2's voxel map publishes, and who reads it; what its build step builds."""
 
 import json
-import shlex
+import os
+import sys
 
 import pytest
 
@@ -25,7 +26,6 @@ from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPl
 from dimos.robot.deeprobotics.m20.sim2.blueprints.m20_sim2 import m20_sim2
 from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
 from dimos.sim2.sensors.camera.renderers import usdcam
-from dimos.sim2.sensors.camera.renderers.usdcam import UsdcamRenderer
 
 
 def test_nothing_reads_a_global_map():
@@ -48,30 +48,34 @@ def test_its_planner_plans_on_the_voxel_maps_local_map():
     assert blueprint.remapping_map.get((planner.name, "local_map"), "local_map") == "local_map"
 
 
-def test_its_build_step_builds_the_usdcam_worker_before_any_camera_starts(mocker, monkeypatch):
+def test_its_build_step_builds_the_usdcam_worker_before_any_camera_starts(tmp_path, monkeypatch):
     """What ``dimos --build-native run m20-sim2`` builds before start includes usdcam's worker, not left to the cameras' first load."""
     blueprint = m20_sim2.solidify(choices={"RobotCameras": "on", "CameraRenderer": "usdcam"})
     (atom,) = [
         atom for atom in blueprint.active_blueprints if issubclass(atom.module, CameraRenderModule)
     ]
-    monkeypatch.delenv("DIMOS_NATIVE_DIR", raising=False)
-    usdcam._built_worker.cache_clear()
+    # A cargo that logs each build and reports the worker it built, so nothing is compiled here.
+    built = tmp_path / "sim2_usdcam"
     artifact = {
         "reason": "compiler-artifact",
-        "target": {"name": usdcam._WORKER},
-        "executable": "/built/sim2_usdcam",
+        "target": {"name": "sim2_usdcam"},
+        "executable": str(built),
     }
-    run = mocker.patch.object(
-        usdcam.subprocess, "run", return_value=mocker.Mock(stdout=json.dumps(artifact))
+    cargo = tmp_path / "cargo"
+    cargo.write_text(
+        f"#!{sys.executable}\nimport sys\nopen({str(tmp_path / 'builds')!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\nprint({json.dumps(artifact)!r})\n"
     )
+    cargo.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.delenv("DIMOS_NATIVE_DIR", raising=False)
+    usdcam._built_worker.cache_clear()
     module = atom.module(**atom.kwargs)
     try:
         module.build()
-        (call,) = run.call_args_list
-        assert call.args[0] == shlex.split(UsdcamRenderer.build_command)
-        # The cameras' load then starts the worker the build step built, compiling nothing.
-        assert atom.kwargs["renderer"]().build() == "/built/sim2_usdcam"
-        assert run.call_count == 1
+        assert "dimos-sim2-usdcam" in (tmp_path / "builds").read_text()
+        # The cameras' load then starts the worker the build step built, building nothing again.
+        assert atom.kwargs["renderer"]().build() == str(built)
+        assert len((tmp_path / "builds").read_text().splitlines()) == 1
     finally:
         module.stop()
         usdcam._built_worker.cache_clear()
