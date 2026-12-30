@@ -85,10 +85,7 @@ def deskew(
     first = int(np.searchsorted(sim_elapsed, start_sim + rounding_slack_ns, side="right") - 1)
     if first < 0 or held.min() < 0:
         raise ValueError("the pose history does not reach back to the sweep's start")
-    world = np.empty((len(points), 3))
-    for index in np.unique(held):
-        mask = held == index
-        world[mask] = Rotation.from_quat(quats[index]).apply(points[mask]) + positions[index]
+    world = Rotation.from_quat(quats[held]).apply(points) + positions[held]
     at_stamp: NDArray[np.float64] = (
         Rotation.from_quat(quats[first]).inv().apply(world - positions[first])
     )
@@ -147,14 +144,15 @@ class SimSlam(TfModule):
         if self._map_from_world is None:
             # An observation means the world is composed, so its USD is ready.
             self._map_from_world = await asyncio.to_thread(self._map_pose)
-        self._remember(sample)
+        names, rows = body_names(sample), body_rows(sample)
+        self._remember(sample, names, rows)
         self._send_covered()
         if not self._sampling.due(sample.header):
             return
         body = self.frame.body
-        if body not in body_names(sample):
+        if body not in names:
             return
-        row = body_rows(sample)[body_names(sample).index(body)]
+        row = rows[names.index(body)]
         world_from_body = np.eye(4)
         world_from_body[:3, :3] = Rotation.from_quat(row[ORIENTATION]).as_matrix()
         world_from_body[:3, 3] = row[POSITION]
@@ -187,7 +185,7 @@ class SimSlam(TfModule):
         self._pending.append(cloud)
         self._send_covered()
 
-    def _remember(self, sample: WorldState) -> None:
+    def _remember(self, sample: WorldState, names: list[str], rows: NDArray[np.float64]) -> None:
         if sample.incremental:
             return
         # Keyed by acquisition stamp, the clock the lidar sweeps are stamped on.
@@ -197,7 +195,7 @@ class SimSlam(TfModule):
             self._poses.clear()
         if self._poses and time_ns <= self._poses[-1][0]:
             return
-        self._poses.append((time_ns, sample.header.time_ns, body_names(sample), body_rows(sample)))
+        self._poses.append((time_ns, sample.header.time_ns, names, rows))
         while len(self._poses) > 2 and self._poses[1][0] < time_ns - self._history_ns:
             self._poses.popleft()
 
