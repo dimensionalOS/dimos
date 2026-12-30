@@ -18,7 +18,7 @@ mcap = { workspace = true, features = ["zstd"] }
 # The rest is the binary's, behind the zenoh feature.
 dimos-module = { workspace = true, optional = true }
 libc = { workspace = true, optional = true }
-mimalloc = { version = "0.1", optional = true }
+mimalloc = { version = "3.7", optional = true }
 serde = { workspace = true, features = ["derive"], optional = true }
 serde_json = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "time"], optional = true }
