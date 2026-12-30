@@ -332,7 +332,9 @@ class SimModule(Module):
             0 < config.observation_hz <= 1e9 / config.dt_ns
         ):
             raise ValueError("truth rate must be positive and no faster than physics")
-        self._wall = WallClock(config.dt_ns, round(config.max_burst_seconds * 1e9), config.speed)
+        self._wall = WallClock(
+            config.dt_ns, round(config.max_burst_seconds * NS_PER_SECOND), config.speed
+        )
         self._model_revision = scene_revision(self._scene)
         self._backend.load(self._scene, config.dt_ns)
         if not set(config.joint_ids) <= set(self._backend.joint_ids):
@@ -563,7 +565,7 @@ class SimModule(Module):
         """Fixed steps that never drop time; paced to wall time when pace_to_wall_time is set."""
         deadline = time.monotonic()
         report_at, report_sim_ns = deadline, self._sim_ns
-        step_s = self.config.dt_ns / 1e9
+        step_s = self.config.dt_ns / NS_PER_SECOND
         while not self._done.is_set():
             self._process_operations()
             now_ns = self._tick()
@@ -591,7 +593,7 @@ class SimModule(Module):
         now = time.monotonic()
         if now - report_at < self.config.real_time_window_s:
             return report_at, report_sim_ns
-        factor = (self._sim_ns - report_sim_ns) / 1e9 / (now - report_at)
+        factor = (self._sim_ns - report_sim_ns) / NS_PER_SECOND / (now - report_at)
         self._set_status(real_time_factor=factor)
         target = self.config.speed if self._on_wall_time else 1.0
         if factor < self.config.min_real_time_factor * target:
