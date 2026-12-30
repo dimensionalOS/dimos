@@ -73,8 +73,8 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Test template and validator
-        run: python3 -m unittest discover -s .github/scripts -p test_pr_description.py
+      - name: Test template, validator and the other CI scripts
+        run: python3 -m unittest discover -s .github/scripts
       - name: Validate description
         # Fetch the description instead of reading the event, so re-running the job after an edit checks the new text.
         shell: bash
@@ -121,7 +121,8 @@ jobs:
       needs-build-linux-arm: ${{ steps.decide.outputs.linux-arm }}
       needs-build-macos: ${{ steps.decide.outputs.macos }}
       inputs-hash: ${{ steps.hash.outputs.inputs-hash }}
-      # The run that uploaded each platform's marker; empty when there is none.
+      # The run that uploaded each platform's marker; empty when there is none. The
+      # Linux one is also empty when Cachix has lost some of its modules.
       marker-run-linux: ${{ steps.marker.outputs.linux }}
       marker-run-linux-arm: ${{ steps.marker.outputs.linux-arm }}
       marker-run-macos: ${{ steps.marker.outputs.macos }}
@@ -140,15 +141,32 @@ jobs:
           INPUTS_HASH: ${{ steps.hash.outputs.inputs-hash }}
         run: |
           find_marker() {  # $1=<os>-<arch>; prints the uploading run's id, or nothing
-            gh api -X GET "repos/${GITHUB_REPOSITORY}/actions/artifacts" \
+            local run
+            run=$(gh api -X GET "repos/${GITHUB_REPOSITORY}/actions/artifacts" \
               -f name="cachix-published-$1-${INPUTS_HASH}" -F per_page=100 \
               --jq "[.artifacts[] | select(.expired == false and (.workflow_run.head_repository_id | tostring) == \"${REPOSITORY_ID}\")]
-                    | sort_by(.created_at) | last | .workflow_run.id // empty" \
-              || echo "::warning::Could not look up the $1 publish marker; treating it as missing" >&2
+                    | sort_by(.created_at) | last | .workflow_run.id // empty") || {
+              echo "::warning::Could not look up the $1 publish marker; treating it as missing" >&2
+              return 0  # gh has put its error message in $run.
+            }
+            echo "$run"
           }
           linux=$(find_marker Linux-X64)
           linux_arm=$(find_marker Linux-ARM64)
           macos=$(find_marker macOS-ARM64)
+          # When Cachix is full, it deletes what was used least recently, so a marker can
+          # outlive its modules. The other platforms don't need this check: the Mac builds
+          # what it can't download, and no test uses the arm modules.
+          if [ -n "$linux" ]; then
+            if ! gh run download "$linux" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/marker" \
+                --name "cachix-published-Linux-X64-${INPUTS_HASH}" ||
+              ! lost=$(timeout 120 python3 .github/scripts/cachix_lost.py "$RUNNER_TEMP/marker/links.txt"); then
+              echo "::warning::Could not check whether Cachix still has the Linux modules, so CI goes by the marker"
+            elif [ -n "$lost" ]; then
+              echo "::warning::Treating the Linux-X64 publish marker as missing, because Cachix has lost $lost"
+              linux=
+            fi
+          fi
           echo "linux=${linux}" >> "$GITHUB_OUTPUT"
           echo "linux-arm=${linux_arm}" >> "$GITHUB_OUTPUT"
           echo "macos=${macos}" >> "$GITHUB_OUTPUT"
@@ -1233,6 +1251,9 @@ jobs:
           extra-substituters = https://dimensionalos.cachix.org
           extra-trusted-public-keys = dimensionalos.cachix.org-1:20ynj6TjpoD3qTxkdNoeHtgs2G2pNvgAq1EQYLTHJXI=
           always-allow-substitutes = true
+          # Nix remembers for an hour that a file is missing, so a module that CI has
+          # just published again would still look lost on this machine.
+          narinfo-cache-negative-ttl = 0
           build-users-group =
           # Substitute-only: everything should be compiled already and stored in Cachix.
           max-jobs = 0
