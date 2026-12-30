@@ -22,6 +22,8 @@ UNIT_QUATERNION_TOLERANCE = 16 * float(np.finfo(np.float32).eps)
 SPAWN_FIT_SLACK = float(np.finfo(np.float32).eps)
 # Nanoseconds in a second, a unit.
 NS_PER_SECOND = 1_000_000_000
+# Decimal places a startup timing log rounds seconds to: millisecond resolution is plenty to see where load time goes.
+STARTUP_LOG_DECIMALS = 3
 # Bytes of a header or entity id: an int64.
 ID_BYTES = np.dtype(np.int64).itemsize
 # Hex digits of a layer's sha256 that name its cache file: an id's 64 bits (two digits a byte), so two different layers never share one.
