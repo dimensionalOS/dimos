@@ -46,7 +46,7 @@ class TfStream(Transport[TFMessage]):
 
 
 def test_a_device_publishes_its_edges_without_reading_the_tf_stream():
-    device = SimCameraModule(sensor=CameraConfig("camera_link", depth=False))
+    device = SimCameraModule(sensor=CameraConfig("camera_optical", depth=False))
     stream = TfStream()
     device.tf._transport = stream
     try:
