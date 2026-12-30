@@ -25,7 +25,7 @@ from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.geometry.poses import poses_by_id
-from dimos.sim2.modules.sim import SimModule
+from dimos.sim2.modules.sim import MAX_QUEUED_COMMANDS, SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.state import entity_id, entity_paths, source_id, wall_time_ns
 from dimos.utils.testing.waiting import wait_until
@@ -160,6 +160,35 @@ def stepped_sim(mujoco_usd, world):
         yield module
     finally:
         module.stop()
+
+
+def test_full_future_schedule_does_not_block_another_controller(stepped_sim, command):
+    sim = stepped_sim
+    header = sim._inspect().header
+    for sequence in range(MAX_QUEUED_COMMANDS):
+        future = command(header)
+        future.header.sequence = sequence
+        future.apply_at_ns += 2 * sim.config.dt_ns
+        sim.submit(future)
+    sim._apply_commands()
+    sim._step()
+
+    now = sim._inspect().header
+    overflow = command(now)
+    overflow.header.sequence = MAX_QUEUED_COMMANDS
+    overflow.apply_at_ns += 2 * sim.config.dt_ns
+    sim.submit(overflow)
+    immediate = command(now)
+    immediate.duration_ns = sim.config.dt_ns
+    immediate.header.source_id = source_id("other")
+    sim.submit(immediate)
+    sim._apply_commands()
+    assert sim.status()["accepted_commands"] == 1
+    assert sim.status()["rejected_commands"] == 1
+
+    sim._step()
+    sim._apply_commands()
+    assert sim.status()["accepted_commands"] == MAX_QUEUED_COMMANDS + 1
 
 
 @pytest.mark.parametrize("gap_steps", [0, 1])

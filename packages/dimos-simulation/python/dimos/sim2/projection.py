@@ -43,7 +43,6 @@ from dimos.sim2.state import (
     WORLD,
     WorldMirror,
     body_rows,
-    entity_id,
     entity_paths,
     source_id,
     wall_time_ns,
@@ -103,7 +102,6 @@ class DeviceState:
         self._body_indices: dict[int, int] = {}
         self._joint_indices: dict[int, int] = {}
         self._members: dict[str, list[int]] = {}
-        self._paths: dict[str, str] = {}
         self._owners: dict[int, int] = {}
         self._layout: bytes | None = None
         self._last: dict[tuple[int, str], bytes] = {}
@@ -126,7 +124,6 @@ class DeviceState:
         self._members.clear()
         self._owners = {WORLD: WORLD}
         paths = entity_paths(packet)
-        self._paths.clear()
         self._last.clear()
         for name, body, joint_ids, robot, odom in cbor2.loads(layout):
             i = len(self.entities)
@@ -152,7 +149,6 @@ class DeviceState:
                 j = len(self.entities)
                 self.entities[j] = Entity(path)
                 self.ids[path] = j
-                self._paths[path] = canonical
                 self._joint_indices[j] = joint
                 self._members[name].append(j)
         self._layout = layout
@@ -172,6 +168,7 @@ class DeviceState:
             if (
                 previous is None
                 or layout != self._layout
+                or previous.header.source_id != packet.header.source_id
                 or previous.model_revision != packet.model_revision
                 or [b.entity_id for b in previous.bodies] != [b.entity_id for b in packet.bodies]
                 or [j.entity_id for j in previous.joints] != [j.entity_id for j in packet.joints]
@@ -274,8 +271,10 @@ class DeviceState:
                 raise RuntimeError("joint commands need a complete acquisition")
             h = state.header
             self._sequence += 1
-            names = [self._paths[f"{target.entity}/{name}"] for name in target.names]
-            rows = interfaces(target, names)
+            indices = [
+                self._joint_indices[self.ids[f"{target.entity}/{name}"]] for name in target.names
+            ]
+            rows = interfaces(target, [state.joints[i].entity_id for i in indices])
             return SimActions(
                 header=SampleHeader(
                     time_ns=h.time_ns,
@@ -302,22 +301,22 @@ class JointTargets:
     kd: tuple[float, ...] | None = None
 
 
-def interfaces(target: JointTargets, names: list[str]) -> list[JointCommand]:
+def interfaces(target: JointTargets, joint_ids: list[int]) -> list[JointCommand]:
     fields = ("position", "velocity", "effort", "kp", "kd")
     values = {}
     for field_name in fields:
         data = getattr(target, field_name)
         if data is not None:
-            if len(data) != len(names) or not np.isfinite(data).all():
+            if len(data) != len(joint_ids) or not np.isfinite(data).all():
                 raise ValueError(f"{field_name} requires one finite value per joint")
             values[field_name] = data
     return [
         JointCommand(
-            joint_id=entity_id(name),
+            joint_id=joint_id,
             **{
                 field_name: values[field_name][i] if field_name in values else math.nan
                 for field_name in fields
             },
         )
-        for i, name in enumerate(names)
+        for i, joint_id in enumerate(joint_ids)
     ]

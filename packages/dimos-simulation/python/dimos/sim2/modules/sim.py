@@ -50,6 +50,7 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 WARNING_INTERVAL_S = 5.0
 MAX_ACTION_LOOKAHEAD_NS = 10_000_000_000
+MAX_QUEUED_COMMANDS = 256
 
 
 class SimConfig(SceneConfig):
@@ -92,7 +93,7 @@ class SimModule(Module):
         self._observations: Queue[WorldState] = Queue(4)
         self._published: WorldState | None = None
         self._ready: Future[None] = Future()
-        self._commands: Queue[SimActions] = Queue(256)
+        self._commands: Queue[SimActions] = Queue(MAX_QUEUED_COMMANDS)
         self._pending: list[SimActions] = []
         self._operations: Queue[tuple[str, tuple[Any, ...], Future[Any]]] = Queue(32)
         self._done = threading.Event()
@@ -263,7 +264,8 @@ class SimModule(Module):
         )
 
     def _apply_commands(self) -> None:
-        for _ in range(256 - len(self._pending)):
+        # A full future schedule must not block commands due this step.
+        for _ in range(MAX_QUEUED_COMMANDS):
             try:
                 self._pending.append(self._commands.get_nowait())
             except Empty:
@@ -285,6 +287,8 @@ class SimModule(Module):
                 if command.apply_at_ns > self._time_ns:
                     if command.apply_at_ns - self._time_ns > MAX_ACTION_LOOKAHEAD_NS:
                         raise ValueError("command scheduled too far ahead")
+                    if len(self._pending) >= MAX_QUEUED_COMMANDS:
+                        raise ValueError("future command queue is full")
                     self._pending.append(command)
                     continue
                 expires_ns = command.apply_at_ns + command.duration_ns
