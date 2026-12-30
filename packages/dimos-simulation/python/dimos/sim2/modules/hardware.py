@@ -24,7 +24,7 @@ from scipy.spatial.transform import Rotation
 from dimos.core.stream import In
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mount
 from dimos.msgs.geometry_msgs.Transform import Transform
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.description import joint_paths
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import (

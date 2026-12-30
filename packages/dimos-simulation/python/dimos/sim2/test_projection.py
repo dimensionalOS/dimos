@@ -20,9 +20,9 @@ from typing import Any
 
 import numpy as np
 
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.projection import LAYOUT, DeviceState, JointTargets, property_row
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import (

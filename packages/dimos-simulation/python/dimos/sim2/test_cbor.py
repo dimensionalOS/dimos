@@ -15,11 +15,11 @@
 import cbor2
 import pytest
 
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.sim2.cbor import validate_cbor_entries
 from dimos.sim2.state import hashed_id
 

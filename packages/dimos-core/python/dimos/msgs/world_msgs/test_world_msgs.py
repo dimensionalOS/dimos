@@ -30,7 +30,8 @@ from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.JointState import JointState
 from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.raw.world_msgs.WorldState import WorldState as LCMWorldState
+from dimos.msgs.world_msgs.WorldState import WorldState
 
 MEASURED_SEC, MEASURED_NSEC = 1_800_000_000, 123_456_789
 TIME_NS = 2_500_000_000
@@ -168,6 +169,55 @@ def test_incremental_world_state_with_one_joint_round_trips() -> None:
         1.4,
         -11.0,
     )
+
+
+def test_rows_match_the_generated_decoder() -> None:
+    encoded = complete_world_state().lcm_encode()
+    decoded = LCMWorldState.lcm_decode(encoded)
+    bodies, joints = WorldState.rows(encoded)
+
+    (base,) = decoded.bodies
+    (row,) = bodies
+    pose, velocity, acceleration = base.pose, base.velocity, base.acceleration
+    expected = [base.entity_id, pose.position.x, pose.position.y, pose.position.z]
+    expected += [pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w]
+    for twist in (velocity, acceleration):
+        expected += [twist.linear.x, twist.linear.y, twist.linear.z]
+        expected += [twist.angular.x, twist.angular.y, twist.angular.z]
+    flat = [row["entity_id"]]
+    flat += [row["pose"]["position"][axis] for axis in "xyz"]
+    flat += [row["pose"]["orientation"][axis] for axis in "xyzw"]
+    for twist in ("velocity", "acceleration"):
+        flat += [row[twist][part][axis] for part in ("linear", "angular") for axis in "xyz"]
+    assert flat == expected
+    assert [tuple(joint) for joint in joints.tolist()] == [
+        (j.entity_id, j.position, j.velocity, j.effort) for j in decoded.joints
+    ]
+
+
+def test_rows_of_an_empty_world_state_are_empty() -> None:
+    bodies, joints = WorldState.rows(WorldState(header=sample_header(sequence=0)).lcm_encode())
+    assert (len(bodies), len(joints)) == (0, 0)
+
+
+def test_fast_decode_matches_the_generated_decoder() -> None:
+    encoded = complete_world_state().lcm_encode()
+    fast, generated = WorldState.lcm_decode(encoded), LCMWorldState.lcm_decode(encoded)
+    assert isinstance(fast, WorldState)
+    for name in ("model_revision", "incremental", "base_sequence", "bodies_length"):
+        assert getattr(fast, name) == getattr(generated, name)
+    assert (fast.timestamp.sec, fast.timestamp.nsec) == (MEASURED_SEC, MEASURED_NSEC)
+    assert (fast.header.time_ns, fast.header.source_id, fast.header.sequence) == (
+        TIME_NS,
+        SOURCE_ID,
+        42,
+    )
+    assert [b.lcm_encode() for b in fast.bodies] == [b.lcm_encode() for b in generated.bodies]
+    assert [j.lcm_encode() for j in fast.joints] == [j.lcm_encode() for j in generated.joints]
+    assert [(o.entity_id, o.key, bytes(o.value)) for o in fast.cbor_observations] == [
+        (o.entity_id, o.key, bytes(o.value)) for o in generated.cbor_observations
+    ]
+    assert fast.lcm_encode() == encoded
 
 
 def test_sim_actions_round_trips_with_ids() -> None:

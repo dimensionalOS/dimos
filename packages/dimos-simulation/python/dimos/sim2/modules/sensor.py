@@ -22,7 +22,7 @@ from dimos.core.coordination.blueprints import Blueprint
 from dimos.core.core import rpc
 from dimos.core.stream import In
 from dimos.hardware.hardware_module import HardwareModule, Mount
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.devices import on_mount
 from dimos.sim2.projection import DeviceState
 from dimos.sim2.protocols.devices import SimulatedWorldSpec

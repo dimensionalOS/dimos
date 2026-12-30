@@ -16,7 +16,7 @@
 
 import math
 
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 
 
 class Acquisition:
@@ -24,18 +24,17 @@ class Acquisition:
         if not math.isfinite(hz) or hz <= 0:
             raise ValueError("sensor rate must be finite and positive")
         self.period_ns = round(1e9 / hz)
-        self.clock_id: int | None = None
         self.last_ns = -1
         self.next_ns = 0
 
     def due(self, header: SampleHeader) -> bool:
         if header.time_ns < 0:
             raise ValueError("negative acquisition time")
-        # A new clock (a restarted simulator) starts its own timeline.
-        if header.clock_id != self.clock_id:
-            self.clock_id, self.last_ns, self.next_ns = header.clock_id, -1, 0
-        if header.time_ns <= self.last_ns:
+        if header.time_ns == self.last_ns:
             return False
+        # Time going back is a restarted simulator, which starts its own timeline.
+        if header.time_ns < self.last_ns:
+            self.next_ns = 0
         self.last_ns = header.time_ns
         if header.time_ns < self.next_ns:
             return False
