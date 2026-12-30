@@ -21,12 +21,13 @@ import numpy as np
 
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.sim2.projection import public_measurement
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.sampling import Acquisition, same_acquisition
+from dimos.sim2.state import entity_id, entity_paths
 
 
 @dataclass(frozen=True)
@@ -71,25 +72,28 @@ class SimJointEncoderModule(Module):
             return self._last
         if not self._sampling.due(truth.header):
             return None
-        joints = truth.joint_truth
-        names = joints.name if c.joints is None else c.joints
-        indices = (
-            list(range(len(names))) if c.joints is None else [joints.name.index(n) for n in names]
-        )
-        position = np.asarray(joints.position)[indices] + c.offset
+        if c.joints is None:
+            paths = entity_paths(truth)
+            joints = truth.joints
+            names = [paths[j.entity_id] for j in joints]
+        else:
+            by_id = {j.entity_id: j for j in truth.joints}
+            names = list(c.joints)
+            joints = [by_id[entity_id(name)] for name in names]
+        position = np.array([j.position for j in joints]) + c.offset
         # Give encoders a distinct stream from the IMU at the same seed and tick.
         seed = np.random.SeedSequence(
-            [c.seed, truth.header.epoch, truth.header.time_ns], spawn_key=(1,)
+            [c.seed, truth.header.sequence, truth.header.time_ns], spawn_key=(1,)
         )
         rng = np.random.default_rng(seed)
-        position += rng.normal(0, c.noise_std, len(indices))
+        position += rng.normal(0, c.noise_std, len(joints))
         if c.resolution:
             position = np.round(position / c.resolution) * c.resolution
         # Velocity is an explicitly ideal encoder channel; effort is NOT measured.
         sample = JointState(
-            name=list(names),
+            name=names,
             position=position.tolist(),
-            velocity=np.asarray(joints.velocity)[indices].tolist(),
+            velocity=[j.velocity for j in joints],
             effort=[],
             ts=truth.header.time_ns / 1e9,
         )

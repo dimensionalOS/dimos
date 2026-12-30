@@ -33,7 +33,7 @@ from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mounts
-from dimos.msgs.raw.control_msgs.ActionCommand import ActionCommand
+from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
@@ -46,7 +46,7 @@ from dimos.sim2.mujoco.world import compile_world
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import ODOM_FRAME, ROBOT, DeviceState, Entity, JointTargets
 from dimos.sim2.scene import LOGISTICS, TOY, layer_file, scene_usd, usd_layer
-from dimos.sim2.state import LINEAR_ACCELERATION, body_rows
+from dimos.sim2.state import LINEAR_ACCELERATION, body_rows, entity_id, wall_time_ns
 from dimos.utils.usd_utils.frames import usd_frame_names, usd_with_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace
 from dimos.utils.usd_utils.pxr import load_pxr
@@ -349,12 +349,12 @@ def test_held_free_base_needs_an_accepted_action_before_stepping(world, robot_mo
         assert backend.data.ctrl[backend.model.actuator("dog/neck").id] == 0.0
         target = JointTargets("dog", ("neck",), effort=(0.5,))
         packet = reader.action(target)
-        packet.valid_until_ns = packet.apply_at_ns
+        packet.duration_ns = 0
         module.submit(packet)
         module._apply_commands()
         module._step()
         np.testing.assert_array_equal(initial, backend.data.qpos)
-        module.submit(reader.action(target, valid_for_ns=5 * module.config.dt_ns))
+        module.submit(reader.action(target, duration_ns=5 * module.config.dt_ns))
         for _ in range(8):
             module._apply_commands()
             module._step()
@@ -381,7 +381,7 @@ def test_wall_corrections_never_shift_action_time_or_renew_old_sensor_packets(
         backend.advance(1)
         after = backend.frame()
         reader.apply(after)
-        assert reader.ts == after.acquired_at_wall_ns == clock.return_value
+        assert reader.ts == wall_time_ns(after) == clock.return_value
         assert after.header.time_ns - before.header.time_ns == round(backend.timestep * 1e9)
         assert (
             reader.action(JointTargets("dog", ("neck",), effort=(0.5,))).apply_at_ns
@@ -405,7 +405,7 @@ def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to
     assert _pose(seen, "crate")[:3] == pytest.approx([0, 2, 0.5])
     assert seen.time == pytest.approx(time.time(), abs=5.0)
 
-    # Velocity and acceleration come from MuJoCo, linear then angular in world axes, without gravity.
+    # Kinematic acceleration is zero at rest and g in free fall.
     model, data = backend.model, backend.data
     lifted = model.jnt_qposadr[model.body_jntadr[model.body("/scene/Geometry/crate").id]] + 2
     data.qpos[lifted] += 1.0
@@ -429,9 +429,9 @@ def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to
     assert crate.acceleration == pytest.approx(np.zeros(6), abs=1e-2)
 
     target = JointTargets("dog", ("neck",), effort=(0.5,))
-    packet = ActionCommand.lcm_decode(seen.action(target).lcm_encode())
-    assert packet.based_on_time_ns == round(data.time * 1e9)
-    assert list(packet.joint_commands[0].joint_names) == ["dog/neck"]
+    packet = SimActions.lcm_decode(seen.action(target).lcm_encode())
+    assert packet.header.time_ns == round(data.time * 1e9)
+    assert [row.joint_id for row in packet.joint_commands] == [entity_id("dog/neck")]
     backend.apply_action(packet.joint_commands, packet.cbor_commands)
     assert backend.data.ctrl[backend.model.actuator("dog/neck").id] == 0.5
 
@@ -489,7 +489,7 @@ def test_contact_sampling_preserves_trajectory_and_measures_current_capture(worl
             mujoco.mj_step(observed.model, observed.data)
             baseline.frame()
             state = observed.frame()
-            assert state.acquired_at_wall_ns == 1_000_000_000 + state.header.time_ns
+            assert wall_time_ns(state) == 1_000_000_000 + state.header.time_ns
             mirror.apply(state)
             np.testing.assert_array_equal(observed.data.qpos, baseline.data.qpos)
             np.testing.assert_array_equal(observed.data.qvel, baseline.data.qvel)
@@ -551,7 +551,7 @@ def test_scene_object_contacts_measure_support_independent_of_robot(
             for prop in plain.snapshot().cbor_observations
             if prop.key == CONTACT_STATE
         ]
-        assert contacts == ["scene/dog/toy/Geometry/base"]
+        assert contacts == [entity_id("scene/dog/toy/Geometry/base")]
         # The 20 cm crate drops from its initial 50 cm centre height onto the floor.
         assert snapshot.pose[2] == pytest.approx(0.1, abs=0.005)
         assert (

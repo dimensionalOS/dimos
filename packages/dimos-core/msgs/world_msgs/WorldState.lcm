@@ -1,28 +1,22 @@
 package world_msgs;
 
-// One acquisition, independent of publication time. A complete packet replaces
-// all rows. A change packet replaces named body, joint and property rows of the
-// exact base in this (clock_id, epoch, source_id, model_revision). Optional CBOR
-// properties use (entity_id, key). Layout changes require a complete packet.
+// Ground truth at one instant. Entity IDs are stable for a given source_id and model_revision.
 struct WorldState {
-    common_msgs.SampleHeader header;
-    // Unix nanoseconds at acquisition, including on incremental packets.
-    // Use header.time_ns for ordering and scheduling on the source clock.
-    int64_t acquired_at_wall_ns;
-    string model_revision;
+    // Unix time when the state was measured
+    std_msgs.Time timestamp;
+    // time_ns is the simulation time of the same measurement
+    SampleHeader header;
+    // First 8 bytes of the SHA-256 of the producer's scene text, as a big-endian signed int64
+    int64_t model_revision;
+    // True for a delta, false for a complete snapshot
     boolean incremental;
+    // Sequence this delta builds on
     int64_t base_sequence;
-
-    // One row of 19 doubles per body, measured at the body origin in world axes.
-    // xyz (m), quaternion xyzw, linear and angular velocity, linear and angular
-    // acceleration (SI). Linear acceleration includes gravity in free fall.
-    int32_t body_ids_length;
-    string body_ids[body_ids_length];
-    int32_t body_values_length;
-    double body_values[body_values_length];
-
-    // Scalar joints. Stamp matches header.time_ns. Effort is actuator-applied.
-    sensor_msgs.JointState joint_truth;
+    int32_t bodies_length;
+    BodyState bodies[bodies_length];
+    int32_t joints_length;
+    JointState joints[joints_length];
+    // Entity 0 is the world. Complete snapshots include a "path" CBOR text string for each entity.
     int32_t cbor_observations_length;
     CborObservation cbor_observations[cbor_observations_length];
 }

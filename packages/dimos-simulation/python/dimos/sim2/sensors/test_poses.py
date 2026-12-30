@@ -18,7 +18,7 @@ import threading
 import pytest
 from reactivex.subject import Subject
 
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule

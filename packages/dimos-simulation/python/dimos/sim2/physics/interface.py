@@ -21,17 +21,16 @@ from collections.abc import Mapping
 import time
 from typing import Protocol, runtime_checkable
 
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.control_msgs.CborCommand import CborCommand
-from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
-from dimos.msgs.raw.sensor_msgs.JointState import JointState
-from dimos.msgs.raw.std_msgs.Header import Header
-from dimos.msgs.raw.std_msgs.Time import Time
+from dimos.msgs.raw.world_msgs.BodyState import BodyState
+from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
+from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
+from dimos.msgs.raw.world_msgs.JointState import JointState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.devices import SimulatedRobot
-from dimos.sim2.state import Rows, validate_state
+from dimos.sim2.state import path_observations, timestamp, validate_state
 
 
 class PhysicsBackend(Protocol):
@@ -43,11 +42,11 @@ class PhysicsBackend(Protocol):
     def load(
         self, scene: UsdModel, dt_ns: int, gravity_world: tuple[float, float, float] = (0, 0, -9.81)
     ) -> None: ...
-    def read_bodies(self) -> Rows:
-        """Detached (len(body_ids), 19) rows in WorldState order."""
+    def read_bodies(self) -> list[BodyState]:
+        """Detached body states in body_ids order."""
         ...
 
-    def read_joints(self, joint_ids: tuple[str, ...]) -> JointState: ...
+    def read_joints(self, joint_ids: tuple[str, ...]) -> list[JointState]: ...
     def read_cbor_observations(self, acquired_at_wall_ns: int) -> list[CborObservation]: ...
     def apply_action(
         self, joint_commands: list[JointCommand], cbor_commands: list[CborCommand]
@@ -74,7 +73,7 @@ class MountedBackend(Protocol):
 def capture(
     backend: PhysicsBackend,
     header: SampleHeader,
-    revision: str,
+    revision: int,
     joint_ids: tuple[str, ...] = (),
     *,
     acquired_at_wall_ns: int | None = None,
@@ -84,22 +83,21 @@ def capture(
     if acquired_at_wall_ns is None:
         acquired_at_wall_ns = time.time_ns()
     bodies = backend.read_bodies()
-    joints = backend.read_joints(joint_ids or backend.joint_ids)
-    cbor_observations = backend.read_cbor_observations(acquired_at_wall_ns)
-    sec, nsec = divmod(header.time_ns, 1_000_000_000)
-    joints.header = Header(stamp=Time(sec=sec, nsec=nsec))
-    sample = WorldState(
-        header=header,
-        acquired_at_wall_ns=acquired_at_wall_ns,
-        model_revision=revision,
-        body_ids_length=len(bodies),
-        body_ids=list(backend.body_ids),
-        body_values_length=bodies.size,
-        body_values=bodies.ravel().tolist(),
-        joint_truth=joints,
-        cbor_observations_length=len(cbor_observations),
-        cbor_observations=cbor_observations,
+    selected = joint_ids or backend.joint_ids
+    joints = backend.read_joints(selected)
+    observations = path_observations(backend.body_ids + selected) + backend.read_cbor_observations(
+        acquired_at_wall_ns
     )
-
+    sample = WorldState(
+        timestamp=timestamp(acquired_at_wall_ns),
+        header=header,
+        model_revision=revision,
+        bodies_length=len(bodies),
+        bodies=bodies,
+        joints_length=len(joints),
+        joints=joints,
+        cbor_observations_length=len(observations),
+        cbor_observations=observations,
+    )
     validate_state(sample)
     return sample

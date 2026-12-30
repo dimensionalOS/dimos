@@ -32,6 +32,7 @@ from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.camera.config import CameraConfig, CameraRenderer
 from dimos.sim2.sensors.poses import PoseSensorConfig, _PoseSensorModule
 from dimos.sim2.sensors.sampling import Acquisition
+from dimos.sim2.state import wall_time_ns
 
 
 class CameraRenderConfig(PoseSensorConfig):
@@ -142,7 +143,7 @@ class CameraRenderModule(_PoseSensorModule):
         )
         if not due:
             return
-        stamp = sample.acquired_at_wall_ns / 1e9
+        stamp = wall_time_ns(sample) / 1e9
         due = self._fresh(due, stamp)
         if not due:
             return

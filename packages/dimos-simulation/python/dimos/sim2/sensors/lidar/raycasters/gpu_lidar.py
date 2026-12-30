@@ -34,7 +34,6 @@ from dimos.msgs.raw.std_msgs.Header import Header
 from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.sim2.geometry.poses import pose_array, poses_by_id
 from dimos.sim2.sensors.lidar.config import Raycaster
 from dimos.sim2.sensors.lidar.raycasters.native import load_extension, nix_build
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import Poses, RaySceneRaycaster
@@ -220,10 +219,13 @@ class GpuLidarSweep(LidarSweep):
             if state is None or stamp - state.header.time_ns > sensor.max_pose_gap_ns:
                 self._count("gaps")
                 return None
-            pose = pose_array(poses_by_id(state)[sensor.frame_id])
+            pose = self.sensor_pose(state)
             positions.append(pose[:3])
             rotations.append(Rotation.from_quat(pose[3:]).as_matrix().ravel())
             poses.append(self._gpu_raycaster.scene_poses(state))
+        sequence = next(
+            s.header.sequence for s in reversed(self._history) if s.header.time_ns <= start
+        )
         data = self.gpu.sweep(
             {
                 "steps": np.ascontiguousarray(steps, dtype=np.uint64),
@@ -232,7 +234,7 @@ class GpuLidarSweep(LidarSweep):
                 "sensor_pos": np.array(positions, dtype=np.float64),
                 "sensor_mat": np.array(rotations, dtype=np.float64),
                 "poses": poses,
-                "seed": (int(sensor.seed), int(self._epoch), int(start)),
+                "seed": (int(sensor.seed), int(sequence), int(start)),
                 "range_std": float(sensor.range_std),
                 "min_range": float(sensor.min_range),
                 "max_range": float(sensor.max_range),

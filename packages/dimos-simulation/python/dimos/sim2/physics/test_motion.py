@@ -16,7 +16,12 @@ import mujoco
 import numpy as np
 import pytest
 
-from dimos.sim2.state import ANGULAR_ACCELERATION, ANGULAR_VELOCITY, LINEAR_ACCELERATION
+from dimos.sim2.state import (
+    ANGULAR_ACCELERATION,
+    ANGULAR_VELOCITY,
+    LINEAR_ACCELERATION,
+    body_values,
+)
 
 
 def test_placing_a_body_preserves_physics_time(backend):
@@ -27,7 +32,9 @@ def test_placing_a_body_preserves_physics_time(backend):
 
 def test_free_fall_motion_contains_gravity(backend):
     backend.place("world/world/box_mount/box/box", (0, 0, 2, 0, 0, 0, 1))
-    motion = backend.read_bodies()[backend.body_ids.index("world/world/box_mount/box/box")]
+    motion = body_values(backend.read_bodies())[
+        backend.body_ids.index("world/world/box_mount/box/box")
+    ]
     assert motion[LINEAR_ACCELERATION] == pytest.approx([0, 0, -9.81], abs=1e-8)
     assert np.linalg.norm(motion[LINEAR_ACCELERATION]) > 9
 
@@ -39,7 +46,7 @@ def test_offset_frame_acceleration_includes_rotation(backend):
     backend.data.qfrc_applied[dof] = 1
     mujoco.mj_forward(backend.model, backend.data)
     angular_acceleration = backend.data.qacc[dof]
-    motion = backend.read_bodies()[
+    motion = body_values(backend.read_bodies())[
         backend.body_ids.index("world/world/door_mount/door/base/panel/imu")
     ]
     assert motion[ANGULAR_VELOCITY] == pytest.approx([0, 0, 2])
@@ -54,7 +61,7 @@ def test_complete_rows_match_native_queries_for_world_and_robot_welds(backend):
     model.opt.gravity[:] = [1.0, -0.5, -9.0]
     data.qvel[:] = np.linspace(-0.06, 0.06, model.nv)
     mujoco.mj_forward(model, data)
-    result = backend.read_bodies()
+    result = body_values(backend.read_bodies())
     assert len(result) == model.nbody - 1
     assert (model.body_weldid[1:] == 0).any()
     assert ((model.body_weldid[1:] != 0) & (model.body_jntnum[1:] == 0)).any()

@@ -20,6 +20,7 @@ from dimos.msgs.raw.sensor_msgs.JointState import JointState as WireJointState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.sim2.sensors.encoder.modules.encoder import EncoderConfig, SimJointEncoderModule
+from dimos.sim2.state import entity_id
 
 pytestmark = pytest.mark.self_hosted  # Joint truth is acquired from a real USD physics scene.
 
@@ -64,16 +65,29 @@ async def test_rate_warning_counts_encoder_outputs_rather_than_input_observation
     assert warning.call_args.kwargs["published"] == 10
 
 
-def test_encoder_can_select_the_complete_runtime_layout(poses):
+def test_encoder_can_select_the_complete_runtime_layout(poses, backend):
     encoder = SimJointEncoderModule(sensor=EncoderConfig(joints=None))
     try:
         truth = poses()
         measured = encoder.measure(truth)
-        assert measured.name == truth.joint_truth.name
-        assert measured.position == pytest.approx(truth.joint_truth.position)
-        assert measured.velocity == pytest.approx(truth.joint_truth.velocity)
+        assert measured.name == list(backend.joint_ids)
+        assert measured.position == pytest.approx([j.position for j in truth.joints])
+        assert measured.velocity == pytest.approx([j.velocity for j in truth.joints])
     finally:
         encoder.dispose()
+
+
+def test_selected_encoder_uses_numeric_id_across_wire_and_row_permutation(poses, encoder):
+    truth = poses()
+    joint = next(
+        j for j in truth.joints if j.entity_id == entity_id(encoder.config.sensor.joints[0])
+    )
+    joint.position = 0.3
+    joint.velocity = 0.4
+    truth.joints.reverse()
+    sample = encoder.measure(type(truth).lcm_decode(truth.lcm_encode()))
+    assert sample.position == pytest.approx([0.31])
+    assert sample.velocity == pytest.approx([0.4])
 
 
 def test_encoder_wire_stamp_matches_physics_tick(poses, encoder):
@@ -88,7 +102,9 @@ def test_encoder_noise_is_independent_of_the_imu_stream(poses):
     try:
         truth = poses()
         sample = encoder.measure(truth)
-        gyro_noise = np.random.default_rng([0, truth.header.epoch, truth.header.time_ns]).normal()
-        assert sample.position[0] - truth.joint_truth.position[0] != pytest.approx(gyro_noise)
+        gyro_noise = np.random.default_rng(
+            [0, truth.header.sequence, truth.header.time_ns]
+        ).normal()
+        assert sample.position[0] - truth.joints[0].position != pytest.approx(gyro_noise)
     finally:
         encoder.dispose()

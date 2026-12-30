@@ -16,19 +16,37 @@
 
 import mujoco
 import numpy as np
+from numpy.typing import NDArray
 
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
-from dimos.sim2.state import ORIENTATION, body_rows
+from dimos.sim2.geometry.poses import pose_array
+from dimos.sim2.state import entity_id
+
+
+def scene_poses(
+    sample: WorldState, revision: int, ids: tuple[int, ...], *, tolerance: float = 1e-6
+) -> NDArray[np.float64]:
+    """Gather the poses of a full acquisition in the renderer's model order."""
+    if sample.incremental or sample.model_revision != revision:
+        raise ValueError("body pose sample does not match the resolved scene")
+    poses = {body.entity_id: body.pose for body in sample.bodies}
+    if len(poses) != len(sample.bodies) or poses.keys() != set(ids):
+        raise ValueError("body pose sample does not match the resolved scene")
+    rows = np.array([pose_array(poses[key]) for key in ids]).reshape(-1, 7)
+    if not np.isfinite(rows).all() or not np.allclose(
+        np.linalg.norm(rows[:, 3:], axis=1), 1, atol=tolerance
+    ):
+        raise ValueError("invalid body pose")
+    return rows
 
 
 class MujocoGeometry:
-    def __init__(self, model: mujoco.MjModel, revision: str) -> None:
+    def __init__(self, model: mujoco.MjModel, revision: int) -> None:
         self.model = model
         self.data = mujoco.MjData(model)
         self.revision = revision
         self.body_ids = tuple(model.body(i).name for i in range(1, model.nbody))
-        self._layout: tuple[str, ...] | None = None
-        self._order: list[int] = []
+        self.entity_ids = tuple(entity_id(name) for name in self.body_ids)
         self.mocap_ids = np.asarray(
             [model.body(name).mocapid[0] for name in self.body_ids], dtype=int
         )
@@ -58,20 +76,7 @@ class MujocoGeometry:
             model.geom_group[i] = 3 if hidden else 0
 
     def set_poses(self, sample: WorldState) -> None:
-        if sample.incremental or sample.model_revision != self.revision:
-            raise ValueError("body pose sample does not match the resolved scene")
-        layout = tuple(sample.body_ids)
-        if self._layout != layout:
-            index = {name: i for i, name in enumerate(layout)}
-            if len(layout) != len(self.body_ids) or index.keys() != set(self.body_ids):
-                raise ValueError("body pose sample does not match the resolved scene")
-            self._order = [index[n] for n in self.body_ids]
-            self._layout = layout
-        values = body_rows(sample)[self._order, :7]
-        if not np.isfinite(values).all() or not np.allclose(
-            np.linalg.norm(values[:, ORIENTATION], axis=1), 1, atol=1e-6
-        ):
-            raise ValueError("invalid body pose")
+        values = scene_poses(sample, self.revision, self.entity_ids)
         self.data.mocap_pos[self.mocap_ids] = values[:, :3]
         self.data.mocap_quat[self.mocap_ids] = values[:, [6, 3, 4, 5]]
         self.data.time = sample.header.time_ns / 1e9

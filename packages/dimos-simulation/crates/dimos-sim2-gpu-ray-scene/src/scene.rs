@@ -84,7 +84,7 @@ pub struct Sweep<'a> {
     pub sensor_pos: &'a [Vec3],
     pub sensor_mat: &'a [Mat3],
     pub poses: &'a [Poses],
-    /// The sweep's random stream: a seed, an epoch, a stamp.
+    /// The sweep's random stream: a seed, the starting sample's sequence, a stamp.
     pub seed: [u64; 3],
     /// Extra range noise (sim2's range_std) and the published range limits.
     pub range_std: f64,

@@ -12,50 +12,26 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from pathlib import Path
 
 import numpy as np
 import pytest
 
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
-import dimos.sim2.description
 from dimos.sim2.description import scene_revision
 from dimos.sim2.geometry.mujoco import build_scene
+from dimos.sim2.physics.interface import capture
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster, take_world_meshes
+from dimos.sim2.state import source_id
 
 pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.
 
 
-@pytest.fixture
-def pushers() -> tuple[UsdModel, WorldState]:
-    pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
-    world = UsdModel.from_file(
-        Path(dimos.sim2.description.__file__).parent / "fixtures" / "pushers.usda"
-    )
-    backend = MujocoBackend()
-    backend.load(world, 2_000_000)
-    try:
-        bodies = backend.read_bodies()
-        sample = WorldState(
-            header=SampleHeader(clock_id="test", source_id="sim/observations", frame_id="world"),
-            model_revision=scene_revision(world),
-            body_ids_length=len(bodies),
-            body_ids=list(backend.body_ids),
-            body_values_length=bodies.size,
-            body_values=bodies.ravel().tolist(),
-            joint_truth=backend.read_joints(backend.joint_ids),
-        )
-    finally:
-        backend.close()
-    return world, sample
-
-
-def test_rust_rays_hit_what_mujocos_rays_hit(pushers):
-    world, sample = pushers
+def test_rust_rays_hit_what_mujocos_rays_hit(world, poses):
+    sample = poses()
     rng = np.random.default_rng(0)
     directions = rng.normal(size=(5000, 3))
     directions /= np.linalg.norm(directions, axis=1, keepdims=True)
@@ -74,8 +50,8 @@ def test_rust_rays_hit_what_mujocos_rays_hit(pushers):
     assert np.abs(rust[both] - reference[both]).max() < 1e-4
 
 
-def test_a_cast_leaves_out_only_bodies_the_scene_does_not_see(pushers):
-    world, sample = pushers
+def test_a_cast_leaves_out_only_bodies_the_scene_does_not_see(world, poses):
+    sample = poses()
     caster = RaySceneRaycaster()
     caster.load(world)
     caster.set_poses(sample)
@@ -186,15 +162,6 @@ def _resting(world: UsdModel) -> WorldState:
     backend = MujocoBackend()
     backend.load(world, 2_000_000)
     try:
-        bodies = backend.read_bodies()
-        return WorldState(
-            header=SampleHeader(clock_id="test", source_id="sim/observations", frame_id="world"),
-            model_revision=scene_revision(world),
-            body_ids_length=len(bodies),
-            body_ids=list(backend.body_ids),
-            body_values_length=bodies.size,
-            body_values=bodies.ravel().tolist(),
-            joint_truth=backend.read_joints(backend.joint_ids),
-        )
+        return capture(backend, SampleHeader(source_id=source_id("test")), scene_revision(world))
     finally:
         backend.close()
