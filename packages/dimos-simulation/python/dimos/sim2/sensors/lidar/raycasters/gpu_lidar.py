@@ -32,9 +32,9 @@ from dimos.msgs.raw.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
 from dimos.msgs.raw.sensor_msgs.PointField import PointField
 from dimos.msgs.raw.std_msgs.Header import Header
 from dimos.msgs.raw.std_msgs.Time import Time
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.sim2.geometry.poses import pose_array, poses_by_id
+from dimos.msgs.world_msgs.WorldState import WorldState
+from dimos.sim2.sensors.lidar.body_poses import pose_array, poses_by_id
 from dimos.sim2.sensors.lidar.config import Raycaster
 from dimos.sim2.sensors.lidar.raycasters.native import load_extension, nix_build
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import Poses, RaySceneRaycaster
@@ -232,7 +232,8 @@ class GpuLidarSweep(LidarSweep):
                 "sensor_pos": np.array(positions, dtype=np.float64),
                 "sensor_mat": np.array(rotations, dtype=np.float64),
                 "poses": poses,
-                "seed": (int(sensor.seed), int(self._epoch), int(start)),
+                # The renderer takes three seed words; the middle one held the run count, which no longer varies.
+                "seed": (int(sensor.seed), 0, int(start)),
                 "range_std": float(sensor.range_std),
                 "min_range": float(sensor.min_range),
                 "max_range": float(sensor.max_range),

@@ -21,6 +21,7 @@ from functools import partial
 from typing import Any
 
 import numpy as np
+from numpy.typing import NDArray
 from pydantic import Field, model_validator
 from reactivex.disposable import Disposable
 from scipy.spatial.transform import Rotation
@@ -30,8 +31,11 @@ from dimos.core.stream import Out
 from dimos.m20_sim2.constants import AIRY_IMU_HZ
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.msgs.world_msgs.WorldState import WorldState
+from dimos.robot.assets.model import UsdModel
+from dimos.sim2.constants import NS_PER_SECOND
+from dimos.sim2.description import sensor_gravity
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
 from dimos.sim2.sensors.lidar.config import LidarConfig
@@ -39,10 +43,11 @@ from dimos.sim2.sensors.lidar.modules.lidar import LidarDeviceConfig, SimLidarDe
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import (
     ANGULAR_VELOCITY,
-    BODY_WIDTH,
     LINEAR_ACCELERATION,
     ORIENTATION,
     body_names,
+    body_rows,
+    measured_ns,
 )
 from dimos.simulation.sensors.airy import pattern as airy
 from dimos.simulation.sensors.airy.lidar import RETURNS
@@ -105,14 +110,18 @@ class M20AirySim(SimLidarDevice):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._imu_sampling = Acquisition(self.config.imu_hz)
-        self._gravity_world = np.zeros(3)
+        self._gravity_world: NDArray[np.float64] | None = None
 
-    @rpc
-    def build(self) -> None:
-        super().build()
-        self._gravity_world = np.asarray(
-            self._simulation.simulation_config()["sim_gravity_world"], dtype=float
-        )
+    def gravity_world(self) -> NDArray[np.float64]:
+        """The gravity the Airy's IMU believes in (its prim's, default the scene's), read once the simulated world is up."""
+        if self._gravity_world is None:
+            gravity = sensor_gravity(
+                self.config.usd,
+                self.config.sensor.frame_id,
+                lambda: UsdModel.from_layer(self._simulation.get_world_usd()),
+            )
+            self._gravity_world = np.asarray(gravity, dtype=float)
+        return self._gravity_world
 
     @rpc
     def start(self) -> None:
@@ -126,11 +135,10 @@ class M20AirySim(SimLidarDevice):
 
     def _imu_sample(self, truth: WorldState) -> Imu:
         frame = self.tf_frames[self.config.sensor.frame_id]
-        start = body_names(truth).index(frame) * BODY_WIDTH
-        row = np.asarray(truth.body_values[start : start + BODY_WIDTH])
+        row = body_rows(truth)[body_names(truth).index(frame)]
         rotation = Rotation.from_quat(row[ORIENTATION]).as_matrix()
         gyro = rotation.T @ row[ANGULAR_VELOCITY]
-        accel = rotation.T @ (row[LINEAR_ACCELERATION] - self._gravity_world)
+        accel = rotation.T @ (row[LINEAR_ACCELERATION] - self.gravity_world())
         return Imu(
             angular_velocity=Vector3(*gyro),
             linear_acceleration=Vector3(*accel),
@@ -138,5 +146,5 @@ class M20AirySim(SimLidarDevice):
             frame_id=frame,
             # The Airy's IMU has no attitude estimate.
             orientation_covariance=[-1.0] + [0.0] * 8,
-            ts=truth.acquired_at_wall_ns / 1e9,
+            ts=measured_ns(truth) / NS_PER_SECOND,
         )

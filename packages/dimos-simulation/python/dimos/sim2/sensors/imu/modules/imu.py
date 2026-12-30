@@ -23,13 +23,14 @@ from pydantic import ConfigDict, TypeAdapter, model_validator
 from pydantic.dataclasses import dataclass
 from scipy.spatial.transform import Rotation
 
-from dimos.core.core import rpc
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.msgs.world_msgs.WorldState import WorldState
+from dimos.robot.assets.model import UsdModel
+from dimos.sim2.description import sensor_gravity
 from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.publication import PublicationRate
@@ -38,10 +39,10 @@ from dimos.sim2.sensors.model import sensor_model
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import (
     ANGULAR_VELOCITY,
-    BODY_WIDTH,
     LINEAR_ACCELERATION,
     ORIENTATION,
     body_names,
+    body_rows,
 )
 
 
@@ -92,31 +93,31 @@ class SimImuModule(SimHardwareModule):
         ):
             raise ValueError("invalid IMU noise/calibration")
 
-    @rpc
-    def build(self) -> None:
-        super().build()
-        gravity = np.asarray(self._simulation.simulation_config()["sim_gravity_world"], dtype=float)
-        if gravity.shape != (3,) or not np.isfinite(gravity).all():
-            raise ValueError("simulation gravity must be a finite 3-vector")
-        self._gravity_world = gravity
+    def gravity_world(self) -> NDArray[np.float64]:
+        """The gravity this IMU believes in (its prim's, default the scene's), read once the simulated world is up."""
+        if self._gravity_world is None:
+            gravity = sensor_gravity(
+                self.config.usd,
+                self.config.sensor.frame_id,
+                lambda: UsdModel.from_layer(self._simulation.get_world_usd()),
+            )
+            self._gravity_world = np.asarray(gravity, dtype=float)
+        return self._gravity_world
 
     def measure(self, truth: WorldState) -> Imu | None:
         c = replace(self.config.sensor, frame_id=self.tf_frames[self.config.sensor.frame_id])
-        if self._gravity_world is None:
-            raise ValueError("IMU must be built before acquisition")
         if c.frame_id not in body_names(truth):
             raise ValueError(f"WorldState lacks configured IMU body: {c.frame_id}")
         if self._last is not None and same_acquisition(truth.header, self._last_header):
             return self._last
         if not self._sampling.due(truth.header):
             return None
-        start = body_names(truth).index(c.frame_id) * BODY_WIDTH
-        row = np.asarray(truth.body_values[start : start + BODY_WIDTH])
+        row = body_rows(truth)[body_names(truth).index(c.frame_id)]
         q = row[ORIENTATION]
         rotation = Rotation.from_quat(q).as_matrix()
         gyro = rotation.T @ row[ANGULAR_VELOCITY]
-        accel = rotation.T @ (row[LINEAR_ACCELERATION] - self._gravity_world)
-        rng = np.random.default_rng([c.seed, truth.header.epoch, truth.header.time_ns])
+        accel = rotation.T @ (row[LINEAR_ACCELERATION] - self.gravity_world())
+        rng = np.random.default_rng([c.seed, truth.header.time_ns])
         gyro += np.asarray(c.gyro_bias) + rng.normal(0, c.gyro_std, 3)
         accel += np.asarray(c.accel_bias) + rng.normal(0, c.accel_std, 3)
         sample = Imu(

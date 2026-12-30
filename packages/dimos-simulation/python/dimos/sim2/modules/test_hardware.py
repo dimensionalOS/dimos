@@ -18,9 +18,9 @@ from typing import Any
 import numpy as np
 
 from dimos.core.stream import Stream, Transport
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.modules.camera import SimCameraModule
 from dimos.sim2.state import BODY_WIDTH, hashed_id, named_world_state
@@ -56,13 +56,7 @@ def test_a_device_publishes_its_edges_without_reading_the_tf_stream():
         rows[:, 2] = np.arange(len(bodies))
         sample = named_world_state(
             WorldState(
-                header=SampleHeader(
-                    clock_id=hashed_id("test"),
-                    epoch=0,
-                    time_ns=0,
-                    source_id=hashed_id("test"),
-                    frame_id="world",
-                ),
+                header=SampleHeader(time_ns=0, source_id=hashed_id("test")),
                 model_revision=hashed_id("test"),
             ),
             bodies,

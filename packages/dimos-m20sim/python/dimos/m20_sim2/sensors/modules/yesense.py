@@ -22,7 +22,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.core.stream import Out
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.sensors.imu.modules.imu import ImuModuleConfig, SimImuModule
 
 

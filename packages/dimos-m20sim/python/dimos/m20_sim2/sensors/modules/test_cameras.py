@@ -19,13 +19,13 @@ import numpy as np
 import pytest
 
 from dimos.m20_sim2.sensors.modules.cameras import M20H264EncoderSim, m20_camera
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
 from dimos.sim2.sensors.sampling import Acquisition
-from dimos.sim2.state import hashed_id
+from dimos.sim2.state import unix_time
 
 
 def test_a_render_slower_than_the_camera_rate_is_still_published(mocker, request):
@@ -45,8 +45,8 @@ def test_a_render_slower_than_the_camera_rate_is_still_published(mocker, request
     clock.time.side_effect = [100.0, 100.5]
     clock.monotonic.return_value = 10.0
     sample = WorldState(
-        header=SampleHeader(clock_id=hashed_id("test"), time_ns=0),
-        acquired_at_wall_ns=100_000_000_000,
+        header=SampleHeader(time_ns=0),
+        timestamp=unix_time(100_000_000_000),
     )
     camera.acquire(sample)
     assert camera.renderer.render.call_count == 1

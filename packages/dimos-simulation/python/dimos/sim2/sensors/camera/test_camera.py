@@ -19,13 +19,14 @@ import mujoco
 import numpy as np
 import pytest
 
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer, normalize_legacy_lights
+from dimos.sim2.sensors.camera.renderers.mujoco_native import _NativeMujocoRenderer
 from dimos.sim2.state import named_world_state
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
@@ -207,9 +208,7 @@ def test_different_resolutions_keep_intrinsics_and_share_the_model(poses, make_r
 
 
 def test_any_pinhole_calibration_renders_where_its_camera_info_says(poses, make_renderer):
-    # The same view through an ordinary camera and through one with unequal focal
-    # lengths and an off-center principal point: every surface point one sees must
-    # be where the other's calibration puts it.
+    # Every surface point an ordinary camera sees is where a skewed, off-center calibration of the same view puts it.
     centered = view("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera")
     skewed = view(
         "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera",
@@ -263,7 +262,7 @@ def test_sensor_thread_can_capture_rgbd_and_close_without_a_main_thread_event_lo
         assert np.count_nonzero(depth > 0) > 100
 
     with ThreadPoolExecutor(max_workers=1) as executor:
-        executor.submit(capture).result(timeout=30)
+        executor.submit(capture).result()
 
 
 @pytest.mark.parametrize("distance", [0.25, 2.0, 10.0])
@@ -313,8 +312,7 @@ def test_depth_is_optical_axis_metres_and_matches_color_silhouette(mujoco_usd, d
         rgb, depth = renderer.render(sample, ("world/camera",))["world/camera"]
         valid = depth > 0
         assert valid.sum() > 1000
-        # A flat surface has constant Z even away from the principal point;
-        # Euclidean ray distance would increase toward its edges.
+        # A flat surface has constant Z everywhere; Euclidean ray distance would grow toward its edges.
         np.testing.assert_allclose(depth[valid], distance, atol=2e-4)
         assert depth[0, 0] == 0
         r, g, b = np.moveaxis(rgb.astype(float), -1, 0)
@@ -398,7 +396,7 @@ def test_cancel_stops_native_render_process_and_allows_reloading(world, poses):
         )
         process = renderer._process
         renderer.cancel()
-        process.wait(timeout=5)
+        process.wait()
         with pytest.raises(RuntimeError, match="closed"):
             renderer.render(
                 poses(), ("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera",)
@@ -465,7 +463,12 @@ def test_optical_frame_offset_under_an_articulated_housing_is_preserved(mujoco_u
         renderer.load(scene, (config,))
         original = renderer.render(sample, ("optical",))["optical"][1]
         assert original[30, 40] == pytest.approx(1.6, abs=1e-4)
-        sample.body_values[2] += 0.2
+        rows[0, 2] += 0.2
+        sample = named_world_state(
+            WorldState(header=SampleHeader(), model_revision=scene_revision(scene)),
+            list(backend.body_ids),
+            rows,
+        )
         moved = renderer.render(sample, ("optical",))["optical"][1]
         assert moved[30, 40] == pytest.approx(1.4, abs=1e-4)
         assert original[30, 40] == pytest.approx(1.6, abs=1e-4)
@@ -546,3 +549,48 @@ def test_cancellation_while_launching_reaps_the_child(world, mocker):
     process.terminate.assert_called_once()
     process.wait.assert_called_once()
     assert renderer.pid is None
+
+
+def lit_scene(light: str) -> UsdModel:
+    """A camera body and a floor under one authored light."""
+    return UsdModel.from_layer(f"""#usda 1.0
+    (defaultPrim = "world"; metersPerUnit = 1; upAxis = "Z")
+    def Xform "world" {{
+        def Xform "camera" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]) {{
+            bool physics:kinematicEnabled = true
+            float physics:mass = 1
+            float3 physics:diagonalInertia = (1, 1, 1)
+            def Camera "view" {{
+            }}
+        }}
+        def Cube "floor" {{
+            double size = 1
+        }}
+        {light}
+    }}
+    """)
+
+
+def test_an_orthographic_usd_camera_is_refused_at_load(mujoco_usd):
+    scene = lit_scene("")
+    stage_text = scene.usd.replace(
+        'def Camera "view" {', 'def Camera "view" {\n token projection = "orthographic"'
+    )
+    camera = CameraConfig("optical", usd_frame_id="world/camera/view")
+    renderer = _NativeMujocoRenderer()
+    with pytest.raises(ValueError, match="orthographic"):
+        renderer._load_geometry(UsdModel.from_layer(stage_text), (camera,))
+
+
+def test_lights_a_render_cannot_use_never_stop_it(mujoco_usd):
+    renderer = _NativeMujocoRenderer()
+    # MuJoCo has no cylinder light: a hidden one and a depth-only camera's scene both still load.
+    hidden = lit_scene('def CylinderLight "tube" {\n token visibility = "invisible"\n }')
+    renderer._load_geometry(hidden, (CameraConfig("optical", usd_frame_id="world/camera/view"),))
+    renderer.close()
+    shown = lit_scene('def CylinderLight "tube" {}')
+    depth_only = CameraConfig("optical", usd_frame_id="world/camera/view", color=False)
+    renderer._load_geometry(shown, (depth_only,))
+    renderer.close()
+    with pytest.raises(ValueError, match="CylinderLight"):
+        renderer._load_geometry(shown, (CameraConfig("optical", usd_frame_id="world/camera/view"),))

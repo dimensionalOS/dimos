@@ -26,7 +26,14 @@ from dimos.m20_sim2.sensors.modules.airy import M20AirySim, M20AirySimConfig
 from dimos.m20_sim2.sensors.modules.lidar_render import M20LidarRenderModule
 from dimos.sim2.conftest import backend, mujoco_usd, poses, world  # noqa: F401
 from dimos.sim2.sensors.lidar.airy import AiryScan
-from dimos.sim2.state import BODY_WIDTH, body_names
+from dimos.sim2.state import (
+    body_ids,
+    body_names,
+    body_rows,
+    joint_ids,
+    joint_rows,
+    world_state,
+)
 
 
 def lidar_frame(side):
@@ -77,9 +84,11 @@ def test_one_renderer_casts_both_airys_as_a_renderer_each_does(world, poses, req
     # Two sweeps, both lidars sliding along x, 2 ms a sample.
     for tick in range(101):
         sample = poses(tick * 2_000_000)
+        rows = body_rows(sample)
         for side in sides:
-            index = body_names(sample).index(lidar_frame(side))
-            sample.body_values[index * BODY_WIDTH] += tick * 0.002
+            rows[body_names(sample).index(lidar_frame(side)), 0] += tick * 0.002
+        joints, properties = joint_rows(sample), sample.cbor_observations
+        sample = world_state(sample, body_ids(sample), rows, joint_ids(sample), joints, properties)
         for module in (shared, *alone.values()):
             module.acquire(sample, latest=True)
     assert shared.statistics()["scene_loads"] == 1

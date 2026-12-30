@@ -1,35 +1,21 @@
 package world_msgs;
 
-// One acquisition, independent of publication time. A complete packet replaces
-// all rows. A change packet replaces listed body, joint and property rows of the
-// exact base in this (clock_id, epoch, source_id, model_revision). Optional CBOR
-// properties use (entity_id, key). Layout changes require a complete packet.
-// Entities are int64 ids (0 is the world) the producer assigns, stable within (clock_id, epoch, source_id, model_revision).
-// Each entity's name is its CborObservation with key "path" (a CBOR text string), in every complete packet, so a late listener can name everything from the next complete one.
+// A simulated world's state at one instant: its bodies, joints and extra keyed data, by entity id (0 is the world), ids staying the same for one source_id and model_revision.
 struct WorldState {
-    common_msgs.SampleHeader header;
-    // Unix nanoseconds at acquisition, including on incremental packets.
-    // Use header.time_ns for ordering and scheduling on the source clock.
-    int64_t acquired_at_wall_ns;
+    // Unix time the state was measured
+    std_msgs.Time timestamp;
+    SampleHeader header;
     // The first 8 bytes of the scene's sha256 (over whatever scene text the producer hashes), as a big-endian signed int64
     int64_t model_revision;
+    // True when only some entities are listed, false when all are
     boolean incremental;
+    // The sequence of the update this one builds on
     int64_t base_sequence;
-
-    // One row of 19 doubles per body, measured at the body origin in world axes.
-    // xyz (m), quaternion xyzw, linear and angular velocity, linear and angular
-    // acceleration (SI). Linear acceleration is without gravity: a body at rest reads 0.
-    int32_t body_ids_length;
-    int64_t body_ids[body_ids_length];
-    int32_t body_values_length;
-    double body_values[body_values_length];
-
-    // One row of 3 doubles per scalar joint: position (rad or m), velocity (rad/s or m/s) and effort (N*m or N, actuator-applied).
-    int32_t joint_ids_length;
-    int64_t joint_ids[joint_ids_length];
-    int32_t joint_values_length;
-    double joint_values[joint_values_length];
-
+    int32_t bodies_length;
+    BodyState bodies[bodies_length];
+    int32_t joints_length;
+    JointState joints[joints_length];
+    // Extra data per entity; an entity's name is its "path" key (a CBOR text string), listed for every entity when incremental is false
     int32_t cbor_observations_length;
     CborObservation cbor_observations[cbor_observations_length];
 }

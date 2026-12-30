@@ -26,7 +26,7 @@ from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion as LCMQuaternion
 from dimos.msgs.raw.nav_msgs.Path import Path as LCMPath
 from dimos.msgs.raw.std_msgs.Header import Header as LCMHeader
 from dimos.msgs.raw.std_msgs.Time import Time as LCMTime
-from dimos.types.timestamped import Timestamped
+from dimos.types.timestamped import Timestamped, split_timestamp
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -35,8 +35,7 @@ if TYPE_CHECKING:
 
 
 def sec_nsec(ts):  # type: ignore[no-untyped-def]
-    s = int(ts)
-    return [s, int((ts - s) * 1_000_000_000)]
+    return list(split_timestamp(ts))
 
 
 class Path(Timestamped):

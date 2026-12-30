@@ -21,8 +21,8 @@ from reactivex.disposable import Disposable
 
 from dimos.core.core import rpc
 from dimos.core.stream import Transport
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
@@ -148,7 +148,7 @@ class LidarRenderModule(_PoseSensorModule):
         # Every sample goes into every lidar's pose history; a sweep is cast once the queue is drained, and a lidar whose next sweep came due before then drops the older one.
         for frame, sweep in self._sweeps.items():
             self._publication_rates[frame].begin()
-            if sample.header.epoch > sweep.epoch:
+            if sweep.restarts_at(sample):
                 self._pending.pop(frame, None)
             start = sweep.due(sample)
             if start is not None:

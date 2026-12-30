@@ -21,9 +21,9 @@ import numpy as np
 
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.measurement import public_measurement, same_acquisition
 from dimos.sim2.sensors.sampling import Acquisition
@@ -77,9 +77,7 @@ class SimJointEncoderModule(Module):
         indices = list(range(len(names))) if c.joints is None else [paths.index(n) for n in names]
         position = rows[indices, 0] + c.offset
         # Give encoders a distinct stream from the IMU at the same seed and tick.
-        seed = np.random.SeedSequence(
-            [c.seed, truth.header.epoch, truth.header.time_ns], spawn_key=(1,)
-        )
+        seed = np.random.SeedSequence([c.seed, truth.header.time_ns], spawn_key=(1,))
         rng = np.random.default_rng(seed)
         position += rng.normal(0, c.noise_std, len(indices))
         if c.resolution:
