@@ -109,6 +109,8 @@ class UsdcamRenderer:
     contact_near: float | None = None
     # usdcam's fisheye cube faces at this times the lens's focal length (None: usdcam's 0.8); raise it toward 1 for full detail at the faces' middles, at more pixels drawn.
     fisheye_face_scale: float | None = None
+    # The worker draws a request while its caller handles the last one's images (about twice the frame rate, one frame later): render() hands back the request before. Off for a caller that needs the image of the poses it just sent (a test).
+    pipelined: bool = True
     # The body each camera rides is not drawn: a camera does not see its own housing (usdcam draws faces two-sided).
     hide_camera_bodies: bool = True
     # The worker binary; None: built from this checkout with ``build_command`` (or DIMOS_NATIVE_DIR's prebuilt).
@@ -176,6 +178,7 @@ class UsdcamRenderer:
             ],
             "look": self._look(),
             "cache_max_gb": self.cache_max_gb,
+            "pipelined": self.pipelined,
         }
         executable = self._executable()
         try:
@@ -208,7 +211,7 @@ class UsdcamRenderer:
                         )
                 finally:
                     os.close(answers_out)
-            logger.info("usdcam loaded the scene", usd=str(usd), **self._ask(request))
+            logger.info("usdcam loaded the scene", usd=str(usd), **self._ask(request)["loaded"])
         except BaseException:
             self.close()
             raise
@@ -239,8 +242,10 @@ class UsdcamRenderer:
             "views": views,
             "bodies": [[row[POSITION].tolist(), row[ORIENTATION].tolist()] for row in rows],
         }
-        self._ask(request)
-        return {name: (self._images[name].copy(), NO_DEPTH) for name in camera_ids}
+        names = list(self._cameras)
+        # Pipelined, the worker answers with the cameras of the request before this one, whose images it wrote.
+        drawn = [names[camera] for camera in self._ask(request)["drawn"]]
+        return {name: (self._images[name].copy(), NO_DEPTH) for name in drawn}
 
     def _view(self, name: str, poses: list[NDArray[np.float64]]) -> NDArray[np.float64]:
         """Camera ``name``'s world-from-USD-Camera-prim pose, its bodies at ``poses`` (in the worker's body order)."""
@@ -443,10 +448,10 @@ class UsdcamRenderer:
         line = answers.readline()
         if not line:
             raise RuntimeError(f"usdcam renderer exited ({process.wait()})")
-        answer = json.loads(line)
+        answer: dict[str, Any] = json.loads(line)
         if not answer.get("ok"):
             raise RuntimeError(f"usdcam renderer: {answer.get('error')}")
-        return dict(answer.get("loaded", {}))
+        return answer
 
     def cancel(self) -> None:
         self._cancelled.set()

@@ -120,6 +120,8 @@ class CameraRenderer(Protocol):
     a renderer without lens distortion draws the pinhole of the same intrinsics
     (its render module's camera_info then says so: CameraRenderConfig.draws_distortion).
     A renderer may also have ``build()``, which its render module calls in its build step, before start.
+    A renderer whose ``pipelined`` is True hands back, from each render, the images of the render call before it
+    (nothing from the first), and its module stamps them with that call's sample.
     """
 
     def load(self, scene: UsdModel, cameras: tuple[CameraConfig, ...]) -> None: ...

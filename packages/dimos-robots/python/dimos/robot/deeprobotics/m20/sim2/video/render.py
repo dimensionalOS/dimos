@@ -272,6 +272,8 @@ def main() -> None:
                 environment=args.environment or None,
                 look=json.loads(args.look),
                 hide_camera_bodies=False,
+                # Each video frame is the state just sent.
+                pipelined=False,
             )
         for renderer in renderers.values():
             # Closed however the render ends, a failed load or frame too.

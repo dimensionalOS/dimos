@@ -57,6 +57,9 @@ struct Load {
     look: Look,
     /// usdcam's cache cap, GB; None: usdcam's.
     cache_max_gb: Option<f64>,
+    /// A draw starts its frame and answers with the draw before's images, so the GPU draws while the caller sends.
+    #[serde(default)]
+    pipelined: bool,
 }
 
 /// Where a camera looks from, in the world.
@@ -86,8 +89,11 @@ struct Worker {
     cameras: Vec<Camera>,
     bodies: usize,
     pixels: File,
-    /// Each drawn camera's last image, reused frame to frame.
+    /// Each camera's last image, reused frame to frame.
     images: Vec<Vec<u8>>,
+    pipelined: bool,
+    /// Pipelined, the cameras of the draw whose frames are started and not yet handed back.
+    pending: Vec<usize>,
 }
 
 fn open(load: Load, pixels: File) -> Result<Worker, String> {
@@ -169,14 +175,17 @@ fn open(load: Load, pixels: File) -> Result<Worker, String> {
     Ok(Worker {
         loaded,
         renderers,
-        cameras: load.cameras,
         bodies: load.bodies.len(),
+        images: vec![Vec::new(); load.cameras.len()],
+        cameras: load.cameras,
         pixels,
-        images: Vec::new(),
+        pipelined: load.pipelined,
+        pending: Vec::new(),
     })
 }
 
-fn draw(worker: &mut Worker, draw: Draw) -> Result<(), String> {
+/// Draw `draw`'s cameras and write images into the pixel file: these draw's, or pipelined the draw before's (none on the first); the cameras written.
+fn draw(worker: &mut Worker, draw: Draw) -> Result<Vec<usize>, String> {
     if draw.bodies.len() != worker.bodies || draw.views.len() != draw.cameras.len() {
         return Err("a draw must pose every body and view every camera it names".into());
     }
@@ -209,23 +218,46 @@ fn draw(worker: &mut Worker, draw: Draw) -> Result<(), String> {
     }
     // Drawn in the renderers' order, every camera named in one Bevy update and one GPU submit.
     views.sort_by_key(|(camera, _)| *camera);
+    let cameras: Vec<usize> = views.iter().map(|(camera, _)| *camera).collect();
+    if worker.pipelined {
+        // A camera of the draw before that this one leaves out hands back its frame now; the others' come from render_all_into.
+        for &camera in worker
+            .pending
+            .iter()
+            .filter(|camera| !cameras.contains(camera))
+        {
+            worker.renderers[camera].flush_into(&mut worker.images[camera])?;
+        }
+    }
+    let mut images: Vec<Vec<u8>> = cameras
+        .iter()
+        .map(|&camera| std::mem::take(&mut worker.images[camera]))
+        .collect();
     let mut drawn: Vec<&mut Renderer> = worker
         .renderers
         .iter_mut()
         .enumerate()
-        .filter(|(index, _)| views.iter().any(|(camera, _)| camera == index))
+        .filter(|(index, _)| cameras.contains(index))
         .map(|(_, renderer)| renderer)
         .collect();
     let poses_of: Vec<(Vec3, Mat3)> = views.iter().map(|(_, pose)| *pose).collect();
-    let images = &mut worker.images;
-    images.resize_with(drawn.len(), Vec::new);
-    Renderer::render_all_into(&mut drawn, &poses_of, &poses, images)?;
-    for (renderer, image) in drawn.iter_mut().zip(images.iter_mut()) {
-        // The frame just started, waited for: a draw answers with the poses it was given, not the last ones.
-        renderer.flush_into(image)?;
+    Renderer::render_all_into(&mut drawn, &poses_of, &poses, &mut images)?;
+    if !worker.pipelined {
+        for (renderer, image) in drawn.iter_mut().zip(images.iter_mut()) {
+            // The frame just started, waited for: a draw answers with the poses it was given, not the last ones.
+            renderer.flush_into(image)?;
+        }
     }
-    for ((camera, _), rgb) in views.iter().zip(worker.images.iter()) {
-        let camera = *camera;
+    for (&camera, image) in cameras.iter().zip(images) {
+        worker.images[camera] = image;
+    }
+    let written = if worker.pipelined {
+        std::mem::replace(&mut worker.pending, cameras)
+    } else {
+        cameras
+    };
+    for &camera in &written {
+        let rgb = &worker.images[camera];
         let drawn_camera = &worker.cameras[camera];
         let size = drawn_camera.size;
         if rgb.len() != size {
@@ -239,13 +271,19 @@ fn draw(worker: &mut Worker, draw: Draw) -> Result<(), String> {
             .write_all_at(rgb, drawn_camera.offset as u64)
             .map_err(|error| format!("camera {camera}'s pixels: {error}"))?;
     }
-    Ok(())
+    Ok(written)
 }
 
+/// Answer a request: `{"ok": true}` with `result`'s fields, or `{"ok": false, "error": ...}`; whether to go on.
 fn answer(out: &mut impl Write, result: Result<serde_json::Value, String>) -> bool {
     let line = match &result {
-        Ok(serde_json::Value::Null) => serde_json::json!({"ok": true}),
-        Ok(found) => serde_json::json!({"ok": true, "loaded": found}),
+        Ok(fields) => {
+            let mut line = serde_json::json!({"ok": true});
+            if let (Some(line), Some(fields)) = (line.as_object_mut(), fields.as_object()) {
+                line.extend(fields.clone());
+            }
+            line
+        }
         Err(error) => serde_json::json!({"ok": false, "error": error}),
     };
     writeln!(out, "{line}").and_then(|()| out.flush()).is_ok() && result.is_ok()
@@ -271,7 +309,7 @@ fn main() {
             .map_err(|error| format!("load request: {error}"))
             .and_then(|load| open(load, pixels))
             .map(|opened| {
-                let loaded = opened.loaded.clone();
+                let loaded = serde_json::json!({"loaded": opened.loaded});
                 worker = Some(opened);
                 loaded
             }),
@@ -286,7 +324,7 @@ fn main() {
         let drawn = serde_json::from_str::<Draw>(&line)
             .map_err(|error| format!("draw request: {error}"))
             .and_then(|request| draw(&mut worker, request))
-            .map(|()| serde_json::Value::Null);
+            .map(|written| serde_json::json!({"drawn": written}));
         if !answer(&mut out, drawn) {
             std::process::exit(1);
         }

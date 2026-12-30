@@ -65,6 +65,8 @@ class CameraRenderModule(_PoseSensorModule):
         self._stats["publish_errors"] = 0
         self._cameras: dict[str, CameraConfig] = {}
         self._loaded: tuple[CameraConfig, ...] = ()
+        # A pipelined renderer's request still being drawn: its sample's stamp and cameras, sent with the images the next render hands back.
+        self._drawing: tuple[float, tuple[str, ...]] | None = None
         self._sampling: dict[str, Acquisition] = {}
         self._counts: dict[str, int] = {}
         self._publication_rates: dict[str, PublicationRate] = {}
@@ -234,6 +236,8 @@ class CameraRenderModule(_PoseSensorModule):
 
     def open_sensor(self, scene: UsdModel) -> None:
         self.renderer = self.config.renderer()
+        # A frame the closed renderer was still drawing is dropped with it.
+        self._drawing = None
         if self._done.is_set():
             return
         cameras = tuple(self._cameras.values())
@@ -250,14 +254,16 @@ class CameraRenderModule(_PoseSensorModule):
             self._stats["cameras"] = len(cameras)
             self._stats["scene_loads"] = self._stats.get("scene_loads", 0) + 1
 
-    def _fresh(self, names: tuple[str, ...], acquired: float) -> tuple[str, ...]:
-        """Check both sides of GPU work. Pipeline startup can consume a whole period."""
+    def _fresh(
+        self, names: tuple[str, ...], acquired: float, *, frames_late: int = 0
+    ) -> tuple[str, ...]:
+        """Check both sides of GPU work. Pipeline startup can consume a whole period; a pipelined renderer's image is ``frames_late`` periods older by design."""
         age = abs(time.time() - acquired)
         fresh: list[str] = []
         for name in names:
             camera = self._cameras[name]
             tolerance = camera.stamp_tolerance
-            if age <= (1 / camera.hz if tolerance is None else tolerance):
+            if age <= (1 / camera.hz if tolerance is None else tolerance) + frames_late / camera.hz:
                 fresh.append(name)
             else:
                 self.count("stale_images")
@@ -287,13 +293,21 @@ class CameraRenderModule(_PoseSensorModule):
             self._stats["batches"] = self._stats.get("batches", 0) + 1
         if elapsed > min(1 / self._cameras[name].hz for name in due):
             self.count("overruns")
+        frames_late = 0
+        if getattr(self.renderer, "pipelined", False) is True:
+            # A pipelined renderer hands back the request before this one: its images go out stamped with that request's sample, whose poses drew them.
+            (stamp, due), self._drawing = self._drawing or (stamp, ()), (stamp, due)
+            frames_late = 1
         if set(images) != set(due):
             raise ValueError("renderer must return exactly the requested cameras")
         for name in due:
             # Each camera is checked as it is sent: shutdown may have begun, and encoding earlier cameras takes time.
             if self._done.is_set():
                 return
-            if not self._fresh((name,), stamp):
+            # A pipelined frame's camera may have been dropped since it was requested.
+            if name not in self._cameras or not self._fresh(
+                (name,), stamp, frames_late=frames_late
+            ):
                 continue
             try:
                 self._publish(name, *images[name], stamp)

@@ -40,14 +40,26 @@ RIGHT = "world/world/right_mount/cartesian_pusher/base_link/carriage/tool/camera
 COLOR = CameraConfig(LEFT, depth=False, usd_frame_id=f"{LEFT}/view")
 
 
-# A stand-in for the sim2_usdcam worker: it answers every request and writes each to the log, one JSON line apiece.
-_STUB = """import json, os, sys
+# A stand-in for the sim2_usdcam worker: it answers every request and writes each to the log, one JSON line apiece. A draw writes each camera's first pixel byte as its request's number (from 1), and answers with the cameras it wrote: pipelined, the draw before's.
+_STUB = """import json, mmap, os, sys
 answers = os.fdopen(int(sys.argv[2]), "w")
+pixels = mmap.mmap(int(sys.argv[1]), 0)
+pending = []
 with open(sys.argv[0] + ".log", "a") as log:
-    for line in sys.stdin:
+    for number, line in enumerate(sys.stdin):
         log.write(line)
         log.flush()
-        print(json.dumps({"ok": True, "loaded": {}}), file=answers, flush=True)
+        request = json.loads(line)
+        if number == 0:
+            load = request
+            print(json.dumps({"ok": True, "loaded": {}}), file=answers, flush=True)
+            continue
+        drawn = [(camera, number) for camera in request["cameras"]]
+        if load.get("pipelined"):
+            drawn, pending = pending, drawn
+        for camera, drawn_by in drawn:
+            pixels[load["cameras"][camera]["offset"]] = drawn_by
+        print(json.dumps({"ok": True, "drawn": [camera for camera, _ in drawn]}), file=answers, flush=True)
 """
 
 
@@ -251,7 +263,7 @@ def test_usdcam_draws_the_scene_where_its_bodies_are():
         cy=60,
     )
     with ExitStack() as cleanup:
-        renderer = UsdcamRenderer()
+        renderer = UsdcamRenderer(pipelined=False)
         cleanup.callback(renderer.close)
         renderer.load(scene, (camera,))
         centered = renderer.render(_sample(scene, 0.0), (camera.frame_id,))[camera.frame_id][0]
@@ -269,7 +281,7 @@ def test_usdcam_draws_the_scene_where_its_bodies_are():
         replay = renderer.render(_sample(scene, 0.0), (camera.frame_id,))[camera.frame_id][0]
         assert np.mean(np.abs(replay.astype(int) - centered) > 5) < 1e-3
     with ExitStack() as cleanup:
-        renderer = UsdcamRenderer()
+        renderer = UsdcamRenderer(pipelined=False)
         cleanup.callback(renderer.close)
         renderer.load(scene, (small,))
         assert renderer.render(_sample(scene, 0.0), (small.frame_id,))[small.frame_id][0].shape == (
@@ -290,7 +302,7 @@ def test_usdcam_draws_a_fisheye_through_its_lens():
     red = {}
     for camera in (pinhole, fisheye):
         with ExitStack() as cleanup:
-            renderer = UsdcamRenderer()
+            renderer = UsdcamRenderer(pipelined=False)
             cleanup.callback(renderer.close)
             renderer.load(scene, (camera,))
             image = renderer.render(_sample(scene, 0.0), (camera.frame_id,))[camera.frame_id][0]
@@ -326,6 +338,34 @@ def test_a_world_mounted_camera_draws_from_one_place_every_frame(stub_worker):
     first = _drawn_optical(requests()[-1])
     renderer.render(sample, (camera.frame_id,))
     np.testing.assert_allclose(_drawn_optical(requests()[-1]), first)
+
+
+@pytest.mark.parametrize("pipelined", [True, False])
+def test_each_image_handed_back_is_the_one_its_request_drew(stub_worker, pipelined):
+    scene = UsdModel.from_layer(_STAGE)
+    left, right = (
+        CameraConfig(f"world/post/{name}", depth=False, usd_frame_id="world/post/camera/view")
+        for name in ("left", "right")
+    )
+    make, _ = stub_worker
+    renderer = make(pipelined=pipelined)
+    renderer.load(scene, (left, right))
+    requested = [(left, right), (left,), (right,), (left, right)]
+    handed = [
+        {
+            name: int(rgb[0, 0, 0])
+            for name, (rgb, _) in renderer.render(
+                _sample(scene, 0.0), tuple(camera.frame_id for camera in cameras)
+            ).items()
+        }
+        for cameras in requested
+    ]
+    # Each image is keyed by its camera and was drawn by the request named by its first byte: pipelined, the request before.
+    drawn = [
+        {camera.frame_id: number for camera in cameras}
+        for number, cameras in enumerate(requested, 1)
+    ]
+    assert handed == ([{}, *drawn[:-1]] if pipelined else drawn)
 
 
 def test_an_orthographic_camera_fails_at_load(stub_worker):

@@ -52,7 +52,7 @@ from dimos.sim2.sensors.camera.modules.camera import (
 )
 from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
-from dimos.sim2.state import named_world_state, unix_time
+from dimos.sim2.state import measured_ns, named_world_state, unix_time
 
 # A frame age no test reaches.
 NEVER = float(np.finfo(np.float32).max)
@@ -524,6 +524,51 @@ def test_a_stopped_renderer_never_launches_its_sensor(mocker, deploy):
     module.stop()
     discovery.send("module_started", "a")
     renderer.assert_not_called()
+
+
+def pipelined_renderer(mocker):
+    """A pipelined renderer: each render hands back the render before's cameras, each image filled with the sample time it was drawn at, in ms."""
+    renderer = mocker.Mock(pipelined=True)
+    drawing = {}
+
+    def render(sample, names):
+        nonlocal drawing
+        drawn, drawing = drawing, {name: sample.header.time_ns // 1_000_000 for name in names}
+        return {
+            name: (np.full(COLOR_SHAPE, at, np.uint8), np.zeros(DEPTH_SHAPE, np.float32))
+            for name, at in drawn.items()
+        }
+
+    renderer.render.side_effect = render
+    return renderer
+
+
+def test_a_pipelined_frame_is_sent_stamped_with_the_sample_that_drew_it(mocker, deploy):
+    devices = {name: fake_device(mocker, name) for name in ("a", "b")}
+    module, discovery, ready = deploy(
+        {f"rpc/{name}": device for name, device in devices.items()},
+        ("a", "b"),
+        renderer=lambda: pipelined_renderer(mocker),
+    )
+    for name in devices:
+        discovery.send("module_started", name)
+    assert ready.wait()
+    samples = [sample_at(time_ms * 1_000_000) for time_ms in (0, 100, 200)]
+    for sample in samples:
+        module.acquire(sample)
+    # Nothing from the first render; then each image beside the stamp of the sample whose poses drew it.
+    drawn = [
+        (at, measured_ns(sample) / NS_PER_SECOND)
+        for at, sample in zip((0, 100), samples[:2], strict=True)
+    ]
+    for device in devices.values():
+        sent_images = [
+            (int(image.data[0, 0, 0]), image.ts) for image in sent(device, "color_image")
+        ]
+        assert sent_images == pytest.approx(drawn)
+        assert [info.ts for info in sent(device, "camera_info")] == pytest.approx(
+            [ts for _, ts in drawn]
+        )
 
 
 def test_one_camera_failing_to_send_leaves_the_others_served(served):
