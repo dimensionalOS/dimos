@@ -55,7 +55,7 @@ def imu(mocker, world):
     )
     client = mocker.Mock()
     client.get_world_usd.return_value = world.usd
-    module._simulation = client
+    module.set_module_ref("_simulation", client)
     yield module
     module.dispose()
 
@@ -104,7 +104,7 @@ def ideal_imu(mocker, world):
     )
     client = mocker.Mock()
     client.get_world_usd.return_value = world.usd
-    module._simulation = client
+    module.set_module_ref("_simulation", client)
     yield module
     module.dispose()
 
@@ -177,7 +177,9 @@ def test_the_scenes_gravity_is_the_default_and_one_imu_attribute_miscalibrates_i
         sensor=ImuConfig(frame_id=IMU, orientation="ideal"),
     )
     try:
-        miscalibrated._simulation = mocker.Mock(**{"get_world_usd.return_value": moon})
+        miscalibrated.set_module_ref(
+            "_simulation", mocker.Mock(**{"get_world_usd.return_value": moon})
+        )
         measured = miscalibrated.measure(tilted(poses()))
         assert measured is not None and measured.linear_acceleration.x == pytest.approx(-2.0)
     finally:

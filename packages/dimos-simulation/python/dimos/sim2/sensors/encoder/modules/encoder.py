@@ -28,6 +28,9 @@ from dimos.sim2.sensors.measurement import public_measurement
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import joint_names, joint_rows
 
+# The encoders' child of a seed's noise streams, so an IMU with the same seed draws other noise (its own is the root stream).
+NOISE_STREAM = (1,)
+
 
 @dataclass(frozen=True)
 class EncoderConfig:
@@ -84,8 +87,7 @@ class SimJointEncoderModule(Module):
             else [paths.index(name) for name in names]
         )
         position = rows[indices, 0] + sensor.offset
-        # Give encoders a distinct stream from the IMU at the same seed and tick.
-        seed = np.random.SeedSequence([sensor.seed, truth.header.time_ns], spawn_key=(1,))
+        seed = np.random.SeedSequence([sensor.seed, truth.header.time_ns], spawn_key=NOISE_STREAM)
         rng = np.random.default_rng(seed)
         position += rng.normal(0, sensor.noise_std, len(indices))
         if sensor.resolution:

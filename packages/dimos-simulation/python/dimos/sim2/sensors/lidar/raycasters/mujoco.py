@@ -14,6 +14,8 @@
 
 """Generic geometry queries. No scan pattern, device model or physics step."""
 
+import math
+
 import mujoco
 import numpy as np
 from numpy.typing import NDArray
@@ -68,7 +70,7 @@ class MujocoRaycaster:
                 distances,
                 normals.ravel(),
                 len(directions),
-                1e6,
+                math.inf,
             )
         else:
             for ray, (origin, direction) in enumerate(zip(origins, directions, strict=True)):
@@ -84,7 +86,7 @@ class MujocoRaycaster:
                     distances[ray : ray + 1],
                     normals[ray],
                     1,
-                    1e6,
+                    math.inf,
                 )
         return distances, normals
 

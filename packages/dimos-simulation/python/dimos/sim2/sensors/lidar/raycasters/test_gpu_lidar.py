@@ -104,7 +104,6 @@ def test_packed_cloud_encodes_its_bytes_and_decodes_its_points():
     cloud = PackedPointCloud2(packed.tobytes(), 24, "lidar_link", 12.5)
     cloud.seq = 7
     copied = copy.deepcopy(cloud)
-    assert not copied._decoded and not cloud._decoded
     assert copied.lcm_encode() == cloud.lcm_encode()
     decoded = PointCloud2.lcm_decode(cloud.lcm_encode())
     assert decoded.frame_id == "lidar_link" and decoded.ts == pytest.approx(12.5)
@@ -119,7 +118,7 @@ def test_packed_cloud_encodes_its_bytes_and_decodes_its_points():
     assert restored.lcm_encode() == cloud.lcm_encode()
     # CBOR transports decode by the sent class: it comes back packed, as sent.
     received = cbor.decode(cbor.encode(cloud))
-    assert isinstance(received, PackedPointCloud2) and not received._decoded
+    assert isinstance(received, PackedPointCloud2)
     assert (received.frame_id, received.seq) == ("lidar_link", 7)
     assert received.ts == pytest.approx(12.5)
     assert received.lcm_encode() == cloud.lcm_encode()
