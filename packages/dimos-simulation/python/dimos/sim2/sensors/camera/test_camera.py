@@ -25,6 +25,7 @@ from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.constants import POSITION
 from dimos.sim2.description import scene_revision
+from dimos.sim2.modules.sim import SimConfig
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer, normalize_legacy_lights
@@ -33,8 +34,12 @@ from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 # Requires an offscreen OpenGL context on the graphics-capable runner.
 pytestmark = pytest.mark.self_hosted
-# The physics step the scenes here run at: 2 ms, MuJoCo's usual 500 Hz.
-STEP_NS = 2_000_000
+# The physics step the scenes here run at: the simulator's default.
+STEP_NS = SimConfig.model_fields["dt_ns"].default
+# The default camera, whose image sizes and intrinsics the checks below expect.
+DEFAULT_VIEW = CameraConfig("view")
+COLOR_SHAPE = (DEFAULT_VIEW.height, DEFAULT_VIEW.width, 3)
+DEPTH_SHAPE = (DEFAULT_VIEW.height, DEFAULT_VIEW.width)
 
 
 def view(frame: str, **fields) -> CameraConfig:
@@ -73,7 +78,7 @@ def test_camera_renders_recorded_body_poses_without_physics_state(
         sample, ("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera",)
     )["world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"]
     assert rgb.std() > 5
-    assert depth.shape == (240, 320) and np.isfinite(depth).all()
+    assert depth.shape == DEPTH_SHAPE and np.isfinite(depth).all()
     backend.apply_action(motor_commands(), [])
     for _ in range(300):
         backend.step()
@@ -117,13 +122,13 @@ def test_a_camera_renders_only_the_images_it_has(poses, make_renderer):
         ),
     )
     rgb, no_depth = images["world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"]
-    assert rgb.shape == (240, 320, 3) and rgb.std() > 5
+    assert rgb.shape == COLOR_SHAPE and rgb.std() > 5
     assert no_depth.size == 0
     no_color, depth = images[
         "world/world/right_mount/cartesian_pusher/base_link/carriage/tool/camera"
     ]
     assert no_color.size == 0
-    assert depth.shape == (240, 320) and np.isfinite(depth).all()
+    assert depth.shape == DEPTH_SHAPE and np.isfinite(depth).all()
     with pytest.raises(ValueError, match="color, depth or both"):
         CameraConfig("neither", color=False, depth=False)
 
@@ -180,12 +185,12 @@ def test_different_resolutions_keep_intrinsics_and_share_the_model(poses, make_r
         (
             view(
                 "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera",
-                width=160,
-                height=120,
-                fx=94.18,
-                fy=94.18,
-                cx=80,
-                cy=60,
+                width=DEFAULT_VIEW.width // 2,
+                height=DEFAULT_VIEW.height // 2,
+                fx=DEFAULT_VIEW.fx / 2,
+                fy=DEFAULT_VIEW.fy / 2,
+                cx=DEFAULT_VIEW.cx / 2,
+                cy=DEFAULT_VIEW.cy / 2,
             ),
             view("world/world/right_mount/cartesian_pusher/base_link/carriage/tool/camera"),
         )
@@ -199,16 +204,18 @@ def test_different_resolutions_keep_intrinsics_and_share_the_model(poses, make_r
     )
     assert images["world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"][
         0
-    ].shape == (120, 160, 3)
+    ].shape == (DEFAULT_VIEW.height // 2, DEFAULT_VIEW.width // 2, 3)
     assert images["world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera"][
         1
-    ].shape == (120, 160)
-    assert images["world/world/right_mount/cartesian_pusher/base_link/carriage/tool/camera"][
-        0
-    ].shape == (240, 320, 3)
-    assert images["world/world/right_mount/cartesian_pusher/base_link/carriage/tool/camera"][
-        1
-    ].shape == (240, 320)
+    ].shape == (DEFAULT_VIEW.height // 2, DEFAULT_VIEW.width // 2)
+    assert (
+        images["world/world/right_mount/cartesian_pusher/base_link/carriage/tool/camera"][0].shape
+        == COLOR_SHAPE
+    )
+    assert (
+        images["world/world/right_mount/cartesian_pusher/base_link/carriage/tool/camera"][1].shape
+        == DEPTH_SHAPE
+    )
 
 
 def test_any_pinhole_calibration_renders_where_its_camera_info_says(poses, make_renderer):

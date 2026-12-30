@@ -16,8 +16,8 @@
 """Named hardware views over complete acquisitions from SimModule.
 
 Only WorldMirror handles packet ordering, keyframes and recovery. The layout
-names a robot's root row and its scalar joint rows in the complete packet.
-Those row indices stay local to the observation.
+names each body's row in the complete packet and whether it is a robot. Those
+row indices stay local to the observation.
 """
 
 from collections.abc import Callable
@@ -31,14 +31,7 @@ from numpy.typing import NDArray
 
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.cbor import NamedCbor
-from dimos.sim2.constants import (
-    ANGULAR_ACCELERATION,
-    ANGULAR_VELOCITY,
-    LINEAR_ACCELERATION,
-    LINEAR_VELOCITY,
-    ORIENTATION,
-    POSITION,
-)
+from dimos.sim2.constants import ORIENTATION, POSITION
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import (
     PATH,
@@ -48,8 +41,6 @@ from dimos.sim2.state import (
     body_ids,
     body_rows,
     entity_paths,
-    joint_ids,
-    joint_rows,
     measured_ns,
 )
 
@@ -68,14 +59,10 @@ class Entity:
     path: str
     cbor: dict[str, Any] = field(default_factory=dict)
     pose: NDArray[np.float64] | None = None
-    velocity: NDArray[np.float64] | None = None
-    acceleration: NDArray[np.float64] | None = None
-    ts: int = 0
-    joint: NDArray[np.float64] | None = None
 
 
 class DeviceState:
-    """A read-only projection of body, IMU, joint and contact samples for mounted sensors."""
+    """A read-only projection of body poses and properties for mounted sensors."""
 
     def __init__(self) -> None:
         self.lock = RLock()
@@ -85,7 +72,6 @@ class DeviceState:
         self._mirrored = WorldMirror()
         self._listeners: list[Callable[[DeviceState], None]] = []
         self._body_indices: dict[int, int] = {}
-        self._joint_indices: dict[int, int] = {}
         self._owners: dict[int, int] = {}
         self._layout: bytes | None = None
         self._names: dict[tuple[int, str], bytes] = {}
@@ -103,12 +89,10 @@ class DeviceState:
         self.entities = {WORLD: Entity(WORLD_PATH)}
         self.ids = {WORLD_PATH: WORLD}
         self._body_indices.clear()
-        self._joint_indices.clear()
         self._owners = {WORLD_ID: WORLD}
         self._last.clear()
-        paths = entity_paths(packet)
-        bodies, joints = body_ids(packet), joint_ids(packet)
-        for name, body, joint_rows_of_body, robot in cbor2.loads(layout):
+        bodies = body_ids(packet)
+        for name, body, _joints_of_body, robot in cbor2.loads(layout):
             body_entity = len(self.entities)
             entry = Entity(name)
             if robot:
@@ -116,20 +100,6 @@ class DeviceState:
             self.entities[body_entity] = entry
             self.ids[name] = self._owners[bodies[body]] = body_entity
             self._body_indices[body_entity] = body
-            for joint in joint_rows_of_body:
-                canonical = paths[joints[joint]]
-                path = (
-                    canonical
-                    if robot and canonical.startswith(f"{name}/")
-                    else f"{name}/{canonical}"
-                )
-                if path not in self.ids:
-                    joint_entity = len(self.entities)
-                    self.entities[joint_entity] = Entity(path)
-                    self.ids[path] = joint_entity
-                    self._joint_indices[joint_entity] = joint
-                # A joint owns its own properties, as validate_state accepts.
-                self._owners[joints[joint]] = self.ids[path]
         self._layout = layout
 
     def apply(self, message: WorldState) -> None:
@@ -141,7 +111,7 @@ class DeviceState:
             props = {(it.entity_id, it.key): bytes(it.value) for it in packet.cbor_observations}
             layout = props.pop((WORLD_ID, LAYOUT), None)
             if layout is None:
-                # A producer that sends no layout names no joint's body, so each body is its own entity and joints go unprojected.
+                # A producer that sends no layout marks no robot, so each body is its own entity.
                 paths = entity_paths(packet)
                 layout = cbor2.dumps(
                     [[paths[body], row, [], False] for row, body in enumerate(body_ids(packet))]
@@ -153,25 +123,13 @@ class DeviceState:
                 or names != self._names
                 or previous.model_revision != packet.model_revision
                 or body_ids(previous) != body_ids(packet)
-                or joint_ids(previous) != joint_ids(packet)
             ):
                 self._index(packet, layout)
                 self._names = names
-            stamp = measured_ns(packet)
-            self.ts = stamp
+            self.ts = measured_ns(packet)
             rows = body_rows(packet)
             for entity, index in self._body_indices.items():
-                entry = self.entities[entity]
-                row = rows[index]
-                entry.pose, entry.velocity, entry.acceleration, entry.ts = (
-                    row[POSITION.start : ORIENTATION.stop],
-                    row[LINEAR_VELOCITY.start : ANGULAR_VELOCITY.stop],
-                    row[LINEAR_ACCELERATION.start : ANGULAR_ACCELERATION.stop],
-                    stamp,
-                )
-            values = joint_rows(packet)
-            for entity, index in self._joint_indices.items():
-                self.entities[entity].joint = values[index]
+                self.entities[entity].pose = rows[index][POSITION.start : ORIENTATION.stop]
             for owner, key in self._last.keys() - props.keys():
                 if owner in self._owners:
                     self.entities[self._owners[owner]].cbor.pop(key, None)

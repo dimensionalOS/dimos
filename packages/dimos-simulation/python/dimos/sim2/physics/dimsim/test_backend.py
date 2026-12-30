@@ -31,14 +31,13 @@ from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2._sim2_test_helpers import JointTargets, device_action, device_joints
 from dimos.sim2.description import compose_usds
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.physics.dimsim.backend import DimSimBackend, DimSimControllerConfig
 from dimos.sim2.physics.interface import PhysicsBackend, capture, named_action
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import LAYOUT, DeviceState
-from dimos.sim2.state import PATH, entity_paths, hashed_id, measured_ns
+from dimos.sim2.state import PATH, entity_paths, hashed_id, joint_names, measured_ns
 from dimos.utils.usd_utils.layers import usd_under_namespace
 
 FIXTURES = Path(__file__).with_name("fixtures")
@@ -188,7 +187,7 @@ def test_place_and_the_scenes_gravity() -> None:
 
 @pytest.mark.parametrize("kind", [DimSimBackend, MujocoBackend])
 def test_one_mounted_velocity_command_works_through_both_engines(
-    kind, room: UsdModel, request: pytest.FixtureRequest
+    kind, room: UsdModel, request: pytest.FixtureRequest, command
 ) -> None:
     if kind is MujocoBackend:
         request.getfixturevalue("mujoco_usd")
@@ -212,30 +211,37 @@ def test_one_mounted_velocity_command_works_through_both_engines(
             reader.apply(WorldState.lcm_decode(packet.lcm_encode()))
             assert reader.ts == measured_ns(packet) > 0
             assert [row.key for row in packet.cbor_observations if row.key != PATH] == [LAYOUT]
-            paths.update(entity_paths(packet))
-            return device_joints(reader, BOT)
+            return packet
 
-        paths: dict[int, str] = {}
-
-        names, before = sample(0)
+        first = sample(0)
+        names = tuple(name for name in joint_names(first) if name.startswith(f"{BOT}/"))
         # A mounted robot names its joints by frame; DimSim's configured robot by path under the robot.
         assert [name.rsplit("/", 1)[-1] for name in names] == ["x", "y", "yaw"]
-        target = JointTargets(BOT, tuple(names), velocity=(0.5, 0.0, 0.0))
-        action = SimActions.lcm_decode(
-            device_action(reader, target, valid_for_ns=500_000_000).lcm_encode()
+        before = engine.read_joints(names).position
+        nan = float("nan")
+        target = command(
+            first,
+            names=names,
+            positions=(nan,) * 3,
+            velocities=(0.5, 0.0, 0.0),
+            kp=nan,
+            kd=nan,
+            effort=nan,
+            ttl=0.5,
         )
-        joint_commands, cbor_commands = named_action(action, paths)
-        assert joint_commands[0].joint_names == [f"{BOT}/{n}" for n in names]
+        action = SimActions.lcm_decode(target.lcm_encode())
+        joint_commands, cbor_commands = named_action(action, entity_paths(first))
+        assert joint_commands[0].joint_names == list(names)
         engine.apply_action(joint_commands, cbor_commands)
         for _ in range(200):
             engine.step()
-        _, moved = sample(200)
-        assert moved[0, 0] > before[0, 0] + 0.08
+        sample(200)
+        assert engine.read_joints(names).position[0] > before[0] + 0.08
         engine.hold(engine.joint_ids)
         for _ in range(200):
             engine.step()
-        _, stopped = sample(400)
-        assert np.max(np.abs(stopped[:, 1])) < 0.03
+        sample(400)
+        assert np.max(np.abs(engine.read_joints(names).velocity)) < 0.03
     finally:
         engine.close()
 
@@ -500,6 +506,26 @@ def test_robots_driving_into_each_other_never_overlap() -> None:
             backend.step()
             rows = backend.read_bodies()
             assert rows[bases[1], 1] - rows[bases[0], 1] >= 0.4 - 1e-3
+    finally:
+        backend.close()
+
+
+def test_a_robot_fast_enough_to_jump_another_in_one_step_still_stops_at_it() -> None:
+    backend = loaded(room_text(spawns=SECOND_SPAWN), robots=(BOT, BOT_B))
+    try:
+        command = JointCommand(
+            joint_names_length=6,
+            joint_names=list(backend.joint_ids),
+            interface_name="velocity",
+            values_length=6,
+            # 2 m in one 20 ms step: its destination is clear, past the other robot 1 m ahead.
+            values=[0, 100, 0, 0, 0, 0],
+        )
+        backend.apply_action([command], [])
+        bases = [backend.body_ids.index(f"{robot}/bot/Geometry/base") for robot in (BOT, BOT_B)]
+        backend.step()
+        rows = backend.read_bodies()
+        assert rows[bases[1], 1] - rows[bases[0], 1] >= 0.4 - 1e-3
     finally:
         backend.close()
 

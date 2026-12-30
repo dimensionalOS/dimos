@@ -12,14 +12,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import numpy as np
 import pytest
 
 from dimos.msgs.raw.sensor_msgs.Imu import Imu as WireImu
 from dimos.msgs.raw.sensor_msgs.JointState import JointState as WireJointState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.sim2.conftest import STEP_NS
 from dimos.sim2.sensors.encoder.modules.encoder import EncoderConfig, SimJointEncoderModule
+from dimos.sim2.sensors.imu.modules.imu import ImuConfig, SimImuModule
+from dimos.sim2.sensors.imu.test_imu import IMU
 from dimos.sim2.state import joint_names, joint_rows
 
 pytestmark = pytest.mark.self_hosted  # Joint truth is acquired from a real USD physics scene.
@@ -86,12 +88,24 @@ def test_encoder_wire_stamp_matches_physics_tick(poses, encoder):
     assert (stamp.sec, stamp.nsec) == (imu_stamp.sec, imu_stamp.nsec) == (1, 126_000_000)
 
 
-def test_encoder_noise_is_independent_of_the_imu_stream(poses):
+def test_encoder_noise_is_independent_of_the_imu_stream(poses, world, mocker):
     encoder = SimJointEncoderModule(sensor=EncoderConfig(joints=None, noise_std=1))
+    # Two IMUs with the encoder's seed, one noiseless: their difference is the IMU's gyro noise.
+    imus = [
+        SimImuModule(usd=world, sensor=ImuConfig(IMU, gyro_std=gyro_std), sim_step_ns=STEP_NS)
+        for gyro_std in (1, 0)
+    ]
+    client = mocker.Mock()
+    client.get_world_usd.return_value = world.usd
+    for imu in imus:
+        imu.set_module_ref("_simulation", client)
     try:
         truth = poses()
         sample = encoder.measure(truth)
-        gyro_noise = np.random.default_rng([0, truth.header.time_ns]).normal()
+        noisy, ideal = (imu.measure(truth) for imu in imus)
+        gyro_noise = noisy.angular_velocity.x - ideal.angular_velocity.x
+        assert gyro_noise != 0
         assert sample.position[0] - joint_rows(truth)[0, 0] != pytest.approx(gyro_noise)
     finally:
-        encoder.dispose()
+        for module in (encoder, *imus):
+            module.dispose()
