@@ -349,7 +349,7 @@ class MujocoBackend:
                 f"{target.entity}/{name}" if f"{target.entity}/{name}" in self._drives else name
                 for name in target.names
             ]
-            self.apply_action(interfaces(target, names), [])
+            self.apply_action(interfaces(target, [entity_id(name) for name in names]), [])
         for _ in range(steps):
             start = float(self.data.time)
             mujoco.mj_step(self.model, self.data)

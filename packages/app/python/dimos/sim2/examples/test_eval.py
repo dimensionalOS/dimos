@@ -37,7 +37,7 @@ import dimos.sim2.description
 from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
-from dimos.sim2.state import entity_id, source_id
+from dimos.sim2.state import EntityIds, source_id
 from dimos.utils.testing.waiting import wait_until
 
 if TYPE_CHECKING:
@@ -75,6 +75,7 @@ class PushEnvironment(Environment):
     def __init__(self, world: UsdModel, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._world = world
+        self._entities = EntityIds()
         self._sim: ModuleProxy | None = None
         self._rows: list[list[float]] = []
 
@@ -104,7 +105,9 @@ class PushEnvironment(Environment):
         if self._sim is None:
             raise RuntimeError("environment not started")
         sim = self._sim
-        sample = sim.inspect().header
+        world = sim.inspect()
+        self._entities.learn(world)
+        sample = world.header
         end_ns = sample.time_ns + 100_000_000
         sim.submit(
             SimActions(
@@ -118,9 +121,9 @@ class PushEnvironment(Environment):
                 joint_commands_length=1,
                 joint_commands=[
                     JointCommand(
-                        joint_id=entity_id(
+                        joint_id=self._entities.by_path[
                             "world/world/left_mount/cartesian_pusher/joints/slide_x"
-                        ),
+                        ],
                         position=x,
                         velocity=0,
                         kp=200,

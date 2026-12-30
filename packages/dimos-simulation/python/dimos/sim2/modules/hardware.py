@@ -27,7 +27,7 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.description import joint_paths
 from dimos.sim2.sensors.sampling import Acquisition
-from dimos.sim2.state import entity_paths, wall_time_ns
+from dimos.sim2.state import EntityIds, wall_time_ns
 
 if TYPE_CHECKING:
     from dimos.core.coordination.blueprints import Blueprint
@@ -48,6 +48,7 @@ class SimHardwareModule(HardwareModule):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._tf_acquisition = Acquisition(self.config.tf_hz)
+        self._entities = EntityIds()
 
     def publish_static_tf(self) -> None:
         """All simulation transforms are stamped by observations, after physics starts."""
@@ -63,7 +64,8 @@ class SimHardwareModule(HardwareModule):
         if not self._tf_acquisition.due(sample.header):
             return
         stamp = wall_time_ns(sample) / 1e9
-        paths = entity_paths(sample)
+        self._entities.learn(sample)
+        paths = self._entities.by_id
         q = {paths[j.entity_id]: j.position for j in sample.joints}
         positions = {name: q[path] for name, path in self._joint_paths.items() if path in q}
         edges = self.static_transforms(stamp) + self.moving_transforms(positions, stamp)

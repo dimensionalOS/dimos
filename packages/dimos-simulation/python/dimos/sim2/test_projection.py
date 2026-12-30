@@ -85,7 +85,10 @@ def test_mounted_device_keeps_sim_clock_and_commands_named_rows() -> None:
     hand = f"{name}/finger"
 
     def frame(t: float) -> WorldState:
-        return acquisition(t, {name: (0, 0, 1, 0, 0, 0, 1)}, robots=(name,), joints={hand: t})
+        sample = acquisition(t, {name: (0, 0, 1, 0, 0, 0, 1)}, robots=(name,), joints={hand: t})
+        sample.joints[0].entity_id = 17
+        sample.cbor_observations[1] = property_row(17, "path", hand)
+        return sample
 
     first, missed, last = map(frame, (0.0, 0.01, 0.02))
     last.timestamp = timestamp(1_750_000_000_020_000_001)
@@ -105,7 +108,7 @@ def test_mounted_device_keeps_sim_clock_and_commands_named_rows() -> None:
     assert message.header.time_ns == message.apply_at_ns == last.header.time_ns
     assert message.duration_ns == 100_000_000
     (joint,) = message.joint_commands
-    assert joint.joint_id == entity_id(hand)
+    assert joint.joint_id == 17
     assert joint.position == 0.04
     assert all(math.isnan(value) for value in (joint.velocity, joint.effort, joint.kp, joint.kd))
 

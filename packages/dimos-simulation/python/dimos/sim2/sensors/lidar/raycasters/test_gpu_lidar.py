@@ -21,6 +21,7 @@ import pickle
 import numpy as np
 import pytest
 
+from dimos.msgs.raw.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
 from dimos.sim2.sensors.lidar.config import LidarConfig
@@ -53,32 +54,29 @@ def test_auto_falls_back_only_when_native_backends_are_unavailable(mocker):
     assert isinstance(config.make_raycaster(), MujocoRaycaster)
 
 
-@pytest.mark.self_hosted
-def test_packed_cloud_encodes_its_bytes_and_decodes_its_points():
-    rng = np.random.default_rng(0)
-    points = rng.normal(size=(100, 3)).astype(np.float32)
-    packed = np.zeros(
-        100,
-        dtype=[
-            ("xyz", "<f4", 3),
-            ("i", "<f4"),
-            ("t", "<u4"),
-            ("tag", "u1"),
-            ("line", "u1"),
-            ("_", "V2"),
-        ],
+def test_packed_cloud_encodes_its_bytes_and_decodes_its_points(mocker):
+    points = np.array([[1, 2, 3], [4, 5, 6]], dtype=np.float32)
+    offsets = np.array([0, 1000], dtype=np.uint32)
+    lines = np.array([3, 5], dtype=np.uint8)
+    reference = PointCloud2.from_numpy(
+        points, frame_id="lidar_link", timestamp=12.5, offset_times=offsets, lines=lines
     )
-    packed["xyz"], packed["t"], packed["line"] = points, np.arange(100) * 1000, np.arange(100) % 96
-    cloud = PackedPointCloud2(packed.tobytes(), 24, "lidar_link", 12.5)
+    reference.seq = 7
+    packed = LCMPointCloud2.lcm_decode(reference.lcm_encode())
+    # Supply the layout alongside the bytes without building the GPU extension.
+    mocker.patch(
+        "dimos.sim2.sensors.lidar.raycasters.gpu_lidar._point_fields", return_value=packed.fields
+    )
+    cloud = PackedPointCloud2(packed.data, packed.point_step, "lidar_link", 12.5)
     cloud.seq = 7
     copied = copy.deepcopy(cloud)
     assert not copied._decoded and not cloud._decoded
-    assert copied.lcm_encode() == cloud.lcm_encode()
+    assert copied.lcm_encode() == cloud.lcm_encode() == reference.lcm_encode()
     decoded = PointCloud2.lcm_decode(cloud.lcm_encode())
     assert decoded.frame_id == "lidar_link" and decoded.ts == pytest.approx(12.5)
     np.testing.assert_array_equal(decoded.points_f32().reshape(-1, 3), points)
-    np.testing.assert_array_equal(decoded.offset_times_u32(), packed["t"])
-    np.testing.assert_array_equal(decoded.lines_u8(), packed["line"])
+    np.testing.assert_array_equal(decoded.offset_times_u32(), offsets)
+    np.testing.assert_array_equal(decoded.lines_u8(), lines)
     # Read in this process, its points decode from its own bytes.
     np.testing.assert_array_equal(cloud.points_f32().reshape(-1, 3), points)
     restored = pickle.loads(pickle.dumps(cloud))

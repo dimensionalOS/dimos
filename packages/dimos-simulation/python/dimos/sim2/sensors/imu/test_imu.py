@@ -88,11 +88,13 @@ def ideal_imu(mocker, world):
     module.dispose()
 
 
-def test_stationary_motion_is_kinematic_and_imu_adds_specific_force(backend, poses, ideal_imu):
+def test_stationary_motion_is_kinematic_and_imu_adds_specific_force(
+    backend, numbered_poses, ideal_imu
+):
     body = next(b for b in backend.read_bodies() if b.entity_id == entity_id(IMU_FRAME))
     a = body.acceleration.linear
     assert [a.x, a.y, a.z] == pytest.approx([0, 0, 0], abs=1e-9)
-    sample = ideal_imu.measure(poses())
+    sample = ideal_imu.measure(numbered_poses())
     assert sample is not None
     assert sample.linear_acceleration.z == pytest.approx(9.81)
     assert backend.model.nsensor == 0

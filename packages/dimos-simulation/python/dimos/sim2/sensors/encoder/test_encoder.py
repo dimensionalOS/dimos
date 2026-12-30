@@ -20,7 +20,7 @@ from dimos.msgs.raw.sensor_msgs.JointState import JointState as WireJointState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.sim2.sensors.encoder.modules.encoder import EncoderConfig, SimJointEncoderModule
-from dimos.sim2.state import entity_id
+from dimos.sim2.state import entity_paths
 
 pytestmark = pytest.mark.self_hosted  # Joint truth is acquired from a real USD physics scene.
 
@@ -77,11 +77,10 @@ def test_encoder_can_select_the_complete_runtime_layout(poses, backend):
         encoder.dispose()
 
 
-def test_selected_encoder_uses_numeric_id_across_wire_and_row_permutation(poses, encoder):
-    truth = poses()
-    joint = next(
-        j for j in truth.joints if j.entity_id == entity_id(encoder.config.sensor.joints[0])
-    )
+def test_selected_encoder_uses_numeric_id_across_wire_and_row_permutation(numbered_poses, encoder):
+    truth = numbered_poses()
+    paths = entity_paths(truth)
+    joint = next(j for j in truth.joints if paths[j.entity_id] == encoder.config.sensor.joints[0])
     joint.position = 0.3
     joint.velocity = 0.4
     truth.joints.reverse()

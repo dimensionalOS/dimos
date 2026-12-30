@@ -36,7 +36,6 @@ from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.projection import public_measurement
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.sampling import Acquisition, same_acquisition
-from dimos.sim2.state import entity_id
 
 
 @dataclass(frozen=True, config=ConfigDict(extra="forbid"))
@@ -102,7 +101,8 @@ class SimImuModule(SimHardwareModule):
             return self._last
         if not self._sampling.due(truth.header):
             return None
-        frame = entity_id(c.frame_id)
+        self._entities.learn(truth)
+        frame = self._entities.by_path.get(c.frame_id)
         body = next((b for b in truth.bodies if b.entity_id == frame), None)
         if body is None:
             raise ValueError(f"WorldState lacks configured IMU body: {c.frame_id}")

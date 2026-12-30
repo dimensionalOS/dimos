@@ -21,6 +21,7 @@ from dimos.msgs.raw.world_msgs.JointState import JointState
 from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.state import (
+    EntityIds,
     WorldMirror,
     body_state,
     changes_from,
@@ -55,6 +56,18 @@ def frame(sequence: int, x: float = 0, *, acceleration: float = 0, effort: float
 
 def wire(sample: WorldState) -> WorldState:
     return WorldState.lcm_decode(sample.lcm_encode())
+
+
+def test_entity_ids_follow_the_producer_and_model_revision() -> None:
+    entities = EntityIds()
+    for source, revision, joint in [(1, 1, 17), (2, 1, 13), (2, 2, 9)]:
+        sample = wire(frame(1))
+        sample.header.source_id = source
+        sample.model_revision = revision
+        sample.joints[0].entity_id = sample.cbor_observations[2].entity_id = joint
+        entities.learn(sample)
+        assert entities.by_path["joint"] == joint
+        assert entities.by_id[joint] == "joint"
 
 
 def test_empty_delta_preserves_exact_wall_time_even_when_the_clock_steps_back() -> None:
