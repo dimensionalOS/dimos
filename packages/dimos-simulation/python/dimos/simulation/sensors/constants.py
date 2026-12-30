@@ -16,3 +16,6 @@
 
 # Lidar datasheets quote detection range on a target of this reflectivity (10%).
 DATASHEET_REFLECTIVITY = 0.1
+# RoboSense Airy datasheet: 30 m on a 10% target, 60 m on bright ones (120 m across).
+AIRY_DATASHEET_RANGE_M = 30.0
+AIRY_MAX_RANGE_M = 60.0

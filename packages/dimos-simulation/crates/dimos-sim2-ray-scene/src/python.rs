@@ -38,7 +38,7 @@ fn rows<const N: usize, T: numpy::Element + Copy>(
         .as_array()
         .rows()
         .into_iter()
-        .map(|row| std::array::from_fn(|i| row[i]))
+        .map(|row| std::array::from_fn(|column| row[column]))
         .collect())
 }
 
@@ -141,10 +141,10 @@ impl PyScene {
         let fixed = if fixed_faces.is_empty() {
             None
         } else {
-            Some(Mesh::new(
-                &rows::<3, f32>(&fixed.0, "static vertices")?,
-                &fixed_faces,
-            ))
+            Some(
+                Mesh::new(&rows::<3, f32>(&fixed.0, "static vertices")?, &fixed_faces)
+                    .map_err(PyValueError::new_err)?,
+            )
         };
         let mut moving = Vec::with_capacity(bodies.len());
         for (vertices, faces, radius) in &bodies {
@@ -152,7 +152,8 @@ impl PyScene {
                 mesh: Mesh::new(
                     &rows::<3, f32>(vertices, "body vertices")?,
                     &rows::<3, u32>(faces, "body faces")?,
-                ),
+                )
+                .map_err(PyValueError::new_err)?,
                 radius: *radius,
             });
         }

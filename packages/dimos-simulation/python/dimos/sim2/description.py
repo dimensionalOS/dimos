@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from numpy.typing import NDArray
 from pydantic import Field
 
 from dimos.core.module import Module, ModuleConfig
@@ -134,23 +135,27 @@ def compose_usds(described: Sequence[tuple[str, str | None]]) -> UsdModel:
 
 
 def scene_revision(scene: UsdModel) -> int:
-    """The scene's WorldState.model_revision: the first 8 bytes of its canonical USD's sha256, as a big-endian signed int64."""
-    # Public asset names, not paths, since physics and a renderer may fetch the same files into different host caches.
-    root = scene.source_path.parent if scene.source_path else None
-    canonical, _ = publish_usd_assets(scene.usd, root)
-    revision = sha256(canonical.encode())
-    # And every file it reaches by content, as a dependency can change under the same name.
-    for digest in sorted(_dependency_digests(materialize_scene(scene))):
-        revision.update(digest)
+    """The scene's WorldState.model_revision: the first 8 bytes of a sha256 over its canonical USD and every file it reaches, as a big-endian signed int64."""
+    revision = sha256()
+    _hash_layer(revision, scene.usd, scene.source_path.parent if scene.source_path else None, set())
     return int.from_bytes(revision.digest()[:ID_BYTES], "big", signed=True)
 
 
-def _dependency_digests(scene: UsdModel) -> list[bytes]:
-    pxr = load_pxr()
-    root = str(scene.source_path)
-    layers, assets, _ = pxr.UsdUtils.ComputeAllDependencies(root)
-    paths = [layer.realPath for layer in layers if layer.realPath != root] + list(assets)
-    return [sha256(Path(path).read_bytes()).digest() for path in paths if Path(path).is_file()]
+def _hash_layer(revision: Any, usd: str, root: Path | None, seen: set[Path]) -> None:
+    """Hash the layer with public asset names, not paths (physics and a renderer may fetch the same files into different host caches), then each file under its name, as a file can change under the same name."""
+    canonical, public = publish_usd_assets(usd, root)
+    revision.update(canonical.encode())
+    for name, named_as in sorted(public.items()):
+        path = Path(root or "") / named_as
+        revision.update(name.encode())
+        if path in seen or not path.is_file():
+            continue
+        seen.add(path)
+        if path.suffix in (".usd", ".usda", ".usdc"):
+            layer = load_pxr().Sdf.Layer.FindOrOpen(str(path))
+            _hash_layer(revision, layer.ExportToString(), path.parent, seen)
+        else:
+            revision.update(sha256(path.read_bytes()).digest())
 
 
 def materialize_scene(scene: UsdModel) -> UsdModel:
@@ -161,14 +166,30 @@ def materialize_scene(scene: UsdModel) -> UsdModel:
 
 def scene_gravity(scene: UsdModel) -> tuple[float, float, float]:
     """The world's gravity in m/s², from the scene's UsdPhysics Scene prim (standard gravity, down, when it has none)."""
+    direction, meters = _scene_gravity(scene)
+    x, y, z = direction * meters
+    return float(x), float(y), float(z)
+
+
+def _scene_gravity(scene: UsdModel) -> tuple[NDArray[np.float64], float]:
+    """The scene's gravity as a unit direction and m/s², kept apart so a zero gravity keeps its direction."""
     pxr = load_pxr()
     root = scene.source_path.parent if scene.source_path else None
     stage = pxr.Usd.Stage.Open(layer_from(pxr, scene.usd, "gravity", root), pxr.Usd.Stage.LoadNone)
-    physics_scene = next((p for p in stage.Traverse() if p.IsA(pxr.UsdPhysics.Scene)), None)
+    physics_scene = next(
+        (prim for prim in stage.Traverse() if prim.IsA(pxr.UsdPhysics.Scene)), None
+    )
     if physics_scene is None:
-        return STANDARD_GRAVITY
-    authored = _authored_gravity(physics_scene)
-    return _gravity(pxr, stage, *authored)
+        # A PhysicsScene may sit in a payload, which LoadNone left out: only then are payloads loaded.
+        stage.Load()
+        physics_scene = next(
+            (prim for prim in stage.Traverse() if prim.IsA(pxr.UsdPhysics.Scene)), None
+        )
+    if physics_scene is None:
+        standard = np.asarray(STANDARD_GRAVITY, dtype=float)
+        meters = float(np.linalg.norm(standard))
+        return standard / meters, meters
+    return _gravity(pxr, stage, *_authored_gravity(physics_scene))
 
 
 def sensor_gravity(
@@ -178,16 +199,15 @@ def sensor_gravity(
     pxr = load_pxr()
     root = sensor.source_path.parent if sensor.source_path else None
     stage = pxr.Usd.Stage.Open(layer_from(pxr, sensor.usd, "sensor gravity", root))
-    prim = next((p for p in stage.Traverse() if frame_path(p) == frame), None)
+    prim = next((each for each in stage.Traverse() if frame_path(each) == frame), None)
     direction, magnitude = (None, None) if prim is None else _authored_gravity(prim)
     if direction is not None and magnitude is not None:
-        return _gravity(pxr, stage, direction, magnitude)
-    world = np.asarray(scene_gravity(scene()))
-    length = float(np.linalg.norm(world))
-    if direction is None:
-        direction = tuple(world / length) if length else (0.0, 0.0, -1.0)
-    meters = length if magnitude is None else _meters(pxr, stage, magnitude)
-    x, y, z = np.asarray(direction, float) / np.linalg.norm(direction) * meters
+        unit, meters = _gravity(pxr, stage, direction, magnitude)
+    else:
+        world_direction, world_meters = _scene_gravity(scene())
+        unit = world_direction if direction is None else _unit(direction)
+        meters = world_meters if magnitude is None else _meters(pxr, stage, magnitude)
+    x, y, z = unit * meters
     return float(x), float(y), float(z)
 
 
@@ -216,8 +236,8 @@ def _meters(pxr: Any, stage: Any, magnitude: float) -> float:
 
 def _gravity(
     pxr: Any, stage: Any, direction: tuple[float, ...] | None, magnitude: float | None
-) -> tuple[float, float, float]:
-    """Gravity in m/s² with UsdPhysics' defaults: down the up axis (z unless the stage says y), at standard gravity."""
+) -> tuple[NDArray[np.float64], float]:
+    """Gravity's unit direction and m/s², with UsdPhysics' defaults: down the up axis (z unless the stage says y), at standard gravity."""
     if direction is None:
         y_up = stage.HasAuthoredMetadata("upAxis") and pxr.UsdGeom.GetStageUpAxis(stage) == "Y"
         direction = (0.0, -1.0, 0.0) if y_up else (0.0, 0.0, -1.0)
@@ -226,8 +246,13 @@ def _gravity(
         if magnitude is None
         else _meters(pxr, stage, magnitude)
     )
-    x, y, z = np.asarray(direction, float) / np.linalg.norm(direction) * meters
-    return float(x), float(y), float(z)
+    return _unit(direction), meters
+
+
+def _unit(direction: tuple[float, ...]) -> NDArray[np.float64]:
+    vector = np.asarray(direction, dtype=float)
+    unit: NDArray[np.float64] = vector / np.linalg.norm(vector)
+    return unit
 
 
 def joint_paths(scene: UsdModel) -> dict[str, str]:

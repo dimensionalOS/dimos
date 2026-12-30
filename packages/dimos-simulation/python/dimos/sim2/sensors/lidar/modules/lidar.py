@@ -16,9 +16,10 @@
 
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from typing import Any, ClassVar, cast
 
-from pydantic import model_validator
+from pydantic import TypeAdapter, model_validator
 
 from dimos.core.core import rpc
 from dimos.core.rpc_client import RPCClient
@@ -30,7 +31,8 @@ from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import GpuLidarSweep, GpuRaySceneRaycaster
-from dimos.sim2.sensors.lidar.raycasters.lidar_render import RaycastConfig
+from dimos.sim2.sensors.lidar.raycasters.lidar_render import _UNAVAILABLE, RaycastConfig
+from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.raycasters.native import ray_scene_native
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
@@ -41,35 +43,31 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 
-def _describe_lidar(data: Any) -> Any:
-    """A lidar's config with, when it has none, its USD: one rigid frame, the sensor's."""
-    if isinstance(data, dict) and data.get("usd") is None:
-        sensor = data["sensor"]
-        if isinstance(sensor, dict):
-            sensor = LidarConfig(**sensor)
-        model = sensor_model("lidar", sensor.frame_id)
-        return {**data, "usd": model, "sensor": replace(sensor, frame_id=model.root_link)}
-    return data
+class _LidarDescription(SimHardwareConfig):
+    """A lidar's sensor and, when it has none, its USD: one rigid frame, the sensor's."""
 
-
-class LidarModuleConfig(RaycastConfig, SimHardwareConfig):
     sensor: LidarConfig
+    # The top frame of the lidar's own USD when it has none: rename it to match a robot's frame names.
+    root_frame: str = "lidar"
 
     @model_validator(mode="before")
     @classmethod
     def describe_lidar(cls, data: Any) -> Any:
-        return _describe_lidar(data)
+        if isinstance(data, dict) and data.get("usd") is None:
+            sensor = TypeAdapter(LidarConfig).validate_python(data.get("sensor"))
+            root = data.get("root_frame", cls.model_fields["root_frame"].default)
+            model = sensor_model(root, sensor.frame_id)
+            return {**data, "usd": model, "sensor": replace(sensor, frame_id=model.root_link)}
+        return data
 
 
-class LidarDeviceConfig(SimHardwareConfig):
-    sensor: LidarConfig
+class LidarModuleConfig(RaycastConfig, _LidarDescription):
+    """A lidar that casts its own sweeps: its description and how it casts them."""
+
+
+class LidarDeviceConfig(_LidarDescription):
     # The LidarRenderModule that casts its sweeps.
     renderer_name: str = "LidarRenderModule"
-
-    @model_validator(mode="before")
-    @classmethod
-    def describe_lidar(cls, data: Any) -> Any:
-        return _describe_lidar(data)
 
 
 class SimLidarDevice(SimHardwareModule):
@@ -122,7 +120,14 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
         super().__init__(**kwargs)
         sensor = replace(self.config.sensor, frame_id=self.tf_frames[self.config.sensor.frame_id])
         self._sweep = self.sweep_type(sensor, self.count)
-        self._publication_rate = PublicationRate(self, "lidar", sensor.scan_hz)
+        self._publication_rate = PublicationRate(self, self.lidar.name, sensor.scan_hz)
+        # The simulator's step: configured, or read from the simulator once it is found.
+        self._step_ns = self.config.sim_step_ns
+
+    def _configure(self, modules: list[Any]) -> None:
+        if self._thread is None:
+            self._step_ns = self.config.simulator_step(modules)
+        super()._configure(modules)
 
     @rpc
     def build(self) -> None:
@@ -130,34 +135,47 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
         self._factory = self.config.prepare_raycaster()
 
     def open_sensor(self, scene: UsdModel) -> None:
-        factory = getattr(self, "_factory", self.config.make_raycaster)
+        # build() prepares the factory; a module opened without it prepares one now.
+        factory = getattr(self, "_factory", None) or self.config.prepare_raycaster()
         try:
             self._open_scene(scene, factory)
         except BaseException as error:
             self.close_sensor()
-            # On "auto", a GPU whose shaders will not compile (a native panic) falls back to Embree.
-            gpu = isinstance(getattr(self, "raycaster", None), GpuRaySceneRaycaster)
+            # On "auto", a GPU whose shaders will not compile (a native panic) falls back to Embree, then MuJoCo.
+            caster = factory.func if isinstance(factory, partial) else factory
+            gpu = isinstance(caster, type) and issubclass(caster, GpuRaySceneRaycaster)
             stopping = isinstance(error, (KeyboardInterrupt, SystemExit))
             if self.config.lidar_backend != "auto" or stopping or not gpu:
                 raise
-            logger.warning(f"Using Embree for lidar. The GPU could not load the scene ({error!r}).")
-            ray_scene_native()
+            fallback: Callable[[], Raycaster] = RaySceneRaycaster
             try:
-                self._open_scene(scene, RaySceneRaycaster)
+                ray_scene_native()
+            except _UNAVAILABLE as cpu_error:
+                fallback = MujocoRaycaster
+                logger.warning(
+                    f"Using MuJoCo for lidar. The GPU could not load the scene ({error!r}). Embree unavailable ({cpu_error})."
+                )
+            else:
+                logger.warning(
+                    f"Using Embree for lidar. The GPU could not load the scene ({error!r})."
+                )
+            try:
+                self._open_scene(scene, fallback)
             except BaseException:
                 self.close_sensor()
                 raise
 
     def _open_scene(self, scene: UsdModel, factory: Callable[[], Raycaster]) -> None:
-        self.raycaster = factory()
         # The sweep's sensor names its frame as tf does, under this device's namespace.
         sensor = self._sweep.sensor
         excluded = sensor.excluded_bodies
-        # Native scenes bake optical exclusions into their acceleration structures.
-        if isinstance(self.raycaster, RaySceneRaycaster) and sensor.frame_id not in excluded:
+        # Native scenes bake optical exclusions into their acceleration structures; MuJoCo's leaves out the casting body per ray.
+        if sensor.frame_id not in excluded:
             excluded = (*excluded, sensor.frame_id)
-        self.raycaster.load(scene, excluded)
-        self._sweep.open(self.raycaster)
+        if self._step_ns is None:
+            raise ValueError("the simulator's step is unknown: set sim_step_ns")
+        self.raycaster = self.config.load_raycaster(factory, scene, excluded)
+        self._sweep.open(self.raycaster, self._step_ns)
 
     def measure(self, sample: WorldState) -> tuple[PointCloud2, PointCloud2 | None] | None:
         start = self._sweep.due(sample)

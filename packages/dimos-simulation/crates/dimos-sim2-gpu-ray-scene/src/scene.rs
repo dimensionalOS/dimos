@@ -210,8 +210,8 @@ const ROUNDED_KINDS: [u32; 4] = [2, 3, 4, 5];
 pub struct Error(pub String);
 
 impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
     }
 }
 
@@ -230,11 +230,11 @@ fn map_for_read(device: &wgpu::Device, slice: wgpu::BufferSlice<'_>) -> Result<(
     });
     device
         .poll(wgpu::PollType::wait_indefinitely())
-        .map_err(|e| error(format!("the GPU did not finish: {e}")))?;
+        .map_err(|reason| error(format!("the GPU did not finish: {reason}")))?;
     let result = mapped.lock().expect("readback slot").take();
     result
         .ok_or_else(|| error("the readback was not mapped"))?
-        .map_err(|e| error(format!("the readback failed: {e}")))
+        .map_err(|reason| error(format!("the readback failed: {reason}")))
 }
 
 /// A buffer the shader reads, never empty (a binding needs a nonzero size).
@@ -273,11 +273,11 @@ fn transform(pos: Vec3, mat: &Mat3) -> [f32; 12] {
         mat[0], mat[1], mat[2], pos[0], mat[3], mat[4], mat[5], pos[1], mat[6], mat[7], mat[8],
         pos[2],
     ]
-    .map(|x| x as f32)
+    .map(|value| value as f32)
 }
 
 fn pose_floats(out: &mut Vec<f32>, pos: Vec3, mat: &Mat3) {
-    out.extend(pos.iter().chain(mat.iter()).map(|&x| x as f32));
+    out.extend(pos.iter().chain(mat.iter()).map(|&value| value as f32));
 }
 
 struct Mesh {
@@ -366,7 +366,7 @@ fn open(options: &Options) -> Result<(wgpu::Device, wgpu::Queue), Error> {
         compatible_surface: None,
         ..Default::default()
     }))
-    .map_err(|e| error(format!("no GPU adapter: {e}")))?;
+    .map_err(|reason| error(format!("no GPU adapter: {reason}")))?;
     let features = wgpu::Features::EXPERIMENTAL_RAY_QUERY;
     if !adapter.features().contains(features) {
         return Err(error(format!(
@@ -398,15 +398,14 @@ fn open(options: &Options) -> Result<(wgpu::Device, wgpu::Queue), Error> {
         memory_hints: wgpu::MemoryHints::Performance,
         ..Default::default()
     }))
-    .map_err(|e| error(format!("no GPU device: {e}")))
+    .map_err(|reason| error(format!("no GPU device: {reason}")))
 }
 
 /// The adapter's name and backend, for logs.
 pub fn adapter_info(options: &Options) -> Result<String, Error> {
     let (device, _) = open(options)?;
     let info = device.adapter_info();
-    // Software Vulkan can implement ray queries but is not an accelerator.
-    // The explicit GPU backend still supports it for parity tests.
+    // Software Vulkan has ray queries but accelerates nothing, so auto skips it (lidar_backend="gpu" still takes it, as parity tests do).
     if info.device_type == wgpu::DeviceType::Cpu {
         return Err(error(format!("{} is a software adapter", info.name)));
     }
@@ -430,7 +429,7 @@ impl Scene {
             if faces
                 .iter()
                 .flatten()
-                .any(|&i| i as usize >= vertices.len())
+                .any(|&vertex| vertex as usize >= vertices.len())
             {
                 return Err(error("a face names a vertex the mesh does not have"));
             }
@@ -518,7 +517,7 @@ impl Scene {
                 submission_index: submission,
                 timeout: None,
             })
-            .map_err(|e| error(format!("the GPU did not build the meshes: {e}")))?;
+            .map_err(|reason| error(format!("the GPU did not build the meshes: {reason}")))?;
 
         let mut shapes: Vec<Shape> = Vec::new();
         for size in &description.planes {
@@ -563,7 +562,7 @@ impl Scene {
             let messages: Vec<String> = info
                 .messages
                 .iter()
-                .map(|m| format!("{:?} {:?}", m.message, m.location))
+                .map(|message| format!("{:?} {:?}", message.message, message.location))
                 .collect();
             return Err(error(format!(
                 "cast.wgsl does not compile: {}",
@@ -717,9 +716,10 @@ impl Scene {
         let align = self.device.limits().min_uniform_buffer_offset_alignment as u64;
         let stride = (std::mem::size_of::<Params>() as u64).div_ceil(align) * align;
         let mut bytes = vec![0u8; (stride * params.len() as u64) as usize];
-        for (i, p) in params.iter().enumerate() {
-            let at = i * stride as usize;
-            bytes[at..at + std::mem::size_of::<Params>()].copy_from_slice(bytemuck::bytes_of(p));
+        for (slot, param) in params.iter().enumerate() {
+            let at = slot * stride as usize;
+            bytes[at..at + std::mem::size_of::<Params>()]
+                .copy_from_slice(bytemuck::bytes_of(param));
         }
         let buffer = self.params.write(&self.device, &self.queue, &bytes).clone();
         (buffer, stride)
@@ -789,11 +789,11 @@ impl Scene {
             .min(self.device.limits().max_storage_buffer_binding_size as usize / POINT_STEP)
     }
 
-    fn check_rays(&self, rays: usize) -> Result<(), Error> {
-        let most = self.dispatch_limit();
+    fn check_sweep_rays(&self, rays: usize) -> Result<(), Error> {
+        let most = self.max_sweep_rays();
         if rays > most {
             return Err(error(format!(
-                "{rays} rays are more than one call casts ({most})"
+                "{rays} rays are more than one sweep casts ({most})"
             )));
         }
         Ok(())
@@ -810,13 +810,21 @@ impl Scene {
         let out = readback
             .slice(..bytes)
             .get_mapped_range()
-            .map_err(|e| error(format!("the readback did not map: {e}")))?
+            .map_err(|reason| error(format!("the readback did not map: {reason}")))?
             .to_vec();
         readback.unmap();
         Ok(out)
     }
 
-    /// Distance to the nearest hit within `reach` (-1 on a miss) and its normal (facing the ray), of each world-frame unit direction from `origin`, the scene posed by `poses`.
+    /// Most rays one dispatch casts: its workgroups, and its directions and hits within one binding each.
+    pub fn max_cast_rays(&self) -> usize {
+        // A hit is a vec4<f32>, larger than a direction's three floats.
+        self.dispatch_limit().min(
+            self.device.limits().max_storage_buffer_binding_size as usize / size_of::<[f32; 4]>(),
+        )
+    }
+
+    /// Distance to the nearest hit within `reach` (-1 on a miss) and its normal (facing the ray), of each world-frame unit direction from `origin`, the scene posed by `poses`; more rays than one dispatch casts go in several, in order.
     pub fn cast(
         &mut self,
         poses: &Poses,
@@ -825,10 +833,21 @@ impl Scene {
         reach: f64,
     ) -> Result<Vec<(f64, Vec3)>, Error> {
         self.check(poses)?;
-        self.check_rays(directions.len())?;
-        if directions.is_empty() {
-            return Ok(Vec::new());
+        let mut hits = Vec::with_capacity(directions.len());
+        for chunk in directions.chunks(self.max_cast_rays()) {
+            hits.extend(self.cast_dispatch(poses, origin, chunk, reach)?);
         }
+        Ok(hits)
+    }
+
+    /// cast() of at most max_cast_rays() directions, in one dispatch.
+    fn cast_dispatch(
+        &mut self,
+        poses: &Poses,
+        origin: Vec3,
+        directions: &[Vec3],
+        reach: f64,
+    ) -> Result<Vec<(f64, Vec3)>, Error> {
         let rays = directions.len() as u32;
         let mut encoder = self
             .device
@@ -851,7 +870,11 @@ impl Scene {
                 bytemuck::cast_slice(&pose_floats_),
             )
             .clone();
-        let floats: Vec<f32> = directions.iter().flatten().map(|&x| x as f32).collect();
+        let floats: Vec<f32> = directions
+            .iter()
+            .flatten()
+            .map(|&component| component as f32)
+            .collect();
         let directions_buffer = self
             .directions
             .write(&self.device, &self.queue, bytemuck::cast_slice(&floats))
@@ -887,7 +910,7 @@ impl Scene {
         let floats: &[[f32; 4]] = bytemuck::cast_slice(&bytes);
         Ok(floats
             .iter()
-            .map(|h| (h[0] as f64, [h[1] as f64, h[2] as f64, h[3] as f64]))
+            .map(|hit| (hit[0] as f64, [hit[1] as f64, hit[2] as f64, hit[3] as f64]))
             .collect())
     }
 
@@ -922,18 +945,24 @@ impl Lidar {
             return Err(error("a pattern is whole steps of `beams` rows"));
         }
         let mut knots: Vec<[f32; 2]> = Vec::new();
-        if let Some(r) = &returns {
-            if r.incidence_deg.is_empty() || r.incidence_deg.len() != r.incidence_p_return.len() {
+        if let Some(model) = &returns {
+            if model.incidence_deg.is_empty()
+                || model.incidence_deg.len() != model.incidence_p_return.len()
+            {
                 return Err(error("each incidence knot needs its chance of a return"));
             }
-            if r.incidence_deg.windows(2).any(|w| w[1] <= w[0]) {
+            if model
+                .incidence_deg
+                .windows(2)
+                .any(|pair| pair[1] <= pair[0])
+            {
                 return Err(error("the incidence knots must increase"));
             }
-            knots = r
+            knots = model
                 .incidence_deg
                 .iter()
-                .zip(&r.incidence_p_return)
-                .map(|(&d, &p)| [d as f32, p as f32])
+                .zip(&model.incidence_p_return)
+                .map(|(&degrees, &chance)| [degrees as f32, chance as f32])
                 .collect();
         }
         Ok(Lidar {
@@ -967,33 +996,41 @@ impl Lidar {
                 "each bucket needs its sensor position, rotation and scene poses",
             ));
         }
-        if sweep.buckets.iter().any(|&b| b as usize >= buckets) {
+        if sweep
+            .buckets
+            .iter()
+            .any(|&bucket| bucket as usize >= buckets)
+        {
             return Err(error("a step names a bucket the sweep does not have"));
         }
-        if sweep.buckets.windows(2).any(|w| w[1] < w[0]) {
+        if sweep.buckets.windows(2).any(|pair| pair[1] < pair[0]) {
             return Err(error("the steps' buckets must not decrease"));
         }
         for poses in sweep.poses {
             scene.check(poses)?;
         }
         let rays = steps * self.beams as usize;
-        scene.check_rays(rays)?;
+        scene.check_sweep_rays(rays)?;
         if rays == 0 {
             return Ok(Vec::new());
         }
         let turn = self.rows / self.beams as u64;
         let records: Vec<Step> = (0..steps)
-            .map(|i| Step {
-                row: ((sweep.steps[i] % turn) * self.beams as u64) as u32,
-                bucket: sweep.buckets[i],
-                offset_ns: sweep.offsets_ns[i],
+            .map(|index| Step {
+                row: ((sweep.steps[index] % turn) * self.beams as u64) as u32,
+                bucket: sweep.buckets[index],
+                offset_ns: sweep.offsets_ns[index],
                 _pad: 0,
             })
             .collect();
         let mut pose_floats_ = Vec::new();
-        for b in 0..buckets {
-            pose_floats(&mut pose_floats_, sweep.sensor_pos[b], &sweep.sensor_mat[b]);
-            scene.shape_poses(&mut pose_floats_, &sweep.poses[b]);
+        for bucket in 0..buckets {
+            pose_floats(
+                &mut pose_floats_,
+                sweep.sensor_pos[bucket],
+                &sweep.sensor_mat[bucket],
+            );
+            scene.shape_poses(&mut pose_floats_, &sweep.poses[bucket]);
         }
         let mut encoder = scene
             .device
@@ -1004,9 +1041,10 @@ impl Lidar {
         let transforms: Vec<Vec<[f32; 12]>> = sweep
             .poses
             .iter()
-            .map(|p| scene.body_transforms(p))
+            .map(|poses| scene.body_transforms(poses))
             .collect();
-        let per_bucket = scene.body_count() > 0 && transforms.windows(2).any(|w| w[0] != w[1]);
+        let per_bucket =
+            scene.body_count() > 0 && transforms.windows(2).any(|pair| pair[0] != pair[1]);
         let tlas_sets: Vec<Vec<[f32; 12]>> = if per_bucket {
             transforms
         } else {
@@ -1041,7 +1079,7 @@ impl Lidar {
             .clone();
         let point_count = scene.point_count.fit(&device, U32_BYTES).clone();
 
-        let seed = |x: u64| (x ^ (x >> 32)) as u32;
+        let seed = |word: u64| (word ^ (word >> 32)) as u32;
         let returns = self.returns.as_ref();
         let base = Params {
             total_rays: total,
@@ -1052,20 +1090,19 @@ impl Lidar {
             seed_b: seed(sweep.seed[1]),
             seed_c: seed(sweep.seed[2]),
             has_returns: returns.is_some() as u32,
-            knot_count: returns.map_or(0, |r| r.incidence_deg.len() as u32),
-            // The response model gates raw hits. Without it, only the noisy
-            // measurement is range-limited, as on the CPU.
+            knot_count: returns.map_or(0, |model| model.incidence_deg.len() as u32),
+            // A return model gates the raw hits; without one only the noisy measurement is range-limited, as on the CPU.
             reach: match returns {
                 Some(model) => model.max_range as f32,
                 None if sweep.range_std > 0.0 => f32::MAX,
                 None => sweep.max_range as f32,
             },
-            blind_range: returns.map_or(0.0, |r| r.blind_range) as f32,
-            model_max_range: returns.map_or(0.0, |r| r.max_range) as f32,
-            noise_floor_m: returns.map_or(0.0, |r| r.noise_floor_m) as f32,
-            noise_per_m: returns.map_or(0.0, |r| r.noise_per_m) as f32,
-            incidence_exponent: returns.map_or(0.0, |r| r.incidence_exponent) as f32,
-            min_cos_incidence: returns.map_or(0.0, |r| r.min_cos_incidence) as f32,
+            blind_range: returns.map_or(0.0, |model| model.blind_range) as f32,
+            model_max_range: returns.map_or(0.0, |model| model.max_range) as f32,
+            noise_floor_m: returns.map_or(0.0, |model| model.noise_floor_m) as f32,
+            noise_per_m: returns.map_or(0.0, |model| model.noise_per_m) as f32,
+            incidence_exponent: returns.map_or(0.0, |model| model.incidence_exponent) as f32,
+            min_cos_incidence: returns.map_or(0.0, |model| model.min_cos_incidence) as f32,
             range_std: sweep.range_std as f32,
             min_range: sweep.min_range as f32,
             max_range: sweep.max_range as f32,
@@ -1104,10 +1141,10 @@ impl Lidar {
         let whole = stride * ranges.len() as u64;
 
         let mut sweep_groups = Vec::new();
-        for (i, &(_, _, bucket)) in ranges.iter().enumerate() {
+        for (slot, &(_, _, bucket)) in ranges.iter().enumerate() {
             let tlas = &scene.tlases[if per_bucket { bucket } else { 0 }];
             let mut entries = scene.scene_entries(tlas, &poses_buffer);
-            entries.push(Scene::params_entry(&params_buffer, stride * i as u64));
+            entries.push(Scene::params_entry(&params_buffer, stride * slot as u64));
             entries.push(Scene::entry(Binding::Pattern, &self.pattern));
             entries.push(Scene::entry(Binding::Steps, &steps_buffer));
             entries.push(Scene::entry(Binding::Knots, &self.knots));
@@ -1169,7 +1206,7 @@ impl Lidar {
             let view = readback
                 .slice(..)
                 .get_mapped_range()
-                .map_err(|e| error(format!("the readback did not map: {e}")))?;
+                .map_err(|reason| error(format!("the readback did not map: {reason}")))?;
             let count = *bytemuck::from_bytes::<u32>(&view[..U32_BYTES as usize]) as usize;
             let start = POINTS_AT as usize;
             view[start..start + count * POINT_STEP].to_vec()

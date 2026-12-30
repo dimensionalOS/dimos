@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from dimos.msgs.helpers import needs_rerun
 from dimos.msgs.raw.sensor_msgs.CompressedImage import CompressedImage as LCMCompressedImage
 from dimos.msgs.raw.std_msgs.Header import Header
-from dimos.types.timestamped import Timestamped, to_human_readable
+from dimos.types.timestamped import Timestamped, split_timestamp, to_human_readable
 
 # cv2/simplejpeg/Image are imported lazily so this module stays cheap for
 # byte-level consumers that never encode or decode pixels.
@@ -148,8 +148,7 @@ class CompressedImage(Timestamped):
         msg.header = Header()
         msg.header.seq = 0
         msg.header.frame_id = frame_id or self.frame_id
-        msg.header.stamp.sec = int(self.ts)
-        msg.header.stamp.nsec = int((self.ts - int(self.ts)) * 1e9)
+        msg.header.stamp.sec, msg.header.stamp.nsec = split_timestamp(self.ts)
         msg.format = self.format
         msg.data = self.data
         msg.data_length = len(self.data)

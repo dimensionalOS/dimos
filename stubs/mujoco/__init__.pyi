@@ -184,10 +184,13 @@ class mjtGeom:
     mjGEOM_PLANE: int
     mjGEOM_SPHERE: int
     mjGEOM_CAPSULE: int
+    mjGEOM_ELLIPSOID: int
     mjGEOM_CYLINDER: int
     mjGEOM_BOX: int
     mjGEOM_MESH: int
     mjGEOM_HFIELD: int
+    name: str
+    def __init__(self, value: int) -> None: ...
 
 class mjtTexture:
     mjTEXTURE_2D: int

@@ -29,7 +29,12 @@ import simplejpeg
 from dimos.msgs.helpers import needs_rerun
 from dimos.msgs.raw.sensor_msgs.Image import Image as LCMImage
 from dimos.msgs.raw.std_msgs.Header import Header
-from dimos.types.timestamped import Timestamped, TimestampedBufferCollection, to_human_readable
+from dimos.types.timestamped import (
+    Timestamped,
+    TimestampedBufferCollection,
+    split_timestamp,
+    to_human_readable,
+)
 from dimos.utils.reactive import quality_barrier
 
 if TYPE_CHECKING:
@@ -509,12 +514,10 @@ class Image(Timestamped):
 
         # Set timestamp
         if self.ts is not None:
-            msg.header.stamp.sec = int(self.ts)
-            msg.header.stamp.nsec = int((self.ts - int(self.ts)) * 1e9)
+            msg.header.stamp.sec, msg.header.stamp.nsec = split_timestamp(self.ts)
         else:
             now = time.time()
-            msg.header.stamp.sec = int(now)
-            msg.header.stamp.nsec = int((now - int(now)) * 1e9)
+            msg.header.stamp.sec, msg.header.stamp.nsec = split_timestamp(now)
 
         # Image properties
         msg.height = self.height
@@ -601,12 +604,10 @@ class Image(Timestamped):
 
         # Set timestamp
         if self.ts is not None:
-            msg.header.stamp.sec = int(self.ts)
-            msg.header.stamp.nsec = int((self.ts - int(self.ts)) * 1e9)
+            msg.header.stamp.sec, msg.header.stamp.nsec = split_timestamp(self.ts)
         else:
             now = time.time()
-            msg.header.stamp.sec = int(now)
-            msg.header.stamp.nsec = int((now - int(now)) * 1e9)
+            msg.header.stamp.sec, msg.header.stamp.nsec = split_timestamp(now)
 
         jpeg_data = self.to_jpeg_bytes(quality=quality)
 

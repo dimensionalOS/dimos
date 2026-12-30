@@ -99,7 +99,7 @@ def to_datetime(ts: TimeLike, tz=None) -> datetime:  # type: ignore[no-untyped-d
 def split_timestamp(timestamp: float) -> tuple[int, int]:
     """Round a float once to a normalized seconds and nanoseconds pair."""
     seconds = int(timestamp)
-    carry, nanos = divmod(round((timestamp - seconds) * 1_000_000_000), 1_000_000_000)
+    carry, nanos = divmod(round((timestamp - seconds) * 1e9), int(1e9))
     return seconds + carry, nanos
 
 

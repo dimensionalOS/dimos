@@ -93,15 +93,20 @@ def _wire(rows: Sequence[Any], dtype: np.dtype) -> np.ndarray:
     return records(dtype, [row.entity_id for row in rows], _row_values(rows, dtype))
 
 
-def _xyz(vector: Any) -> tuple[float, float, float]:
-    return vector.x, vector.y, vector.z
-
-
 def _body_values(row: BodyState) -> list[float]:
     pose, twist, accel = row.pose, row.velocity, row.acceleration
-    values = [*_xyz(pose.position), *_xyz(pose.orientation), pose.orientation.w]
+    position, orientation = pose.position, pose.orientation
+    values = [
+        position.x,
+        position.y,
+        position.z,
+        orientation.x,
+        orientation.y,
+        orientation.z,
+        orientation.w,
+    ]
     for vector in (twist.linear, twist.angular, accel.linear, accel.angular):
-        values += _xyz(vector)
+        values += [vector.x, vector.y, vector.z]
     return values
 
 

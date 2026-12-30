@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Scan scheduling, pose history and firing times shared by all raycasters."""
+"""Scan scheduling, pose history and firing times shared by all raycasters: on simulation time (a sample's step, its sequence, times the simulator's step), so a sweep's schedule and poses follow physics; the wall clock only stamps what is published."""
 
 from collections import deque
 from collections.abc import Callable
@@ -23,6 +23,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.sensors.lidar.body_poses import pose_array, poses_by_id
@@ -30,33 +31,36 @@ from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import measured_ns
 
+# A pose history entry: a sample and its simulation time (ns).
+Held = tuple[int, WorldState]
+
 
 def _scan_timing(
-    history: deque[WorldState],
+    history: deque[Held],
     start_ns: int,
     offsets: NDArray[np.int64],
     *,
     duration_ns: int | None = None,
 ) -> tuple[float, NDArray[np.uint32]] | None:
-    """Map firing times through the recorded acquisitions bracketing this sweep."""
+    """Map simulation firing times onto the wall clock through the recorded acquisitions bracketing this sweep."""
     # Even an empty scan covers the entire scheduled period.
     if duration_ns is None:
         duration_ns = int(offsets.max()) if offsets.size else 0
     end_ns = start_ns + duration_ns
-    window: list[WorldState] = []
-    for state in history:
-        if state.header.time_ns <= start_ns:
+    window: list[Held] = []
+    for held in history:
+        if held[0] <= start_ns:
             window.clear()
-        window.append(state)
-        if state.header.time_ns >= end_ns:
+        window.append(held)
+        if held[0] >= end_ns:
             break
-    if not window or window[0].header.time_ns > start_ns or window[-1].header.time_ns < end_ns:
+    if not window or window[0][0] > start_ns or window[-1][0] < end_ns:
         return None
-    wall = [measured_ns(state) for state in window]
+    wall = [measured_ns(state) for _, state in window]
     if any(later < earlier for earlier, later in pairwise(wall)):
         return None
     # Interpolate small differences. Epoch nanoseconds lose precision as floats.
-    sim = [state.header.time_ns - start_ns for state in window]
+    sim = [sim_ns - start_ns for sim_ns, _ in window]
     elapsed = [stamp - wall[0] for stamp in wall]
     first = round(float(np.interp(0, sim, elapsed)))
     origin = wall[0] + first
@@ -94,21 +98,24 @@ class LidarSweep:
         self._count = count
         self._pattern = sensor.pattern()
         self._response = sensor.response() if sensor.response is not None else None
-        self._history: deque[WorldState] = deque()
+        self._history: deque[Held] = deque()
         self._sampling = Acquisition(sensor.scan_hz)
 
     def restarts_at(self, sample: WorldState) -> bool:
         """Whether ``sample`` is earlier than the pose history: a restarted simulator, whose run starts the history over."""
-        return bool(self._history) and sample.header.time_ns < self._history[-1].header.time_ns
+        return bool(self._history) and sample.header.sequence * self._step_ns < self._history[-1][0]
 
-    def open(self, raycaster: Raycaster) -> None:
-        """Cast on ``raycaster``, loaded with (at least) this lidar's excluded bodies."""
+    def open(self, raycaster: Raycaster, step_ns: int) -> None:
+        """Cast on ``raycaster``, loaded with (at least) this lidar's excluded bodies, for a simulator stepping every ``step_ns`` (a sample's sequence counts its steps)."""
         body_ids = getattr(raycaster, "body_ids", None)
         if isinstance(body_ids, tuple) and self.sensor.frame_id not in body_ids:
             raise ValueError(
                 f"lidar frame {self.sensor.frame_id!r} must be a rigid body in WorldState"
             )
+        if step_ns <= 0:
+            raise ValueError("the simulator's step must be positive")
         self.raycaster = raycaster
+        self._step_ns = step_ns
 
     def close(self) -> None:
         """Release per-device state before the owner closes shared geometry."""
@@ -119,21 +126,20 @@ class LidarSweep:
         scan_hz = self.sensor.scan_hz
         if self.restarts_at(sample):
             self._history.clear()
-        due = self._sampling.due(sample.header)
-        if self._history and sample.header.time_ns <= self._history[-1].header.time_ns:
+        sim_ns = sample.header.sequence * self._step_ns
+        due = self._sampling.due(SampleHeader(time_ns=sim_ns))
+        if self._history and sim_ns <= self._history[-1][0]:
             return None
-        self._history.append(sample)
-        cutoff = sample.header.time_ns - round(2e9 / scan_hz)
-        while len(self._history) > 2 and self._history[1].header.time_ns < cutoff:
+        self._history.append((sim_ns, sample))
+        # Two sweeps of poses bound the history, whatever the observation rate.
+        cutoff = sim_ns - round(2e9 / scan_hz)
+        while len(self._history) > 2 and self._history[1][0] < cutoff:
             self._history.popleft()
-        if len(self._history) > 4096:
-            raise ValueError("lidar history exceeds the bounded input budget")
         if not due:
             return None
-        # Observations bracket a scan boundary. A late sample cannot move the
-        # boundary, or consecutive sweeps overlap and leave gaps.
+        # A late sample cannot move the scan boundary, or consecutive sweeps would overlap and leave gaps.
         start = self._sampling.next_ns - 2 * self._sampling.period_ns
-        if start < self._history[0].header.time_ns:
+        if start < self._history[0][0]:
             self._count("gaps")
             return None
         return start
@@ -147,7 +153,7 @@ class LidarSweep:
         return timing
 
     def cast(self, start: int) -> tuple[PointCloud2, PointCloud2 | None] | None:
-        """The sweep from ``start``: its points in the lidar's frame, and their world-frame truth; None on a pose gap."""
+        """The sweep from ``start`` (simulation ns): its points in the lidar's frame, and their world-frame truth, stamped on the wall clock; None on a pose gap."""
         sensor = self.sensor
         duration = round(1e9 / sensor.scan_hz)
         directions, offsets, lines = self._pattern.rays(start, duration)
@@ -160,10 +166,11 @@ class LidarSweep:
         for bucket in np.unique(buckets):
             indices = np.flatnonzero(buckets == bucket)
             stamp = start + int(offsets[indices[0]])
-            state = next((s for s in reversed(self._history) if s.header.time_ns <= stamp), None)
-            if state is None or stamp - state.header.time_ns > sensor.max_pose_gap_ns:
+            entry = next((entry for entry in reversed(self._history) if entry[0] <= stamp), None)
+            if entry is None or stamp - entry[0] > sensor.max_pose_gap_ns:
                 self._count("gaps")
                 return None
+            state = entry[1]
             self.raycaster.set_poses(state)
             pose = pose_array(poses_by_id(state)[sensor.frame_id])
             rotation = Rotation.from_quat(pose[3:]).as_matrix()
@@ -183,8 +190,7 @@ class LidarSweep:
             world_points.append(origins[keep] + world_rays[keep] * distance[keep, None])
             times.append(offsets[indices[keep]])
             channels.append(lines[indices[keep]])
-        # Each raw point is in the sensor axes at its own firing time. No
-        # simulator pose is used to deskew these estimator inputs.
+        # Each raw point is in the sensor axes at its own firing time, never deskewed by a simulator pose.
         timing = self.timing(start, np.concatenate(times))
         if timing is None:
             return None
@@ -199,7 +205,7 @@ class LidarSweep:
         )
         world = PointCloud2.from_numpy(
             np.concatenate(world_points).astype(np.float32),
-            frame_id="world",
+            frame_id=sensor.world_frame_id,
             timestamp=scan_stamp,
             offset_times=offsets_out,
         )

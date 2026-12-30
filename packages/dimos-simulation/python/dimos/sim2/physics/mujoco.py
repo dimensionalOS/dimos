@@ -34,6 +34,7 @@ from dimos.sim2.description import scene_gravity
 from dimos.sim2.devices import SimulatedRobot, validate
 from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.mujoco.mounts import SCALAR_JOINTS, Mounts
+from dimos.sim2.mujoco.names import follow
 from dimos.sim2.mujoco.world import compile_world
 from dimos.sim2.physics.drives import UsdDrive, usd_drives, usd_with_mjc_servos
 from dimos.sim2.scene import usd_layer
@@ -99,13 +100,24 @@ class MujocoBackend:
         # Native names compile_world shortened, by the prim path MuJoCo's reader gave them.
         renamed: dict[str, str] = {}
         mounted = bool(self._devices or self._object_rates)
+        prims = world_frame_prims(open_stage(scene.usd, root=scene.asset_root))
+        frames = {path.lstrip("/"): name for name, path in prims.items()}
         if mounted:
             layer = usd_layer(
                 scene, transform=lambda usd: usd_without_static_looks(usd_with_mjc_servos(usd))
             )
-            self.model = compile_world(
-                layer, self._devices, body_frames=body_frames, renamed=renamed
-            ).compile()
+            spec = compile_world(layer, self._devices, body_frames=body_frames, renamed=renamed)
+            # The scene's own joints keep the names the plain scene gives them, so contact sampling never renames one.
+            scene_joints = {
+                joint.name: frames.get(joint.name.lstrip("/"), joint.name.lstrip("/"))
+                for joint in spec.joints
+                if joint.name.startswith("/")
+            }
+            for joint in spec.joints:
+                joint.name = scene_joints.get(joint.name, joint.name)
+            follow(spec, scene_joints)
+            renamed.update(scene_joints)
+            self.model = spec.compile()
             self.model.opt.timestep = dt_ns / 1e9
             self.model.opt.gravity[:] = gravity_world
         else:
@@ -131,16 +143,14 @@ class MujocoBackend:
             self._mounted = Mounts(
                 self.model, self._devices, self._object_rates, self.joint_ids, self.body_ids
             )
-            self._layouts = self._mounted
+            self._layout = self._mounted.layout
         else:
             # Readers of the world need its layout row even with no robot in it.
-            self._layouts = Mounts(self.model, [], {}, self.joint_ids, self.body_ids)
+            self._layout = Mounts(self.model, [], {}, self.joint_ids, self.body_ids).layout
         # The scene's own drives (props, a hand-written arm), then each mounted robot's, by compiled joint name.
-        prims = world_frame_prims(open_stage(scene.usd, root=scene.asset_root))
-        frames = {path.lstrip("/"): name for name, path in prims.items()}
         self._initial: dict[str, UsdDrive] = {}
         for path, drive in usd_drives(scene.usd, root).items():
-            native = renamed.get(f"/{path}", f"/{path}") if mounted else frames.get(path, path)
+            native = renamed.get(f"/{path}", frames.get(path, path))
             if native in self.joint_ids:
                 self._initial[native] = drive
         if self._mounted is not None:
@@ -370,7 +380,7 @@ class MujocoBackend:
     def read_cbor_observations(self, wall_ns: int) -> list[NamedCbor]:
         joint_ids = self._selection if self._selection is not None else self.joint_ids
         if self._mounted is None:
-            return [self._layouts.layout(joint_ids)]
+            return [self._layout.row(joint_ids)]
         return self._mounted.observations(self.data, wall_ns, joint_ids)
 
     def close(self) -> None:
@@ -392,6 +402,8 @@ class MujocoBackend:
             aid = self._drives.get(name)
             if aid is not None and self._native_kind(aid) == "velocity":
                 self.data.ctrl[aid] = drive.target_velocity
+        # So the first sample's effort is from these velocity targets, not hold()'s.
+        mujoco.mj_forward(self.model, self.data)
 
     def place(self, body: str, pose: tuple[float, ...]) -> None:
         values = np.asarray(pose, dtype=float)
