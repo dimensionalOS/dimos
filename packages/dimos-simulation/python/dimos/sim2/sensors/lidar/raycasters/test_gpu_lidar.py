@@ -25,6 +25,7 @@ from dimos.msgs.raw.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
 from dimos.sim2.sensors.lidar.config import LidarConfig
+from dimos.sim2.sensors.lidar.mid360 import Mid360Scan
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
 from dimos.sim2.sensors.lidar.modules.render_module import LidarRenderModule
 from dimos.sim2.sensors.lidar.raycasters import lidar_render, native
@@ -309,17 +310,26 @@ def test_first_embree_download_has_a_writable_parent(tmp_path, mocker):
         native._embree_linux()
 
 
-def test_auto_probes_once_in_module_build(mocker):
+def test_auto_probes_once_in_module_build(mocker, request, tmp_path):
     renderer = LidarRenderModule(lidars=("lidar",), lidar_backend="auto")
-    try:
-        probe = mocker.patch.object(
-            lidar_render, "gpu_ray_scene_native", side_effect=RuntimeError("workgroup too large")
-        )
-        load = mocker.patch.object(lidar_render, "ray_scene_native")
-        renderer.build()
-        assert isinstance(renderer._factory(), RaySceneRaycaster)
-        assert isinstance(renderer._factory(), RaySceneRaycaster)
-        probe.assert_called_once()
-        load.assert_called_once()
-    finally:
-        renderer.dispose()
+    request.addfinalizer(renderer.dispose)
+    probe = mocker.patch.object(lidar_render, "gpu_ray_scene_native")
+    load = mocker.patch.object(lidar_render, "ray_scene_native")
+    gpu = mocker.patch.object(lidar_render, "GpuRaySceneRaycaster")
+    renderer.build()
+    mid360 = LidarConfig("mount", pattern=partial(Mid360Scan, tmp_path / "fourier.npz"))
+    airy = LidarConfig("mount", pattern=partial(AiryScan, 3))
+    mid360_sweep = GpuLidarSweep(mid360, renderer.count)
+    airy_sweep = GpuLidarSweep(airy, renderer.count)
+    assert type(renderer._factory(mid360_sweep.auto_backend)) is RaySceneRaycaster
+    assert renderer._factory(airy_sweep.auto_backend) is gpu.return_value
+    probe.return_value.adapter.assert_called_once()
+    load.assert_called_once()
+
+
+def test_auto_uses_available_gpu_when_embree_is_missing(mocker):
+    mocker.patch.object(lidar_render, "gpu_ray_scene_native")
+    mocker.patch.object(lidar_render, "ray_scene_native", side_effect=ImportError("no Embree"))
+    gpu = mocker.patch.object(lidar_render, "GpuRaySceneRaycaster")
+    config = lidar_render.RaycastConfig(lidar_backend="auto")
+    assert config.make_raycaster("embree") is gpu.return_value

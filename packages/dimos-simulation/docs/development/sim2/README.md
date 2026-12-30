@@ -40,9 +40,11 @@ velocity and gravity-subtracted acceleration into its own axes.
 
 ### Choosing a LiDAR backend
 
-The basic blueprint uses `lidar_backend="auto"`. It tries a hardware Vulkan or
-Metal adapter with ray queries, then Embree on CPU, then MuJoCo. To require
-one backend, pass `"gpu"`, `"embree"` or `"mujoco"` to `SimLidarModule` or
+The basic blueprint uses `lidar_backend="auto"`. The Mid-360 prefers Embree
+on CPU. Other patterns prefer a Vulkan or Metal GPU with ray queries. If a
+Mid-360 and an Airy share a scene, the GPU casts both. When only one native
+backend is available, all patterns use it. If neither is available, they
+use MuJoCo. To require one backend, pass `"gpu"`, `"embree"` or `"mujoco"` to `SimLidarModule` or
 `LidarRenderModule`. A supplied `raycaster` factory always takes precedence.
 An explicit backend reports errors if unavailable. The module default is MuJoCo.
 
