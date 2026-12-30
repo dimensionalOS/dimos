@@ -553,17 +553,21 @@ def test_running_below_real_time_warns_once_per_slowdown(started, mocker):
         SimpleNamespace(time_ns=time.time_ns, monotonic=lambda: clock.now_s),
     )
     second = threading.Event()
-    warning = mocker.patch(
-        "dimos.sim2.modules.sim.logger.warning",
-        side_effect=lambda *_, **__: warning.call_count == 2 and second.set(),
-    )
+    slow: list[str] = []
+
+    def warn(message, **_) -> None:
+        # A loaded machine may also warn that publishing fell behind; only the real-time warnings count here.
+        if message == "Simulation is running below real time":
+            slow.append(message)
+            if len(slow) == 2:
+                second.set()
+
+    mocker.patch("dimos.sim2.modules.sim.logger.warning", side_effect=warn)
     module = started(_slow_then_fast_then_slow(clock), pace_to_wall_time=False)
     second.wait()
     module.stop()
     # Four slow windows, then four at real time, then the second slowdown.
-    assert [call.args[0] for call in warning.call_args_list] == [
-        "Simulation is running below real time"
-    ] * 2
+    assert len(slow) == 2
     assert module.status()["repeated_warnings"] >= 3
 
 
