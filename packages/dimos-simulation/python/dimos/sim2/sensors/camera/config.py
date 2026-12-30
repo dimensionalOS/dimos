@@ -48,19 +48,25 @@ USD_CAMERA = "usd_camera"
 class CameraConfig:
     # The ROS optical frame (+Z forward, +Y down) images and CameraInfo are stamped with, as the real driver names it.
     frame_id: str
+    # Frames per second, a common RGB-D camera rate: match the real camera's.
     hz: float = 15
+    # Pixels across and down: small so several cameras render in real time; raise them for detail.
     width: int = 320
     height: int = 240
+    # Focal lengths in pixels: a 65 degree vertical field of view at 240 rows (81 degrees across), a typical depth camera's; use the real camera's calibration.
     fx: float = 188.36
     fy: float = 188.36
+    # The principal point: the centre of a 320 x 240 image; change it with the size or to the real camera's calibration.
     cx: float = 160
     cy: float = 120
+    # Nearest depth published, in metres (0: every return): raise it to the real sensor's minimum range.
     min_depth_m: float = 0.0
     # Accept every finite float32 depth while keeping the blueprint JSON-serializable.
     max_depth_m: float = float(np.finfo(np.float32).max)
     # What the camera has. A missing image is neither rendered nor published.
     color: bool = True
     depth: bool = True
+    # Seconds a frame may be older than its pose and still be sent; None allows one period (1 / hz). Raise it for a slow renderer whose late frames are still wanted.
     stamp_tolerance: float | None = None
     # Filament's headlight strength for color in a scene with no authored light: lower it if such scenes look washed out, raise it if they look dark.
     headlight_intensity: float = 40000
@@ -82,6 +88,11 @@ class CameraConfig:
             raise ValueError(f"mount_axes is one of {sorted(MOUNT_FROM_USD)}")
         if self.frame_id == USD_CAMERA:
             raise ValueError(f"{USD_CAMERA!r} names the USD Camera prim, not the optical frame")
+
+
+# The empty images a renderer returns for an image a camera lacks; every color and depth image has their per-pixel shape and dtype.
+NO_COLOR: NDArray[np.uint8] = np.empty((0, 0, 3), dtype=np.uint8)
+NO_DEPTH: NDArray[np.float32] = np.empty((0, 0), dtype=np.float32)
 
 
 class CameraRenderer(Protocol):

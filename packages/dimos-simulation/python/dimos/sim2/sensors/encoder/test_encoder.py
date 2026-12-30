@@ -58,6 +58,8 @@ async def test_rate_warning_counts_encoder_outputs_rather_than_input_observation
         await encoder.handle_observations(poses(time_ns=tick * 1_000_000))
     assert publish.call_count == 10
     publication_clock.advance_to(5)
+    # The rate is judged when the next input arrives.
+    await encoder.handle_observations(poses(time_ns=20 * 1_000_000))
     assert warning.call_count == 1
     assert warning.call_args.kwargs["output"] == "joint_state"
     assert warning.call_args.kwargs["requested_hz"] == 500
