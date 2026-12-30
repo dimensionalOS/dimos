@@ -115,7 +115,8 @@ class CameraRenderer(Protocol):
     depth float32 (H, W) in metres. Arrays must survive subsequent render calls.
     An image a camera does not have is not read: a renderer may leave it empty.
     Unsupported projections must fail at load, never silently change intrinsics;
-    a renderer without lens distortion draws the pinhole of the same intrinsics.
+    a renderer without lens distortion draws the pinhole of the same intrinsics
+    (its render module's camera_info then says so: CameraRenderConfig.draws_distortion).
     """
 
     def load(self, scene: UsdModel, cameras: tuple[CameraConfig, ...]) -> None: ...

@@ -44,7 +44,7 @@ dependencies = [
     "pydantic",
     "reactivex",
     "scipy",
-    "tomli; python_version < '3.11'", # tomllib fallback (simulation/m20_policy_sim/config.py)
+    "tomli; python_version < '3.11'", # tomllib fallback (simulation/m20_policy_sim/config.py, robot/deeprobotics/m20/sim2's patrol and scene-location files)
 ]
 
 [project.optional-dependencies]
@@ -54,10 +54,19 @@ dependencies = [
 onnx = [
     "onnxruntime>=1.21",
 ]
+# The M20 in sim2 (robot/deeprobotics/m20/sim2): MuJoCo 4 with its USD reader (sim2's physics and
+# camera renderer), and its walking policy on ONNX Runtime.
+sim2 = [
+    "dimos-simulation[sim2,onnx]==0.1.0",
+    # USD, which the sim builds its scenes and bodies with (dimos-core sets usd-core's range)
+    "dimos-core[usd]==0.1.0",
+    "usd-core; sys_platform != 'linux' or platform_machine != 'aarch64' or python_version >= '3.11'",
+    "Pillow>=10.1", # the M20 sim's scene builder (a texture's mean color) and video renderer (captions with its built-in scalable font, from 10.1, and stills)
+]
 
 [dependency-groups]
 tests = [
-    "dimos-robots[onnx]==0.1.0",
+    "dimos-robots[onnx,sim2]==0.1.0",
 ]
 
 [project.urls]
@@ -69,14 +78,16 @@ Issues = "https://github.com/dimensionalOS/dimos/issues"
 [tool.hatch.build.targets.wheel]
 # By file type: a data file that code loads needs its type here. They are the patrol of the
 # M20, the USD of the M20 with its meshes, which its controller serves to a viewer, and the
-# script that a message of the R1 Pro tells the user to run. m20_controller.toml is the copy
-# that hatch_build.py puts into an sdist.
+# script that a message of the R1 Pro tells the user to run, and the M20 sim's scene locations
+# and camera calibrations. m20_controller.toml is the copy that hatch_build.py puts into an sdist.
 include = [
     "dimos/**/*.py",
     "dimos/**/blueprints/**/*.toml",
     "dimos/**/*.usda",
     "dimos/**/*.usdc",
     "dimos/robot/galaxea/r1pro/vendor_setup.sh",
+    "dimos/robot/deeprobotics/m20/sim2/**/*.toml",
+    "dimos/robot/deeprobotics/m20/sim2/**/*.yaml",
     "dimos/simulation/m20_policy_sim/m20_controller.toml",
 ]
 # _connection_test_fakes.py holds the fake ROS of the R1 Pro tests and imports pytest.
@@ -140,3 +151,4 @@ DEP003 = [
 eclipse-zenoh = "zenoh"
 GitPython = "git"
 opencv-contrib-python = "cv2"
+usd-core = "pxr"

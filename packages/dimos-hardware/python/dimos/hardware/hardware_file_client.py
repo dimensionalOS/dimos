@@ -33,7 +33,7 @@ from dimos.msgs.files.File import File
 from dimos.msgs.std_msgs.String import String
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.assets import URL_PATTERN, asset_hash, is_asset_hash, rename_assets
-from dimos.utils.usd_utils.pxr import Layer, Pxr, layer_from, load_pxr
+from dimos.utils.usd_utils.pxr import Layer, Pxr, load_pxr
 
 logger = setup_logger()
 
@@ -46,13 +46,8 @@ def hardware_file_topics(namespace: str) -> tuple[str, str]:
     return f"{prefix}hardware_file_request", f"{prefix}hardware_file_response"
 
 
-def declared_hashes(usd: str, resolve: Callable[[str], str]) -> dict[str, str | None]:
-    """Each file a layer names -> its sha256 from the version of the prim naming it (see files_version), or None; ``resolve`` gives the path a name is ordered by."""
-    pxr = load_pxr()
-    return _declared_in(pxr, layer_from(pxr, usd, "a provided layer", None), resolve)
-
-
-def _declared_in(pxr: Pxr, layer: Layer, resolve: Callable[[str], str]) -> dict[str, str | None]:
+def declared_hashes(pxr: Pxr, layer: Layer, resolve: Callable[[str], str]) -> dict[str, str | None]:
+    """Each file ``layer`` names -> its sha256 from the version of the prim naming it (see files_version), or None; ``resolve`` gives the path a name is ordered by."""
     by_prim: dict[str, set[str]] = {}
 
     def record(asset: str, where: str, required: bool) -> None:
@@ -320,7 +315,7 @@ def _named_by(uri: str, stored: Path) -> dict[str, str | None]:
     def reached_by(name: str) -> str:
         return posixpath.normpath(posixpath.join(directory, name))
 
-    for name, sha256 in _declared_in(pxr, layer, reached_by).items():
+    for name, sha256 in declared_hashes(pxr, layer, reached_by).items():
         if URL_PATTERN.match(name):
             continue
         reached = reached_by(name)
