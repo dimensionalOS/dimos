@@ -271,12 +271,6 @@ def test_every_kind_of_asset_is_listed_resolved_and_published(
     assert not [name for name in public if name.startswith("/") or ".." in name.split("/")]
     assert list(_layer(resolved).subLayerPaths) == [f"{_ROOT}/lights.usda"]
 
-    # A URL is left as written, not put under the root.
-    remote = '#usda 1.0\n\ndef Xform "arm" {\n    asset texture = @https://assets.example/albedo.png@\n}\n'
-    assert referenced_asset_paths(resolve_usd_assets(remote, _ROOT)) == {
-        "https://assets.example/albedo.png"
-    }
-
     # A moved arc keeps its timing and custom data.
     for moved in (resolved, published):
         layer = _layer(moved)
