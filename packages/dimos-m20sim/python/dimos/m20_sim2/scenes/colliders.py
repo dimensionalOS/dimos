@@ -128,9 +128,9 @@ def _oriented_box(points: NDArray[np.float64], axes: NDArray[np.float64] | None 
     up = int(np.argmax(np.abs(unit[2])))
     rest = sorted((i for i in range(3) if i != up), key=lambda i: -abs(unit[0, i]))
     axes = unit[:, [*rest, up]]
-    for k in (0, 2):
-        if axes[k, k] < 0:
-            axes[:, k] = -axes[:, k]
+    for axis in (0, 2):
+        if axes[axis, axis] < 0:
+            axes[:, axis] = -axes[:, axis]
     if np.linalg.det(axes) < 0:
         axes[:, 1] = -axes[:, 1]
     local = centered @ axes

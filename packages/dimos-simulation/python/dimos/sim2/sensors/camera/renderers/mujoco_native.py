@@ -343,7 +343,9 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, dome_lux: float) -> None:
                 ambient=color * strength * float(light.GetDiffuseAttr().Get()),
                 castshadow=False,
             )
-            if dome_lux <= 0:
+            image_intensity = dome_lux * strength * float(light.GetDiffuseAttr().Get())
+            # A dark dome (or dome_lux 0) adds no image light, so it leaves the other lights as they are.
+            if image_intensity <= 0:
                 continue
             # Filament ignores ambient light, so the dome also lights every direction as an image-based light of its color.
             texture = spec.add_texture(
@@ -360,7 +362,7 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, dome_lux: float) -> None:
                 name=f"{prim.GetPath()}/image",
                 type=mujoco.mjtLightType.mjLIGHT_IMAGE,
                 texture=texture.name,
-                intensity=dome_lux * strength * float(light.GetDiffuseAttr().Get()),
+                intensity=image_intensity,
                 castshadow=False,
             )
             continue
@@ -383,7 +385,9 @@ def _load_lights(spec: mujoco.MjSpec, scene: UsdModel, dome_lux: float) -> None:
         emitter = strength * float(light.GetDiffuseAttr().Get()) * float(np.max(color))
         if directional:
             half_angle = math.radians(float(pxr.UsdLux.DistantLight(prim).GetAngleAttr().Get())) / 2
-            emitter *= 2 * math.pi * (1 - math.cos(half_angle))
+            # A normalized sun's strength is already its irradiance, and so is a point-like (zero-angle) one's.
+            if not light.GetNormalizeAttr().Get() and half_angle > 0:
+                emitter *= 2 * math.pi * (1 - math.cos(half_angle))
         elif not panel and not light.GetNormalizeAttr().Get():
             emitter *= math.pi * float(pxr.UsdLux.SphereLight(prim).GetRadiusAttr().Get()) ** 2
         photometric[str(prim.GetPath())] = emitter / math.pi

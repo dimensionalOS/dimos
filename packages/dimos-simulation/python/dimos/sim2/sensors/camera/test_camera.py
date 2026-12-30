@@ -534,6 +534,34 @@ def test_a_dome_image_light_gives_every_other_light_a_photometric_intensity():
     assert all(light.intensity == 0 for light in classic.lights)
 
 
+def test_a_normalized_or_zero_angle_sun_is_lit_by_its_strength_and_a_dark_dome_adds_no_image_light():
+    from dimos.sim2.sensors.camera.renderers.mujoco_native import _load_lights
+
+    pxr = load_pxr()
+    stage = pxr.Usd.Stage.CreateInMemory()
+    sky = pxr.UsdLux.DomeLight.Define(stage, "/world/sky")
+    normalized = pxr.UsdLux.DistantLight.Define(stage, "/world/normalized")
+    normalized.GetIntensityAttr().Set(3.0)
+    normalized.GetAngleAttr().Set(1.0)
+    normalized.GetNormalizeAttr().Set(True)
+    point_sun = pxr.UsdLux.DistantLight.Define(stage, "/world/point_sun")
+    point_sun.GetIntensityAttr().Set(5.0)
+    point_sun.GetAngleAttr().Set(0.0)
+    lit = mujoco.MjSpec()
+    _load_lights(lit, UsdModel.from_layer(stage.GetRootLayer().ExportToString()), dome_lux=30_000.0)
+    lights = {light.name: light for light in lit.lights}
+    per_radiance = 30_000.0 / np.pi
+    assert lights["/world/normalized"].intensity == pytest.approx(per_radiance * 3.0)
+    assert lights["/world/point_sun"].intensity == pytest.approx(per_radiance * 5.0)
+    sky.GetIntensityAttr().Set(0.0)
+    dark = mujoco.MjSpec()
+    _load_lights(
+        dark, UsdModel.from_layer(stage.GetRootLayer().ExportToString()), dome_lux=30_000.0
+    )
+    assert not any(light.type == mujoco.mjtLightType.mjLIGHT_IMAGE for light in dark.lights)
+    assert all(light.intensity == 0 for light in dark.lights)
+
+
 def test_cancellation_while_launching_reaps_the_child(world, mocker):
     renderer = MujocoRenderer()
     process = mocker.Mock()

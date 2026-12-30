@@ -21,8 +21,8 @@ from dimos.m20_sim2.modules.slam import deskew, stamp_ns_of
 START = 2
 
 
-def tilting_sweep(stamp_ns: int):
-    """A lidar 1 m over the floor (z = 0) rolls 6 degrees, speeding up, over a 100 ms sweep from ``stamp_ns``, its pose sampled every 5 ms of a sim at half real time, its rays cast as LidarSweep casts them."""
+def tilting_sweep(stamp_ns: int, first_fired_ns: int = 0):
+    """A lidar 1 m over the floor (z = 0) rolls 6 degrees, speeding up, over a 100 ms sweep from ``stamp_ns`` whose first ray fires ``first_fired_ns`` of sim time in, its pose sampled every 5 ms of a sim at half real time, its rays cast as LidarSweep casts them."""
     # the history reaches 10 ms back before the sweep, as a running sim's does
     sim_times_ns = np.arange(-10_000_000, 105_000_000, 5_000_000, dtype=np.int64)
     times_ns = stamp_ns + 2 * sim_times_ns
@@ -30,19 +30,17 @@ def tilting_sweep(stamp_ns: int):
     rolls = np.radians(6.0) * (sim_times_ns / 100e6) ** 2
     quats = Rotation.from_euler("x", rolls[:, None]).as_quat()
     positions = np.tile([0.0, 0.0, 1.0], (len(times_ns), 1))
-    # Rays fan out ahead and down, each fired at its own time and cast, as LidarSweep casts, from the pose held at its 20 ms step's start.
+    # Rays fan out ahead and down, each fired at its own time and cast, as LidarSweep casts, from the latest pose at its 20 ms step's first firing.
     motion_period_ns = 20_000_000
     count = 2000
-    fired_sim_ns = np.linspace(0, 99_000_000, count).astype(np.int64)
+    fired_sim_ns = np.linspace(first_fired_ns, 99_000_000, count).astype(np.int64)
     offsets_ns = (2 * fired_sim_ns).astype(np.uint32)
     azimuth = np.linspace(-1.0, 1.0, count)
     rays = np.stack([np.cos(azimuth), np.sin(azimuth), np.full(count, -0.4)], axis=1)
-    held = (
-        np.searchsorted(
-            sim_times_ns, fired_sim_ns // motion_period_ns * motion_period_ns, side="right"
-        )
-        - 1
+    _, first_in_step, step = np.unique(
+        fired_sim_ns // motion_period_ns, return_index=True, return_inverse=True
     )
+    held = np.searchsorted(sim_times_ns, fired_sim_ns[first_in_step][step], side="right") - 1
     rotation = Rotation.from_quat(quats[held])
     world_rays = rotation.apply(rays)
     hits = positions[held] + world_rays * (-positions[held, 2:3] / world_rays[:, 2:3])
@@ -90,6 +88,19 @@ def test_a_unix_time_stamp_sent_as_float_seconds_still_finds_the_cast_poses() ->
         quats,
         motion_period_ns,
         slack_ns,
+    )
+    floor_z = Rotation.from_quat(quats[START]).apply(deskewed)[:, 2] + positions[START, 2]
+    np.testing.assert_allclose(floor_z, 0.0, atol=1e-4)
+
+
+def test_a_step_whose_first_ray_fires_after_a_pose_sample_is_deskewed_with_that_pose() -> None:
+    # The first ray fires 7 ms in, after the 5 ms pose: the first step was cast from it, not from the sweep start's.
+    stamp_ns = 1_000_000_000
+    points, offsets_ns, times_ns, sim_times_ns, positions, quats, motion_period_ns = tilting_sweep(
+        stamp_ns, first_fired_ns=7_000_000
+    )
+    deskewed = deskew(
+        points, offsets_ns, stamp_ns, times_ns, sim_times_ns, positions, quats, motion_period_ns
     )
     floor_z = Rotation.from_quat(quats[START]).apply(deskewed)[:, 2] + positions[START, 2]
     np.testing.assert_allclose(floor_z, 0.0, atol=1e-4)

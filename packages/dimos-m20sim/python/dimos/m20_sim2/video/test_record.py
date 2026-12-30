@@ -17,7 +17,7 @@ import math
 from pathlib import Path
 from queue import Queue
 import struct
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 import numpy as np
 import pytest
@@ -139,6 +139,17 @@ def test_a_new_recording_over_an_old_one_loads_as_the_new_run(tmp_path: Path) ->
     with start_streaming(out, "#usda 1.0\n", 30.0) as streamed:
         streamed.write(struct.pack("<I", 3) + b"new")
     assert load_recording(out)["states"] == [b"new"]
+
+
+def test_a_new_recording_whose_scene_write_fails_leaves_no_older_states_beside_it(
+    tmp_path: Path, mocker: Any
+) -> None:
+    out = tmp_path / "run.rec"
+    Path(f"{out}.states").write_bytes(struct.pack("<I", 3) + b"old")
+    mocker.patch.object(Path, "write_text", side_effect=OSError("disk full"))
+    with pytest.raises(OSError):
+        start_streaming(out, "#usda 1.0\n", 30.0)
+    assert not Path(f"{out}.states").exists()
 
 
 def test_an_event_after_the_log_closes_is_dropped(tmp_path: Path) -> None:

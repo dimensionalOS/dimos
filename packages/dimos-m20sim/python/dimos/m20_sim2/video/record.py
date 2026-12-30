@@ -104,8 +104,9 @@ def save_recording(out: Path, recording: dict[str, Any]) -> None:
 
 
 def start_streaming(out: Path, world_usd: str, hz: float) -> BinaryIO:
-    """Begin a recording at ``out``: an older run's archive there is removed (it would hide this run's streamed files), the world USD and rate written beside it, and its states file opened."""
-    out.unlink(missing_ok=True)
+    """Begin a recording at ``out``: an older run's archive and streamed files there are removed first (so a failed write can't pair its states with this run's scene), then the world USD and rate are written beside it and its states file opened."""
+    for older in (out, Path(f"{out}.states"), Path(f"{out}.usd"), Path(f"{out}.meta.json")):
+        older.unlink(missing_ok=True)
     Path(f"{out}.usd").write_text(world_usd)
     Path(f"{out}.meta.json").write_text(json.dumps({"hz": hz}))
     return open(f"{out}.states", "wb")

@@ -349,11 +349,16 @@ class M20ControllerSim(M20Body):
         age = now - min(joints.ts, imu.ts)
         if age > self.config.reading_timeout_s:
             return f"its readings are {age * 1e3:.0f} ms old"
-        q, w = imu.orientation, imu.angular_velocity
-        values = (*joints.position, *joints.velocity, q.x, q.y, q.z, q.w, w.x, w.y, w.z)
+        orientation, angular_velocity = imu.orientation, imu.angular_velocity
+        values = (
+            *joints.position,
+            *joints.velocity,
+            *orientation.to_tuple(),
+            *angular_velocity.to_tuple(),
+        )
         if not np.isfinite(values).all():
             return "a reading is not finite"
-        if math.hypot(q.x, q.y, q.z, q.w) == 0:
+        if math.hypot(*orientation.to_tuple()) == 0:
             return "the IMU's orientation is no rotation"
         return joints, imu
 
@@ -390,13 +395,17 @@ class M20ControllerSim(M20Body):
         """One policy step's (position, velocity, kp, kd) as rl_control sends them (state_machine.rs): leg positions, wheel velocities at kp 0."""
         runner = self._policy
         assert runner is not None
-        q, w, a = imu.orientation, imu.angular_velocity, imu.linear_acceleration
+        orientation, angular_velocity, acceleration = (
+            imu.orientation,
+            imu.angular_velocity,
+            imu.linear_acceleration,
+        )
         positions = np.asarray(joints.position, dtype=np.float64)
         # The Yesense twin's samples are in the body's axes, as the real controller reads them.
         state = RobotState(
-            quat=np.array([q.w, q.x, q.y, q.z]),
-            gyro=np.array([w.x, w.y, w.z]),
-            accel=np.array([a.x, a.y, a.z]),
+            quat=np.array([orientation.w, orientation.x, orientation.y, orientation.z]),
+            gyro=np.array(angular_velocity.to_tuple()),
+            accel=np.array(acceleration.to_tuple()),
             q=positions,
             dq=np.asarray(joints.velocity, dtype=np.float64),
         )
@@ -417,7 +426,7 @@ class M20ControllerSim(M20Body):
     def _zero_command_wheels(
         self,
         axes: NDArray[np.float64],
-        q: NDArray[np.float64],
+        joint_positions: NDArray[np.float64],
         position: NDArray[np.float64],
         velocity: NDArray[np.float64],
         kp: NDArray[np.float64],
@@ -434,11 +443,11 @@ class M20ControllerSim(M20Body):
             velocity[wheels] -= velocity[wheels].mean()
         if zero["hold_kp"] > 0.0 and self._runner_name not in zero.get("no_hold_runners", []):
             if self._wheel_hold is None:
-                self._wheel_hold = q[wheels].copy()
+                self._wheel_hold = joint_positions[wheels].copy()
             for group in map(list, WHEEL_HOLD_GROUPS[zero.get("hold", "wheels")]):
-                error = (self._wheel_hold[group] - q[wheels[group]]).mean()
+                error = (self._wheel_hold[group] - joint_positions[wheels[group]]).mean()
                 kp[wheels[group]] = zero["hold_kp"]
-                position[wheels[group]] = q[wheels[group]] + error
+                position[wheels[group]] = joint_positions[wheels[group]] + error
 
     def _joint_command(
         self,

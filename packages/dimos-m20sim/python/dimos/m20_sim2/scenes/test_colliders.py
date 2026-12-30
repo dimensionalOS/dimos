@@ -38,20 +38,20 @@ def _scene() -> Usd.Stage:
     stage = Usd.Stage.CreateInMemory()
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
     stage.SetDefaultPrim(UsdGeom.Xform.Define(stage, "/town").GetPrim())
-    n = 0
+    tile_count = 0
     for x0 in range(-4, 4):
         for y0 in range(-4, 4):
             top = 0.1 if x0 >= 0 else 0.0
-            tile = UsdGeom.Mesh.Define(stage, f"/town/street/collision/c{n:03d}")
-            n += 1
+            tile = UsdGeom.Mesh.Define(stage, f"/town/street/collision/c{tile_count:03d}")
+            tile_count += 1
             tile.CreatePointsAttr(
                 [(x0, y0, top), (x0 + 1, y0, top), (x0 + 1, y0 + 1, top), (x0, y0 + 1, top)]
             )
             tile.CreateFaceVertexCountsAttr([4])
             tile.CreateFaceVertexIndicesAttr([0, 1, 2, 3])
             _collider(tile.GetPrim())
-    for k, z in enumerate((1.0, 3.0, 3.0)):
-        panel = UsdGeom.Cube.Define(stage, f"/town/walls/p{k}")
+    for panel_index, z in enumerate((1.0, 3.0, 3.0)):
+        panel = UsdGeom.Cube.Define(stage, f"/town/walls/p{panel_index}")
         panel.AddTranslateOp().Set(Gf.Vec3d(0, 6, z))
         panel.AddScaleOp().Set(Gf.Vec3f(2, 0.1, 1))
         _collider(panel.GetPrim())
@@ -87,13 +87,13 @@ def _tops(model: Any, xs: np.ndarray, ys: np.ndarray) -> np.ndarray:
     mujoco.mj_forward(model, data)
     geom = np.zeros(1, np.int32)
     tops = np.full((len(xs), len(ys)), np.nan)
-    for i, x in enumerate(xs):
-        for j, y in enumerate(ys):
+    for x_index, x in enumerate(xs):
+        for y_index, y in enumerate(ys):
             down = mujoco.mj_ray(
                 model, data, np.array([x, y, 10.0]), np.array([0, 0, -1.0]), None, 1, -1, geom
             )
             if down >= 0:
-                tops[i, j] = 10.0 - down
+                tops[x_index, y_index] = 10.0 - down
     return tops
 
 

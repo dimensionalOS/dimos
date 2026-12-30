@@ -122,16 +122,16 @@ def test_it_drives_on_the_real_controller_s_navigation_gait_and_policy(twin):
 
 def test_the_observation_is_the_real_controller_s_frame(twin, monkeypatch):
     rng = np.random.default_rng(3)
-    q = STAIR_DEFAULT + rng.normal(0, 0.1, 16)
-    dq = rng.normal(0, 2.0, 16)
+    joint_positions = STAIR_DEFAULT + rng.normal(0, 0.1, 16)
+    joint_velocities = rng.normal(0, 2.0, 16)
     # 0.1 rad of roll: the body's z axis leans toward -y
     roll = 0.1
     drive(twin, monkeypatch, 0.6)
     readings(
         twin,
         NOW,
-        q,
-        dq,
+        joint_positions,
+        joint_velocities,
         Quaternion(math.sin(roll / 2), 0, 0, math.cos(roll / 2)),
         Vector3(0.3, -0.2, 0.1),
     )
@@ -147,9 +147,9 @@ def test_the_observation_is_the_real_controller_s_frame(twin, monkeypatch):
             np.array([0.3, -0.2, 0.1]) * 0.25,
             gravity,
             command,
-            q[LEGS_BY_TYPE] - STAIR_DEFAULT[LEGS_BY_TYPE],
-            dq[LEGS_BY_TYPE] * 0.05,
-            dq[WHEELS] * 0.05,
+            joint_positions[LEGS_BY_TYPE] - STAIR_DEFAULT[LEGS_BY_TYPE],
+            joint_velocities[LEGS_BY_TYPE] * 0.05,
+            joint_velocities[WHEELS] * 0.05,
             np.zeros(16),
         ]
     )
@@ -162,9 +162,9 @@ def test_the_observation_is_the_real_controller_s_frame(twin, monkeypatch):
 
 def test_the_command_ramps_as_the_real_controller_s(twin, monkeypatch):
     drive(twin, monkeypatch, 0.6)
-    for k in range(12):
-        readings(twin, NOW + k)
-        twin.act(NOW + k)
+    for step_index in range(12):
+        readings(twin, NOW + step_index)
+        twin.act(NOW + step_index)
     # the frame's command block follows gyro and gravity
     vx = [float(obs[6]) for obs in session(twin).inputs]
     # 0.04 of the axis a step toward 0.3, x 2 m/s: 0.08, 0.16, ... 0.6 after 8 steps, then held
@@ -314,21 +314,21 @@ def test_the_twin_s_steps_are_the_rust_controller_s_golden_steps(monkeypatch):
         twin._world_ids = tuple(range(1, len(JOINT_NAMES) + 1))
         # golden.json gives axes: the twin's cmd_vel normalization is tested above
         axes = iter(np.array(step["axes"]) for step in steps)
-        monkeypatch.setattr(real, "real_steer_axes", lambda cfg, gait, v: next(axes))
+        monkeypatch.setattr(real, "real_steer_axes", lambda cfg, gait, command: next(axes))
         monkeypatch.setattr(controller.time, "time", lambda: NOW / 1e9)
         twin.move(Twist(linear=Vector3(0.5, 0, 0)))
-        for k, step in enumerate(steps):
-            w, x, y, z = step["quat"]
+        for step_index, step in enumerate(steps):
+            scalar, *vector = step["quat"]
             twin._joints = JointState(
                 ts=NOW / 1e9, name=list(JOINT_NAMES), position=step["q"], velocity=step["dq"]
             )
             twin._imu = Imu(
-                orientation=Quaternion(x, y, z, w),
+                orientation=Quaternion(*vector, scalar),
                 angular_velocity=Vector3(*step["gyro"]),
                 linear_acceleration=Vector3(*step["accel"]),
                 ts=NOW / 1e9,
             )
-            targets = rows(twin.act(NOW + k))
+            targets = rows(twin.act(NOW + step_index))
             np.testing.assert_allclose(twin._policy.last_frame, step["frame"], atol=1e-5)
             np.testing.assert_allclose(
                 np.array(targets["position"])[LEGS_BY_TYPE],

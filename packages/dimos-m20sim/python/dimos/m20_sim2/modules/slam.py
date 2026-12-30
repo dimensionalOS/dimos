@@ -71,7 +71,7 @@ def deskew(
     motion_period_ns: int,
     rounding_slack_ns: int = 0,
 ) -> NDArray[np.float32]:
-    """A sweep's points (the lidar's axes at each point's firing time, ``stamp_ns + offsets_ns``) in the lidar's axes at ``stamp_ns``, from the lidar's poses sampled at wall ``times_ns`` and sim ``sim_times_ns`` (ascending): as LidarSweep casts a sweep, each point is cast from the pose held at the start of its ``motion_period_ns`` of sim time since the sweep's start."""
+    """A sweep's points (the lidar's axes at each point's firing time, ``stamp_ns + offsets_ns``) in the lidar's axes at ``stamp_ns``, from the lidar's poses sampled at wall ``times_ns`` and sim ``sim_times_ns`` (ascending): as LidarSweep casts a sweep, each point is cast from the latest pose at the first firing in its ``motion_period_ns`` of sim time since the sweep's start."""
     wall_origin, sim_origin = int(times_ns[0]), int(sim_times_ns[0])
     wall_elapsed, sim_elapsed = times_ns - wall_origin, sim_times_ns - sim_origin
     start_sim = float(np.interp(stamp_ns - wall_origin, wall_elapsed, sim_elapsed))
@@ -79,10 +79,14 @@ def deskew(
         stamp_ns - wall_origin + offsets_ns.astype(np.int64), wall_elapsed, sim_elapsed
     )
     # The firing times were rounded to ns on the way to wall time: a point that fired on a bucket's start may sit just before it.
-    bucket_start = start_sim + motion_period_ns * np.floor(
-        (fired_sim - start_sim + rounding_slack_ns) / motion_period_ns
+    bucket = np.floor((fired_sim - start_sim + rounding_slack_ns) / motion_period_ns)
+    # A bucket's earliest point in the cloud stands for its first firing (a ray that missed is not in the cloud).
+    _, in_bucket = np.unique(bucket, return_inverse=True)
+    first_fired = np.full(in_bucket.max() + 1, np.inf)
+    np.minimum.at(first_fired, in_bucket, fired_sim)
+    held = (
+        np.searchsorted(sim_elapsed, first_fired[in_bucket] + rounding_slack_ns, side="right") - 1
     )
-    held = np.searchsorted(sim_elapsed, bucket_start + rounding_slack_ns, side="right") - 1
     first = int(np.searchsorted(sim_elapsed, start_sim + rounding_slack_ns, side="right") - 1)
     if first < 0 or held.min() < 0:
         raise ValueError("the pose history does not reach back to the sweep's start")

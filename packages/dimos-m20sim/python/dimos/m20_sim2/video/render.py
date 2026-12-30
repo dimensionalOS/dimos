@@ -100,9 +100,9 @@ def _caption(frame: NDArray[np.uint8], lines: list[str], config: RenderConfig) -
     font = load(size)
     image = Image.fromarray(frame)
     draw = ImageDraw.Draw(image)
-    for k, text in enumerate(lines):
+    for line_index, text in enumerate(lines):
         draw.text(
-            (line // 2, line * (k + 1)),
+            (line // 2, line * (line_index + 1)),
             text,
             font=font,
             fill=(255, 255, 255),
@@ -213,9 +213,10 @@ def main() -> None:
         states = states[: args.frames]
     commands = recording.get("commands", [])
     video = av.open(args.out, "w")
+    rate = Fraction(fps).limit_denominator()
     stream = video.add_stream(
         "libx264",
-        rate=Fraction(fps).limit_denominator(),
+        rate=rate,
         width=width,
         height=height,
         pix_fmt="yuv420p",
@@ -223,7 +224,8 @@ def main() -> None:
     stream.options = {"crf": str(args.crf), "preset": args.preset}
     smooth_target = smooth_yaw = None
     start = states[0].header.time_ns
-    for n, state in enumerate(states):
+    slot = -1
+    for frame_index, state in enumerate(states):
         ids = body_names(state)
         row = body_rows(state)[ids.index(args.body)]
         where, heading = row[POSITION], Rotation.from_quat(row[ORIENTATION]).as_euler("xyz")[2]
@@ -246,9 +248,14 @@ def main() -> None:
             else "standing"
         )
         _caption(frame, [args.caption, f"t {(now_ns - start) / 1e9:5.1f} s   {said}"], config)
-        video.mux(stream.encode(av.VideoFrame.from_ndarray(frame, format="rgb24")))
-        if args.png and n % args.png_every == 0:
-            Image.fromarray(frame).save(f"{args.png}{n:05d}.png")
+        encoded = av.VideoFrame.from_ndarray(frame, format="rgb24")
+        # Each frame is shown at its state's time, so a gap in the recording holds the last frame rather than speeding playback up.
+        slot = max(slot + 1, round(Fraction(now_ns - start, 1_000_000_000) * rate))
+        encoded.pts = slot
+        encoded.time_base = 1 / rate
+        video.mux(stream.encode(encoded))
+        if args.png and frame_index % args.png_every == 0:
+            Image.fromarray(frame).save(f"{args.png}{frame_index:05d}.png")
     video.mux(stream.encode())
     video.close()
     renderer.close()
