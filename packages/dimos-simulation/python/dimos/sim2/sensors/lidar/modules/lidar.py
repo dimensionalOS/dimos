@@ -29,12 +29,16 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
-from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import GpuLidarSweep
+from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import GpuLidarSweep, GpuRaySceneRaycaster
 from dimos.sim2.sensors.lidar.raycasters.lidar_render import RaycastConfig
+from dimos.sim2.sensors.lidar.raycasters.native import ray_scene_native
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
 from dimos.sim2.sensors.model import sensor_model
 from dimos.sim2.sensors.poses import _PoseSensorModule, renderer_names, watch_renderer
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
 
 
 def _describe_lidar(data: Any) -> Any:
@@ -129,9 +133,20 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
         factory = getattr(self, "_factory", self.config.make_raycaster)
         try:
             self._open_scene(scene, factory)
-        except BaseException:
+        except BaseException as error:
             self.close_sensor()
-            raise
+            # On "auto", a GPU whose shaders will not compile (a native panic) falls back to Embree.
+            gpu = isinstance(getattr(self, "raycaster", None), GpuRaySceneRaycaster)
+            stopping = isinstance(error, (KeyboardInterrupt, SystemExit))
+            if self.config.lidar_backend != "auto" or stopping or not gpu:
+                raise
+            logger.warning(f"Using Embree for lidar. The GPU could not load the scene ({error!r}).")
+            ray_scene_native()
+            try:
+                self._open_scene(scene, RaySceneRaycaster)
+            except BaseException:
+                self.close_sensor()
+                raise
 
     def _open_scene(self, scene: UsdModel, factory: Callable[[], Raycaster]) -> None:
         self.raycaster = factory()
