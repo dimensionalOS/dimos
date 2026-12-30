@@ -27,6 +27,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.contacts import CONTACT_STATE
 from dimos.sim2.modules.sim import SimModule
+from dimos.sim2.pacing import Waker
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.state import (
     PATH,
@@ -263,6 +264,41 @@ def test_a_request_never_makes_a_paced_world_step_early(make_sim):
     start = sim.inspect().header.time_ns
     for _ in range(5):
         assert sim.inspect().header.time_ns == start
+
+
+def test_time_spent_serving_a_request_is_not_slept_again(world, mocker):
+    # A virtual clock: a request arrives 20 ms into a 100 ms step and takes 30 ms to serve.
+    clock = mocker.patch("dimos.sim2.modules.sim.time")
+    clock.monotonic.return_value = 0.0
+    sim = SimModule(
+        scene=world, backend=MujocoBackend, wall_time=False, dt_ns=100_000_000, observation_hz=10
+    )
+    sim._scene = world
+    sim._waker = Waker()
+    serve = sim._process_operations
+    arrived = []
+    waits = []
+
+    def process_operations():
+        if arrived and len(waits) == 1:
+            clock.monotonic.return_value += 0.03
+        serve()
+
+    def wait(_, seconds):
+        waits.append(seconds)
+        if len(waits) == 1:
+            clock.monotonic.return_value += 0.02
+            arrived.append(True)
+        else:
+            sim._done.set()
+
+    mocker.patch.object(sim, "_process_operations", side_effect=process_operations)
+    mocker.patch.object(Waker, "wait", wait)
+    try:
+        sim._run()
+    finally:
+        sim.stop()
+    assert waits == pytest.approx([0.1, 0.05])
 
 
 def test_pacing_off_runs_its_own_clock_even_with_wall_time_on(make_sim, until):
