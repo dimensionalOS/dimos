@@ -30,7 +30,7 @@ from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
-from dimos.sim2.constants import STANDARD_GRAVITY
+from dimos.sim2.description import scene_gravity
 from dimos.sim2.devices import SimulatedRobot, validate
 from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.mujoco.mounts import SCALAR_JOINTS, Mounts
@@ -70,12 +70,8 @@ class MujocoBackend:
     def timestep(self) -> float:
         return float(self.model.opt.timestep)
 
-    def load(
-        self,
-        scene: UsdModel,
-        dt_ns: int,
-        gravity_world: tuple[float, float, float] = STANDARD_GRAVITY,
-    ) -> None:
+    def load(self, scene: UsdModel, dt_ns: int) -> None:
+        gravity_world = scene_gravity(scene)
         if scene.source_path is not None and not scene.source_path.is_absolute():
             # Absolute, so a cached copy of the layer still finds the files beside the scene.
             scene = UsdModel.from_layer(scene.usd, scene.source_path.absolute())
@@ -349,11 +345,11 @@ class MujocoBackend:
             effort=self.data.qfrc_actuator[v].tolist(),
         )
 
-    def read_cbor_observations(self, acquired_at_wall_ns: int) -> list[NamedCbor]:
+    def read_cbor_observations(self, wall_ns: int) -> list[NamedCbor]:
         joint_ids = self._selection if self._selection is not None else self.joint_ids
         if self._mounted is None:
             return [self._layouts.layout(joint_ids)]
-        return self._mounted.observations(self.data, acquired_at_wall_ns, joint_ids)
+        return self._mounted.observations(self.data, wall_ns, joint_ids)
 
     def close(self) -> None:
         pass

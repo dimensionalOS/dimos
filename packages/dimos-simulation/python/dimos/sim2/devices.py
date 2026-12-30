@@ -73,7 +73,7 @@ def meeting(spec: type[object], modules: Iterable[Any]) -> list[Any]:
 BlueprintT = TypeVar("BlueprintT", bound=BlueprintProtocol)
 
 # Every namespaced robot and sensor reaches the one simulated world on these.
-SIM_STREAMS = frozenset({"observations", "actions", "tf_static"})
+SIM_STREAMS = frozenset({"observations", "actions", "epoch", "tf_static"})
 
 
 def on_mount(blueprint: BlueprintT, mount: Mount, shared: Iterable[str] = ()) -> BlueprintT:

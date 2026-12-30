@@ -16,7 +16,7 @@
 
 from typing import Protocol
 
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.devices import SimulatedRobot
 from dimos.spec.utils import Spec
 

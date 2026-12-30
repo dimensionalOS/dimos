@@ -29,13 +29,12 @@ from reactivex.disposable import Disposable
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.std_msgs.Int32 import Int32
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import validate_cbor_entries
-from dimos.sim2.constants import STANDARD_GRAVITY
 from dimos.sim2.description import (
     SceneConfig,
     compose_scene,
@@ -51,7 +50,7 @@ from dimos.sim2.physics.interface import (
 )
 from dimos.sim2.protocols.devices import SimulatedRobotSpec
 from dimos.sim2.publication import PublicationRate, PublicationRateConfig
-from dimos.sim2.state import WORLD_ID, WORLD_PATH, changes_from, hashed_id, naming, random_clock_id
+from dimos.sim2.state import WORLD_ID, WORLD_PATH, changes_from, hashed_id, naming
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.assets import resolve_usd_assets
 
@@ -59,8 +58,6 @@ logger = setup_logger()
 
 
 class SimConfig(SceneConfig):
-    # Change it for another planet, or to zero for a test free of gravity.
-    gravity_world: tuple[float, float, float] = STANDARD_GRAVITY
     # The physics engine: MujocoBackend for articulated robots and contacts, DimSimBackend for fast planar bases.
     backend: Callable[[], PhysicsBackend]
     # The physics step; smaller is more accurate and stable but costs more per simulated second.
@@ -114,7 +111,7 @@ class SimModule(Module):
     config: SimConfig
     dedicated_worker: ClassVar[bool] = True
     ready_when_started: ClassVar[bool] = False
-    actions: In[ActionCommand]
+    actions: In[SimActions]
     observations: Out[WorldState]
     changes: Out[WorldState]
     # How many times this run's world has started over: 0 at start, one more on each reset.
@@ -127,14 +124,13 @@ class SimModule(Module):
         self._first_sample = threading.Event()
         self._physics: threading.Thread | None = None
         self._publisher: threading.Thread | None = None
-        self._clock_id = random_clock_id()
         self._time_ns = 0
         self._epoch = 0
         self._observations: Queue[WorldState | None] = Queue(self.config.observation_buffer)
         self._published: WorldState | None = None
         self._ready: Future[None] = Future()
-        self._commands: Queue[ActionCommand] = Queue(self.config.max_arriving_commands)
-        self._pending: list[ActionCommand] = []
+        self._commands: Queue[SimActions] = Queue(self.config.max_arriving_commands)
+        self._pending: list[SimActions] = []
         self._operations: Queue[tuple[str, tuple[Any, ...], Future[Any]]] = Queue()
         self._operations_lock = threading.Lock()
         self._done = threading.Event()
@@ -160,14 +156,6 @@ class SimModule(Module):
         self._publication_rate = PublicationRate(
             self, "observations", self.config.observation_hz, self.config.publication
         )
-
-    @rpc
-    def simulation_config(self) -> dict[str, Any]:
-        """Read this run's identity and gravity; available before physics starts."""
-        return {
-            "sim_clock_id": self._clock_id,
-            "sim_gravity_world": self.config.gravity_world,
-        }
 
     @rpc
     def start(self) -> None:
@@ -250,7 +238,7 @@ class SimModule(Module):
             raise
 
     @rpc
-    def submit(self, command: ActionCommand) -> None:
+    def submit(self, command: SimActions) -> None:
         try:
             self._commands.put_nowait(command)
         except Full:
@@ -309,7 +297,7 @@ class SimModule(Module):
         ):
             raise ValueError("truth rate must be positive and no faster than physics")
         self._model_revision = scene_revision(self._scene)
-        self._backend.load(self._scene, config.dt_ns, config.gravity_world)
+        self._backend.load(self._scene, config.dt_ns)
         if not set(config.joint_ids) <= set(self._backend.joint_ids):
             raise ValueError("unknown exported joint")
         ids, _ = naming((*self._backend.body_ids, *self._backend.joint_ids))
@@ -321,11 +309,9 @@ class SimModule(Module):
     def _inspect(self) -> WorldState:
         """Capture one complete acquisition on the physics owner thread."""
         header = SampleHeader(
-            clock_id=self._clock_id,
             time_ns=self._time_ns,
             source_id=hashed_id("sim/observations"),
             sequence=self._time_ns // self.config.dt_ns,
-            frame_id=WORLD_PATH,
         )
         return capture(self._backend, header, self._model_revision, self.config.joint_ids)
 
@@ -340,17 +326,11 @@ class SimModule(Module):
         for command in pending:
             try:
                 header = command.header
-                if header.clock_id != self._clock_id:
-                    raise ValueError("wrong clock")
                 if not header.source_id or header.time_ns < 0:
                     raise ValueError("invalid action source or timestamp")
-                if (
-                    not 0
-                    <= command.based_on_time_ns
-                    <= command.apply_at_ns
-                    < command.valid_until_ns
-                ):
+                if command.apply_at_ns < 0 or command.duration_ns <= 0:
                     raise ValueError("invalid action schedule")
+                valid_until_ns = command.apply_at_ns + command.duration_ns
                 # Evicting a source would allow replay of its earlier sequences.
                 if (
                     header.source_id not in self._sequences
@@ -366,7 +346,7 @@ class SimModule(Module):
                         raise ValueError("too many commands waiting for their time")
                     self._pending.append(command)
                     continue
-                if not self._time_ns < command.valid_until_ns <= self._time_ns + horizon:
+                if not self._time_ns < valid_until_ns <= self._time_ns + horizon:
                     raise ValueError("command validity must end within the command horizon")
                 if command.joint_commands_length != len(command.joint_commands):
                     raise ValueError("invalid joint target count")
@@ -381,7 +361,7 @@ class SimModule(Module):
                 names = {name for row in joint_commands for name in row.joint_names}
                 # Backend validates the whole action before changing any native state.
                 self._backend.apply_action(joint_commands, cbor_commands)
-                self._expires.update((name, command.valid_until_ns) for name in names)
+                self._expires.update((name, valid_until_ns) for name in names)
                 self._sequences[header.source_id] = header.sequence
                 with self._status_lock:
                     self._status["accepted_commands"] += 1
