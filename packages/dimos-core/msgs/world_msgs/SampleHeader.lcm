@@ -1,0 +1,11 @@
+package world_msgs;
+
+// Header for high-rate samples, all numbers.
+struct SampleHeader {
+    // Time on the source clock, nanoseconds
+    int64_t time_ns;
+    // The producer's name: the first 8 bytes of the sha256 of its UTF-8 name, as a big-endian signed int64
+    int64_t source_id;
+    // Counts this producer's samples
+    int64_t sequence;
+}
