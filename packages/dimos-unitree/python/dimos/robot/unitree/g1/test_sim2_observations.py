@@ -44,7 +44,7 @@ from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sim2 import (
 from dimos.robot.unitree.g1.modules.sim2_policy import G1PolicyConfig, G1PolicyModule
 from dimos.robot.unitree.g1.modules.sim2_scene import PELVIS, TORSO
 from dimos.sim2.description import compose_scene, scene_revision
-from dimos.sim2.modules.sim import SimModule
+from dimos.sim2.modules.sim import SimConfig, SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.modules.camera import SimCameraModule
 from dimos.sim2.sensors.lidar.body_poses import poses_by_id
@@ -60,6 +60,9 @@ from dimos.utils.testing.waiting import wait_until
 from dimos.utils.usd_utils.pxr import load_pxr
 
 pytestmark = pytest.mark.self_hosted
+
+# GR00T's commands last as long as the simulator accepts, so a host stall cannot expire them mid-walk.
+COMMAND_TTL_NS = SimConfig.model_fields["max_command_horizon_ns"].default
 
 
 @pytest.fixture
@@ -77,7 +80,9 @@ def deployed_g1(tmp_path, monkeypatch, deployed_g1_start):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     blueprint = unitree_g1_sim2.global_config(zenoh_domain="sim2-g1-" + uuid.uuid4().hex).solidify()
     # Exercise the CLI configuration round-trip, including sensor factories.
-    parsed = BlueprintConfigParser(blueprint).parse()
+    parsed = BlueprintConfigParser(blueprint).parse(
+        overrides={"g1policymodule": {"command_ttl_ns": COMMAND_TTL_NS}}
+    )
     deployment = ModuleCoordinator.build(blueprint, parsed_config=parsed)
     try:
         yield deployment
@@ -168,7 +173,7 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
     for action in actions:
         assert action.header.time_ns == action.apply_at_ns <= latest.header.time_ns
         assert action.apply_at_ns % config.period_ns == 0
-        assert action.duration_ns == config.command_ttl_ns
+        assert action.duration_ns == COMMAND_TTL_NS
     buffer = MultiTBuffer()
     buffer.receive_transform(*transforms)
     assert buffer.get(TORSO, raw.frame_id, time_point=raw.ts, time_tolerance=0.1) is not None

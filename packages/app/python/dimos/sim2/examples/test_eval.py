@@ -37,7 +37,7 @@ from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 import dimos.sim2.description
-from dimos.sim2.modules.sim import SimModule
+from dimos.sim2.modules.sim import SimConfig, SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.lidar.body_poses import poses_by_id
 from dimos.sim2.state import entity_ids, hashed_id
@@ -52,6 +52,8 @@ pytestmark = pytest.mark.self_hosted
 _PHYSICS_STEP_NS = 2_000_000
 # Every action and every settling observation advances simulated time by this much.
 _STEP_NS = 100_000_000
+# A push target lasts as long as the simulator accepts, so no host stall can expire it before its physics steps run; the next action replaces it.
+_TARGET_LIFETIME_NS = SimConfig.model_fields["max_command_horizon_ns"].default
 
 
 # The two fixtures of the sim2 conftest.py, which a test of another package does not see.
@@ -129,7 +131,6 @@ class PushEnvironment(Environment):
         state = sim.inspect.call_with_timeout(_remaining(deadline))
         sample = state.header
         slide = entity_ids(state)["world/world/left_mount/cartesian_pusher/joints/slide_x"]
-        end_ns = sample.time_ns + _STEP_NS
         # Commands are stamped on the wall clock; how far physics got is counted in steps.
         end_step = sample.sequence + _STEP_NS // _PHYSICS_STEP_NS
         sim.submit.call_with_timeout(
@@ -141,7 +142,7 @@ class PushEnvironment(Environment):
                     sequence=sample.sequence,
                 ),
                 apply_at_ns=sample.time_ns,
-                duration_ns=end_ns + _STEP_NS - sample.time_ns,
+                duration_ns=_TARGET_LIFETIME_NS,
                 joint_commands_length=1,
                 joint_commands=[
                     JointCommand(
@@ -181,7 +182,7 @@ class PushEnvironment(Environment):
             return
         if self._sim is None:
             raise RuntimeError("environment not started")
-        # Observe only. The subject's last target must expire on its own schedule.
+        # Observe only: the subject's last target is never renewed.
         sim = self._sim
         # One wall deadline bounds the whole wait, even if physics stops advancing.
         deadline = monotonic() + budget_s

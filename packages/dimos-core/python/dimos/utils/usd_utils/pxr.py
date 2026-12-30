@@ -48,26 +48,14 @@ def load_pxr() -> Pxr:
         if _PXR is None:
             # On Linux, MuJoCo USD's RTLD_GLOBAL libraries crash Drake's URDF parser unless Drake loads first.
             if platform.system() == "Linux" and importlib.util.find_spec("pydrake") is not None:
-                import pydrake.multibody.parsing  # noqa: F401
+                importlib.import_module("pydrake.multibody.parsing")
             # Let mujoco register its USD schemas first.
             try:
                 import mujoco._usd  # noqa: F401
             except ImportError:
                 pass
             try:
-                from pxr import (
-                    Gf,
-                    Plug,
-                    Sdf,
-                    Tf,
-                    Usd,
-                    UsdGeom,
-                    UsdLux,
-                    UsdPhysics,
-                    UsdSkel,
-                    UsdUtils,
-                    Vt,
-                )
+                from pxr import Gf, Plug, Sdf, Tf, Usd, UsdGeom, UsdPhysics, UsdSkel, UsdUtils, Vt
             except ImportError as exc:  # pragma: no cover - only where the extra is absent
                 raise ImportError(_NO_USD) from exc
             _PXR = Pxr(
@@ -77,7 +65,6 @@ def load_pxr() -> Pxr:
                 Tf=Tf,
                 Usd=Usd,
                 UsdGeom=UsdGeom,
-                UsdLux=UsdLux,
                 UsdPhysics=UsdPhysics,
                 UsdSkel=UsdSkel,
                 UsdUtils=UsdUtils,
@@ -101,7 +88,6 @@ class Pxr:
     Tf: ModuleType
     Usd: ModuleType
     UsdGeom: ModuleType
-    UsdLux: ModuleType
     UsdPhysics: ModuleType
     UsdSkel: ModuleType
     UsdUtils: ModuleType

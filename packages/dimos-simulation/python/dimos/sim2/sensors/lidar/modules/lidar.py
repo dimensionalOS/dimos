@@ -187,7 +187,7 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
         return None if start is None else self._sweep.cast(start)
 
     def acquire(self, sample: WorldState, *, latest: bool = True) -> None:
-        self._publication_rate.begin()
+        self._publication_rate.received()
         clouds = self.measure(sample)
         if clouds is not None:
             raw, world = clouds

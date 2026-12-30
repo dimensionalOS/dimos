@@ -364,7 +364,6 @@ class WorldMirror:
     def __init__(self, snapshot: Callable[[], WorldState] | None = None) -> None:
         self._snapshot = snapshot
         self.current: WorldState | None = None
-        self.recoveries = 0
         self._latest: tuple[int, int] | None = None
         self._latest_time_ns = -1
 
@@ -409,11 +408,9 @@ class WorldMirror:
                 self.current = current
                 self._latest = header.source_id, current.header.sequence
                 self._latest_time_ns = current.header.time_ns
-                self.recoveries += 1
                 return current
             if current.header.sequence != packet.base_sequence:
                 return None
-            self.recoveries += 1
         self.current = None
         bodies = _replace(
             body_rows(current), body_ids(current), body_rows(packet), body_ids(packet)

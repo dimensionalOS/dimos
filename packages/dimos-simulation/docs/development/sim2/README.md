@@ -137,9 +137,10 @@ CBOR properties carry optional data such as hardware layouts and contacts.
   Acceleration is without gravity: a body at rest reads 0, and an IMU adds
   gravity itself. `joint_rows(sample)` gives each joint's position, velocity and
   actuator effort. Each full packet replaces the entire set of CBOR properties.
-* `header` carries the simulation time in nanoseconds, the source's hashed name
-  and a sequence. A sequence measures physics steps. Sampling at a lower rate can
-  skip steps. Host clock changes do not advance or rewind this clock.
+* `header` carries the Unix (wall-clock) time of the capture in nanoseconds, the
+  source's hashed name and a sequence. The sequence counts physics steps, so
+  sequence times the physics step is the simulation time. Sampling at a lower rate
+  can skip steps.
 * `epoch` is a separate `std_msgs.Int32` output: the simulator publishes its run
   count when physics starts. Sensors start over (their mirrors and sampling) on each
   message, and a sensor's sampling also starts over when simulation time goes back.

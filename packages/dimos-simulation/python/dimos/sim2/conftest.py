@@ -27,7 +27,6 @@ from types import SimpleNamespace
 import uuid
 
 import pytest
-import reactivex as rx
 from reactivex.testing import TestScheduler
 
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
@@ -37,6 +36,7 @@ from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.description import scene_revision
 from dimos.sim2.modules.sim import SimConfig, SimModule
 from dimos.sim2.physics.interface import capture as capture_state
@@ -52,10 +52,6 @@ STEP_NS: int = SimConfig.model_fields["dt_ns"].default
 def publication_clock(mocker):
     clock = TestScheduler()
     mocker.patch("dimos.sim2.publication.monotonic", side_effect=lambda: clock.clock)
-    mocker.patch(
-        "dimos.sim2.publication.interval",
-        side_effect=lambda period: rx.interval(period, scheduler=clock),
-    )
     return clock
 
 
@@ -113,7 +109,13 @@ def poses(backend, world):
 
 
 @pytest.fixture
-def make_sim(mujoco_usd, world, tmp_path, monkeypatch):
+def command_horizon_ns() -> int:
+    """A command horizon no test outlives: commands expire on the wall clock, which keeps running while a loaded machine stalls."""
+    return 24 * 60 * 60 * NS_PER_SECOND
+
+
+@pytest.fixture
+def make_sim(mujoco_usd, world, tmp_path, monkeypatch, command_horizon_ns):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     with ExitStack() as cleanup:
@@ -126,6 +128,7 @@ def make_sim(mujoco_usd, world, tmp_path, monkeypatch):
             with_actions=False,
             **settings,
         ):
+            settings.setdefault("max_command_horizon_ns", command_horizon_ns)
             blueprint = SimModule.blueprint(
                 scene=world, backend=backend_type, **settings
             ).global_config(
@@ -182,7 +185,7 @@ def motor_commands():
 
 
 @pytest.fixture
-def command(world):
+def command(world, command_horizon_ns):
     """A SimActions stamped as a sample (or its header), addressing joints by path; a bare header resolves them on the pushers world unmounted."""
     unmounted: dict[str, int] = {}
 
@@ -202,8 +205,8 @@ def command(world):
         sample,
         names=("world/world/left_mount/cartesian_pusher/joints/slide_x",),
         positions=(0.2,),
-        # The longest validity the sim accepts, so no delivery delay a test can see outlasts it.
-        ttl=SimConfig.model_fields["max_command_horizon_ns"].default / 1e9,
+        # The longest validity the test sims accept, so no stall a test can see outlasts it.
+        ttl=command_horizon_ns / NS_PER_SECOND,
         kp=200.0,
         kd=20.0,
         effort=0.0,
@@ -224,7 +227,7 @@ def command(world):
                 sequence=header.sequence,
             ),
             apply_at_ns=header.time_ns,
-            duration_ns=round(ttl * 1e9),
+            duration_ns=round(ttl * NS_PER_SECOND),
             joint_commands_length=len(rows),
             joint_commands=rows,
         )
