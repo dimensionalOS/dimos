@@ -61,7 +61,7 @@ def test_tolerable_jitter_and_faster_output_do_not_warn(owner, publication_clock
     warning.assert_not_called()
 
 
-def test_total_stall_warns_without_more_input_and_is_throttled(owner, publication_clock, warning):
+def test_total_stall_warns_once_without_more_input(owner, publication_clock, warning):
     rate = PublicationRate(owner, "imu", 200)
     rate.begin()
     publication_clock.advance_to(4.99)
@@ -70,13 +70,11 @@ def test_total_stall_warns_without_more_input_and_is_throttled(owner, publicatio
     assert warning.call_count == 1
     assert warning.call_args.kwargs["actual_hz"] == 0
     assert warning.call_args.kwargs["publication_shortfall"] == 1000
-    publication_clock.advance_to(9.99)
+    publication_clock.advance_to(60)
     assert warning.call_count == 1
-    publication_clock.advance_to(10)
-    assert warning.call_count == 2
 
 
-def test_recovery_is_measured_independently_of_previous_window(owner, publication_clock, warning):
+def test_a_slowdown_after_recovery_warns_again(owner, publication_clock, warning):
     rate = PublicationRate(owner, "lidar", 10)
     rate.begin()
     publication_clock.advance_to(5)
@@ -85,6 +83,8 @@ def test_recovery_is_measured_independently_of_previous_window(owner, publicatio
         rate.published()
     publication_clock.advance_to(10)
     assert warning.call_count == 1
+    publication_clock.advance_to(15)
+    assert warning.call_count == 2
 
 
 def test_low_frequency_output_has_enough_samples_before_warning(owner, publication_clock, warning):
