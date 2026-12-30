@@ -67,13 +67,13 @@ curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/in
 
 The detection modules use [D-FINE](https://huggingface.co/ustc-community/dfine-small-coco) by default. Its code and its weights have an Apache-2.0 licence.
 
-The YOLO detectors (`Yolo2DDetector`, `YoloPersonDetector`, `Yoloe2DDetector`) need [Ultralytics](https://github.com/ultralytics/ultralytics). Ultralytics and its model weights are licensed under AGPL-3.0, so dimOS does not ship them. `uv sync` does not install them. dimOS 0.0.16.post1 is the exception: its `perception` extra installs Ultralytics. Install the `yolo` extra of `dimos-models` yourself. In a checkout:
+The YOLO detectors (`Yolo2DDetector`, `YoloPersonDetector`, `Yoloe2DDetector`) need [Ultralytics](https://github.com/ultralytics/ultralytics). Ultralytics and its model weights are licensed under AGPL-3.0, so dimOS does not ship them. In a checkout, plain `uv sync` leaves out Ultralytics. To add it, select the `yolo` extra of `dimos-models`.
 
 ```sh skip
 uv sync --package dimos-models --extra yolo --inexact
 ```
 
-From PyPI it is `pip install 'dimos-models[yolo]'`.
+On PyPI, dimOS 0.0.16.post1 includes Ultralytics in its `perception` extra. The separate `dimos-models` package hasn't been published yet.
 
 On first use, dimOS downloads YOLO detector checkpoints into `~/.cache/dimos/ultralytics`. YOLO-E text prompts use the CLIP tokenizer included in the `yolo` extra. For the YOLO-E 11 models, Ultralytics also looks for `mobileclip_blt.ts` in the working directory or its configured `weights_dir`. If missing, it downloads this text encoder into the working directory. For offline runs, place the encoder in either location before starting the detector.
 

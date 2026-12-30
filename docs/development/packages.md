@@ -47,9 +47,8 @@ A file belongs to the package whose folder holds it, and a package requires what
     crate in `py/`, vendored crates in `vendor/`. `crates/` may also hold a `README.md` and
     the `.nix` files that its crates share. The crates of every package are one cargo
     workspace: the root `Cargo.toml` lists them, and `native/rust/default.nix` builds them.
-12. The name says who can install a package. The folder name is the distribution name. A name
-    that starts with `dimos-` is published to PyPI. Any other name is private. Today that is
-    `app`.
+12. The folder name is the distribution name. Names starting with `dimos-` are for public
+    packages intended for PyPI. Any other name is private. Today that is `app`.
 13. New code goes into role folders below the package's own folder (`dimos/<name>/`):
     `modules/` for modules, `blueprints/` for blueprints, `protocols/` for Spec protocols,
     `subcommands/` for CLI commands, `msgs/` for the classes generated from the package's
@@ -174,13 +173,14 @@ users to run such a blueprint should say so next to the command.
 
 ## What a robot package requires
 
-A robot package requires what its driver and its default blueprints need. So
-`pip install dimos-unitree` gives a robot that connects and a blueprint that runs. The
-packages of a heavier blueprint are optional (rule 9), and there is no extra for them
-(rule 8). Such a blueprint names the package to install, one at a time:
+A robot package requires what its driver and its default blueprints need. For example,
+in a [checkout](#the-workspace), `uv sync --package dimos-unitree` installs the Go2 driver
+and the dependencies of `unitree-go2`. The packages of a heavier blueprint are optional
+(rule 9), and there is no extra for them (rule 8). Loading a heavier blueprint names
+one missing package at a time.
 
 ```
-blueprint unitree-go2-agentic needs dimos-agents: pip install dimos-agents
+blueprint unitree-go2-agentic needs dimos-agents: uv sync --package dimos-agents --inexact
 ```
 
 | Package | Default blueprints | Optional packages |
@@ -271,13 +271,13 @@ with name_missing_package("an SVG of a PointCloud2"):
 ```
 
 ```
-MissingPackageError: an SVG of a PointCloud2 needs dimos-mapping: pip install dimos-mapping
+MissingPackageError: an SVG of a PointCloud2 needs dimos-mapping: uv sync --package dimos-mapping --inexact
 ```
 
-In a checkout the command in the message is `uv sync --package dimos-mapping --inexact`.
-Outside the folder of the checkout it also has `--project` with the path of the checkout.
-A plain `uv sync` installs every package, so a package is missing there only after a sync
-of one package.
+This example is from a checkout synced with just one package. Outside the checkout
+directory, the message adds `--project` with the checkout path. For a wheel install,
+the message suggests pip and pins the missing package to the installed version of
+`dimos-core` when known.
 
 Core holds no list of the packages. It takes the name from `optional_imports` in
 [the registry](#the-registry) file of the package that imports. Run the generator after
@@ -510,8 +510,7 @@ uv run pytest packages/app/python/dimos/robot/test_all_blueprints_generation.py
   files of the packages that are installed.
 - A name belongs to one package. The generator fails when two packages define the same one.
 - A blueprint can import a package that is not installed (rule 9). Loading it then fails
-  with the package to install, such as
-  `blueprint unitree-go2-agentic needs dimos-agents: pip install dimos-agents`.
+  with the [name of the missing package](#what-a-robot-package-requires).
 - `optional_imports` of the file holds each module that the package imports from a package
   it does not require, with the name of that package. The error above takes the name from
   there. The imports of tests are left out.

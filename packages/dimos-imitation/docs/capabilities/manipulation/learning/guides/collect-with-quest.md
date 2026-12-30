@@ -1,10 +1,21 @@
 # Collect demonstrations with Quest
 
-Use this guide when your OpenYAM Quest teleoperation setup already works. For
+First [check local WebXR in simulation](/packages/dimos-arms/docs/capabilities/manipulation/openyam_integration.md#control-a-simulated-openyam-from-the-quest-browser).
+Keep the arms disconnected during that check. Proceed only after verifying
+the host certificate fingerprint and the controls in simulation.
+
+The collection commands below use physical arms. Follow [Robot Safety](/docs/platforms/safety/index.md)
+and [prepare the arms](/packages/dimos-arms/docs/capabilities/manipulation/damiao-connections.md#select-physical-can-interfaces) before starting.
+Leave firmware, joint limits, speed limits and safety settings unchanged. For
 hand-guided collection without Quest, use the
 [OpenYAM tutorial](/packages/dimos-imitation/docs/capabilities/manipulation/learning/tutorials/openyam-hand-teaching.md).
 
 ## Record with one arm
+
+> [!CAUTION]
+> Startup can move the gripper. Clear the workspace and jaws. Have a second
+> person at the physical E-stop. **B** can request the zero joint pose even
+> with the grip released. Releasing the grip is not an emergency stop.
 
 Choose new recording and dataset paths. Configure your CAN interface and wrist
 camera, then launch the collection stack:
@@ -28,11 +39,18 @@ controls episode boundaries, not teleoperation:
 | Discard | Discard the active take |
 | Q | Detach; during recording, press Q again to confirm |
 
-The profile records measured joint state and the main coordinator's
-`coordinator_joint_command` stream. These actions represent attempted commands;
-they do not prove acceptance by the controller or physical arrival at a target.
+Wrist video alone lacks the actions needed for a demonstration. The profile pairs
+video and measured joint state (`coordinator_joint_state`) with attempted joint
+targets (`coordinator_joint_command`). A command does not prove the controller
+accepted it or the arm reached the target.
 
 ## Record with two arms
+
+> [!CAUTION]
+> Startup can move both grippers. Clear both workspaces and jaws. Have a
+> second person at the physical E-stop. **B** can request the zero joint pose
+> for both arms even with both grips released. Releasing either grip is not an
+> emergency stop.
 
 For two arms with Quest, launch the dual collection blueprint and attach the
 same episode controls:

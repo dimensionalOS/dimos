@@ -18,7 +18,6 @@ dimos --simulation run coordinator-openyam
 dimos --simulation run openyam-planner-coordinator
 dimos --simulation run keyboard-teleop-openyam
 dimos --simulation run keyboard-teleop-openyam-planner
-dimos --simulation run teleop-webxr-openyam
 dimos --simulation run coordinator-dual-openyam
 dimos --simulation run dual-openyam-planner-coordinator
 dimos --simulation run teleop-webxr-dual-openyam
@@ -26,12 +25,56 @@ dimos --simulation run teleop-webxr-dual-openyam
 
 `openyam-connection-control` exposes trajectory and normalized-gripper control.
 
+### Control a simulated OpenYAM from the Quest browser
+
+This walkthrough follows the WebXR source code. The steps in the Quest browser
+have not been verified on a headset.
+
+Use a [developer checkout](/docs/installation/index.md#choose-a-mode) of `main`.
+Skip the dimOS 0.0.16.post1 wheel for this exercise. The browser imports
+`webxr_body.mjs` from the checkout and loads message types from `esm.sh`.
+
+Use a trusted LAN shared by the host and headset. Local WebXR listens on all
+interfaces and uses HTTPS and encrypted WebSockets. It reuses the host's
+certificate and key if both are present. Otherwise, OpenSSL generates a
+self-signed certificate. A browser warns about that generated certificate,
+which is self-signed and issued to `localhost`, so with it this walkthrough
+ends at step 3. To continue, `assets/teleop_certs/` must already hold a
+`cert.pem` and `key.pem` that the headset trusts for the host address.
+
+Keep the arm disconnected and run this simulation in the foreground.
+
+```bash skip
+dimos --simulation run teleop-webxr-openyam
+```
+
+1. On the host, open Viser at `http://127.0.0.1:8095` to watch the simulated arm.
+2. From the checkout root on the host, read the certificate's SHA-256 fingerprint
+   with `openssl x509 -in assets/teleop_certs/cert.pem -noout -fingerprint -sha256`.
+3. The Quest browser address is `https://<host-ip>:8443/teleop`, using the host's
+   LAN address. Before proceeding, compare the full SHA-256 fingerprint of the
+   certificate shown by the headset with the one on the host.
+
+> [!WARNING]
+> Stop if the headset cannot show the fingerprint, the fingerprints differ or
+> the browser shows a certificate warning. Never bypass a warning, even if the
+> fingerprints match.
+
+After verification, **Connect** requests a WebXR session. The right controller's
+middle-finger grip engages tracking for the simulated arm. While the grip is
+held, the index trigger controls the gripper. Releasing the grip disengages
+tracking. **Grip release is not an emergency stop.** The **B** button can
+independently request a move to the zero joint pose even with the grip released.
+
+Press Ctrl-C in the simulation terminal when done. To record demonstrations,
+follow [Collect demonstrations with Quest](/packages/dimos-imitation/docs/capabilities/manipulation/learning/guides/collect-with-quest.md).
+
 ## Single OpenYAM policy setup
 
-`OpenYamConnection` runs the learned tracker by default on a physical, non-teaching
+On `main`, `OpenYamConnection` runs the learned tracker by default on a physical, non-teaching
 single OpenYAM. Dual OpenYAM, calibration, teaching, and simulation do not load
-this policy. It needs ONNX Runtime, which a checkout has. From PyPI it comes with
-`dimos-control[onnx]`. On first startup the connection pulls the pinned N53@20k ONNX
+this policy. The checkout includes ONNX Runtime. On first startup the connection
+pulls the pinned N53@20k ONNX
 from the [dimOS checkpoints repository](https://huggingface.co/dimoshf/checkpoints)
 on Hugging Face; subsequent starts can reuse its local Hub cache.
 The default model's SHA-256 is verified before enabling
