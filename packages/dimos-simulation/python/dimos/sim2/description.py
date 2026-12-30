@@ -24,9 +24,9 @@ from dimos.core.module import ModuleConfig
 from dimos.hardware.hardware_file_client import fetch_hardware_files
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.devices import meeting
-from dimos.sim2.state import model_revision
 from dimos.sim2.protocols.devices import HardwareSpec
 from dimos.sim2.scene import check_spawn_fits, overlay_usds
+from dimos.sim2.state import model_revision
 from dimos.utils.safe_thread_map import safe_thread_map
 from dimos.utils.usd_utils.assets import publish_usd_assets, resolve_usd_assets
 from dimos.utils.usd_utils.frames import world_frame_prims
