@@ -1,8 +1,0 @@
-# The modules of dimos-m20-sim2 that do not import with only what dimos-m20-sim2 declares, each
-# with the module it misses. Every other module of the wheel has to import.
-# onnxruntime is in the extra `sim2`: the controller twin runs the real walking policy through m20_policy_sim, and these import it
-dimos.m20_sim2.blueprints.m20_sim2 onnxruntime
-dimos.m20_sim2.modules.controller onnxruntime
-dimos.m20_sim2.video.gpu_lidar_bench onnxruntime
-dimos.m20_sim2.video.lidar_bench onnxruntime
-dimos.m20_sim2.video.render onnxruntime
