@@ -30,6 +30,7 @@ from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.cbor import NamedCbor
+from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.contacts import CONTACT_STATE
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.pacing import Waker, WallClock
@@ -275,7 +276,7 @@ def test_a_request_never_makes_a_paced_world_step_early(make_sim):
 def started_on_virtual_time(world, mocker, now_ns, read_wall_clock=None, **settings):
     """A SimModule run in this process on a clock that moves only when the test moves ``now_ns[0]``; every published stamp goes on its queue."""
     clock = mocker.patch("dimos.sim2.modules.sim.time")
-    clock.monotonic.side_effect = lambda: now_ns[0] / 1e9
+    clock.monotonic.side_effect = lambda: now_ns[0] / NS_PER_SECOND
     clock.time_ns.side_effect = read_wall_clock or (lambda: now_ns[0])
     mocker.patch(
         "dimos.sim2.modules.sim.WallClock",
@@ -313,7 +314,7 @@ def run_on_virtual_wall_time(
             parked.set()
             sleep(waker, math.inf)
             return
-        now_ns[0] += round(advance(seconds) * 1e9)
+        now_ns[0] += round(advance(seconds) * NS_PER_SECOND)
 
     mocker.patch.object(Waker, "wait", wait)
     try:
@@ -356,7 +357,7 @@ def test_dropping_time_every_pass_publishes_no_faster_than_observation_hz(
     stamps = {published.get(), published.get()}
     while not published.empty():
         stamps.add(published.get_nowait())
-    elapsed_s = (statuses[-1]["time_ns"] - statuses[0]["time_ns"]) / 1e9
+    elapsed_s = (statuses[-1]["time_ns"] - statuses[0]["time_ns"]) / NS_PER_SECOND
     # An acquisition the publisher could not keep up with is dropped, but was still taken.
     taken = len(stamps) + statuses[-1]["dropped_observations"]
     assert taken <= elapsed_s * sim.config.observation_hz + 1
