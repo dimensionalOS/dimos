@@ -50,7 +50,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-22T23:01:45.799633Z"
+exclude-newer = "2026-12-23T00:18:36.663289Z"
 exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
@@ -3595,9 +3595,6 @@ dependencies = [
     { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "typing-extensions" },
-    { name = "usd-core", version = "25.11", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and python_full_version < '3.14' and platform_machine != 'aarch64') or (python_full_version >= '3.11' and python_full_version < '3.14' and sys_platform != 'linux')" },
-    { name = "usd-core", version = "26.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11' and platform_machine != 'aarch64') or (python_full_version >= '3.14' and platform_machine != 'aarch64') or (python_full_version < '3.11' and sys_platform != 'linux') or (python_full_version >= '3.14' and sys_platform != 'linux')" },
-    { name = "usd-core", version = "26.11", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11' and platform_machine == 'aarch64' and sys_platform == 'linux'" },
     { name = "websocket-client" },
 ]
 
@@ -3637,7 +3634,6 @@ requires-dist = [
     { name = "reactivex" },
     { name = "scipy" },
     { name = "typing-extensions" },
-    { name = "usd-core", marker = "python_full_version >= '3.11' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
     { name = "websocket-client", specifier = ">=1.8" },
 ]
 provides-extras = ["sim2", "onnx"]

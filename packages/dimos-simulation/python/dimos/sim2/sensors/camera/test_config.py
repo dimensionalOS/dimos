@@ -64,3 +64,21 @@ def test_the_camera_prim_is_a_usd_camera_and_its_frames_are_static_tf_edges():
     # Stamped as the real driver names the optical frame, under its mount's namespace.
     assert ids["front_optical"] == "robot/front_camera/front_optical"
     assert ids[USD_CAMERA] == "robot/front_camera/usd_camera"
+
+
+def test_an_off_center_usd_camera_frames_the_principal_point_where_camera_info_does():
+    camera = CameraConfig("front_optical", width=320, height=240, fx=200, fy=180, cx=100, cy=150)
+    config = CameraModuleConfig(sensor=camera)
+    pxr = load_pxr()
+    stage = pxr.Usd.Stage.Open(pxr.Sdf.Layer.CreateAnonymous())
+    stage.GetRootLayer().ImportFromString(config.usd.usd)
+    prim = stage.GetPrimAtPath("/" + config.tf_frames_local[USD_CAMERA])
+    # The view window at unit distance, in the camera's +X right, +Y up.
+    window = pxr.UsdGeom.Camera(prim).GetCamera(pxr.Usd.TimeCode.Default()).frustum.GetWindow()
+    left, bottom = window.GetMin()
+    right, top = window.GetMax()
+    # Pixel (u, v) is ((u - cx) / fx, -(v - cy) / fy) at unit distance: the image corners are the window's.
+    assert left == pytest.approx(-camera.cx / camera.fx)
+    assert right == pytest.approx((camera.width - camera.cx) / camera.fx)
+    assert top == pytest.approx(camera.cy / camera.fy)
+    assert bottom == pytest.approx(-(camera.height - camera.cy) / camera.fy)
