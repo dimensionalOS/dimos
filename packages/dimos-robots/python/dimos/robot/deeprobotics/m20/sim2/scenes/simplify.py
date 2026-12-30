@@ -70,6 +70,8 @@ class Simplification:
     merge_cell_m: float = 0.0
     # The colliders' simple shapes (see colliders.py); None keeps the scene's colliders as they are.
     colliders: ColliderPolicy | None = None
+    # False drops every visual mesh, material and light, keeping only SimColliders: MuJoCo and a lidar's raycaster need nothing else, and skipping materials and merging makes the file physics loads a fraction of the size.
+    visuals: bool = True
     # How deep a scene's objects are (path elements: /scene/group/object is 3). A guide "collider" (an editor's proxy) collides only when its object has no collider of its own; set it to a scene's object level, or 0 to always collide guides.
     object_depth: int = 3
     # This scene source's naming for editor guide colliders: a guide prim whose name starts with it is a collider, any other guide is dropped.
@@ -316,6 +318,19 @@ def _merge_visuals(stage: Usd.Stage, root: Sdf.Path, cell_m: float) -> int:
     return len(groups)
 
 
+def _drop_non_colliders(stage: Usd.Stage, holder: Sdf.Path) -> int:
+    """Remove every Gprim outside ``holder`` (MuJoCo and a collider raycaster need nothing else); returns how many."""
+    dropped = [
+        prim.GetPath()
+        for prim in stage.Traverse()
+        if prim.IsA(UsdGeom.Gprim) and not str(prim.GetPath()).startswith(str(holder) + "/")
+    ]
+    with Sdf.ChangeBlock():
+        for path in dropped:
+            stage.RemovePrim(path)
+    return len(dropped)
+
+
 def _objects_with_colliders(stage: Any, depth: int) -> set[str]:
     """The paths of the objects (each prim's ancestor ``depth`` path elements deep) that hold an authored collider."""
     objects: set[str] = set()
@@ -413,7 +428,7 @@ def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, in
             iterator.PruneChildren()
             continue
         if prim.HasAPI(UsdLux.LightAPI) or str(prim.GetTypeName()).endswith("Light"):
-            if not how.keep_lights:
+            if not how.visuals or not how.keep_lights:
                 remove.append(path)
             elif not prim.IsA(UsdLux.DomeLight):
                 where = np.asarray(xforms.GetLocalToWorldTransform(prim).ExtractTranslation())[:2]
@@ -436,13 +451,14 @@ def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, in
         if not prim.IsA(UsdGeom.Gprim):
             continue
         counts["kept_gprims"] += 1
-        color = surface_color(prim)
-        if color is not None:
-            colors[path] = color
-        if prim.HasAPI(UsdPhysics.CollisionAPI) and surface_material(prim):
-            shown.append(path)
-        if prim.IsA(UsdGeom.Mesh) and ((lo < low).any() or (hi > high).any()):
-            clip.append(path)
+        if how.visuals:
+            color = surface_color(prim)
+            if color is not None:
+                colors[path] = color
+            if prim.HasAPI(UsdPhysics.CollisionAPI) and surface_material(prim):
+                shown.append(path)
+            if prim.IsA(UsdGeom.Mesh) and ((lo < low).any() or (hi > high).any()):
+                clip.append(path)
 
     logger.info("scene crop chosen", **counts, crossing_edge=len(clip))
     flat = Usd.Stage.Open(original.Flatten())
@@ -528,15 +544,17 @@ def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, in
             counts["clipped"] += 1
         else:
             flat.RemovePrim(prim.GetPath())
+    holder = root.GetPath().AppendChild("SimColliders")
     if how.colliders is not None:
-        holder = root.GetPath().AppendChild("SimColliders")
         # the shapes are placed in world: their holder undoes the root's own placement
         placed = UsdGeom.Xform.Define(flat, holder)
         root_to_world = UsdGeom.XformCache().GetLocalToWorldTransform(root)
         placed.AddTransformOp().Set(root_to_world.GetInverse())
         counts.update(simplify_colliders(flat, holder, how.colliders, low, high))
-    if how.merge_cell_m > 0:
+    if how.visuals and how.merge_cell_m > 0:
         counts["merged_into"] = _merge_visuals(flat, root.GetPath(), how.merge_cell_m)
+    if not how.visuals:
+        counts["visuals_dropped"] = _drop_non_colliders(flat, holder)
     # A file the flattened layer still names is a path into the source (the sky's texture): sim2 serves no such file. Every spec of the layer, the flattened instance prototypes (which a stage traversal skips) included.
     named_files: list[Sdf.Path] = []
 
