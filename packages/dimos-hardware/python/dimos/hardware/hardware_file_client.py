@@ -164,7 +164,7 @@ class _Fetching:
         self._named: dict[tuple[str, Path], dict[str, str | None]] = {}
         # What is kept and linked already: a walk runs on every reply, so it checks the disk once per file, not once per reply.
         self._on_disk: set[Path] = set()
-        self._linked: set[tuple[Path, str, Path]] = set()
+        self._linked: set[tuple[str, Path]] = set()
 
     def on_reply(self, reply: File) -> None:
         with self._lock:
@@ -251,9 +251,9 @@ class _Fetching:
                 if kept is None:
                     wanted.append(reached)
                     continue
-                if declared is not None and (self.tree, reached, kept) not in self._linked:
+                if declared is not None and (reached, kept) not in self._linked:
                     _link(self.tree, reached, kept)
-                    self._linked.add((self.tree, reached, kept))
+                    self._linked.add((reached, kept))
                 layers.append((reached, kept))
         return wanted
 

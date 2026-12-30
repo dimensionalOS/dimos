@@ -224,8 +224,7 @@ class GpuLidarSweep(LidarSweep):
         if self.gpu is None:
             return super().cast(start)
         sensor = self.sensor
-        duration = round(1e9 / sensor.scan_hz)
-        steps, offsets = self._gpu_pattern.steps(start, duration)
+        steps, offsets = self._gpu_pattern.steps(start, self._sampling.period_ns)
         if not offsets.size:
             return None
         # Native points carry uint32 offsets: a longer sweep keeps int64 offsets on the per-bucket path.
@@ -236,15 +235,12 @@ class GpuLidarSweep(LidarSweep):
             return super().cast(start)
         # The geometry held per motion interval, each interval's pose the latest at its first step.
         held = offsets // round(1e9 / sensor.motion_hz)
-        intervals, buckets = np.unique(held, return_inverse=True)
+        _, firsts, buckets = np.unique(held, return_index=True, return_inverse=True)
         positions, rotations, poses = [], [], []
-        for interval in intervals:
-            stamp = start + int(offsets[np.argmax(held == interval)])
-            entry = next((entry for entry in reversed(self._history) if entry[0] <= stamp), None)
-            if entry is None or stamp - entry[0] > sensor.max_pose_gap_ns:
-                self._count("gaps")
+        for first in firsts:
+            state = self.held(start + int(offsets[first]))
+            if state is None:
                 return None
-            state = entry[1]
             pose = pose_array(poses_by_id(state)[sensor.frame_id])
             positions.append(pose[:3])
             rotations.append(Rotation.from_quat(pose[3:]).as_matrix().ravel())
@@ -286,7 +282,6 @@ def _returns(model: Any) -> dict[str, Any]:
     """A ReturnModel's fields, as the GPU lidar takes them."""
     names = (
         "blind_range",
-        "max_range",
         "noise_floor_m",
         "noise_per_m",
         "incidence_exponent",

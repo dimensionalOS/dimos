@@ -248,6 +248,7 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
         lidar.build()
         lidar.open_sensor(scene)
         cleanup.callback(lidar.close_sensor)
+        revision = scene_revision(scene)
         for tick in range(51):
             bodies = backend.read_bodies()
             state = named_world_state(
@@ -256,7 +257,7 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
                         time_ns=1_000_000_000 + tick * 2_000_000, sequence=500 + tick
                     ),
                     timestamp=unix_time(1_000_000_000 + tick * 2_000_000),
-                    model_revision=scene_revision(scene),
+                    model_revision=revision,
                 ),
                 list(backend.body_ids),
                 bodies,

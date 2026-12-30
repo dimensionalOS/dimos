@@ -247,14 +247,15 @@ class G1PolicyModule(Module):
             imu.angular_velocity,
             imu.linear_acceleration,
         )
+        rows = {path: row for row, path in enumerate(joints.name)}
         state = CoordinatorState(
             joints=JointStateSnapshot(
                 joint_positions={
-                    name: joints.position[joints.name.index(path)]
+                    name: joints.position[rows[path]]
                     for name, path in zip(JOINTS, self._joint_ids, strict=True)
                 },
                 joint_velocities={
-                    name: joints.velocity[joints.name.index(path)]
+                    name: joints.velocity[rows[path]]
                     for name, path in zip(JOINTS, self._joint_ids, strict=True)
                 },
                 timestamp=now,
