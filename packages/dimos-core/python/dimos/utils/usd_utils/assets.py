@@ -47,7 +47,8 @@ def resolve_usd_assets(usd: str, root: str) -> str:
     base = Path(root)
 
     def anchored(asset: str, _where: str, _required: bool) -> str | None:
-        return None if Path(asset).is_absolute() else str(base / asset)
+        # A URL is fetched by its own resolver, so it stays as written.
+        return None if Path(asset).is_absolute() or URL_PATTERN.match(asset) else str(base / asset)
 
     return str(layer.ExportToString()) if rename_assets(pxr, layer, anchored) else usd
 
