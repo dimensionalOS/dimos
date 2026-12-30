@@ -16,26 +16,25 @@
 """A USD stage's bodies as DimSim's Rapier world reads them: a rigid body is dynamic unless fixed to the world, any other prim fixed."""
 
 import base64
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 import numpy as np
 
 from dimos.sim2.constants import USD_PHYSICS_DEFAULT_DENSITY
-from dimos.utils.usd_utils.frames import world_frame_prims
 
 PURPOSES = ["default", "proxy", "render", "guide"]
 
 
 def stage_bodies(
-    pxr: Any, stage: Any, exclude: Iterable[str] = ()
+    pxr: Any, stage: Any, frames: Mapping[str, str], exclude: Iterable[str] = ()
 ) -> tuple[list[dict[str, Any]], dict[str, dict[str, str]]]:
-    """Every body of the stage and the meshes they use, but those of ``exclude``."""
+    """Every body of the stage and the meshes they use, but those of ``exclude``, each named by ``frames`` (its tf frame by prim path, no leading "/")."""
     cache = pxr.UsdGeom.BBoxCache(pxr.Usd.TimeCode.Default(), PURPOSES)
     owners = tuple(exclude)
     fixed = _fixed_to_world(pxr, stage, owners)
     bodies: dict[str, dict[str, Any]] = {}
-    frames: dict[str, Any] = {}
+    inverses: dict[str, Any] = {}
     meshes: dict[str, dict[str, str]] = {}
     for prim in stage.Traverse():
         # Only shapes with an enabled collider; visual-only geometry never blocks anything.
@@ -52,15 +51,14 @@ def stage_bodies(
             rigid = None
         path = owner.GetPath().pathString
         if path not in bodies:
-            pose, frames[path] = _pose(pxr, owner)
+            pose, inverses[path] = _pose(pxr, owner)
             bodies[path] = {"name": path, **pose, "geoms": []}
             if rigid is not None:
                 bodies[path]["mass"] = _mass(pxr, rigid, cache)
-        geom = _geom(pxr, prim, frames[path], cache, meshes)
+        geom = _geom(pxr, prim, inverses[path], cache, meshes)
         if geom is not None:
             bodies[path]["geoms"].append(geom)
     found = [body for body in bodies.values() if body["geoms"]]
-    frames = {path: name for name, path in world_frame_prims(stage).items()}
     for body in found:
         path = body["name"].lstrip("/")
         body["name"] = frames.get(path, path)
@@ -187,14 +185,14 @@ def _trimesh(pxr: Any, prim: Any, scale: list[float]) -> dict[str, str] | None:
     indices = np.asarray(mesh.GetFaceVertexIndicesAttr().Get() or [], dtype=np.int64)
     if points.size == 0 or counts.size == 0:
         return None
-    triangles = []
-    at = 0
-    for count in counts:
-        fan = indices[at : at + count]
-        at += count
-        for corner in range(1, len(fan) - 1):
-            triangles.append((fan[0], fan[corner], fan[corner + 1]))
-    if not triangles:
+    # Each face as a fan of triangles from its first corner.
+    fans = np.maximum(counts - 2, 0)
+    first = np.repeat(np.cumsum(counts) - counts, fans)
+    corner = np.arange(fans.sum()) - np.repeat(np.cumsum(fans) - fans, fans) + 1
+    triangles = np.stack(
+        [indices[first], indices[first + corner], indices[first + corner + 1]], axis=1
+    )
+    if len(triangles) == 0:
         return None
     scaled = (points * np.asarray(scale, dtype="<f4")).astype("<f4")
     return {
@@ -208,11 +206,7 @@ def _mass(pxr: Any, prim: Any, cache: Any) -> float:
     own = pxr.UsdPhysics.MassAPI(prim).GetMassAttr()
     if own and own.HasAuthoredValue() and float(own.Get() or 0.0) > 0:
         return float(own.Get())
-    total = 0.0
-    for child in pxr.Usd.PrimRange(prim):
-        attribute = pxr.UsdPhysics.MassAPI(child).GetMassAttr()
-        if attribute and attribute.HasAuthoredValue():
-            total += float(attribute.Get() or 0.0)
+    total = authored_mass(pxr, pxr.Usd.PrimRange(prim))
     if total > 0:
         return total
     density_attribute = pxr.UsdPhysics.MassAPI(prim).GetDensityAttr()
@@ -220,6 +214,16 @@ def _mass(pxr: Any, prim: Any, cache: Any) -> float:
     size = cache.ComputeWorldBound(prim).ComputeAlignedRange().GetSize()
     volume = float(np.prod([max(float(side), 0.0) for side in size]))
     return (density if density > 0 else USD_PHYSICS_DEFAULT_DENSITY) * volume
+
+
+def authored_mass(pxr: Any, prims: Iterable[Any]) -> float:
+    """The sum of the masses ``prims`` author with MassAPI."""
+    total = 0.0
+    for prim in prims:
+        attribute = pxr.UsdPhysics.MassAPI(prim).GetMassAttr()
+        if attribute and attribute.HasAuthoredValue():
+            total += float(attribute.Get() or 0.0)
+    return total
 
 
 def _xyzw(quat: Any) -> list[float]:
