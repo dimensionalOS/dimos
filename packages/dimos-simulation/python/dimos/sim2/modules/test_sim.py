@@ -28,7 +28,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.contacts import CONTACT_STATE
 from dimos.sim2.modules.sim import SimModule
-from dimos.sim2.pacing import Waker
+from dimos.sim2.pacing import Waker, WallClock
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import LAYOUT, DeviceState
 from dimos.sim2.state import (
@@ -267,7 +267,81 @@ def test_a_request_never_makes_a_paced_world_step_early(make_sim):
         assert sim.inspect().header.time_ns == start
 
 
-def test_time_spent_serving_a_request_is_not_slept_again(world, mocker):
+def run_on_virtual_wall_time(world, mocker, advance, passes=12, **settings):
+    """Run the wall-time loop for ``passes`` sleeps on a virtual clock that each sleep moves by ``advance(seconds)``; per sleep, the newest published stamp and the sim's stamp."""
+    now_ns = [5_000_000_000]
+    clock = mocker.patch("dimos.sim2.modules.sim.time")
+    clock.monotonic.side_effect = lambda: now_ns[0] / 1e9
+    mocker.patch(
+        "dimos.sim2.modules.sim.WallClock",
+        lambda dt_ns, max_burst_ns, speed: WallClock(
+            dt_ns, max_burst_ns, speed, lambda: now_ns[0], lambda: now_ns[0]
+        ),
+    )
+    sim = SimModule(scene=world, backend=MujocoBackend, **settings)
+    sim._scene = world
+    sim._waker = Waker()
+    factors: list[float] = []
+    set_status = sim._set_status
+
+    def record(**fields):
+        if "real_time_factor" in fields:
+            factors.append(fields["real_time_factor"])
+        set_status(**fields)
+
+    mocker.patch.object(sim, "_set_status", side_effect=record)
+    published: list[int] = []
+    seen: list[tuple[int, int]] = []
+
+    def wait(_, seconds):
+        while not sim._observations.empty():
+            published.append(sim._observations.get_nowait().header.time_ns)
+        seen.append((published[-1], sim._time_ns))
+        if len(seen) >= passes:
+            sim._done.set()
+        now_ns[0] += round(advance(seconds) * 1e9)
+
+    mocker.patch.object(Waker, "wait", wait)
+    try:
+        sim._run()
+    finally:
+        sim.stop()
+    assert sim.status()["error"] == ""
+    return sim, seen, factors
+
+
+def test_a_step_is_published_before_the_loop_sleeps_to_the_next(mujoco_usd, world, mocker):
+    # Each sleep is a whole slow step long, so a state left unpublished would wait that long.
+    _, seen, _ = run_on_virtual_wall_time(world, mocker, lambda seconds: seconds, speed=0.001)
+    assert all(published == stamp for published, stamp in seen)
+
+
+def test_repeated_rebases_still_publish_every_burst(mujoco_usd, world, mocker):
+    # Every sleep overshoots by 3 steps with a 1-step burst, so every pass drops time and rebases.
+    sim, seen, _ = run_on_virtual_wall_time(
+        world, mocker, lambda seconds: seconds + 0.006, observation_hz=200, max_burst_seconds=0
+    )
+    assert sim.status()["dropped_ns"] > 0
+    assert all(published == stamp for published, stamp in seen[1:])
+
+
+def test_a_request_wake_between_steps_does_not_read_as_running_slow(mujoco_usd, world, mocker):
+    # Every other sleep ends halfway, as a request's wake does: the world is then half a step behind its schedule.
+    halves = iter([1, 0.5] * 50)
+    sim, _, factors = run_on_virtual_wall_time(
+        world,
+        mocker,
+        lambda seconds: seconds * next(halves),
+        passes=40,
+        dt_ns=100_000_000,
+        observation_hz=10,
+        real_time_window_s=0.05,
+    )
+    assert factors
+    assert min(factors) >= sim.config.min_real_time_factor
+
+
+def test_time_spent_serving_a_request_is_not_slept_again(mujoco_usd, world, mocker):
     # A virtual clock: a request arrives 20 ms into a 100 ms step and takes 30 ms to serve.
     clock = mocker.patch("dimos.sim2.modules.sim.time")
     clock.monotonic.return_value = 0.0

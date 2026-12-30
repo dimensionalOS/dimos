@@ -509,9 +509,8 @@ class SimModule(Module):
             if self._wall.rebased():
                 # Before the burst, so commands that expired in the dropped time stay expired.
                 self._time_ns = self._wall.start_ns + self._sim_ns
-                period = round(1e9 / self.config.observation_hz)
-                # The next sample is on the rebased stamps' first observation boundary.
-                self._next_sample_ns = -(-self._time_ns // period) * period
+                # The burst's first step is sampled, then the rebased stamps' boundaries, so rebases never starve observers.
+                self._next_sample_ns = self._time_ns
                 with self._status_lock:
                     self._status["late_steps"] += 1
                 self._set_status(dropped_ns=self._wall.dropped_ns)
@@ -523,11 +522,14 @@ class SimModule(Module):
                 if self._done.is_set():
                     break
                 self._apply_commands()
-                self._sample_truth()
                 self._step()
+                # After the step, so a step's state is published before the loop sleeps to the next one.
+                self._sample_truth()
                 # Requests are served between steps, not after a whole burst.
                 self._process_operations()
-            report_at, report_sim_ns = self._report(report_at, report_sim_ns)
+            if steps:
+                # Only just after stepping is the world on schedule; a request's wake between steps would read as slow.
+                report_at, report_sim_ns = self._report(report_at, report_sim_ns)
             waker.wait(self._wall.wait_s(self._sim_ns))
 
     def _run_on_own_clock(self, waker: Waker) -> None:
