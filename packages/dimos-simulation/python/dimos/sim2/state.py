@@ -299,11 +299,12 @@ def changes_from(previous: WorldState | None, current: WorldState) -> WorldState
     """Diff complete samples exactly, including acceleration-only and effort-only changes."""
     if current.incremental or (previous is not None and previous.incremental):
         raise ValueError("changes require complete inputs")
+    bodies_now, joints_now = body_ids(current), joint_ids(current)
     if (
         previous is None
         or _identity(previous) != _identity(current)
-        or body_ids(previous) != body_ids(current)
-        or joint_ids(previous) != joint_ids(current)
+        or body_ids(previous) != bodies_now
+        or joint_ids(previous) != joints_now
         or list(map(_property_id, previous.cbor_observations))
         != list(map(_property_id, current.cbor_observations))
         or previous.header.sequence >= current.header.sequence
@@ -325,7 +326,6 @@ def changes_from(previous: WorldState | None, current: WorldState) -> WorldState
         and len(properties) == len(current.cbor_observations)
     ):
         return current
-    bodies_now, joints_now = body_ids(current), joint_ids(current)
     return world_state(
         current,
         [bodies_now[row] for row in changed_bodies],
@@ -407,11 +407,10 @@ class WorldMirror:
             if current.header.sequence != packet.base_sequence:
                 return None
         self.current = None
-        bodies = _replace(
-            body_rows(current), body_ids(current), body_rows(packet), body_ids(packet)
-        )
+        current_bodies, current_joints = body_ids(current), joint_ids(current)
+        bodies = _replace(body_rows(current), current_bodies, body_rows(packet), body_ids(packet))
         joints = _replace(
-            joint_rows(current), joint_ids(current), joint_rows(packet), joint_ids(packet)
+            joint_rows(current), current_joints, joint_rows(packet), joint_ids(packet)
         )
         updates = {_property_id(prop): prop for prop in packet.cbor_observations}
         if len(updates) != len(packet.cbor_observations):
@@ -419,9 +418,7 @@ class WorldMirror:
         properties = [updates.pop(_property_id(old), old) for old in current.cbor_observations]
         if updates:
             raise ValueError("unknown property update")
-        result = world_state(
-            packet, body_ids(current), bodies, joint_ids(current), joints, properties
-        )
+        result = world_state(packet, current_bodies, bodies, current_joints, joints, properties)
         validate_state(result)
         self.current = result
         return result

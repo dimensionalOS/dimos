@@ -119,10 +119,6 @@ class SpawnPoint:
     low: tuple[float, float, float]
     high: tuple[float, float, float]
 
-    @property
-    def name(self) -> str:
-        return self.frame.rpartition("/")[2]
-
 
 def register_spawn_schema() -> None:
     """Register DimosSpawnAPI with USD, so ``prim.HasAPI("DimosSpawnAPI")`` works; it has to run before the process opens its first stage."""
@@ -203,10 +199,9 @@ def spawn_volume_paths(layer: Path) -> set[str]:
     }
 
 
-def check_same_units(root_usd: str, parts: Iterable[str]) -> None:
+def check_same_units(scene: Stage, parts: Iterable[str]) -> None:
     """Refuse a part that states other units or another up axis than the scene: overlaying copies its numbers as they are."""
     pxr = load_pxr()
-    scene = pxr.Usd.Stage.Open(layer_from(pxr, root_usd, "a scene", None))
     expected = {
         "metersPerUnit": pxr.UsdGeom.GetStageMetersPerUnit(scene),
         "upAxis": pxr.UsdGeom.GetStageUpAxis(scene),
@@ -221,13 +216,10 @@ def check_same_units(root_usd: str, parts: Iterable[str]) -> None:
                 )
 
 
-def check_spawn_fits(root_usd: str, mounted: Sequence[tuple[str, str]]) -> None:
-    """Refuse a mounted (usd, mount frame) whose bounding box does not fit in the spawn point it is mounted on."""
+def check_spawn_fits(scene: Stage, mounted: Sequence[tuple[str, str]]) -> None:
+    """Refuse a mounted (usd, mount frame) whose bounding box does not fit in the spawn point the ``scene`` stage has it mounted on."""
     pxr = load_pxr()
-    spots = {
-        point.frame: point
-        for point in spawn_points(pxr.Usd.Stage.Open(layer_from(pxr, root_usd, "a scene", None)))
-    }
+    spots = {point.frame: point for point in spawn_points(scene)}
     too_big = []
     for usd, frame in mounted:
         spot = spots.get(frame)
