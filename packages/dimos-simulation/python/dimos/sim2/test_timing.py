@@ -90,7 +90,12 @@ async def test_a_host_pause_is_in_every_stamp_and_expires_a_target_on_wall_time(
         cleanup.callback(sim.stop)
         sim._scene = world
         frames = run_with_pause(sim, command, mocker)
-        imu = SimImuModule(usd=world, sensor=ImuConfig(f"{TOOL}/imu", hz=50), publish_sim_time=True)
+        imu = SimImuModule(
+            usd=world,
+            sensor=ImuConfig(f"{TOOL}/imu", hz=50),
+            publish_sim_time=True,
+            sim_step_ns=sim.config.dt_ns,
+        )
         cleanup.callback(imu.dispose)
         imu._simulation = mocker.Mock(get_world_usd=mocker.Mock(return_value=world.usd))
         imu.build()
@@ -123,13 +128,25 @@ async def test_a_host_pause_is_in_every_stamp_and_expires_a_target_on_wall_time(
             await imu.handle_observations(state)
             await encoder.handle_observations(state)
             lidar.acquire(state)
+        # TF is published on wall-clock periods, the IMU on simulation time: each reading has a transform within one TF period.
         for reading in imus:
-            assert transforms.get("world", f"{TOOL}/imu", reading.ts, 0.000001) is not None
+            assert (
+                transforms.get("world", f"{TOOL}/imu", reading.ts, 1 / imu.config.tf_hz) is not None
+            )
 
         # Every reading carries its frame's wall-clock capture, so the pause is in them too, sim streams included.
         expected = [(ORIGIN + ms * MS) / NS_PER_SECOND for ms in (0, 20, 40, 202, 220, 240)]
-        for readings in (imus, joints, control_imus, control_joints):
+        for readings in (joints, control_joints):
             assert [reading.ts for reading in readings] == pytest.approx(expected, abs=1e-6)
+        # The IMU reads every 20 ms of simulation, whatever the pause did to the wall clock.
+        imu_period_ns = round(NS_PER_SECOND / imu.config.sensor.hz)
+        imu_expected = [
+            frame.header.time_ns / NS_PER_SECOND
+            for frame in frames
+            if frame.header.sequence * sim.config.dt_ns % imu_period_ns == 0
+        ]
+        for readings in (imus, control_imus):
+            assert [reading.ts for reading in readings] == pytest.approx(imu_expected, abs=1e-6)
         assert [joint.position for joint in joints] == [joint.position for joint in control_joints]
         # Physics took every step, so the sweep over the pause is cast on simulation time, its points stamped across the pause.
         (scan,) = scans
