@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections.abc import Callable, Iterable, Mapping, Sequence
 import contextlib
 from pathlib import Path
 import threading
@@ -28,29 +29,45 @@ pytest.importorskip("pxr")
 pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
 
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
-from dimos.core.coordination.blueprints import autoconnect
+from dimos.core.coordination.blueprints import ChoiceAtom, autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mounts
+from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
-from dimos.sim2.description import compose_usds
-from dimos.sim2.devices import SimulatedRobot, sim
-from dimos.sim2.geometry.mujoco import build_scene
+from dimos.sim2.description import compose_usds, scene_revision
+from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.modules import sim as sim_protocol
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.mujoco.world import compile_world
-from dimos.sim2.physics.interface import named_action
+from dimos.sim2.physics.interface import capture, named_action
 from dimos.sim2.physics.mujoco import MujocoBackend
-from dimos.sim2.projection import ODOM_FRAME, ROBOT, DeviceState, Entity, JointTargets
+from dimos.sim2.projection import (
+    ODOM_FRAME,
+    ROBOT,
+    DeviceState,
+    Entity,
+    JointTargets,
+    named_interfaces,
+)
 from dimos.sim2.scene import LOGISTICS, TOY, layer_file, scene_usd, usd_layer
-from dimos.sim2.state import LINEAR_ACCELERATION, body_rows, entity_paths
+from dimos.sim2.state import (
+    LINEAR_ACCELERATION,
+    WORLD_PATH,
+    body_rows,
+    entity_paths,
+    hashed_id,
+    random_clock_id,
+)
 from dimos.utils.usd_utils.frames import usd_frame_names, usd_with_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace
 from dimos.utils.usd_utils.pxr import load_pxr
 
+# The physics step these tests take, the scene's own.
+STEP_NS = 2_000_000
 SCENE = Path(__file__).parent / "assets" / "scene.usda"
 # The toy's base sits here in its own USD, so a spot for it is offset by this much.
 TOY_BASE = (9.0, 9.0, 9.0)
@@ -83,6 +100,62 @@ def _composed(scene: UsdModel, robots: dict[str, UsdModel]) -> UsdModel:
     return compose_usds([(scene.usd, None), *mounted])
 
 
+class Stepped(MujocoBackend):
+    """A MujocoBackend loaded with its robots and stepped by the test, framed as SimModule would frame it."""
+
+    def __init__(
+        self,
+        scene: UsdModel,
+        simulated: Iterable[SimulatedRobot] = (),
+        *,
+        object_contact_rates: Mapping[str, float] | None = None,
+    ) -> None:
+        super().__init__()
+        self.wall_origin_ns: int | None = None
+        self._revision = scene_revision(scene)
+        self._clock = random_clock_id()
+        self._sequence = 0
+        self.configure_mounts(list(simulated), object_contact_rates or {})
+        self.load(scene, STEP_NS)
+
+    def frame(self) -> WorldState:
+        """One complete acquisition, stamped on the given wall origin when there is one."""
+        self._sequence += 1
+        header = SampleHeader(
+            clock_id=self._clock,
+            time_ns=round(self.data.time * 1e9),
+            source_id=hashed_id("eval"),
+            sequence=self._sequence,
+            frame_id=WORLD_PATH,
+        )
+        stamp = None if self.wall_origin_ns is None else self.wall_origin_ns + header.time_ns
+        return capture(self, header, self._revision, acquired_at_wall_ns=stamp)
+
+    def advance(
+        self,
+        steps: int,
+        actions: Sequence[JointTargets] = (),
+        *,
+        on_substep: Callable[[float, mujoco.MjData], None] | None = None,
+    ) -> float:
+        """Apply ``actions``, then take ``steps`` solver steps, calling ``on_substep`` after each."""
+        if steps < 0:
+            raise ValueError("advance takes nonnegative steps")
+        for target in actions:
+            names = [
+                f"{target.entity}/{name}" if f"{target.entity}/{name}" in self._drives else name
+                for name in target.names
+            ]
+            self.apply_action(named_interfaces(target, names), [])
+        for _ in range(steps):
+            start = float(self.data.time)
+            self._integrate()
+            if on_substep is not None:
+                on_substep(start, self.data)
+        mujoco.mj_forward(self.model, self.data)
+        return float(self.data.time)
+
+
 @pytest.fixture
 def robot_model() -> UsdModel:
     return UsdModel.from_file(TOY)
@@ -91,24 +164,6 @@ def robot_model() -> UsdModel:
 @pytest.fixture
 def world(robot_model: UsdModel) -> UsdModel:
     return _composed(_scene(dog=_spot(0.0, 0.0, 1.0)), {"dog": robot_model})
-
-
-def test_kinematic_scene_omits_spawn_guides() -> None:
-    model = build_scene(UsdModel.from_file(LOGISTICS), kinematic=True).compile()
-    data = mujoco.MjData(model)
-    mujoco.mj_forward(model, data)
-    # The logistics spawn volume surrounds this point. The first return is the north wall.
-    distance = mujoco.mj_ray(
-        model,
-        data,
-        np.array([0.0, 0.0, 0.5]),
-        np.array([0.0, 1.0, 0.0]),
-        None,
-        1,
-        -1,
-        np.empty(1, dtype=np.int32),
-    )
-    assert distance == pytest.approx(4.9)
 
 
 @pytest.mark.parametrize(("kp", "kd"), [(2.0, 0.0), (0.0, 0.3)])
@@ -126,7 +181,7 @@ def test_standalone_torque_motor_rejects_pd_gains(robot_model, motor_commands, k
 def test_offline_advance_applies_actions_and_refreshes_exact_physics_steps(
     world: UsdModel, robot_model: UsdModel, mocker: Any
 ) -> None:
-    with contextlib.closing(MujocoBackend(world, [SimulatedRobot("dog", robot_model)])) as backend:
+    with contextlib.closing(Stepped(world, [SimulatedRobot("dog", robot_model)])) as backend:
         # An offline advance must not consult the host clock or drop sim time.
         clock = mocker.patch("time.monotonic")
         command = JointTargets("dog", ("neck",), effort=(0.5,))
@@ -146,7 +201,7 @@ def test_offline_advance_keeps_a_held_robot_still_until_its_first_command(
     world: UsdModel, robot_model: UsdModel
 ) -> None:
     held = [SimulatedRobot("dog", robot_model, held_until_commanded=True)]
-    with contextlib.closing(MujocoBackend(world, held)) as backend:
+    with contextlib.closing(Stepped(world, held)) as backend:
         initial = backend.data.qpos.copy()
         backend.advance(50)
         np.testing.assert_array_equal(initial, backend.data.qpos)
@@ -158,8 +213,8 @@ def test_offline_substeps_observe_each_solve_without_altering_motion(
     world: UsdModel, robot_model: UsdModel
 ) -> None:
     with (
-        contextlib.closing(MujocoBackend(world, [SimulatedRobot("dog", robot_model)])) as raw,
-        contextlib.closing(MujocoBackend(world, [SimulatedRobot("dog", robot_model)])) as measured,
+        contextlib.closing(Stepped(world, [SimulatedRobot("dog", robot_model)])) as raw,
+        contextlib.closing(Stepped(world, [SimulatedRobot("dog", robot_model)])) as measured,
     ):
         interval_starts: list[float] = []
         effort: list[float] = []
@@ -222,8 +277,8 @@ def test_a_backend_runs_the_usd_it_was_given_and_reports_a_robot_at_its_base(
     mount = 2.0
     composed = _composed(_scene(dog=(0.0, 0.0, mount)), {"dog": robot_model})
     with pytest.raises(ValueError, match="duplicate simulated robot ids"):
-        MujocoBackend(composed, [SimulatedRobot("dog", robot_model)] * 2)
-    backend = MujocoBackend(composed, [SimulatedRobot("dog", robot_model)])
+        Stepped(composed, [SimulatedRobot("dog", robot_model)] * 2)
+    backend = Stepped(composed, [SimulatedRobot("dog", robot_model)])
     assert backend.usd == composed.usd
     # Its mount is a plain prim, so its base is the body the world frees, where the mount puts it.
     base = backend.model.body("dog/base")
@@ -259,7 +314,11 @@ class _Dog(HardwareModule):
 
 def test_the_sim_builds_its_world_from_the_blueprints_hardware() -> None:
     blueprint = autoconnect(
-        sim({"mujoco": SimModule.blueprint(backend=MujocoBackend)}, default="mujoco"),
+        ChoiceAtom(
+            name="sim",
+            choices={"mujoco": SimModule.blueprint(backend=MujocoBackend)},
+            default="mujoco",
+        ),
         _Room.blueprint(),
         _Dog.attach(_Room.mounts.dog),
     ).solidify()
@@ -387,7 +446,7 @@ def test_held_free_base_needs_an_accepted_action_before_stepping(world, robot_mo
 def test_wall_corrections_never_shift_action_time_or_renew_old_sensor_packets(
     world, robot_model, mocker
 ):
-    with contextlib.closing(MujocoBackend(world, [SimulatedRobot("dog", robot_model)])) as backend:
+    with contextlib.closing(Stepped(world, [SimulatedRobot("dog", robot_model)])) as backend:
         clock = mocker.patch(
             "dimos.sim2.physics.interface.time.time_ns", return_value=10_000_000_000
         )
@@ -413,7 +472,7 @@ def test_wall_corrections_never_shift_action_time_or_renew_old_sensor_packets(
 def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to_drive_them(
     world: UsdModel, robot_model: UsdModel
 ) -> None:
-    backend = MujocoBackend(world, [SimulatedRobot("dog", robot_model, odom_frame="world")])
+    backend = Stepped(world, [SimulatedRobot("dog", robot_model, odom_frame="world")])
     backend.wall_origin_ns = 7_000_000_000
     seen = DeviceState()
     seen.apply(WorldState.lcm_decode(backend.frame().lcm_encode()))
@@ -476,7 +535,7 @@ def _with_a_driven_neck(usd: str, kp: float, kd: float, target: float) -> str:
 def test_a_motor_command_drives_a_servo_with_its_own_gains(robot_model: UsdModel) -> None:
     driven = UsdModel.from_layer(_with_a_driven_neck(robot_model.usd, 0.01, 0.001, 0.2))
     composed = _composed(_scene(dog=_spot(0.0, 0.0, 1.0)), {"dog": driven})
-    backend = MujocoBackend(composed, [SimulatedRobot("dog", driven)])
+    backend = Stepped(composed, [SimulatedRobot("dog", driven)])
     assert backend.data.qpos[backend.model.joint("dog/neck").qposadr[0]] == pytest.approx(0.2)
     published = DeviceState()
     backend.advance(round(0.05 / backend.timestep))
@@ -493,9 +552,9 @@ def test_a_motor_command_drives_a_servo_with_its_own_gains(robot_model: UsdModel
 
 def test_contact_sampling_preserves_trajectory_and_measures_current_capture(world, robot_model):
     with (
-        contextlib.closing(MujocoBackend(world, [SimulatedRobot("dog", robot_model)])) as baseline,
+        contextlib.closing(Stepped(world, [SimulatedRobot("dog", robot_model)])) as baseline,
         contextlib.closing(
-            MujocoBackend(world, [SimulatedRobot("dog", robot_model, contact_rate_hz=50)])
+            Stepped(world, [SimulatedRobot("dog", robot_model, contact_rate_hz=50)])
         ) as observed,
     ):
         baseline.wall_origin_ns = observed.wall_origin_ns = 1_000_000_000
@@ -545,10 +604,8 @@ def test_scene_object_contacts_measure_support_independent_of_robot(
 ) -> None:
     robots = [SimulatedRobot("dog", robot_model, contact_rate_hz=50)]
     with (
-        contextlib.closing(MujocoBackend(world, robots)) as plain,
-        contextlib.closing(
-            MujocoBackend(world, robots, object_contact_rates={selector: 25})
-        ) as watched,
+        contextlib.closing(Stepped(world, robots)) as plain,
+        contextlib.closing(Stepped(world, robots, object_contact_rates={selector: 25})) as watched,
     ):
         mirror = DeviceState()
         samples: dict[str, set[float]] = {"dog": set(), "crate": set()}
@@ -614,16 +671,14 @@ def test_scene_contacts_reject_unknown_entity_or_unsupported_rate(
     world: UsdModel, robot_model: UsdModel, name: str, rate: float
 ) -> None:
     with pytest.raises(ValueError, match="contact"):
-        MujocoBackend(
-            world, [SimulatedRobot("dog", robot_model)], object_contact_rates={name: rate}
-        )
+        Stepped(world, [SimulatedRobot("dog", robot_model)], object_contact_rates={name: rate})
 
 
 def test_contact_groups_cannot_assign_the_same_object_twice(
     world: UsdModel, robot_model: UsdModel
 ) -> None:
     with pytest.raises(ValueError, match="Overlapping contact rate selectors for 'crate'"):
-        MujocoBackend(
+        Stepped(
             world,
             [SimulatedRobot("dog", robot_model)],
             object_contact_rates={"crate": 10, "cr*": 20},

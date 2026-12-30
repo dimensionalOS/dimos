@@ -47,12 +47,3 @@ class Acquisition:
             return False
         self.next_ns = (header.time_ns // self.period_ns + 1) * self.period_ns
         return True
-
-
-def same_acquisition(sample: SampleHeader, previous: SampleHeader | None) -> bool:
-    """Whether ``sample`` is the acquisition ``previous`` already was (same clock, epoch and time)."""
-    return previous is not None and (sample.clock_id, sample.epoch, sample.time_ns) == (
-        previous.clock_id,
-        previous.epoch,
-        previous.time_ns,
-    )

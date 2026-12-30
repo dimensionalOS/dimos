@@ -82,7 +82,7 @@ def test_renamed_joints_keep_their_tendon_and_actuators_sharing_a_joint_keep_the
 ) -> None:
     scene = tmp_path / "arm.usda"
     scene.write_text(_ARM)
-    model = build_scene(UsdModel.from_file(scene)).compile()
+    model = build_scene(UsdModel.from_file(scene), 2_000_000).compile()
     assert model.ntendon == 1
     wrapped = [model.joint(int(model.wrap_objid[index])).name for index in range(model.nwrap)]
     assert wrapped == ["arm/elbow", "arm/wrist"]
@@ -110,7 +110,7 @@ def test_a_scene_opened_by_a_relative_path_keeps_its_referenced_geometry(
     )
     (tmp_path / "elsewhere").mkdir()
     monkeypatch.chdir(tmp_path / "elsewhere")
-    model = build_scene(UsdModel.from_file("../scenes/room.usda")).compile()
+    model = build_scene(UsdModel.from_file("../scenes/room.usda"), 2_000_000).compile()
     assert model.geom("/room/crate/box").type == mujoco.mjtGeom.mjGEOM_BOX
 
 
@@ -144,7 +144,8 @@ def test_an_offline_world_opened_by_a_relative_path_keeps_its_referenced_geometr
 ) -> None:
     (tmp_path / "scenes").mkdir()
     (tmp_path / "scenes" / "crate.usda").write_text(
-        '#usda 1.0\n(defaultPrim = "crate")\ndef Xform "crate" {\n'
+        '#usda 1.0\n(defaultPrim = "crate")\n'
+        'def Xform "crate" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {\n'
         '    def Cube "box" (prepend apiSchemas = ["PhysicsCollisionAPI"]) {\n'
         "        double size = 0.5\n    }\n}\n"
     )
@@ -154,5 +155,8 @@ def test_an_offline_world_opened_by_a_relative_path_keeps_its_referenced_geometr
     )
     (tmp_path / "elsewhere").mkdir()
     monkeypatch.chdir(tmp_path / "elsewhere")
-    backend = MujocoBackend(UsdModel.from_file("../scenes/room.usda"))
+    backend = MujocoBackend()
+    # Measuring the crate's contacts takes the path that caches a rewritten copy of the scene.
+    backend.configure_mounts([], {"*": 10})
+    backend.load(UsdModel.from_file("../scenes/room.usda"), 2_000_000)
     assert backend.model.ngeom >= 1
