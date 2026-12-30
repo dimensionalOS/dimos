@@ -586,7 +586,6 @@ class SimModule(Module):
                     with self._status_lock:
                         self._status["late_steps"] += 1
                     deadline = time.monotonic()
-                waker.wait(delay)
                 # A request ends the wait early: serve it, then sleep out the rest of the step.
                 while not self._done.is_set():
                     self._process_operations()

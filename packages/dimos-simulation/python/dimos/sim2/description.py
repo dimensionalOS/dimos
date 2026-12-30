@@ -111,9 +111,10 @@ def compose_usds(described: Sequence[tuple[str, str | None]]) -> UsdModel:
         )
     # Before any stage is opened on them: a stage opens every layer they reference, such as a scene's hulls.
     pull_usd_assets(usd for usd, _ in described)
-    check_same_units(roots[0], [usd for usd, frame in described if frame is not None])
+    scene = open_stage(roots[0], "a scene")
+    check_same_units(scene, [usd for usd, frame in described if frame is not None])
     # A part's namespace is its mount's tf frame, which some part already placed has, so parents go first.
-    prims = world_frame_prims(open_stage(roots[0]))
+    prims = world_frame_prims(scene)
     waiting = [(usd, frame) for usd, frame in described if frame is not None]
     mounted: list[tuple[str, str]] = []
     while waiting:
@@ -129,7 +130,7 @@ def compose_usds(described: Sequence[tuple[str, str | None]]) -> UsdModel:
             prims.update(world_frame_prims(open_stage(moved)))
             mounted.append((moved, prims[frame]))
             waiting.remove((usd, frame))
-    check_spawn_fits(roots[0], mounted)
+    check_spawn_fits(scene, mounted)
     return UsdModel.from_layer(overlay_usds(roots[0], mounted))
 
 
