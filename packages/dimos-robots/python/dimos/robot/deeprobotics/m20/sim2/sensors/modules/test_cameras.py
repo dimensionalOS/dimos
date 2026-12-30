@@ -34,6 +34,7 @@ from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.deeprobotics.m20.sim2.sensors.modules.cameras import (
     CALIBRATION_DIR,
+    H264_ENCODERS,
     H264Settings,
     H264Stream,
     M20CameraRenderModule,
@@ -133,8 +134,27 @@ def _psnr(decoded: np.ndarray, original: np.ndarray) -> float:
     )
 
 
-def test_h264_twin_sends_decodable_frames_at_its_bitrate_with_a_keyframe_a_second():
-    stream = H264Stream(H264Settings(), fps=10.0)
+def _blank() -> Image:
+    """A frame of the size the bitrate test encodes: NVENC refuses frames much smaller."""
+    return Image.from_numpy(np.zeros((360, 640, 3), np.uint8), format=ImageFormat.RGB)
+
+
+def _opens(encoder: str) -> bool:
+    """Whether this machine opens ``encoder`` (a GPU's needs its hardware)."""
+    stream = H264Stream(H264Settings(encoder=encoder), fps=10.0)
+    try:
+        stream.encode(_blank())
+    except RuntimeError:
+        return False
+    stream.flush()
+    return True
+
+
+@pytest.mark.parametrize("encoder", H264_ENCODERS)
+def test_h264_twin_sends_decodable_frames_at_its_bitrate_with_a_keyframe_a_second(encoder):
+    if not _opens(encoder):
+        pytest.skip(f"{encoder} does not open on this machine")
+    stream = H264Stream(H264Settings(encoder=encoder), fps=10.0)
     # a textured scene panning right: smooth shapes with edges, as a rendered street has
     rng = np.random.default_rng(0)
     coarse = rng.integers(0, 256, (24, 64, 3)).astype(np.float32)
@@ -150,6 +170,8 @@ def test_h264_twin_sends_decodable_frames_at_its_bitrate_with_a_keyframe_a_secon
             Image.from_numpy(frame, format=ImageFormat.RGB, ts=1_766_000_000.0 + frame_index / 10)
         )
     ]
+    # A GPU encoder may still hold the last frames it was handed at once (a live stream's come a period apart).
+    packets += [bytes(packet.data) for packet in stream.flush()]
 
     assert len(packets) == len(frames)
     # IDR (5) with its SPS (7) and PPS (8) on the first frame and then once a second
@@ -167,13 +189,15 @@ def test_h264_twin_sends_decodable_frames_at_its_bitrate_with_a_keyframe_a_secon
             for f in decoder.decode(av.Packet(p))
         ]
         assert len(decoded) == len(frames) - start
-        assert (
-            min(
-                _psnr(decoded_frame, original_frame)
-                for decoded_frame, original_frame in zip(decoded, frames[start:], strict=True)
+        # libx264's quality at this rate; a GPU encoder spends the same bits less well (VideoToolbox: ~22 dB here).
+        if encoder == "libx264":
+            assert (
+                min(
+                    _psnr(decoded_frame, original_frame)
+                    for decoded_frame, original_frame in zip(decoded, frames[start:], strict=True)
+                )
+                > 30
             )
-            > 30
-        )
 
 
 def test_m20_camera_takes_the_real_cameras_fisheye_calibration_at_its_size():
@@ -195,7 +219,7 @@ def test_m20_camera_rejects_a_size_h264_cannot_encode():
 
 def test_buffered_h264_packets_keep_their_own_frames_stamps_and_flush_on_stop():
     # no zerolatency: libx264 holds frames back (lookahead, B-frames) and sends their packets later
-    stream = H264Stream(H264Settings(tune=""), fps=10.0)
+    stream = H264Stream(H264Settings(encoder="libx264", low_latency=False), fps=10.0)
     rng = np.random.default_rng(0)
     stamps = [1_766_000_000.0 + index / 10 for index in range(12)]
     packets = [
@@ -214,3 +238,9 @@ def test_buffered_h264_packets_keep_their_own_frames_stamps_and_flush_on_stop():
 
     assert held_back > 0
     assert sorted(sent) == stamps
+
+
+def test_with_no_encoder_forced_the_first_that_opens_encodes():
+    stream = H264Stream(H264Settings(), fps=10.0)
+    stream.encode(_blank())
+    assert stream.encoder == next(encoder for encoder in H264_ENCODERS if _opens(encoder))
