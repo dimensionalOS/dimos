@@ -124,7 +124,7 @@ class SimModule(Module):
         self._first_sample = threading.Event()
         self._physics: threading.Thread | None = None
         self._publisher: threading.Thread | None = None
-        # _sim_ns is sim time since start, which schedules steps and samples; every stamp (_time_ns) is the wall clock.
+        # _sim_ns is sim time since start, which schedules steps and samples; _time_ns is the wall clock at the last capture or command check.
         self._time_ns = self._sim_ns = 0
         self._epoch = 0
         self._observations: Queue[WorldState | None] = Queue(self.config.observation_buffer)
@@ -310,7 +310,8 @@ class SimModule(Module):
         self._ready.set_result(None)
 
     def _inspect(self) -> WorldState:
-        """Capture one complete acquisition on the physics owner thread."""
+        """Capture one complete acquisition on the physics owner thread, stamped with the wall clock as it is read."""
+        self._tick()
         header = SampleHeader(
             time_ns=self._time_ns,
             source_id=hashed_id("sim/observations"),
@@ -326,6 +327,8 @@ class SimModule(Module):
                 break
         pending, self._pending = self._pending, []
         horizon = self.config.max_command_horizon_ns
+        # Actions are due on the wall clock now.
+        self._tick()
         for command in pending:
             try:
                 header = command.header
@@ -376,6 +379,7 @@ class SimModule(Module):
                 self._warn("Simulation command rejected", reason=str(error))
 
     def _step(self) -> None:
+        self._tick()
         expired = tuple(name for name, end in self._expires.items() if end <= self._time_ns)
         if expired:
             self._backend.hold(expired)
@@ -386,7 +390,6 @@ class SimModule(Module):
             self._warn("Simulation joint targets expired; holding still", joints=expired)
         self._backend.step()
         self._sim_ns += self.config.dt_ns
-        self._tick()
         with self._status_lock:
             self._status.update(time_ns=self._time_ns, sim_time_ns=self._sim_ns)
 
