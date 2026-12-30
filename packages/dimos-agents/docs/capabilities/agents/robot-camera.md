@@ -8,6 +8,8 @@ Start with a local Python client. Claude Code, Codex and Gemini in Google Antigr
 
 In an empty folder on an Apple Silicon Mac with macOS 15 or newer, use [uv](https://docs.astral.sh/uv/getting-started/installation/) to install the [dimOS release](/docs/installation/packages.md), MuJoCo and the official Python MCP SDK. The Go2 model archive is about 5.4 MB.
 
+Use a fresh virtual environment for this standalone script, separate from the dimOS workspace.
+
 ```sh skip
 uv venv --python 3.12
 source .venv/bin/activate
@@ -32,7 +34,7 @@ import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server.fastmcp import FastMCP
-from mcp.types import ImageContent, TextContent
+from mcp.types import ImageContent
 import mujoco as mj
 import numpy as np
 
@@ -75,15 +77,14 @@ class CameraLab:
         return ImageContent(type="image", mimeType="image/jpeg", data=self.frame.to_base64())
 
     @skill
-    def locate_red(self, threshold: int) -> str:
-        """Find the mean column of red pixels above a red-channel threshold (0 to 255)."""
+    def locate_red(self, threshold: int) -> dict[str, float | None]:
+        """Return the mean red pixel column x or null. Use a red-channel threshold from 0 to 255."""
         if not 0 <= threshold <= 255:
             raise ValueError("Threshold must be between 0 and 255")
         r, g, b = self.frame.data.transpose(2, 0, 1)
-        cols = np.where((r > threshold) & (g < 60) & (b < 60))[1]
-        if not cols.size:
-            return "No red pixels"
-        return f"Red center x={cols.mean():.0f} pixels from the left"
+        red = (r > threshold) & (r > g) & (r > b) & (g < 60) & (b < 60)
+        cols = np.where(red)[1]
+        return {"x": float(cols.mean()) if cols.size else None}
 
 
 def serve() -> None:
@@ -91,7 +92,7 @@ def serve() -> None:
     name = f"go2-camera-{uuid4().hex}"
     server = FastMCP(name, host="127.0.0.1", port=PORT, stateless_http=True, json_response=True)
     server.add_tool(lab.front_camera, structured_output=False)
-    server.add_tool(lab.locate_red, structured_output=False)
+    server.add_tool(lab.locate_red)
     RUN.write_text(name)
     print(name, f"http://127.0.0.1:{PORT}/mcp", flush=True)
     try:
@@ -117,9 +118,14 @@ async def check() -> None:
         if names != {"front_camera", "locate_red"}:
             raise RuntimeError("Unexpected tools")
         result = await session.call_tool("locate_red", {"threshold": 100})
-        if result.isError or not isinstance(result.content[0], TextContent):
+        if result.isError or not result.structuredContent:
             raise RuntimeError("Could not locate red pixels")
-        print(result.content[0].text)
+        x = result.structuredContent.get("x")
+        if x is None:
+            raise RuntimeError("No red pixels")
+        if (BOX_Y < 0 and x <= 160) or (BOX_Y > 0 and x >= 160):
+            raise RuntimeError("Red box on the wrong side")
+        print(f"Red center x={x:.0f} pixels from the left")
         photo = await session.call_tool("front_camera", {})
         if photo.isError or not isinstance(photo.content[0], ImageContent):
             raise RuntimeError("Expected an MCP image")
@@ -160,15 +166,56 @@ A browser ChatGPT session can't connect directly to the Mac's loopback address. 
 
 ### Optional direct MCP connection
 
-If your host supports local Streamable HTTP, use the printed URL (default `http://127.0.0.1:9921/mcp`) after the Python check succeeds. Shell access requires no MCP configuration.
+In tests on an Apple Silicon Mac, the three terminal apps below called both camera tools directly, and each app's model saw the simulated image. Use one you are already signed in to, or skip this section. The Python check needs no MCP setup.
 
-| Local client | Connection settings |
-| --- | --- |
-| [Claude Code](https://code.claude.com/docs/en/mcp) | Select HTTP transport with the printed URL. Check the connection in `/mcp`. |
-| [Codex](https://developers.openai.com/codex/mcp/) | Use the Streamable HTTP server's `url` in MCP settings. |
-| [Gemini in Antigravity](https://antigravity.google/docs/mcp/?tab=ide) | Use the MCP server URL field, `serverUrl` in JSON. |
+After the Python check passes, leave the server running and open a new terminal. If the server printed a different port, replace `9921` with it in your app's block first. Each block creates a new folder for that app's settings and stops if the folder already exists. It leaves the server folder and your global MCP settings alone. To reopen the app later, `cd` to its folder and run only the last line.
 
-Verify the endpoint and both tool names. Ask the host to call `locate_red` with integer `threshold` 100 and `front_camera` with no arguments. Check the tool calls and image in the host. Image display varies by client.
+The test folders were already trusted, so your app may ask for approvals first. Review each request and approve only the new folder, the local `go2lab` server and its two tools.
+
+**[Claude Code](https://code.claude.com/docs/en/mcp)**: tested with version 2.1.358 and Fable 5.2 Max. The model saw the image. The test already had `go2lab` enabled. If asked about MCP servers, review the entry and enable only `go2lab`, then check it in `/mcp`.
+
+```sh skip
+mkdir ~/go2lab-claude && cd ~/go2lab-claude &&
+printf '%s\n' '{"mcpServers":{"go2lab":{"type":"http","url":"http://127.0.0.1:9921/mcp"}}}' > .mcp.json &&
+claude
+```
+
+**[Codex CLI](https://developers.openai.com/codex/mcp/)**: tested with version 0.180.0 and GPT-6.3 Astra Ultra. The model saw the image, which Codex passed on through its built-in image helper.
+
+```sh skip
+mkdir ~/go2lab-codex && cd ~/go2lab-codex && mkdir .codex &&
+printf '%s\n' '[mcp_servers.go2lab]' 'url = "http://127.0.0.1:9921/mcp"' > .codex/config.toml &&
+codex
+```
+
+**[Antigravity CLI](https://antigravity.google/docs/mcp/?tab=cli)**: tested with version 1.6.6 and Gemini Neon XHigh. The model saw the image.
+
+```sh skip
+mkdir ~/go2lab-agy && cd ~/go2lab-agy && mkdir .agents &&
+printf '%s\n' '{"mcpServers":{"go2lab":{"serverUrl":"http://127.0.0.1:9921/mcp"}}}' > .agents/mcp_config.json &&
+agy
+```
+
+Send this first, without hints about what to expect:
+
+> Call only the `front_camera` tool from the `go2lab` MCP server, with no arguments. Do not use the shell or read any files. Which side of the image is the main object on, and what else is visible?
+
+Wait for the answer, then send this separately:
+
+> Call `locate_red` from `go2lab` with `threshold` set to the integer 100. What is x?
+
+All three models named the side before they had a number:
+
+| Box position | What the models saw | `locate_red` |
+| --- | --- | --- |
+| Original | Tall red box on the right, with a narrow shaded side on its left edge | x near 245 |
+| After the next section's change | Tall red box on the left, with a narrow shaded side on its right edge | x near 74 |
+
+Both images also had a black background and dark gray floor, with no second object. The number gives only a position, so the shading and floor show that the model used the image itself.
+
+For the second row, make the next section's edit outside this session so the model gets no hint. Restart the server on the same port, then send both messages again in the same session.
+
+You may not see a preview in the terminal, even when the model sees the image. If your app does not connect or describe the image, use the Python check. Keep the server on `127.0.0.1` and do not forward its port. The app may send tool results, including these simulated images, to its model provider. The tests did not cover a live camera or robot.
 
 ## Change one thing and retest
 
