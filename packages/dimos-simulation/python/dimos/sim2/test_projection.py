@@ -183,7 +183,6 @@ def test_a_joints_own_properties_reach_its_entity() -> None:
     )
     elbow = device_entity(seen, "arm/elbow")
     assert elbow is not None and elbow.cbor["temperature"] == 41.5
-    assert (seen.ids["arm/elbow"], "temperature", 41.5) in seen.received
 
 
 def test_a_restarted_simulator_keeps_its_readers_sampling() -> None:

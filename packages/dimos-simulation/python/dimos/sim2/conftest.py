@@ -27,7 +27,6 @@ from types import SimpleNamespace
 import uuid
 
 import pytest
-import reactivex as rx
 from reactivex.testing import TestScheduler
 
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
@@ -51,10 +50,6 @@ from dimos.utils.usd_utils.pxr import load_pxr
 def publication_clock(mocker):
     clock = TestScheduler()
     mocker.patch("dimos.sim2.publication.monotonic", side_effect=lambda: clock.clock)
-    mocker.patch(
-        "dimos.sim2.publication.interval",
-        side_effect=lambda period: rx.interval(period, scheduler=clock),
-    )
     return clock
 
 

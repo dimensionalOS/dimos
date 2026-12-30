@@ -48,7 +48,7 @@ def load_pxr() -> Pxr:
         if _PXR is None:
             # On Linux, MuJoCo USD's RTLD_GLOBAL libraries crash Drake's URDF parser unless Drake loads first.
             if platform.system() == "Linux" and importlib.util.find_spec("pydrake") is not None:
-                import pydrake.multibody.parsing  # noqa: F401
+                importlib.import_module("pydrake.multibody.parsing")
             # Let mujoco register its USD schemas first.
             try:
                 import mujoco._usd  # noqa: F401

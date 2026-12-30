@@ -76,7 +76,7 @@ def test_scene_object_poses_are_relative_to_a_moved_scene_root(
     # Physics reports the desk where the USD puts it in the world: 1 m along the root's turned x.
     sample = acquisition(1.0, {name: (5, 1, 0, 0, 0, 0.70710678, 0.70710678)})
     if "/" in name:
-        # A world with no mounted hardware sends no layout, so its entity is the body's full path.
+        # Without a layout, the entity is the body's full path.
         sample.cbor_observations = [prop for prop in sample.cbor_observations if prop.key != LAYOUT]
         sample.cbor_observations_length = len(sample.cbor_observations)
     world.apply(sample)

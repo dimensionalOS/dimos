@@ -20,7 +20,6 @@ from time import monotonic
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, PositiveFloat, PositiveInt
-from reactivex import interval
 
 from dimos.utils.logging_config import setup_logger
 
@@ -42,7 +41,8 @@ class PublicationRateConfig(BaseModel):
 class PublicationRate:
     """Count completed publications and warn on sustained throughput below the requested Hz.
 
-    Call begin when ready for the first input, then published after each output (a camera counts one RGB/depth/info batch).
+    Call received on each input and published after each output (a camera counts one RGB/depth/info batch).
+    Each call judges a window that has run its length, so a stalled output is caught by the inputs still arriving.
     """
 
     def __init__(
@@ -62,32 +62,34 @@ class PublicationRate:
         self._lock = Lock()
         self._since: float | None = None
         self._published = 0
+        self._slow = False
 
-    def begin(self) -> None:
-        """Arm once input is available; loading assets does not count as lost throughput."""
+    def received(self) -> None:
+        """An input arrived: the first starts the window, so loading assets does not count as lost throughput."""
         with self._lock:
-            if self._since is not None:
+            if self._since is None:
+                self._since = monotonic()
                 return
-            self._since = monotonic()
-            self._module.register_disposable(
-                interval(self._window_s).subscribe(lambda _: self._check())
-            )
+        self._check()
 
     def published(self) -> None:
         with self._lock:
             self._published += 1
+        self._check()
 
     def _check(self) -> None:
         with self._lock:
             now = monotonic()
-            if self._since is None or now <= self._since:
+            if self._since is None or now - self._since < self._window_s:
                 return
             elapsed = now - self._since
             count = self._published
             self._since, self._published = now, 0
+            expected = self._hz * elapsed
+            was_slow, self._slow = self._slow, count < expected * self._config.min_rate_fraction
         actual_hz = count / elapsed
-        expected = self._hz * elapsed
-        if count < expected * self._config.min_rate_fraction:
+        # Warn once per slowdown; a window back at rate re-arms it.
+        if self._slow and not was_slow:
             logger.warning(
                 "Sim2 output is below its requested publication rate",
                 module=self._module.config.instance_name or type(self._module).__name__,
