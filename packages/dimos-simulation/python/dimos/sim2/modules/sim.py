@@ -53,7 +53,6 @@ from dimos.sim2.physics.interface import (
 from dimos.sim2.protocols.devices import SimulatedRobotSpec
 from dimos.sim2.publication import PublicationRate, PublicationRateConfig
 from dimos.sim2.state import (
-    NS_PER_SECOND,
     WORLD_ID,
     WORLD_PATH,
     changes_from,
