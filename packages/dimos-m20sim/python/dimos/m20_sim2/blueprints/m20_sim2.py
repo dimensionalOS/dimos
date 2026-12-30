@@ -60,6 +60,7 @@ from dimos.navigation.trajectory_follower.native import TrajectoryFollowerNative
 from dimos.orchestration.orchestrator import Orchestrator
 from dimos.robot.deeprobotics.m20 import constants
 from dimos.robot.deeprobotics.m20.blueprints import m20 as real
+from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.devices import SIM_STREAMS, on_mount
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
@@ -98,7 +99,7 @@ CAMERA_MOUNTS = {"front_camera": M20_MOUNTS.front_camera, "rear_camera": M20_MOU
 _SIM_WORLD = SimModule.blueprint(
     backend=MujocoBackend,
     observation_hz=max(AIRY_IMU_HZ, YESENSE_HZ),
-    dt_ns=round(1e9 / REAL_CONTROLLER["timing"]["control_hz"]),
+    dt_ns=round(NS_PER_SECOND / REAL_CONTROLLER["timing"]["control_hz"]),
 )
 
 

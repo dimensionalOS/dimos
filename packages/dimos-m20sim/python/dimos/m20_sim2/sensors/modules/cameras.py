@@ -32,6 +32,7 @@ from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.robot.deeprobotics.m20.camera import M20CameraRelayConfig
 from dimos.robot.deeprobotics.m20.constants import FOCAL_REFERENCE_WIDTH_PX
+from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.modules.camera import _SimCameraDevice
 from dimos.utils.logging_config import setup_logger
@@ -111,7 +112,7 @@ class M20H264EncoderSim(Module):
         codec.bit_rate = self.config.bitrate_bps
         codec.gop_size = self.config.gop or max(1, round(self.config.fps))
         # Nanoseconds, the unit of the frames' stamps, so each pts is its frame's time.
-        codec.time_base = Fraction(1, 1_000_000_000)
+        codec.time_base = Fraction(1, NS_PER_SECOND)
         # Without it libx264 takes the rate as 1 / time_base (1e9 fps) and gives each frame almost no bits.
         codec.framerate = Fraction(self.config.fps).limit_denominator(VIDEO_RATE_DENOMINATOR)
         codec.thread_count = self.config.threads
@@ -149,7 +150,7 @@ class M20H264EncoderSim(Module):
                 self._codec = self._open(image)
             frame = av.VideoFrame.from_ndarray(image.to_rgb().as_numpy(), format="rgb24")
             # A frame stamped no later than the last still gets a later pts, as the encoder needs.
-            frame.pts = max(self._last_pts + 1, round((image.ts - self._start_ts) * 1e9))
+            frame.pts = max(self._last_pts + 1, round((image.ts - self._start_ts) * NS_PER_SECOND))
             self._last_pts = frame.pts
             self._pending[frame.pts] = (image.ts, image.frame_id)
             self._publish(self._codec.encode(frame))

@@ -246,7 +246,7 @@ class M20ControllerSim(M20Body):
         with self._lock:
             if self._where is not None and self._where_ns is not None:
                 walked = math.dist((x, y), self._where)
-                dt = max(0, sample.header.time_ns - self._where_ns) / 1e9
+                dt = max(0, sample.header.time_ns - self._where_ns) / NS_PER_SECOND
                 self._battery.update(walked, dt, (x, y))
             self._where, self._where_ns = (x, y), sample.header.time_ns
             if not self._battery_sampling.due(sample.header):
@@ -366,7 +366,7 @@ class M20ControllerSim(M20Body):
         """One policy step at wall time ``now_ns``; its last leg targets (wheels stopped) while it cannot step; None before its first step."""
         with self._lock:
             self.ticks += 1
-            now = now_ns / 1e9
+            now = now_ns / NS_PER_SECOND
             readings = self._readings(now)
             if isinstance(readings, str):
                 self.holds += 1
@@ -384,7 +384,7 @@ class M20ControllerSim(M20Body):
             command = self._command if now < self._command_until else np.zeros_like(self._command)
             targets = self._step(joints, imu, command)
             self._last_targets = targets
-            self._based_on_ns = round(min(joints.ts, imu.ts) * 1e9)
+            self._based_on_ns = round(min(joints.ts, imu.ts) * NS_PER_SECOND)
             self.steps += 1
             self.joint_command.publish(self._joint_command(targets, now))
             return self._command_action(targets, now_ns)
@@ -467,12 +467,12 @@ class M20ControllerSim(M20Body):
         """The targets as the world's motor action on the wall clock the world stamps with: applied now (their readings' stamp has passed), valid for command_ttl_s."""
         assert self._world_ids is not None
         position, velocity, kp, kd = targets
-        period_ns = round(1e9 / self.config.rate_hz)
+        period_ns = round(NS_PER_SECOND / self.config.rate_hz)
         tick = now_ns // period_ns
         self._sequence = tick if self._sequence is None else max(self._sequence + 1, tick)
         based_on_ns = self._based_on_ns
         joints = list(self._world_ids)
-        valid_until_ns = max(now_ns, based_on_ns) + round(self.config.command_ttl_s * 1e9)
+        valid_until_ns = max(now_ns, based_on_ns) + round(self.config.command_ttl_s * NS_PER_SECOND)
         return SimActions(
             header=SampleHeader(
                 time_ns=now_ns,

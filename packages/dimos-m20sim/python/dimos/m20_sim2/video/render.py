@@ -34,6 +34,7 @@ from dimos.m20_sim2.video.record import load_recording
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.deeprobotics.m20 import constants
+from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.renderers import mujoco_native
 from dimos.sim2.state import ORIENTATION, POSITION, body_names, body_rows
@@ -247,10 +248,12 @@ def main() -> None:
             if command
             else "standing"
         )
-        _caption(frame, [args.caption, f"t {(now_ns - start) / 1e9:5.1f} s   {said}"], config)
+        _caption(
+            frame, [args.caption, f"t {(now_ns - start) / NS_PER_SECOND:5.1f} s   {said}"], config
+        )
         encoded = av.VideoFrame.from_ndarray(frame, format="rgb24")
         # Each frame is shown at its state's time, so a gap in the recording holds the last frame rather than speeding playback up.
-        slot = max(slot + 1, round(Fraction(now_ns - start, 1_000_000_000) * rate))
+        slot = max(slot + 1, round(Fraction(now_ns - start, NS_PER_SECOND) * rate))
         encoded.pts = slot
         encoded.time_base = 1 / rate
         video.mux(stream.encode(encoded))

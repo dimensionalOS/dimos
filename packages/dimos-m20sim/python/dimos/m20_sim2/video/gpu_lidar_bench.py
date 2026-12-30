@@ -35,6 +35,7 @@ from dimos.m20_sim2.video.record import load_recording
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import (
     GpuLidarConfig,
@@ -50,7 +51,7 @@ from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
-SWEEP_NS = round(1e9 / airy.FRAME_RATE)
+SWEEP_NS = round(NS_PER_SECOND / airy.FRAME_RATE)
 
 
 class GpuLidarBenchConfig(BaseModel):

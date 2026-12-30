@@ -57,7 +57,7 @@ logger = setup_logger()
 
 def stamp_ns_of(ts: float, rounding_slack_ns: int) -> tuple[int, int]:
     """A sweep's float-seconds stamp in ns, and how far that can be off the ns it was cast at: a float's spacing at a Unix time is a few hundred ns, plus ``rounding_slack_ns``."""
-    return round(ts * 1e9), rounding_slack_ns + math.ceil(np.spacing(ts) * 1e9)
+    return round(ts * NS_PER_SECOND), rounding_slack_ns + math.ceil(np.spacing(ts) * NS_PER_SECOND)
 
 
 def deskew(
@@ -132,7 +132,9 @@ class SimSlam(TfModule):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._sampling = Acquisition(self.config.rate_hz)
-        self._history_ns = round(self.config.history_sweeps * constants.AIRY_SWEEP_S * 1e9)
+        self._history_ns = round(
+            self.config.history_sweeps * constants.AIRY_SWEEP_S * NS_PER_SECOND
+        )
         self._map_from_world: np.ndarray | None = None
         # Every sample's body poses (wall ns, sim ns, ids, rows), for deskewing the sweeps cast from them.
         self._poses: deque[tuple[int, int, list[str], NDArray[np.float64]]] = deque()
@@ -240,7 +242,7 @@ class SimSlam(TfModule):
                 np.array([sim_ns for _, sim_ns, _ in history], dtype=np.int64),
                 rows[:, POSITION],
                 rows[:, ORIENTATION],
-                round(1e9 / self.config.motion_hz),
+                round(NS_PER_SECOND / self.config.motion_hz),
                 slack_ns,
             )
             self.deskewed_cloud.publish(

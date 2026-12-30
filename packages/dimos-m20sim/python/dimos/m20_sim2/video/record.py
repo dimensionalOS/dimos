@@ -50,6 +50,7 @@ from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.navigation.embodiment.m20 import M20
 from dimos.porcelain.dimos import Dimos
 from dimos.robot.deeprobotics.m20 import constants
+from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.state import ORIENTATION, POSITION, body_names, body_rows
 from dimos.utils.logging_config import setup_logger
 
@@ -188,7 +189,7 @@ class FrameSchedule:
     """Which of a stream's timestamps start a video frame: the first at or after each deadline first + k / hz, so the frames keep the requested rate."""
 
     def __init__(self, hz: float) -> None:
-        self.step_ns = round(1e9 / hz)
+        self.step_ns = round(NS_PER_SECOND / hz)
         self.first_ns: int | None = None
         self.next_ns = 0
 
@@ -231,7 +232,7 @@ def wait_for_goal_end(over: Queue[tuple[int, int, int] | None], stamp: Time) -> 
             return None
         status, sec, nsec = ended
         # go_to's stamp is rounded to the ns and nav_status echoes it truncated: one ns apart at most
-        if abs((sec - stamp.sec) * 1_000_000_000 + nsec - stamp.nsec) <= 1:
+        if abs((sec - stamp.sec) * NS_PER_SECOND + nsec - stamp.nsec) <= 1:
             return status
 
 
@@ -428,7 +429,7 @@ def main() -> None:
                 {
                     "status": goal_status.status,
                     "goal_stamp": goal_status.goal_id.stamp.sec
-                    + goal_status.goal_id.stamp.nsec / 1e9,
+                    + goal_status.goal_id.stamp.nsec / NS_PER_SECOND,
                 },
             )
         )
