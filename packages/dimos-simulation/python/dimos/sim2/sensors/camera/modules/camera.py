@@ -27,7 +27,13 @@ from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
-from dimos.sim2.sensors.camera.config import USD_CAMERA, CameraConfig, camera_frames, camera_usd
+from dimos.sim2.sensors.camera.config import (
+    USD_CAMERA,
+    CameraConfig,
+    camera_frames,
+    camera_usd,
+    check_device_frame,
+)
 from dimos.sim2.sensors.poses import renderer_names, watch_renderer
 
 
@@ -38,10 +44,14 @@ class CameraModuleConfig(SimHardwareConfig):
     @model_validator(mode="before")
     @classmethod
     def describe_camera(cls, data: Any) -> Any:
-        if isinstance(data, dict) and data.get("usd") is None:
+        if isinstance(data, dict) and data.get("usd") is None and "sensor" in data:
             sensor = data["sensor"]
-            if isinstance(sensor, dict):
-                sensor = CameraConfig(**sensor)
+            try:
+                if isinstance(sensor, dict):
+                    sensor = CameraConfig(**sensor)
+                check_device_frame(sensor.frame_id)
+            except TypeError as error:
+                raise ValueError(f"sensor: {error}") from error
             # Its optical frame and USD Camera prim are tf roles, so their edges are its USD's.
             roles = {**data.get("tf_frames_local", {}), **camera_frames(sensor)}
             model = UsdModel.from_layer(camera_usd(sensor))

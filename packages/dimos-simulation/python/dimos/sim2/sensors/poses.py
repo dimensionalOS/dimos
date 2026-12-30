@@ -170,6 +170,8 @@ class _PoseSensorModule(Module, ABC):
         try:
             self.open_sensor(self._scene)
             try:
+                if self._done.is_set():
+                    return
                 self.announce_ready()
                 while (sample := self._queue.get()) is not None and not self._done.is_set():
                     self.acquire(sample, latest=self._queue.empty())
