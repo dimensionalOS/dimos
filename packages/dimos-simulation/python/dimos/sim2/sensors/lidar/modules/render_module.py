@@ -229,6 +229,10 @@ class LidarRenderModule(_PoseSensorModule):
                 raycaster.close()
         with self._stats_lock:
             self._stats["lidars"] = len(self._sweeps)
+            self._stats["gpu_lidars"] = sum(
+                isinstance(sweep, GpuLidarSweep) and sweep.gpu is not None
+                for sweep in self._sweeps.values()
+            )
             self._stats["scene_loads"] = self._stats.get("scene_loads", 0) + loads
 
     def acquire(self, sample: WorldState, *, latest: bool = True) -> None:
@@ -236,7 +240,7 @@ class LidarRenderModule(_PoseSensorModule):
             self._apply_rebinds()
         # Every sample goes into every lidar's pose history; a sweep is cast once the queue is drained, and a lidar whose next sweep came due before then drops the older one.
         for frame, sweep in self._sweeps.items():
-            self._publication_rates[frame].begin()
+            self._publication_rates[frame].received()
             if sweep.restarts_at(sample):
                 self._pending.pop(frame, None)
             start = sweep.due(sample)

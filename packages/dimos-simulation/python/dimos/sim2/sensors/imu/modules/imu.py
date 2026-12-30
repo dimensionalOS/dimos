@@ -156,7 +156,7 @@ class SimImuModule(SimHardwareModule):
 
     async def handle_observations(self, truth: WorldState) -> None:
         await super().handle_observations(truth)
-        self._publication_rate.begin()
+        self._publication_rate.received()
         sample = self.measure(truth)
         if sample is not None:
             if self.config.publish_sim_time:

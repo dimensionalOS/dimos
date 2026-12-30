@@ -29,7 +29,7 @@ from numpy.typing import NDArray
 
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.sensors.camera.config import CameraConfig
+from dimos.sim2.sensors.camera.config import NO_COLOR, NO_DEPTH, CameraConfig
 
 if TYPE_CHECKING:
     import mujoco
@@ -75,10 +75,6 @@ class MujocoRenderSettings:
     haze: bool = False
 
 
-_NO_COLOR: NDArray[np.uint8] = np.empty((0, 0, 3), dtype=np.uint8)
-_NO_DEPTH: NDArray[np.float32] = np.empty((0, 0), dtype=np.float32)
-
-
 def _pixel_layout(
     cameras: tuple[CameraConfig, ...],
 ) -> tuple[dict[str, tuple[int, int]], int]:
@@ -88,10 +84,10 @@ def _pixel_layout(
     for camera in cameras:
         color_at = depth_at = offset
         if camera.color:
-            offset += camera.height * camera.width * _NO_COLOR.shape[-1] * _NO_COLOR.itemsize
+            offset += camera.height * camera.width * NO_COLOR.shape[-1] * NO_COLOR.itemsize
         if camera.depth:
-            depth_at = -(-offset // _NO_DEPTH.itemsize) * _NO_DEPTH.itemsize
-            offset = depth_at + camera.height * camera.width * _NO_DEPTH.itemsize
+            depth_at = -(-offset // NO_DEPTH.itemsize) * NO_DEPTH.itemsize
+            offset = depth_at + camera.height * camera.width * NO_DEPTH.itemsize
         offsets[camera.frame_id] = color_at, depth_at
     return offsets, offset
 
@@ -103,12 +99,12 @@ def _shared_views(
     images = {}
     for camera in cameras:
         color_at, depth_at = offsets[camera.frame_id]
-        color, depth = _NO_COLOR, _NO_DEPTH
+        color, depth = NO_COLOR, NO_DEPTH
         if camera.color:
-            shape = (camera.height, camera.width, _NO_COLOR.shape[-1])
-            color = np.ndarray(shape, _NO_COLOR.dtype, memory, color_at)
+            shape = (camera.height, camera.width, NO_COLOR.shape[-1])
+            color = np.ndarray(shape, NO_COLOR.dtype, memory, color_at)
         if camera.depth:
-            depth = np.ndarray((camera.height, camera.width), _NO_DEPTH.dtype, memory, depth_at)
+            depth = np.ndarray((camera.height, camera.width), NO_DEPTH.dtype, memory, depth_at)
         images[camera.frame_id] = color, depth
     return images
 

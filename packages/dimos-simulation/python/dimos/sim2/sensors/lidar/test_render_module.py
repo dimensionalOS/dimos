@@ -124,7 +124,8 @@ def test_one_renderer_casts_each_lidars_sweep_as_a_lidar_of_its_own_does(world, 
                 expected[side].append(clouds)
         render.acquire(sample, latest=True)
     assert render.statistics()["scene_loads"] == 1
-    assert render.statistics()["lidars"] == 2
+    # MuJoCo's rays are cast on the CPU, so no sweep is a GPU one.
+    assert (render.statistics()["lidars"], render.statistics()["gpu_lidars"]) == (2, 0)
     for side, (lidar, pointcloud) in outputs.items():
         assert len(expected[side]) == 2
         assert len(lidar.messages) == len(pointcloud.messages) == 2
