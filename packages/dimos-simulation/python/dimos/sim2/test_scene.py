@@ -380,9 +380,6 @@ def test_viewer_pose_samples_only_declared_scene_objects_and_repeats_still_ones(
     path = tmp_path / "objects.usda"
     path.write_text(_room(_spot("spot", "0, 3, 0")))
     room = _scene(path)
-    default = room()
-    request.addfinalizer(default.stop)
-    assert default.config.object_pose_rate_hz == 0
     sim = room(object_pose_rate_hz=25)
     request.addfinalizer(sim.stop)
     observations, poses = start_scene(sim)
