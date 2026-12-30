@@ -316,7 +316,12 @@ class PythonWorker:
     def start_process(self, *, console_off: bool = False) -> None:
         """Start the worker. With `console_off` it prints to its file from the beginning."""
         self._console_off = console_off
-        ctx = get_forkserver_context()
+        # A forkserver child can lose its XPC connection to the Metal compiler on a cache miss.
+        ctx = (
+            multiprocessing.get_context("spawn")
+            if sys.platform == "darwin"
+            else get_forkserver_context()
+        )
         parent_conn, child_conn = ctx.Pipe()
         self._conn = parent_conn
 
