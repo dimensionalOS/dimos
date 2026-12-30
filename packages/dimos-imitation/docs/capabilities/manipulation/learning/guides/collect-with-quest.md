@@ -10,6 +10,23 @@ Always use `--simulation` for this check.
   Check that the left and right controllers each engage only their own arm
   and operate the matching gripper.
 
+With two arms, use Viser to check arm motion. The grippers do not move there
+because the dual-arm model has fixed fingers. Check them in the joint state:
+
+1. On the host, open a second terminal in the directory where you started the
+   simulation. Use the same environment, including `DIMOS_DOMAIN_ID` if set.
+   Run `dimos topic echo coordinator_joint_state`. This only reads the state.
+2. Find `arm/left_gripper` and `arm/right_gripper` in `name`. Read each value at
+   the same place in `position`. If the output scrolls too fast, press Ctrl-C in
+   that terminal to read the last message, then rerun the command for new values.
+3. While holding only the left middle-finger grip, squeeze and release the left
+   index trigger. `arm/left_gripper` should fall as you squeeze and rise as you
+   release. `arm/right_gripper` should not change.
+4. Release the left grip and repeat with the right grip and trigger. This time
+   only `arm/right_gripper` should change.
+
+If you cannot verify both grippers, stop here and keep the arms disconnected.
+
 Proceed only after verifying the host certificate fingerprint and the controls
 in simulation.
 
