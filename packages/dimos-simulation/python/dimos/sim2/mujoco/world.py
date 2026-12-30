@@ -20,33 +20,13 @@ from typing import Any
 import mujoco
 
 from dimos.sim2.devices import SimulatedRobot, validate
-from dimos.sim2.geometry.mujoco import add_named_sites, register_usd_reader
+from dimos.sim2.geometry.mujoco import add_named_sites, apply_sliding_friction, register_usd_reader
 from dimos.sim2.mujoco.names import resolved, shorten
 from dimos.sim2.scene import spawn_volume_paths
 from dimos.utils.usd_utils.frames import world_frame_prims
 from dimos.utils.usd_utils.pxr import load_pxr
 
 USD_SUFFIXES = frozenset({".usd", ".usda", ".usdc", ".usdz"})
-
-
-def _apply_sliding_friction(spec: mujoco.MjSpec, stage: Any) -> None:
-    """Give each geom (named by its prim path) the friction of its collider's, or nearest ancestor's, bound physics material, which MuJoCo's USD reader drops."""
-    geoms = {geom.name: geom for geom in spec.geoms}
-    bound: dict[str, float | None] = {}
-    # The composed stage, so bindings and materials from sublayers and references count too.
-    for prim in stage.Traverse():
-        path = str(prim.GetPath())
-        friction = bound.get(str(prim.GetParent().GetPath()))
-        binding = prim.GetRelationship("material:binding:physics")
-        targets = binding.GetTargets() if binding else []
-        if targets:
-            material = stage.GetPrimAtPath(targets[0])
-            attribute = material.GetAttribute("physics:dynamicFriction") if material else None
-            friction = float(attribute.Get()) if attribute and attribute.HasValue() else None
-        bound[path] = friction
-        geom = geoms.get(path)
-        if geom is not None and friction is not None:
-            geom.friction = (friction, geom.friction[1], geom.friction[2])
 
 
 def _drop_spawn_volumes(spec: mujoco.MjSpec, layer: Path) -> None:
@@ -79,7 +59,7 @@ def compile_world(
     frames: dict[str, str] = {}
     if scene.suffix.lower() in USD_SUFFIXES:
         stage = load_pxr().Usd.Stage.Open(str(scene))
-        _apply_sliding_friction(world, stage)
+        apply_sliding_friction(world, stage)
         add_named_sites(world, Path(scene))
         frames = world_frame_prims(stage)
         placements = {owner: frames[owner] for owner in owners if owner in frames}

@@ -71,7 +71,7 @@ def Xform "world" (prepend references = @geometry.usda@</world>) {
 }
 """)
     world = UsdModel.from_file(source)
-    physical = build_scene(world).compile()
+    physical = build_scene(world, 2_000_000).compile()
     optical = build_optical_scene(world).compile()
     assert physical.ngeom == 2
     assert optical.ngeom == 1

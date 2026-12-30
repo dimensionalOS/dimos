@@ -141,27 +141,6 @@ def _path_row(entity: int, path: str) -> CborObservation:
     return CborObservation(entity_id=entity, key=PATH, value=raw, value_length=len(raw))
 
 
-class EntityIds:
-    """A command producer's path -> id map, learned from the complete packets of the world it commands."""
-
-    def __init__(self) -> None:
-        self.ids: dict[str, int] = {}
-        self._identity: tuple[int, int, int, int] | None = None
-
-    def learn(self, state: WorldState) -> None:
-        """Take the ids of ``state``'s producer, once per (clock, epoch, source, model revision)."""
-        if not state.incremental and _identity(state) != self._identity:
-            self.ids = entity_ids(state)
-            self._identity = _identity(state)
-
-    def resolve(self, paths: Iterable[str]) -> list[int] | None:
-        """The ids of ``paths``, or None before a packet naming all of them."""
-        try:
-            return [self.ids[path] for path in paths]
-        except KeyError:
-            return None
-
-
 def _identity(state: WorldState) -> tuple[int, int, int, int]:
     header = state.header
     return header.clock_id, header.epoch, header.source_id, state.model_revision
