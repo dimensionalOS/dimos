@@ -89,32 +89,32 @@ and submits named joint targets through `SimActions`.
 
 ## Timing
 
-Every [WorldState](/packages/dimos-core/msgs/world_msgs/WorldState.lcm) carries
-two timestamps, even when a change packet has no rows.
+Every stamp the simulator produces is the wall clock. A
+[WorldState](/packages/dimos-core/msgs/world_msgs/WorldState.lcm)'s
+`header.time_ns` and `timestamp` are the same Unix time, read as the physics
+owner captured the state, even when a change packet has no rows. Acquisition
+rates, rolling scan geometry, policy ticks, `SimActions` deadlines and every
+public IMU, encoder, camera and TF message use it, even if they leave different
+workers later. A camera checks image age before and after rendering. Contacts
+measured on that step share the stamp. Sim time since the start only paces the
+steps and acquisitions; `status()` reports it as `sim_time_ns`.
 
-* `header.time_ns` advances by one fixed step per solve. It drives acquisition
-  rates, rolling scan geometry, policy ticks and `SimActions` deadlines.
-* `timestamp` is the Unix time when the physics owner
-  captured the state. Public IMU, encoder, camera and TF messages use that
-  stamp even if they leave different workers later. A camera checks image age
-  before and after rendering. Contacts measured on that step share the stamp.
+The host uses a monotonic timer to pace the loop. If the host wakes 160 ms late,
+the next stamps are 160 ms later too. A target valid for 100 ms has expired by
+then, so the simulator holds the measured joint position unless a new command
+has arrived. When the simulator runs slower than real time, its stamps still
+follow the wall clock.
 
-The host uses a monotonic timer to pace the loop. If the host wakes 160 ms late
-between the 40 ms and 42 ms steps, physics resumes at 42 ms. A target valid
-until 100 ms still has 58 ms of physics left. At 100 ms the simulator holds
-the measured joint position unless a new command has arrived. A slow policy
-can still miss its deadline while physics continues.
-
-For a controller that needs simulation time, set `publish_sim_time=True` on
-the IMU and encoder. In `sim2-basic` the mounted IMU publishes elapsed timestamps
-on `imu_mount/sim_imu` alongside `imu_mount/imu`. The unmounted encoder publishes
+`publish_sim_time=True` on the IMU and encoder also publishes their readings at
+the controller's rate. In `sim2-basic` the mounted IMU publishes
+`imu_mount/sim_imu` alongside `imu_mount/imu`. The unmounted encoder publishes
 `sim_joint_state` alongside `joint_state`. A different mount changes the IMU prefix.
+Their stamps are the same wall clock.
 
-A rolling scan uses the recorded wall time at its start. The public cloud's
-point offsets interpolate between acquisition stamps, so the scan and TF
-stay aligned when the simulator slows down. A backwards wall jump or an
-offset exceeding the uint32 limit drops that scan and increments `gaps`.
-The next complete window can publish normally.
+A rolling scan's point offsets come from the acquisition stamps, so the scan and
+TF stay aligned when the simulator slows down. A host pause longer than the
+lidar's pose gap, a backwards wall jump or an offset exceeding the uint32 limit
+drops that scan and increments `gaps`. The next complete window can publish normally.
 
 ## Observations
 
@@ -186,7 +186,7 @@ Send one `world_msgs.SimActions` through the `actions` port or `submit` RPC.
 It addresses joints and entities by the ids of the observed packets (an
 `EntityIds` learns them), with one `JointCommand` per joint: position, velocity,
 effort, kp and kd, NaN where not set. The source supplies a strictly increasing
-sequence. `apply_at_ns` schedules the command on the simulation clock and it
+sequence. `apply_at_ns` schedules the command on the wall clock its observations carry, and it
 applies for `duration_ns`. Late, still valid commands apply before the next step.
 Duplicate sequences, malformed values and unsupported operations reject the
 whole command. A joint keeps its target

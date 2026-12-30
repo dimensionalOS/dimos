@@ -110,7 +110,7 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
     policy = deployed_g1.get_instance(G1PolicyModule)
     camera = deployed_g1.get_instance(SimCameraModule)
     lidar = deployed_g1.get_instance(SimLidarModule)
-    wait_until(lambda: sim.status()["time_ns"] > 2_000_000_000, timeout=40)
+    wait_until(lambda: sim.status()["sim_time_ns"] > 2_000_000_000, timeout=40)
     wait_until(lambda: camera.statistics()["acquisitions"] >= 3, timeout=20)
 
     def scans_ready():
@@ -153,8 +153,7 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
     actions = list(g1_measurements["actions"])
     latest = sim.inspect()
     acquired = measured_ns(latest) / 1e9
-    # Public streams share the physics owner's acquisition clock. The controller
-    # sends commands in the elapsed time domain of the WorldState header.
+    # Public streams and the controller's commands share the physics owner's wall clock.
     assert all(deployed_g1_start <= sample.ts <= acquired for sample in samples)
     assert all(deployed_g1_start <= transform.ts <= acquired for transform in transforms)
     config = G1PolicyConfig()
@@ -176,12 +175,13 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
     assert parents["camera_mount/camera_optical"] == {"camera_mount/usd_camera"}
     assert parents["imu_mount/imu/imu"] == {"imu_mount/imu"}
     before = sim.inspect()
+    started = sim.status()["sim_time_ns"]
     before_inferences = policy.status()["inferences"]
     assert poses_by_id(before)[PELVIS].position.z > 0.68
     # This target clears the hip with the shoulder in its parked position.
     policy.arm_joint("g1/left_elbow_joint", 1.1)
     policy.move(Twist(linear=Vector3(0.2, 0, 0)), duration=20)
-    wait_until(lambda: sim.status()["time_ns"] > before.header.time_ns + 3_000_000_000, timeout=40)
+    wait_until(lambda: sim.status()["sim_time_ns"] > started + 3_000_000_000, timeout=40)
     after = sim.inspect()
     names, rows = joint_names(after), joint_rows(after)
     policy.move(Twist(), duration=1)
@@ -223,7 +223,7 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
             bodies = backend.read_bodies()
             state = named_world_state(
                 WorldState(
-                    header=SampleHeader(time_ns=tick * 2_000_000),
+                    header=SampleHeader(time_ns=1_000_000_000 + tick * 2_000_000),
                     timestamp=unix_time(1_000_000_000 + tick * 2_000_000),
                     model_revision=scene_revision(scene),
                 ),

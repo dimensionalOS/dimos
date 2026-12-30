@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Wall-time pacing for a stepped world: its stamps are wall time, and it steps to catch up to it."""
+"""Wall-time pacing for a stepped world: it steps to catch up to the wall clock."""
 
 from collections.abc import Callable
 import math
@@ -94,7 +94,7 @@ class Waker:
 
 
 class WallClock:
-    """The steps that catch a world up to wall time (times ``speed``); its stamps are ``start_ns + sim_ns``, rebased past a max burst."""
+    """The steps that catch a world up to wall time (times ``speed``), dropping what is past a max burst."""
 
     def __init__(
         self,
@@ -102,7 +102,6 @@ class WallClock:
         max_burst_ns: int,
         speed: float = 1.0,
         monotonic_ns: Callable[[], int] = time.monotonic_ns,
-        time_ns: Callable[[], int] = time.time_ns,
     ) -> None:
         if dt_ns <= 0:
             raise ValueError("step must be positive")
@@ -114,17 +113,14 @@ class WallClock:
         self.speed = speed
         self.max_steps = max(1, max_burst_ns // dt_ns)
         self._monotonic_ns = monotonic_ns
-        self._time_ns = time_ns
         # Monotonic time at sim time 0, as the schedule runs; set by rebase().
         self._started_ns = float(monotonic_ns())
-        self.start_ns = 0
         self.dropped_ns = 0
-        self._rebase_pending = False
+        self._fell_behind = False
 
     def rebase(self, sim_ns: int) -> None:
-        """Stamp ``sim_ns`` as now, so a world that paused counts no sim time for it and is on wall time again."""
+        """Schedule ``sim_ns`` as now, so a world that paused counts no sim time for it."""
         self._started_ns = self._monotonic_ns() - sim_ns / self.speed
-        self._stamp(sim_ns)
 
     def steps_due(self, sim_ns: int) -> int:
         """The steps that catch ``sim_ns`` up to the schedule; past the max burst, the rest is dropped."""
@@ -135,22 +131,15 @@ class WallClock:
             self._started_ns += excess * self.dt_ns / self.speed
             self.dropped_ns += excess * self.dt_ns
             due = self.max_steps
-            # Before the burst steps: the burst covers the last max burst of wall time, so what expired before it stays expired.
-            self._stamp(sim_ns + due * self.dt_ns)
-            self._rebase_pending = True
+            self._fell_behind = True
         return max(due, 0)
 
-    def rebased(self) -> bool:
-        """True once after a ``steps_due`` that dropped time and moved the stamps forward."""
-        rebased, self._rebase_pending = self._rebase_pending, False
-        return rebased
+    def fell_behind(self) -> bool:
+        """True once after a ``steps_due`` that dropped time."""
+        fell_behind, self._fell_behind = self._fell_behind, False
+        return fell_behind
 
     def wait_s(self, sim_ns: int) -> float:
         """Seconds until the step after ``sim_ns`` is due."""
         due = self._started_ns + (sim_ns + self.dt_ns) / self.speed
         return max(0.0, (due - self._monotonic_ns()) / 1e9)
-
-    def _stamp(self, sim_ns: int) -> None:
-        # Down to the step grid, so stamps are whole steps and never ahead of wall time; never backwards either.
-        start = (self._time_ns() - sim_ns) // self.dt_ns * self.dt_ns
-        self.start_ns = max(self.start_ns, start)

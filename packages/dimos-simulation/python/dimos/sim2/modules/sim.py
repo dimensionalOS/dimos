@@ -63,13 +63,13 @@ class SimConfig(SceneConfig):
     backend: Callable[[], PhysicsBackend]
     # The physics step; smaller is more accurate and stable but costs more per simulated second.
     dt_ns: PositiveInt = 2_000_000
-    # Stamps on wall time, stepping to catch up to it (times speed); off, or with pace_to_wall_time off, runs its own clock from 0.
+    # Steps to catch up to the wall clock (times speed), dropping time past a max burst; off, or with pace_to_wall_time off, steps at a fixed pace and never drops time.
     wall_time: bool = True
-    # Sim seconds per wall second on wall time (stamps then count sim time): below 1 gives a slow machine headroom, above 1 runs faster.
+    # Sim seconds per wall second on wall time: below 1 gives a slow machine headroom, above 1 runs faster; stamps stay the wall clock.
     speed: PositiveFloat = 1.0
-    # Most sim time one catch-up covers; past it the excess is dropped and stamps rebased, rather than spiralling.
+    # Most sim time one catch-up covers; past it the excess is dropped rather than spiralling.
     max_burst_seconds: NonNegativeFloat = 0.1
-    # Off, physics runs as fast as it can on its own clock instead of at the wall clock's pace (wall_time is then ignored).
+    # Off, physics runs as fast as it can instead of at the wall clock's pace (wall_time is then ignored); stamps are the wall clock either way.
     pace_to_wall_time: bool = True
     # How often the whole world's state is published; lower it to save bandwidth.
     observation_hz: float = 500
@@ -114,8 +114,8 @@ class SimModule(Module):
     until replaced or expired; expiry returns each joint to its authored drive,
     which holds still (a position servo at the measured position, a velocity servo at zero).
 
-    On wall time (the default) its stamps are wall time: a step's stamp is when it happened, and a world too slow
-    to keep up drops time rather than falling behind.
+    Every stamp is the wall clock: a step's stamp is when it happened. On wall time (the default) a world too slow
+    to keep up drops sim time rather than falling behind.
     """
 
     config: SimConfig
@@ -135,7 +135,7 @@ class SimModule(Module):
         self._physics: threading.Thread | None = None
         self._waker: Waker | None = None
         self._publisher: threading.Thread | None = None
-        # _sim_ns is sim time since start; the stamps (_time_ns) are a wall start plus it on wall time.
+        # _sim_ns is sim time since start, which schedules steps and samples; _time_ns is the wall clock at the last capture or command check.
         self._time_ns = self._sim_ns = 0
         self._epoch = 0
         self._observations: Queue[WorldState | None] = Queue(self.config.observation_buffer)
@@ -332,15 +332,17 @@ class SimModule(Module):
         ids, _ = naming((*self._backend.body_ids, *self._backend.joint_ids))
         self._paths = {WORLD_ID: WORLD_PATH, **{entity: path for path, entity in ids.items()}}
         self._joint_paths = {ids[path]: path for path in self._backend.joint_ids}
+        self._tick()
         self._set_status(status="running")
         self._ready.set_result(None)
 
     def _inspect(self) -> WorldState:
-        """Capture one complete acquisition on the physics owner thread."""
+        """Capture one complete acquisition on the physics owner thread, stamped with the wall clock as it is read."""
+        self._tick()
         header = SampleHeader(
             time_ns=self._time_ns,
             source_id=hashed_id("sim/observations"),
-            sequence=self._time_ns // self.config.dt_ns,
+            sequence=self._sim_ns // self.config.dt_ns,
         )
         return capture(self._backend, header, self._model_revision, self.config.joint_ids)
 
@@ -352,6 +354,8 @@ class SimModule(Module):
                 break
         pending, self._pending = self._pending, []
         horizon = self.config.max_command_horizon_ns
+        # Actions are due on the wall clock now.
+        self._tick()
         for command in pending:
             try:
                 header = command.header
@@ -402,6 +406,7 @@ class SimModule(Module):
                 self._warn("Simulation command rejected", reason=str(error))
 
     def _step(self) -> None:
+        self._tick()
         expired = tuple(name for name, end in self._expires.items() if end <= self._time_ns)
         if expired:
             self._backend.hold(expired)
@@ -412,16 +417,19 @@ class SimModule(Module):
             self._warn("Simulation joint targets expired; holding still", joints=expired)
         self._backend.step()
         self._sim_ns += self.config.dt_ns
-        self._time_ns += self.config.dt_ns
         with self._status_lock:
             self._status.update(time_ns=self._time_ns, sim_time_ns=self._sim_ns)
+
+    def _tick(self) -> None:
+        # The wall clock, kept strictly increasing so a clock step back never reorders stamps.
+        self._time_ns = max(time.time_ns(), self._time_ns + 1)
 
     def _set_status(self, **fields: Any) -> None:
         with self._status_lock:
             self._status.update(fields, time_ns=self._time_ns, sim_time_ns=self._sim_ns)
 
     def _sample_truth(self) -> None:
-        if self._time_ns < self._next_sample_ns:
+        if self._sim_ns < self._next_sample_ns:
             return
         sample = self._inspect()
         try:
@@ -434,7 +442,7 @@ class SimModule(Module):
                 self._status["dropped_observations"] += 1
             self._warn("Simulation publication is falling behind; dropping observations")
         period = round(1e9 / self.config.observation_hz)
-        self._next_sample_ns = (self._time_ns // period + 1) * period
+        self._next_sample_ns = (self._sim_ns // period + 1) * period
 
     def _make_room(self) -> None:
         try:
@@ -478,7 +486,7 @@ class SimModule(Module):
     def _run_on_wall_time(self, waker: Waker) -> None:
         """Each pass catches the world up to wall time, at most a max burst of it, then sleeps to the next step."""
         self._wall.rebase(self._sim_ns)
-        self._time_ns = self._wall.start_ns + self._sim_ns
+        self._tick()
         self._set_status()
         # The start state is the first acquisition, so readiness never waits a (slow-speed) step for it.
         self._sample_truth()
@@ -486,16 +494,14 @@ class SimModule(Module):
         while not self._done.is_set():
             self._process_operations()
             steps = self._wall.steps_due(self._sim_ns)
-            if self._wall.rebased():
-                # Before the burst, so commands that expired in the dropped time stay expired.
-                self._time_ns = self._wall.start_ns + self._sim_ns
-                # The burst's first step is sampled, then the rebased stamps' boundaries, so rebases never starve observers.
-                self._next_sample_ns = self._time_ns
+            if self._wall.fell_behind():
+                # The burst's first step is sampled, so dropping time never starves observers.
+                self._next_sample_ns = self._sim_ns
                 with self._status_lock:
                     self._status["late_steps"] += 1
                 self._set_status(dropped_ns=self._wall.dropped_ns)
                 self._warn(
-                    "Simulation fell behind wall time; dropped time and rebased its stamps",
+                    "Simulation fell behind wall time; dropped sim time to catch up",
                     dropped_ns=self._wall.dropped_ns,
                 )
             for _ in range(steps):
@@ -513,7 +519,7 @@ class SimModule(Module):
             waker.wait(self._wall.wait_s(self._sim_ns))
 
     def _run_on_own_clock(self, waker: Waker) -> None:
-        """Fixed steps on a clock from 0, never dropping time; paced to wall time when pace_to_wall_time is set."""
+        """Fixed steps that never drop time; paced to wall time when pace_to_wall_time is set."""
         deadline = time.monotonic()
         report_at, report_sim_ns = deadline, self._sim_ns
         step_s = self.config.dt_ns / 1e9

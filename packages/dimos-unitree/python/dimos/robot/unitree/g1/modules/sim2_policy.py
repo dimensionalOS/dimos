@@ -97,7 +97,7 @@ class G1PolicyConfig(SceneConfig):
 class G1PolicyModule(Module):
     _simulation: SimModule
     config: G1PolicyConfig
-    # Only physics-time measurements can set the command validity window.
+    # Readings at the policy's rate, which set the command validity window.
     sim_imu: In[Imu]
     sim_joint_state: In[JointState]
     # The simulated world, for the joint ids its commands address.
@@ -179,13 +179,11 @@ class G1PolicyModule(Module):
         self._receive(sample)
 
     def _control_time(self, stamp: float) -> int | None:
+        """The start of the policy period a reading's wall-clock stamp falls in; a joint state and IMU read from one sample share it."""
         if not math.isfinite(stamp) or stamp < 0:
             return None
         period = self.config.period_ns
-        boundary = round(stamp * 1e9 / period) * period
-        # Standard DimOS messages use float seconds; codecs may truncate one ns.
-        tolerance_ns = 2 + math.ulp(stamp) * 1e9
-        return boundary if abs(stamp * 1e9 - boundary) <= tolerance_ns else None
+        return int(stamp * 1e9) // period * period
 
     def _receive(self, sample: JointState | Imu) -> None:
         identity = self._control_time(sample.ts)
