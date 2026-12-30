@@ -28,6 +28,7 @@ from pydantic import Field
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
+from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264CamerasConfig
 from dimos.m20_sim2.constants import VIDEO_RATE_DENOMINATOR
 from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
@@ -77,12 +78,19 @@ class M20CameraSim(_SimCameraDevice):
     color_image: Out[Image]
 
 
+def scaled_bitrate_bps(width: int, height: int) -> int:
+    """The real M20 encoder's bitrate (its driver's default bitrate at its default size, 4 Mb/s at 720p) scaled by pixel count to a ``width`` x ``height`` stream."""
+    real = RockchipH264CamerasConfig.model_fields
+    real_pixels = real["width"].default * real["height"].default
+    return round(real["bitrate_bps"].default * width * height / real_pixels)
+
+
 class M20H264EncoderSimConfig(ModuleConfig):
-    # The real encoder's bitrate for its stream size (4 Mb/s at 720p, scaled by pixels).
-    bitrate_bps: int = Field(default=1_000_000, gt=0)
-    # The real encoder's bps-max: its rate may peak at this share of bitrate_bps.
+    # The stream's bitrate; None: the real encoder's for the frames' size (scaled_bitrate_bps). Set it to match a real stream of another size or quality.
+    bitrate_bps: int | None = Field(default=None, gt=0)
+    # The real encoder's bps-max: its rate may peak at this share of the bitrate.
     peak_bitrate_ratio: float = Field(default=1.25, ge=1.0)
-    # The frames' rate (the camera's hz): rate control gives each frame bitrate_bps / fps.
+    # The frames' rate (the camera's hz): rate control gives each frame the bitrate / fps.
     fps: float = Field(default=10.0, gt=0)
     # Frames per keyframe; None: one keyframe a second, as the real one's gop 30 at 30 fps.
     gop: int | None = Field(default=None, ge=1)
@@ -115,7 +123,8 @@ class M20H264EncoderSim(Module):
         codec = av.CodecContext.create("libx264", "w")
         codec.width, codec.height = image.width, image.height
         codec.pix_fmt = "yuv420p"
-        codec.bit_rate = self.config.bitrate_bps
+        bitrate_bps = self.config.bitrate_bps or scaled_bitrate_bps(image.width, image.height)
+        codec.bit_rate = bitrate_bps
         codec.gop_size = self.config.gop or max(1, round(self.config.fps))
         # Nanoseconds, the unit of the frames' stamps, so each pts is its frame's time.
         codec.time_base = Fraction(1, NS_PER_SECOND)
@@ -123,7 +132,7 @@ class M20H264EncoderSim(Module):
         codec.framerate = Fraction(self.config.fps).limit_denominator(VIDEO_RATE_DENOMINATOR)
         codec.thread_count = self.config.threads
         # repeat-headers lets a viewer that joins late decode; maxrate/bufsize hold the real encoder's near-constant rate, peaking at bps-max over a second.
-        peak = str(round(self.config.bitrate_bps * self.config.peak_bitrate_ratio))
+        peak = str(round(bitrate_bps * self.config.peak_bitrate_ratio))
         options = {
             "preset": self.config.preset,
             "repeat-headers": "1",

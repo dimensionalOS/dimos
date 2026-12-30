@@ -16,7 +16,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import replace
 from functools import partial
 import math
@@ -290,11 +290,11 @@ def m20_sim2_in(
     premap: str | None = None,
     battery: SimBatteryConfig | None = None,
     cameras: bool = False,
-    extra: Iterable[Blueprint] = (),
+    camera_config: M20CamerasConfig | None = None,
     # a relocalization match every Nth Airy sweep, ~1 s at 10 Hz as on the robot: lower corrects drift sooner, higher spares CPU
     relocalization_every_sweeps: int = 10,
 ) -> MetaBlueprint:
-    """The M20's twins on ``spawn`` in ``scene`` with the robot's navigation stack, relocalization against ``premap`` and the patrol orchestrator, on the robot's frames: world (the planners' and the premap's), map (odometry, its start at the spawn point), the body under the spawn point's name."""
+    """The M20's twins on ``spawn`` in ``scene`` with the robot's navigation stack, relocalization against ``premap`` and the patrol orchestrator, on the robot's frames: world (the planners' and the premap's), map (odometry, its start at the spawn point), the body under the spawn point's name. With ``cameras``, the camera twins are ``camera_config``'s (their size, rate and calibration)."""
     base_frame = f"{spawn.name}/{constants.BASE_FRAME}"
     composed = autoconnect(
         vis_module(viewer_backend=global_config.viewer),
@@ -305,7 +305,9 @@ def m20_sim2_in(
             name="RobotCameras",
             default="on" if cameras else "off",
             choices={
-                "on": autoconnect(m20_twins(spawn, battery, textured=True), m20_cameras(spawn)),
+                "on": autoconnect(
+                    m20_twins(spawn, battery, textured=True), m20_cameras(spawn, camera_config)
+                ),
                 "off": m20_twins(spawn, battery),
             },
         ),
@@ -347,7 +349,6 @@ def m20_sim2_in(
                 "off": autoconnect(),
             },
         ),
-        *extra,
     )
     # One worker per module of its default choices; no Rerun, as its bridge held 11.5 GB of logged clouds (--viewer rerun brings it back).
     return composed.global_config(

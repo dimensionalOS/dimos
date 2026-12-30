@@ -32,6 +32,7 @@ from dimos.m20_sim2.sensors.modules.cameras import (
     M20CameraSim,
     M20H264EncoderSim,
     m20_camera,
+    scaled_bitrate_bps,
 )
 from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
@@ -154,7 +155,7 @@ def test_h264_twin_sends_decodable_frames_at_its_bitrate_with_a_keyframe_a_secon
     assert keyframes == [0, 10, 20]
     # frames get a share of the 12.5 kB a frame that 1 Mb/s at 10 fps allows (this easy pan needs less), not ~20 bytes
     assert np.median([len(packet) for packet in packets]) > 500
-    assert sum(map(len, packets)) * 8 / 2.5 < 1.25 * encoder.config.bitrate_bps
+    assert sum(map(len, packets)) * 8 / 2.5 < 1.25 * scaled_bitrate_bps(640, 360)
     # a viewer joining at the second keyframe decodes from there
     for start in (0, 10):
         decoder = av.CodecContext.create("h264", "r")
