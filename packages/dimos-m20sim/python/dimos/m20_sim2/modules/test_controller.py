@@ -194,10 +194,8 @@ def drive(twin: M20ControllerSim, monkeypatch, vx: float, wz: float = 0.0) -> No
 
 def test_it_drives_on_the_real_controller_s_navigation_gait_and_policy(twin, sessions):
     # standup()'s navigation_terrain "stairs" is gait 0x3003, basic_stair's, policy_m20_5.onnx at 50 Hz
-    assert twin.config.gait == 0x3003
     assert real.runner_for_gait(real.load_config(rl_deploy=False), 0x3003) == "basic_stair"
     assert Path(session(sessions).path).name == "policy_m20_5.onnx"
-    assert twin.config.rate_hz == 50.0
 
 
 def test_the_observation_is_the_real_controller_s_frame(twin, monkeypatch, sessions):

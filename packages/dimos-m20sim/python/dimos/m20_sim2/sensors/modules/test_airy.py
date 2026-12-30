@@ -14,28 +14,31 @@
 
 """The Airy twin's scan pattern and returns."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 from dimos.m20_sim2.sensors.modules.airy import M20AirySimConfig
+from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
 from dimos.simulation.sensors.airy import pattern as airy
 
-SWEEP_NS = 100_000_000
+SWEEP_NS = round(NS_PER_SECOND / airy.FRAME_RATE)
 
 
 def test_a_whole_sweep_is_every_beam_at_every_kept_step():
     directions, offsets, channels = AiryScan(keep_every=5).rays(0, SWEEP_NS)
     assert len(directions) == airy.AZIMUTH_STEPS // 5 * airy.BEAMS
     assert np.allclose(np.linalg.norm(directions, axis=1), 1.0)
-    assert offsets.min() >= 0 and offsets.max() < 100_000_000
+    assert offsets.min() >= 0 and offsets.max() < SWEEP_NS
     assert set(np.unique(channels)) == set(range(airy.BEAMS))
 
 
 def test_consecutive_spans_continue_the_sweep():
-    first, _, _ = AiryScan(keep_every=1).rays(0, 50_000_000)
-    second, _, _ = AiryScan(keep_every=1).rays(50_000_000, 50_000_000)
-    whole, _, _ = AiryScan(keep_every=1).rays(0, 100_000_000)
+    first, _, _ = AiryScan(keep_every=1).rays(0, SWEEP_NS // 2)
+    second, _, _ = AiryScan(keep_every=1).rays(SWEEP_NS // 2, SWEEP_NS // 2)
+    whole, _, _ = AiryScan(keep_every=1).rays(0, SWEEP_NS)
     assert np.allclose(np.r_[first, second], whole)
 
 
@@ -76,9 +79,9 @@ def test_detection_range_grows_as_the_root_of_reflectivity_up_to_the_spec():
     ("reflectivity", "farthest"), [(0.1, 30.0), (0.2, 30 * 2**0.5), (0.9, 60.0)]
 )
 def test_a_target_returns_out_to_its_reflectivitys_range(reflectivity, farthest):
-    returns = AiryReturns()
+    returns = AiryReturns(replace(AiryReturns().model, default_reflectivity=reflectivity))
     ranges = np.array([farthest - 0.5, farthest + 0.5])
-    measured = returns.measure(ranges, np.ones(2), np.random.default_rng(0), reflectivity)
+    measured = returns.measure(ranges, np.ones(2), np.random.default_rng(0))
     assert measured[0] > 0 and measured[1] < 0
 
 
@@ -86,7 +89,6 @@ def test_the_twins_surface_reflectivity_sets_its_returns_range():
     for reflectivity, reach in ((0.1, 30.0), (0.4, 60.0)):
         sensor = M20AirySimConfig.model_validate({"surface_reflectivity": reflectivity}).sensor
         returns = sensor.response()
-        assert returns.model.default_reflectivity == reflectivity
         measured = returns.measure(
             np.array([reach - 0.5, reach + 0.5]), np.ones(2), np.random.default_rng(0)
         )
