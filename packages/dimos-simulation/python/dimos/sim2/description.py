@@ -163,26 +163,72 @@ def scene_gravity(scene: UsdModel) -> tuple[float, float, float]:
     """The world's gravity in m/s², from the scene's UsdPhysics Scene prim (standard gravity, down, when it has none)."""
     pxr = load_pxr()
     root = scene.source_path.parent if scene.source_path else None
-    stage = pxr.Usd.Stage.Open(layer_from(pxr, scene.usd, "gravity", root))
+    stage = pxr.Usd.Stage.Open(layer_from(pxr, scene.usd, "gravity", root), pxr.Usd.Stage.LoadNone)
     physics_scene = next((p for p in stage.Traverse() if p.IsA(pxr.UsdPhysics.Scene)), None)
     if physics_scene is None:
         return STANDARD_GRAVITY
-    return prim_gravity(pxr, stage, pxr.UsdPhysics.Scene(physics_scene))
+    authored = _authored_gravity(physics_scene)
+    return _gravity(pxr, stage, *authored)
 
 
-def prim_gravity(pxr: Any, stage: Any, gravity: Any) -> tuple[float, float, float]:
-    """The m/s² gravity of ``gravity`` (anything with UsdPhysics Scene's gravity attributes), with UsdPhysics' defaults: down the up axis, at standard gravity; a stage without unit metadata is z-up meters, as sim2's world is."""
-    direction = np.asarray(gravity.GetGravityDirectionAttr().Get() or (0.0, 0.0, 0.0), float)
-    if not direction.any():
+def sensor_gravity(
+    sensor: UsdModel, frame: str, scene: Callable[[], UsdModel]
+) -> tuple[float, float, float]:
+    """The gravity a sensor believes in, in m/s²: the physics:gravityDirection and physics:gravityMagnitude authored on its prim ``frame``, each defaulting to the scene's (so authoring one models a miscalibrated sensor)."""
+    pxr = load_pxr()
+    root = sensor.source_path.parent if sensor.source_path else None
+    stage = pxr.Usd.Stage.Open(layer_from(pxr, sensor.usd, "sensor gravity", root))
+    prim = next((p for p in stage.Traverse() if frame_path(p) == frame), None)
+    if prim is None:
+        raise ValueError(f"sensor USD has no prim for frame {frame!r}")
+    direction, magnitude = _authored_gravity(prim)
+    if direction is not None and magnitude is not None:
+        return _gravity(pxr, stage, direction, magnitude)
+    world = np.asarray(scene_gravity(scene()))
+    length = float(np.linalg.norm(world))
+    if direction is None:
+        direction = tuple(world / length) if length else (0.0, 0.0, -1.0)
+    meters = length if magnitude is None else _meters(pxr, stage, magnitude)
+    x, y, z = np.asarray(direction, float) / np.linalg.norm(direction) * meters
+    return float(x), float(y), float(z)
+
+
+def _authored_gravity(prim: Any) -> tuple[tuple[float, ...] | None, float | None]:
+    """A prim's authored physics:gravityDirection (nonzero) and physics:gravityMagnitude (nonnegative), None where unset or a UsdPhysics default."""
+    direction_attr = prim.GetAttribute("physics:gravityDirection")
+    magnitude_attr = prim.GetAttribute("physics:gravityMagnitude")
+    direction = (
+        direction_attr.Get() if direction_attr and direction_attr.HasAuthoredValue() else None
+    )
+    magnitude = (
+        magnitude_attr.Get() if magnitude_attr and magnitude_attr.HasAuthoredValue() else None
+    )
+    if direction is not None and not any(direction):
+        direction = None
+    if magnitude is not None and not (math.isfinite(magnitude) and magnitude >= 0):
+        magnitude = None
+    return (tuple(direction) if direction is not None else None), magnitude
+
+
+def _meters(pxr: Any, stage: Any, magnitude: float) -> float:
+    """``magnitude`` in the stage's units per s², as m/s² (a stage without unit metadata is in meters, as sim2's world is)."""
+    authored = stage.HasAuthoredMetadata("metersPerUnit")
+    return float(magnitude) * (pxr.UsdGeom.GetStageMetersPerUnit(stage) if authored else 1.0)
+
+
+def _gravity(
+    pxr: Any, stage: Any, direction: tuple[float, ...] | None, magnitude: float | None
+) -> tuple[float, float, float]:
+    """Gravity in m/s² with UsdPhysics' defaults: down the up axis (z unless the stage says y), at standard gravity."""
+    if direction is None:
         y_up = stage.HasAuthoredMetadata("upAxis") and pxr.UsdGeom.GetStageUpAxis(stage) == "Y"
-        direction = -np.asarray(pxr.Gf.Vec3d.YAxis() if y_up else pxr.Gf.Vec3d.ZAxis())
-    magnitude = gravity.GetGravityMagnitudeAttr().Get()
-    if magnitude is None or not math.isfinite(magnitude) or magnitude < 0:
-        meters = float(np.linalg.norm(STANDARD_GRAVITY))
-    else:
-        authored = stage.HasAuthoredMetadata("metersPerUnit")
-        meters = float(magnitude) * (pxr.UsdGeom.GetStageMetersPerUnit(stage) if authored else 1.0)
-    x, y, z = direction / np.linalg.norm(direction) * meters
+        direction = (0.0, -1.0, 0.0) if y_up else (0.0, 0.0, -1.0)
+    meters = (
+        float(np.linalg.norm(STANDARD_GRAVITY))
+        if magnitude is None
+        else _meters(pxr, stage, magnitude)
+    )
+    x, y, z = np.asarray(direction, float) / np.linalg.norm(direction) * meters
     return float(x), float(y), float(z)
 
 

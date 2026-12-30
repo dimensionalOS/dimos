@@ -17,8 +17,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 import dimos.sim2.description
 from dimos.sim2.description import scene_revision
@@ -43,11 +43,7 @@ def pushers() -> tuple[UsdModel, WorldState]:
         bodies = backend.read_bodies()
         sample = named_world_state(
             WorldState(
-                header=SampleHeader(
-                    clock_id=hashed_id("test"),
-                    source_id=hashed_id("sim/observations"),
-                    frame_id="world",
-                ),
+                header=SampleHeader(source_id=hashed_id("sim/observations")),
                 model_revision=scene_revision(world),
             ),
             list(backend.body_ids),
@@ -193,11 +189,7 @@ def _resting(world: UsdModel) -> WorldState:
         bodies = backend.read_bodies()
         return named_world_state(
             WorldState(
-                header=SampleHeader(
-                    clock_id=hashed_id("test"),
-                    source_id=hashed_id("sim/observations"),
-                    frame_id="world",
-                ),
+                header=SampleHeader(source_id=hashed_id("sim/observations")),
                 model_revision=scene_revision(world),
             ),
             list(backend.body_ids),

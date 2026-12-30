@@ -25,9 +25,9 @@ from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParse
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.hardware.hardware_module import Mounts
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.description import compose_scene, scene_revision
 from dimos.sim2.modules.hardware import SimHardwareModule
 from dimos.sim2.physics.mujoco import MujocoBackend
@@ -36,7 +36,16 @@ from dimos.sim2.sensors.lidar.modules.lidar import SimLidarDevice, SimLidarModul
 from dimos.sim2.sensors.lidar.modules.render_module import LidarRenderModule
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
-from dimos.sim2.state import BODY_WIDTH, body_names, hashed_id, named_world_state
+from dimos.sim2.state import (
+    body_ids,
+    body_names,
+    body_rows,
+    joint_ids,
+    joint_rows,
+    named_world_state,
+    unix_time,
+    world_state,
+)
 
 pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.
 
@@ -55,12 +64,19 @@ class Recorder:
         self.messages.append(message)
 
 
+def shifted(sample: WorldState, frame: str, dx: float) -> WorldState:
+    """``sample`` with the body ``frame`` moved ``dx`` along x."""
+    rows = body_rows(sample)
+    rows[body_names(sample).index(frame), 0] += dx
+    joints, properties = joint_rows(sample), sample.cbor_observations
+    return world_state(sample, body_ids(sample), rows, joint_ids(sample), joints, properties)
+
+
 def moving(poses, tick):
     """A sample 2 ms a tick, both lidars sliding along x and noise on, as sim2's motion test moves one."""
     sample = poses(tick * 2_000_000)
     for side in ("left", "right"):
-        index = body_names(sample).index(lidar_frame(side))
-        sample.body_values[index * BODY_WIDTH] += tick * 0.002
+        sample = shifted(sample, lidar_frame(side), tick * 0.002)
     return sample
 
 
@@ -137,9 +153,8 @@ def test_queued_sweep_cannot_cross_a_world_reset(world, poses, request):
     request.addfinalizer(render.close_sensor)
     for tick in range(51):
         render.acquire(moving(poses, tick), latest=False)
-    reset = moving(poses, 0)
-    reset.header.clock_id = hashed_id("restarted")
-    render.acquire(reset)
+    # A reset simulator's time starts over.
+    render.acquire(moving(poses, 0))
     assert not lidar.messages
 
 
@@ -223,7 +238,7 @@ def test_two_mounted_lidars_publish_their_own_sweeps_in_their_own_frames(lidars)
         [
             lidars.get_instance(d.instance_name)
             for d in lidars.list_modules()
-            if "get_usd" in d.rpc_names
+            if "attached_to" in d.rpc_names
         ]
     )
     messages = {side: Queue() for side in ("left", "right")}
@@ -243,12 +258,8 @@ def test_two_mounted_lidars_publish_their_own_sweeps_in_their_own_frames(lidars)
             observations.publish(
                 named_world_state(
                     WorldState(
-                        header=SampleHeader(
-                            clock_id=hashed_id("lidar-test"),
-                            time_ns=1_000_000_000 + tick * 5_000_000,
-                            frame_id="world",
-                        ),
-                        acquired_at_wall_ns=3_000_000_000 + tick * 10_000_000,
+                        header=SampleHeader(time_ns=1_000_000_000 + tick * 5_000_000),
+                        timestamp=unix_time(3_000_000_000 + tick * 10_000_000),
                         model_revision=scene_revision(scene),
                     ),
                     list(backend.body_ids),

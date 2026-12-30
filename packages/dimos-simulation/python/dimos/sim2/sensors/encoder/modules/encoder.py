@@ -21,9 +21,9 @@ import numpy as np
 
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.measurement import public_measurement, same_acquisition
 from dimos.sim2.sensors.sampling import Acquisition
