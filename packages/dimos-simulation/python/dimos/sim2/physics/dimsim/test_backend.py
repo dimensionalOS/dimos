@@ -186,12 +186,17 @@ def test_place_and_the_scenes_gravity() -> None:
 
 
 @pytest.mark.parametrize("kind", [DimSimBackend, MujocoBackend])
-def test_one_mounted_velocity_command_works_through_both_engines(kind, room: UsdModel) -> None:
+def test_one_mounted_velocity_command_works_through_both_engines(
+    kind, room: UsdModel, request: pytest.FixtureRequest
+) -> None:
     if kind is MujocoBackend:
-        pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
-    robot = SimulatedRobot(BOT, UsdModel.from_file(FIXTURES / "planar_bot.usda"), free=False)
-    engine = kind()
-    engine.configure_mounts([robot], {})
+        request.getfixturevalue("mujoco_usd")
+        engine = MujocoBackend()
+        engine.configure_mounts(
+            [SimulatedRobot(BOT, UsdModel.from_file(FIXTURES / "planar_bot.usda"))], {}
+        )
+    else:
+        engine = DimSimBackend(robots=(BOT,))
     try:
         engine.load(room, 2_000_000)
         reader = DeviceState()
@@ -229,15 +234,6 @@ def test_one_mounted_velocity_command_works_through_both_engines(kind, room: Usd
         assert np.max(np.abs(stopped[:, 1])) < 0.03
     finally:
         engine.close()
-
-
-def test_planar_mount_rejects_articulated_and_contact_requirements() -> None:
-    model = UsdModel.from_file(FIXTURES / "planar_bot.usda")
-    engine = DimSimBackend()
-    with pytest.raises(ValueError, match="planar"):
-        engine.configure_mounts([SimulatedRobot(BOT, model)], {})
-    with pytest.raises(ValueError, match="contact"):
-        engine.configure_mounts([SimulatedRobot(BOT, model, free=False)], {"*": 10})
 
 
 BOT_B = "dimsim_room/spawns/go2b"
@@ -292,7 +288,7 @@ def test_layout_lists_free_props_by_short_name_without_robots() -> None:
     backend = DimSimBackend()
     backend.load(UsdModel.from_file(FIXTURES / "room.usda"), 20_000_000)
     try:
-        assert layout_of(backend) == [["crate", backend.body_ids.index(CRATE), [], False, None]]
+        assert layout_of(backend) == [["crate", backend.body_ids.index(CRATE), [], False]]
     finally:
         backend.close()
 
@@ -520,7 +516,7 @@ def test_the_layout_indexes_the_joints_that_were_read() -> None:
     try:
         second = tuple(joint for joint in backend.joint_ids if joint.startswith(BOT_B + "/"))
         backend.read_joints(second)
-        robots = {name: joints for name, _, joints, robot, _ in layout_of(backend) if robot}
+        robots = {name: joints for name, _, joints, robot in layout_of(backend) if robot}
         assert robots == {BOT: [], BOT_B: [0, 1, 2]}
     finally:
         backend.close()

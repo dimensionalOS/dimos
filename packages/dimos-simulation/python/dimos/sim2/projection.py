@@ -54,7 +54,6 @@ from dimos.sim2.state import (
 
 WORLD = 0
 ROBOT = "robot"
-ODOM_FRAME = "odom_frame"
 LAYOUT = "hardware_layout"
 
 
@@ -117,13 +116,11 @@ class DeviceState:
         self._last.clear()
         paths = entity_paths(packet)
         bodies, joints = body_ids(packet), joint_ids(packet)
-        for name, body, joint_rows_of_body, robot, odom in cbor2.loads(layout):
+        for name, body, joint_rows_of_body, robot in cbor2.loads(layout):
             body_entity = len(self.entities)
             entry = Entity(name)
             if robot:
                 entry.cbor[ROBOT] = True
-            if odom is not None:
-                entry.cbor[ODOM_FRAME] = odom
             self.entities[body_entity] = entry
             self.ids[name] = self._owners[bodies[body]] = body_entity
             self._body_indices[body_entity] = body
@@ -158,10 +155,7 @@ class DeviceState:
                 # A world with no mounted hardware sends no layout: each body is its own entity.
                 paths = entity_paths(packet)
                 layout = cbor2.dumps(
-                    [
-                        [paths[body], row, [], False, None]
-                        for row, body in enumerate(body_ids(packet))
-                    ]
+                    [[paths[body], row, [], False] for row, body in enumerate(body_ids(packet))]
                 )
             names = {key: props.pop(key) for key in [key for key in props if key[1] == PATH]}
             if (

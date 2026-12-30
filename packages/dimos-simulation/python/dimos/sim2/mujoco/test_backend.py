@@ -26,6 +26,9 @@ import pytest
 
 # Every scene here requires the optional native USD importer.
 pytest.importorskip("pxr")
+from dimos.utils.usd_utils.pxr import load_pxr
+
+load_pxr()
 pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
 
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
@@ -47,7 +50,6 @@ from dimos.sim2.mujoco.world import compile_world
 from dimos.sim2.physics.interface import capture, named_action
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import (
-    ODOM_FRAME,
     ROBOT,
     DeviceState,
     Entity,
@@ -242,28 +244,25 @@ def test_offline_substeps_observe_each_solve_without_altering_motion(
         np.testing.assert_array_equal(raw.data.qacc_warmstart, measured.data.qacc_warmstart)
 
 
-def test_robots_mounted_in_a_scene_compile_into_one_world_free_or_held_by_their_mount(
+def test_robots_mounted_in_a_scene_compile_into_one_world_free_of_their_mount(
     robot_model: UsdModel,
 ) -> None:
     composed = _composed(
-        _scene(free=_spot(-1.0, 0.0, 1.0), mounted=_spot(1.0, 0.0, 1.0)),
-        {"free": robot_model, "mounted": robot_model},
+        _scene(left=_spot(-1.0, 0.0, 1.0), right=_spot(1.0, 0.0, 1.0)),
+        {"left": robot_model, "right": robot_model},
     )
-    robots = [
-        SimulatedRobot("free", robot_model),
-        SimulatedRobot("mounted", robot_model, free=False),
-    ]
+    robots = [SimulatedRobot("left", robot_model), SimulatedRobot("right", robot_model)]
     model = compile_world(usd_layer(composed), robots).compile()
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
-    assert data.body("free/base").xpos.tolist() == pytest.approx([-1, 0, 1.0])
-    assert data.body("mounted/base").xpos.tolist() == pytest.approx([1, 0, 1.0])
-    assert model.joint("mounted/neck") is not None
+    assert data.body("left/base").xpos.tolist() == pytest.approx([-1, 0, 1.0])
+    assert data.body("right/base").xpos.tolist() == pytest.approx([1, 0, 1.0])
+    assert model.joint("right/neck") is not None
     assert model.ncam == 0, "the physics world has no cameras; a camera renders its own copy"
     for _ in range(300):
         mujoco.mj_step(model, data)
-    assert data.body("free/base").xpos[2] < 0.5, "the free robot is welded to the room"
-    assert data.body("mounted/base").xpos[2] > 0.5, "the mounted robot fell off its mount"
+    for robot in ("left", "right"):
+        assert data.body(f"{robot}/base").xpos[2] < 0.5, f"{robot} is welded to the room"
 
     with pytest.raises(ValueError, match=f"no body '{robot_model.root_link}' in the world"):
         compile_world(usd_layer(_scene()), [SimulatedRobot("dog", robot_model)])
@@ -479,13 +478,12 @@ def test_actions_are_scheduled_at_the_sample_stamp_and_old_packets_never_renew_i
 def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to_drive_them(
     world: UsdModel, robot_model: UsdModel
 ) -> None:
-    backend = Stepped(world, [SimulatedRobot("dog", robot_model, odom_frame="world")])
+    backend = Stepped(world, [SimulatedRobot("dog", robot_model)])
     backend.wall_origin_ns = 7_000_000_000
     seen = DeviceState()
     seen.apply(WorldState.lcm_decode(backend.frame().lcm_encode()))
     dog = _seen(seen, "dog")
     assert dog.cbor[ROBOT] is True
-    assert dog.cbor[ODOM_FRAME] == "world"
     assert seen.joints("dog")[0] == ["neck"]
     assert _pose(seen, "crate")[:3] == pytest.approx([0, 2, 0.5])
     assert seen.time == pytest.approx(7.0)
@@ -557,65 +555,17 @@ def test_a_motor_command_drives_a_servo_with_its_own_gains(robot_model: UsdModel
     assert published.joints("dog")[1][0, 0] == pytest.approx(0.5, abs=0.02)
 
 
-def test_contact_sampling_preserves_trajectory_and_measures_current_capture(world, robot_model):
-    with (
-        contextlib.closing(Stepped(world, [SimulatedRobot("dog", robot_model)])) as baseline,
-        contextlib.closing(
-            Stepped(world, [SimulatedRobot("dog", robot_model, contact_rate_hz=50)])
-        ) as observed,
-    ):
-        baseline.wall_origin_ns = observed.wall_origin_ns = 1_000_000_000
-        mirror = DeviceState()
-        stamps = set()
-        contact_samples = []
-        for _ in range(500):
-            # Plain mj_step, so advance()'s extra forward pass cannot hide a change to the integration.
-            mujoco.mj_step(baseline.model, baseline.data)
-            mujoco.mj_step(observed.model, observed.data)
-            baseline.frame()
-            state = observed.frame()
-            assert measured_ns(state) == state.header.time_ns
-            mirror.apply(state)
-            np.testing.assert_array_equal(observed.data.qpos, baseline.data.qpos)
-            np.testing.assert_array_equal(observed.data.qvel, baseline.data.qvel)
-            np.testing.assert_array_equal(
-                observed.data.qacc_warmstart, baseline.data.qacc_warmstart
-            )
-            sample = ContactSnapshot.model_validate(mirror.entity("dog").cbor[CONTACT_STATE])
-            if sample.ts in stamps:
-                continue
-            stamps.add(sample.ts)
-            assert sample.ts == pytest.approx(mirror.time, abs=1e-9)
-            assert sample.pose[:3] == pytest.approx(observed.data.qpos[:3], abs=1e-9)
-            contact_samples.extend(sample.contacts)
-        # 50 Hz over a second of steps, deadlines on the 20 ms grid from 0 s to 1 s inclusive.
-        assert len(stamps) == 51
-        assert contact_samples
-        ground = [c for c in contact_samples if c.body_a == "world"]
-        assert ground
-        assert all(c.normal_on_b == pytest.approx((0, 0, 1)) for c in ground)
-        assert max(c.normal_force_n for c in ground) > 10
-        assert all(prop.key != CONTACT_STATE for prop in baseline.frame().cbor_observations)
-        # A new sample must explicitly clear contacts after lifting the robot.
-        observed.data.qpos[2] += 10
-        observed.advance(10)
-        mirror.apply(observed.frame())
-        airborne = ContactSnapshot.model_validate(mirror.entity("dog").cbor[CONTACT_STATE])
-        assert airborne.contacts == ()
-        assert airborne.ts > sample.ts
-
-
 @pytest.mark.parametrize("selector", ["crate", "cr*", "*"])
 def test_scene_object_contacts_measure_support_independent_of_robot(
     world: UsdModel, robot_model: UsdModel, selector: str
 ) -> None:
-    robots = [SimulatedRobot("dog", robot_model, contact_rate_hz=50)]
+    robots = [SimulatedRobot("dog", robot_model)]
     with (
         contextlib.closing(Stepped(world, robots)) as plain,
         contextlib.closing(Stepped(world, robots, object_contact_rates={selector: 25})) as watched,
     ):
         mirror = DeviceState()
-        samples: dict[str, set[float]] = {"dog": set(), "crate": set()}
+        stamps: set[float] = set()
         for _ in range(500):
             plain.advance(1)
             watched.advance(1)
@@ -623,20 +573,16 @@ def test_scene_object_contacts_measure_support_independent_of_robot(
             mirror.apply(watched.frame())
             np.testing.assert_array_equal(watched.data.qpos, plain.data.qpos)
             np.testing.assert_array_equal(watched.data.qvel, plain.data.qvel)
-            for name in samples:
-                entity = mirror.entity(name)
-                assert entity is not None
-                snapshot = ContactSnapshot.model_validate(entity.cbor[CONTACT_STATE])
-                assert snapshot.entity == name
-                samples[name].add(snapshot.ts)
-        assert [len(stamps) for stamps in samples.values()] == [51, 26]
-        state = plain.frame()
-        contacts = [
-            entity_paths(state)[prop.entity_id]
-            for prop in state.cbor_observations
-            if prop.key == CONTACT_STATE
-        ]
-        assert contacts == ["scene/dog/toy/Geometry/base"]
+            # Sampling contacts works on a scratch copy, so it never disturbs the solver's warm start.
+            np.testing.assert_array_equal(watched.data.qacc_warmstart, plain.data.qacc_warmstart)
+            crate = mirror.entity("crate")
+            assert crate is not None
+            snapshot = ContactSnapshot.model_validate(crate.cbor[CONTACT_STATE])
+            assert snapshot.entity == "crate"
+            stamps.add(snapshot.ts)
+        # 25 Hz over a second of steps, deadlines on the 40 ms grid from 0 s to 1 s inclusive.
+        assert len(stamps) == 26
+        assert all(prop.key != CONTACT_STATE for prop in plain.frame().cbor_observations)
         # The 20 cm crate drops from its initial 50 cm centre height onto the floor.
         assert snapshot.pose[2] == pytest.approx(0.1, abs=0.005)
         assert (

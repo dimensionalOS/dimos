@@ -19,7 +19,6 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-import math
 from typing import Any, TypeVar, cast
 
 from dimos.core.coordination.blueprints import (
@@ -40,16 +39,6 @@ class SimulatedRobot:
     model: UsdModel
     # The world holds still until this robot is commanded: a robot held up by a policy falls before it is driven.
     held_until_commanded: bool = False
-    # The tf frame the robot reports its odometry in, which sensors riding it map in.
-    odom_frame: str | None = None
-    # Free to move on its own (a floating base the world gives it); a robot driven on its own joints off its mount is not.
-    free: bool = True
-    # Opt-in measured contact snapshots. Zero leaves the existing stream unchanged.
-    contact_rate_hz: float = 0.0
-
-    def __post_init__(self) -> None:
-        if not math.isfinite(self.contact_rate_hz) or self.contact_rate_hz < 0:
-            raise ValueError("Contact rate must be finite and nonnegative")
 
 
 def validate(simulated: Iterable[SimulatedRobot]) -> None:

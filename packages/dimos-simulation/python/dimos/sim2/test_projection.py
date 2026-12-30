@@ -44,7 +44,6 @@ def acquisition(
     *,
     joints: Mapping[str, float] | None = None,
     robots: Sequence[str] = (),
-    odom: Mapping[str, str] | None = None,
     properties: Mapping[tuple[str, str], Any] | None = None,
 ) -> WorldState:
     """A complete wire sample. Poses are xyzw and all unspecified rates are zero."""
@@ -55,7 +54,7 @@ def acquisition(
     rows = []
     for body, (name, pose) in enumerate(bodies.items()):
         members = [joint for joint, path in enumerate(names) if path.startswith(name + "/")]
-        layout.append([name, body, members, name in robots, (odom or {}).get(name)])
+        layout.append([name, body, members, name in robots])
         assert len(pose) in (7, 13, 19)
         rows.extend([*pose, *([0.0] * (19 - len(pose)))])
     cbor = [property_row("world", LAYOUT, layout)]
