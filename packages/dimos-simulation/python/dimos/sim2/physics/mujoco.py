@@ -80,10 +80,14 @@ class MujocoBackend:
             # Absolute, so a cached copy of the layer still finds the files beside the scene.
             scene = UsdModel.from_layer(scene.usd, scene.source_path.absolute())
         body_frames: dict[str, str] = {}
+        # Native names compile_world shortened, by the prim path MuJoCo's reader gave them.
+        renamed: dict[str, str] = {}
         mounted = bool(self._devices or self._object_rates)
         if mounted:
             layer = usd_layer(scene, transform=usd_with_mjc_servos)
-            self.model = compile_world(layer, self._devices, body_frames=body_frames).compile()
+            self.model = compile_world(
+                layer, self._devices, body_frames=body_frames, renamed=renamed
+            ).compile()
             self.model.opt.timestep = dt_ns / 1e9
             self.model.opt.gravity[:] = gravity_world
         else:
@@ -109,17 +113,20 @@ class MujocoBackend:
             self._mounted = Mounts(
                 self.model, self._devices, self._object_rates, self.joint_ids, self.body_ids
             )
-            self._initial: dict[str, UsdDrive] = self._mounted.initial
-            self._layout = self._mounted.layout
+            self._layouts = self._mounted
         else:
             # Readers of the world need its layout row even with no robot in it.
-            self._layout = Mounts(self.model, [], {}, self.joint_ids, self.body_ids).layout
-            # The compiled joints carry their tf frame names (see bind_names), not their prim paths.
-            prims = world_frame_prims(open_stage(scene.usd, root=scene.asset_root))
-            frames = {path.lstrip("/"): name for name, path in prims.items()}
-            self._initial = {
-                frames.get(path, path): drive for path, drive in usd_drives(scene.usd, root).items()
-            }
+            self._layouts = Mounts(self.model, [], {}, self.joint_ids, self.body_ids)
+        # The scene's own drives (props, a hand-written arm), then each mounted robot's, by compiled joint name.
+        prims = world_frame_prims(open_stage(scene.usd, root=scene.asset_root))
+        frames = {path.lstrip("/"): name for name, path in prims.items()}
+        self._initial: dict[str, UsdDrive] = {}
+        for path, drive in usd_drives(scene.usd, root).items():
+            native = renamed.get(f"/{path}", f"/{path}") if mounted else frames.get(path, path)
+            if native in self.joint_ids:
+                self._initial[native] = drive
+        if self._mounted is not None:
+            self._initial.update(self._mounted.initial)
         # An actuator name need not match its driven joint (in particular, mounted grippers).
         driven = Counter(
             int(self.model.actuator_trnid[i, 0])
@@ -343,9 +350,10 @@ class MujocoBackend:
         )
 
     def read_cbor_observations(self, acquired_at_wall_ns: int) -> list[NamedCbor]:
+        joint_ids = self._selection if self._selection is not None else self.joint_ids
         if self._mounted is None:
-            return [self._layout]
-        return self._mounted.observations(self.data, acquired_at_wall_ns)
+            return [self._layouts.layout(joint_ids)]
+        return self._mounted.observations(self.data, acquired_at_wall_ns, joint_ids)
 
     def close(self) -> None:
         pass

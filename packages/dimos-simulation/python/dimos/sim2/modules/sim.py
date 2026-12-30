@@ -32,6 +32,7 @@ from dimos.core.stream import In, Out
 from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import validate_cbor_entries
 from dimos.sim2.constants import STANDARD_GRAVITY
@@ -126,6 +127,8 @@ class SimModule(Module):
     actions: In[ActionCommand]
     observations: Out[WorldState]
     changes: Out[WorldState]
+    # How many times this run's world has started over: 0 at start, one more on each reset.
+    epoch: Out[Int32]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -137,7 +140,8 @@ class SimModule(Module):
         self._publisher: threading.Thread | None = None
         self._clock_id = random_clock_id()
         # _sim_ns is sim time since start; the stamps (_time_ns) are a wall start plus it on wall time.
-        self._epoch = self._time_ns = self._sim_ns = 0
+        self._time_ns = self._sim_ns = 0
+        self._epoch = 0
         self._observations: Queue[WorldState | None] = Queue(self.config.observation_buffer)
         self._published: WorldState | None = None
         self._ready: Future[None] = Future()
@@ -157,7 +161,6 @@ class SimModule(Module):
             "time_ns": 0,
             "sim_time_ns": 0,
             "dropped_ns": 0,
-            "epoch": 0,
             "accepted_commands": 0,
             "late_commands": 0,
             "expired_targets": 0,
@@ -198,6 +201,9 @@ class SimModule(Module):
                 self._start_physics()
             else:
                 when_scene_modules_started(self, self._begin_scene, self._fail_startup)
+                # A provider that crashed before start() returned fails it at once.
+                if self._ready.done() and (failed := self._ready.exception()) is not None:
+                    raise failed
         except Exception as error:
             self._fail_startup(error)
             raise
@@ -232,7 +238,7 @@ class SimModule(Module):
             return
         if not isinstance(self._backend, MountedBackend):
             raise ValueError("Selected physics backend does not provide mounted body control")
-        if self.config.joint_ids:
+        if devices and self.config.joint_ids:
             raise ValueError("Mounted devices require the complete joint set")
         self._backend.configure_mounts(devices, self.config.object_contact_rates)
 
@@ -256,6 +262,7 @@ class SimModule(Module):
         try:
             self._physics.start()
             self._ready.result()
+            self.epoch.publish(Int32(self._epoch))
             self._publication_rate.begin()
             self._publisher = threading.Thread(
                 target=self._publish, name="sim2-observations", daemon=True
@@ -344,7 +351,6 @@ class SimModule(Module):
         """Capture one complete acquisition on the physics owner thread."""
         header = SampleHeader(
             clock_id=self._clock_id,
-            epoch=self._epoch,
             time_ns=self._time_ns,
             source_id=hashed_id("sim/observations"),
             sequence=self._time_ns // self.config.dt_ns,
@@ -363,8 +369,8 @@ class SimModule(Module):
         for command in pending:
             try:
                 header = command.header
-                if header.clock_id != self._clock_id or header.epoch != self._epoch:
-                    raise ValueError("wrong clock or stale epoch")
+                if header.clock_id != self._clock_id:
+                    raise ValueError("wrong clock")
                 if not header.source_id or header.time_ns < 0:
                     raise ValueError("invalid action source or timestamp")
                 if (
@@ -428,13 +434,11 @@ class SimModule(Module):
         self._sim_ns += self.config.dt_ns
         self._time_ns += self.config.dt_ns
         with self._status_lock:
-            self._status.update(time_ns=self._time_ns, sim_time_ns=self._sim_ns, epoch=self._epoch)
+            self._status.update(time_ns=self._time_ns, sim_time_ns=self._sim_ns)
 
     def _set_status(self, **fields: Any) -> None:
         with self._status_lock:
-            self._status.update(
-                fields, time_ns=self._time_ns, sim_time_ns=self._sim_ns, epoch=self._epoch
-            )
+            self._status.update(fields, time_ns=self._time_ns, sim_time_ns=self._sim_ns)
 
     def _sample_truth(self) -> None:
         if self._time_ns < self._next_sample_ns:

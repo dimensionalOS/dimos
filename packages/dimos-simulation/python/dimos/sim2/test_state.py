@@ -129,12 +129,12 @@ def test_acceleration_and_effort_only_changes_are_delivered() -> None:
     assert old is not None and old.lcm_encode() == a.lcm_encode()
 
 
-def test_incompatible_epoch_or_layout_forces_a_complete_frame() -> None:
+def test_another_clock_or_layout_forces_a_complete_frame() -> None:
     first, second = frame(5), frame(7)
     second.body_ids.reverse()
     assert not changes_from(first, second).incremental
     second = frame(7)
-    second.header.epoch = 1
+    second.header.clock_id = hashed_id("restarted")
     assert not changes_from(first, second).incremental
     second = frame(7)
     second.model_revision = hashed_id("table")
@@ -174,7 +174,7 @@ def test_malformed_state_is_rejected(damage: str) -> None:
         WorldMirror().apply(sample)
 
 
-def test_stale_keyframe_cannot_undo_a_gap_even_across_a_reset() -> None:
+def test_stale_keyframe_cannot_undo_a_gap_and_a_restart_starts_over() -> None:
     initial, moved, stopped = frame(2), frame(5, 0.6), frame(7, 0.6)
     mirror = WorldMirror()
     mirror.apply(wire(initial))
@@ -184,9 +184,9 @@ def test_stale_keyframe_cannot_undo_a_gap_even_across_a_reset() -> None:
     assert mirror.current is None
     assert mirror.apply(wire(stopped)) is not None
     reset, newer = frame(0), frame(1, 0.2)
-    reset.header.epoch = newer.header.epoch = 1
+    # A restarted simulator has a new clock, whose changes need its own complete frame first.
+    reset.header.clock_id = newer.header.clock_id = hashed_id("restarted")
     assert mirror.apply(wire(changes_from(reset, newer))) is None
-    assert mirror.apply(wire(frame(100))) is None
     assert mirror.current is None
     assert mirror.apply(wire(newer)) is not None
 

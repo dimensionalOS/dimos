@@ -45,6 +45,7 @@ def compile_world(
     ids: Iterable[str] | None = None,
     *,
     body_frames: dict[str, str] | None = None,
+    renamed: dict[str, str] | None = None,
 ) -> mujoco.MjSpec:
     """The world's MjSpec: what physics needs, so no lights or looks (a view adds those)."""
     if Path(scene).suffix.lower() in USD_SUFFIXES:
@@ -64,6 +65,8 @@ def compile_world(
         frames = world_frame_prims(stage)
         placements = {owner: frames[owner] for owner in owners if owner in frames}
     renames = shorten(world, ids=owners, placements=placements)
+    if renamed is not None:
+        renamed.update(renames)
     if body_frames is not None and frames:
         # Native short names stay internal; sensors see the hardware USD's frame IDs (aliases such as base_link too).
         paths = {new: old for old, new in renames.items()}
