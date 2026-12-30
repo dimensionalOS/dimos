@@ -7,7 +7,8 @@ Try `r1pro-planar-preview` on your workstation. It uses a mock chassis and upper
 The first run needs Git and network access to fetch the [Galaxea URDF and meshes](config.py).
 
 - **Source checkout.** From the repository root, run `uv sync`, then `uv run dimos run r1pro-planar-preview`.
-- **`dimos` 0.0.16.post1 wheel.** In a separate environment, install `dimos[planning]==0.0.16.post1`
+- **`dimos` 0.0.16.post1 wheel.** We recommend Python 3.12.
+  In a separate environment, install `dimos[planning]==0.0.16.post1`
   for RoboPlan and Viser with URDF support, then run `dimos run r1pro-planar-preview`.
 
 Open the Viser URL in the log. Select only `moving_base` and choose **Joint space**.

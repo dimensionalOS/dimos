@@ -4,7 +4,8 @@ To try Deep Robotics Lynx M20 navigation without a robot, choose one simulation 
 
 - **Source checkout.** From the repository root, run `uv sync`, then
   `uv run dimos run m20 --choice M20Mode=sim`. This selects MuJoCo in the [`m20` blueprint](../blueprints/m20.py).
-- **`dimos` 0.0.16.post1 wheel.** In a separate environment, install `dimos[sim,cpu]==0.0.16.post1`
+- **`dimos` 0.0.16.post1 wheel.** We recommend Python 3.12.
+  In a separate environment, install `dimos[sim,cpu]==0.0.16.post1`
   and run `dimos run m20-sim-nav`. The `sim` extra supplies MuJoCo and the MJCF converter.
   The `cpu` extra supplies ONNX Runtime for the walking policy. The wheel already includes the Rerun viewer.
 

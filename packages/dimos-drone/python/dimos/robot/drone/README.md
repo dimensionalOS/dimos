@@ -9,9 +9,13 @@ Replay needs no drone or bridge. Commands cannot change the recording or simulat
 The live DJI connection uses RosettaDrone to bridge MAVLink. These blueprints have no direct Tello driver.
 
 - **Source checkout.** `uv sync` includes `dimos-drone`, `dimos-web` and the Rerun viewer.
-- **`dimos` 0.0.16.post1 wheel.** Install `dimos[drone,web]==0.0.16.post1` and Git LFS for the recording.
+- **`dimos` 0.0.16.post1 wheel.** We recommend Python 3.12 for both `drone-basic` and `drone-agentic`.
+  Install `dimos[drone,web]==0.0.16.post1` and Git LFS for the recording.
   The `drone` extra supplies `pymavlink`. The WebSocket dashboard needs `web` even with `--viewer none`.
   The wheel already includes the Rerun viewer.
+
+The default Rerun viewer needs the native TurboJPEG library to display replay video, even with
+`PyTurboJPEG` installed. On Ubuntu, install the system package `libturbojpeg0-dev`.
 
 ```bash
 # Replay mode (no hardware needed)
