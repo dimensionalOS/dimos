@@ -36,13 +36,14 @@ from dimos.m20_sim2.scenes.simplify import SCENE, Simplification, simplify_scene
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.modules.scene import SimScene, SimSceneConfig
 from dimos.sim2.scene import scene_usd
-from dimos.simulation.sensors.airy.lidar import (
-    DIM_TARGET_RANGE_M as AIRY_DIM_RANGE_M,
-)
+from dimos.simulation.sensors.airy.lidar import RETURNS as AIRY_RETURNS
 from dimos.utils.data import get_data, get_generated_data_dir
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
+
+# How far (m) the Airy sees a dim (reference-reflectivity) target.
+AIRY_DIM_RANGE_M = float(AIRY_RETURNS.detection_range(AIRY_RETURNS.reference_reflectivity))
 
 # The aic_loop1 recording's dataset folder in dimos's data folder (get_data), which the scene and its walk come from.
 AIC_LOOP_DATASET = Path("lite_recorder/aic_loop1")
