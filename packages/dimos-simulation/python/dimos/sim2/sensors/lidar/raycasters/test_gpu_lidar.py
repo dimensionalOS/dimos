@@ -21,7 +21,9 @@ import pickle
 import numpy as np
 import pytest
 
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.protocol.encode import cbor
 from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
 from dimos.sim2.sensors.lidar.config import LidarConfig
@@ -330,6 +332,17 @@ def test_large_sweep_uses_motion_batches_when_it_exceeds_the_adapter_limit(mocke
     assert sweep.cast(0) is None
     general.assert_called_once_with(0)
     sweep.gpu.sweep.assert_not_called()
+
+
+def test_a_still_gpu_scene_refuses_a_sample_of_another_scene(mocker):
+    raycaster = mocker.Mock(spec=GpuRaySceneRaycaster, _revision=7)
+    raycaster._scene = mocker.Mock(moves=False)
+    other = WorldState(header=SampleHeader(time_ns=0), model_revision=8)
+    with pytest.raises(ValueError, match="does not match"):
+        GpuRaySceneRaycaster.scene_poses(raycaster, other)
+    same = WorldState(header=SampleHeader(time_ns=0), model_revision=7)
+    assert GpuRaySceneRaycaster.scene_poses(raycaster, same) is raycaster._scene.poses
+    raycaster.set_poses.assert_not_called()
 
 
 def test_packed_sweep_rejects_a_visible_mount(mocker):

@@ -13,11 +13,12 @@
 # limitations under the License.
 
 import numpy as np
+from pydantic import ValidationError
 import pytest
 
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.sensors.lidar.config import LidarConfig
-from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
+from dimos.sim2.sensors.lidar.modules.lidar import LidarModuleConfig, SimLidarModule
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
 from dimos.sim2.state import (
@@ -96,3 +97,9 @@ def test_raw_scan_retains_motion_while_world_hits_use_each_firing_pose(poses, li
     assert (
         decoded.frame_id == "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/lidar"
     )
+
+
+@pytest.mark.parametrize("settings", [{}, {"sensor": None}, {"sensor": {"scan_hz": 10}}])
+def test_implicit_lidar_model_validates_sensor_before_describing_it(settings):
+    with pytest.raises(ValidationError):
+        LidarModuleConfig.model_validate(settings)
