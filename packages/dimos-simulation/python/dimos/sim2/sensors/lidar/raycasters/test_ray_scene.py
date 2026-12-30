@@ -179,6 +179,15 @@ def test_static_meshes_taken_before_compiling_cast_as_mujoco_casts_them(mujoco_u
     )
 
 
+def test_a_scene_with_no_bodies_casts_after_posing(mujoco_usd):
+    world = UsdModel.from_layer(_MESHES[: _MESHES.index('    def Xform "crate"')] + "}\n")
+    caster = RaySceneRaycaster()
+    caster.load(world)
+    caster.set_poses(_resting(world))
+    distance, _ = caster.cast(np.array([[0.2, 0.1, 0.6]]), np.array([[0.0, 0.0, -1.0]]))
+    assert distance[0] == pytest.approx(0.6, abs=1e-4)
+
+
 def _resting(world: UsdModel) -> WorldState:
     """The world's bodies where it authors them."""
     backend = MujocoBackend()
