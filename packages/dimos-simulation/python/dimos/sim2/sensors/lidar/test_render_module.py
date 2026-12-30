@@ -274,6 +274,19 @@ def test_two_mounted_lidars_publish_their_own_sweeps_in_their_own_frames(lidars)
     assert (stats["scene_loads"], stats["lidars"], stats["error"]) == (1, 2, "")
 
 
+def test_native_scene_excludes_the_mounted_lidar_frame(world, mocker, request):
+    load = mocker.patch.object(RaySceneRaycaster, "load")
+    lidar = SimLidarModule(
+        instance_name="robot/top/lidar",
+        sensor=LidarConfig("link", excluded_bodies=("robot/head",)),
+        raycaster=RaySceneRaycaster,
+    )
+    request.addfinalizer(lidar.dispose)
+    request.addfinalizer(lidar.close_sensor)
+    lidar.open_sensor(world)
+    load.assert_called_once_with(world, ("robot/head", "robot/top/lidar/link"))
+
+
 def test_mounted_lidar_discovers_its_namespaced_renderer(mocker):
     device = SimLidarDevice(instance_name="robot/top/lidar", sensor=LidarConfig("lidar"))
     owner = mocker.Mock(instance_name="robot/LidarRenderModule", rpcs=["lidar_statistics"])
