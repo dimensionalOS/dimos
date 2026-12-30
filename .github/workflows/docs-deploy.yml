@@ -30,7 +30,11 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
+      # Full history lets the docs hook stamp each sitemap entry with its page's
+      # last commit date instead of the build date.
       - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
 
       # The docs media is LFS-tracked, and without it the build copies 130 byte
       # pointer files where the images should be, with nothing failing to say

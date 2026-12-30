@@ -13,10 +13,14 @@
 # limitations under the License.
 
 
+import gzip
 from pathlib import Path
 from shutil import copyfile
+from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
+import xml.etree.ElementTree as ET
 
 from mkdocs.commands.build import build
 from mkdocs.config import load_config
@@ -24,6 +28,7 @@ from mkdocs.exceptions import Abort
 from selectolax.lexbor import LexborHTMLParser
 
 EDIT = "https://github.com/example/repo/edit/main"
+SITEMAP_NS = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9"}
 
 
 def _write(path: Path, text: str = "") -> None:
@@ -64,6 +69,17 @@ def _links(page: Path) -> set[str | None]:
     return {a.attributes.get("href") for a in LexborHTMLParser(page.read_text()).css("article a")}
 
 
+def _sitemap_dates(site: Path) -> dict[str, str | None]:
+    xml_bytes = (site / "sitemap.xml").read_bytes()
+    assert gzip.decompress((site / "sitemap.xml.gz").read_bytes()) == xml_bytes
+    root = ET.fromstring(xml_bytes)
+    return {
+        loc: url.findtext("sm:lastmod", namespaces=SITEMAP_NS)
+        for url in root.findall("sm:url", SITEMAP_NS)
+        if (loc := url.findtext("sm:loc", namespaces=SITEMAP_NS)) is not None
+    }
+
+
 class TestPackageDocs(unittest.TestCase):
     def test_package_pages_are_laid_over_docs(self) -> None:
         with TemporaryDirectory() as folder:
@@ -95,6 +111,46 @@ class TestPackageDocs(unittest.TestCase):
             self.assertTrue((site / "usage" / "image.svg").is_file())
             self.assertFalse((site / "usage" / "run.db").exists())
             self.assertIn("Handbook", stayed.read_text())
+            self.assertEqual(
+                _sitemap_dates(site),
+                {
+                    "https://example.org/": None,
+                    "https://example.org/usage/moved/": None,
+                    "https://example.org/usage/stayed/": None,
+                },
+            )
+
+    def test_sitemap_lastmod_uses_git_dates_per_source(self) -> None:
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            _write(root / "README.md", "Home page.")
+            _write(root / "docs" / "usage" / "stayed.md", "Stayed.")
+            _write(root / "docs" / "usage" / "draft.md", "Untracked.")
+            _write(root / "packages" / "dimos-example" / "docs" / "usage" / "moved.md", "Moved.")
+
+            log_output = (
+                b"\x1e1768116600\x00\nM\x00README.md\x00"
+                b"\x1e1770000000\x00\nA\x00docs/usage/stayed.md\x00"
+                b"\x1e1771156800\x00\nA\x00packages/dimos-example/docs/usage/moved.md\x00"
+            )
+
+            def fake_git(cmd, **_kwargs):
+                if "rev-parse" in cmd:
+                    return CompletedProcess(cmd, 0, f"{root.resolve()}\nfalse\n".encode(), b"")
+                return CompletedProcess(cmd, 0, log_output, b"")
+
+            with patch("subprocess.run", side_effect=fake_git):
+                _build(root)
+
+            self.assertEqual(
+                _sitemap_dates(root / "site"),
+                {
+                    "https://example.org/": "2026-01-11",
+                    "https://example.org/usage/stayed/": "2026-02-02",
+                    "https://example.org/usage/moved/": "2026-02-15",
+                    "https://example.org/usage/draft/": None,
+                },
+            )
 
     def test_same_site_path_in_two_folders_fails(self) -> None:
         with TemporaryDirectory() as folder:
