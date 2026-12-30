@@ -34,12 +34,11 @@ from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2._sim2_test_helpers import entity_ids
 from dimos.sim2.description import scene_revision
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.interface import capture as capture_state
 from dimos.sim2.physics.mujoco import MujocoBackend
-from dimos.sim2.state import hashed_id, naming
+from dimos.sim2.state import entity_paths, hashed_id, naming
 from dimos.utils.usd_utils.pxr import load_pxr
 
 
@@ -153,12 +152,12 @@ def motor_commands():
 
 @pytest.fixture
 def command(world):
-    """A SimActions stamped as a sample (or its header), addressing joints by path; a bare header resolves them on the pushers world unmounted."""
+    """A SimActions stamped as a sample (or its header), addressing joints by path (NaN sets no target); a bare header resolves them on the pushers world unmounted."""
     unmounted: dict[str, int] = {}
 
     def joint_ids(names, state):
         if state is not None:
-            ids = entity_ids(state)
+            ids = {path: entity for entity, path in entity_paths(state).items()}
         else:
             if not unmounted:
                 backend = MujocoBackend()
@@ -176,15 +175,18 @@ def command(world):
         kp=200.0,
         kd=20.0,
         effort=0.0,
+        velocities=None,
     ):
         state = sample if isinstance(sample, WorldState) else None
         header = sample.header if state is not None else sample
         ids = joint_ids(names, state)
         rows = [
             WorldJointCommand(
-                joint_id=joint, position=position, velocity=0.0, effort=effort, kp=kp, kd=kd
+                joint_id=joint, position=position, velocity=velocity, effort=effort, kp=kp, kd=kd
             )
-            for joint, position in zip(ids, positions, strict=True)
+            for joint, position, velocity in zip(
+                ids, positions, velocities or [0.0] * len(ids), strict=True
+            )
         ]
         return SimActions(
             header=SampleHeader(

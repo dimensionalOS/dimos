@@ -50,7 +50,14 @@ from dimos.sim2.physics.interface import (
 )
 from dimos.sim2.protocols.devices import SimulatedRobotSpec
 from dimos.sim2.publication import PublicationRate, PublicationRateConfig
-from dimos.sim2.state import WORLD_ID, WORLD_PATH, changes_from, hashed_id, naming
+from dimos.sim2.state import (
+    NS_PER_SECOND,
+    WORLD_ID,
+    WORLD_PATH,
+    changes_from,
+    hashed_id,
+    naming,
+)
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.lfs import pull_usd_assets
@@ -300,7 +307,7 @@ class SimModule(Module):
     def _load(self) -> None:
         config = self.config
         if not math.isfinite(config.observation_hz) or not (
-            0 < config.observation_hz <= 1e9 / config.dt_ns
+            0 < config.observation_hz <= NS_PER_SECOND / config.dt_ns
         ):
             raise ValueError("truth rate must be positive and no faster than physics")
         self._model_revision = scene_revision(self._scene)
@@ -422,7 +429,7 @@ class SimModule(Module):
             with self._status_lock:
                 self._status["dropped_observations"] += 1
             self._warn(_FALLING_BEHIND)
-        period = round(1e9 / self.config.observation_hz)
+        period = round(NS_PER_SECOND / self.config.observation_hz)
         self._next_sample_ns = (self._sim_ns // period + 1) * period
 
     def _make_room(self) -> None:
