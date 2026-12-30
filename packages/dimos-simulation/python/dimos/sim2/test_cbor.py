@@ -12,14 +12,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import math
+
 import cbor2
 import pytest
 
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.sim2.cbor import validate_cbor_entries
 from dimos.sim2.state import hashed_id
 
@@ -82,21 +84,19 @@ def test_repeated_observations_still_check_ownership_lengths_and_contents(prop):
 
 def test_scheduled_action_round_trips_with_joint_ids_and_cbor() -> None:
     payload = cbor2.dumps({"enabled": True})
-    action = ActionCommand(
-        header=SampleHeader(
-            clock_id=hashed_id("sim"), source_id=hashed_id("controller"), epoch=2, sequence=3
-        ),
-        based_on_time_ns=4_000_000_000,
+    action = SimActions(
+        header=SampleHeader(source_id=hashed_id("controller"), sequence=3),
         apply_at_ns=4_100_000_000,
-        valid_until_ns=4_200_000_000,
+        duration_ns=100_000_000,
         joint_commands_length=1,
         joint_commands=[
             JointCommand(
-                interface_name="position",
-                joint_ids_length=1,
-                joint_ids=[ELBOW],
-                values_length=1,
-                values=[0.5],
+                joint_id=ELBOW,
+                position=0.5,
+                velocity=math.nan,
+                effort=math.nan,
+                kp=math.nan,
+                kd=math.nan,
             )
         ],
         cbor_commands_length=1,
@@ -104,13 +104,10 @@ def test_scheduled_action_round_trips_with_joint_ids_and_cbor() -> None:
             CborCommand(entity_id=TOOL, key="switch", value_length=len(payload), value=payload)
         ],
     )
-    decoded = ActionCommand.lcm_decode(action.lcm_encode())
-    assert decoded.header.epoch == 2
-    assert decoded.based_on_time_ns == action.based_on_time_ns
-    assert decoded.apply_at_ns == action.apply_at_ns
-    assert decoded.valid_until_ns == action.valid_until_ns
+    decoded = SimActions.lcm_decode(action.lcm_encode())
+    assert decoded.header.sequence == 3
+    assert (decoded.apply_at_ns, decoded.duration_ns) == (action.apply_at_ns, action.duration_ns)
     (joint,) = decoded.joint_commands
-    assert joint.joint_ids[0] == ELBOW and joint.interface_name == "position"
-    assert joint.values[0] == 0.5
+    assert (joint.joint_id, joint.position) == (ELBOW, 0.5) and math.isnan(joint.kp)
     validate_cbor_entries(decoded.cbor_commands, {TOOL})
     assert cbor2.loads(bytes(decoded.cbor_commands[0].value)) == {"enabled": True}

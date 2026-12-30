@@ -34,19 +34,20 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.deeprobotics.m20 import constants
+from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import (
     ANGULAR_VELOCITY,
-    BODY_WIDTH,
     LINEAR_VELOCITY,
     ORIENTATION,
     POSITION,
     body_names,
     body_rows,
+    measured_ns,
 )
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.frames import usd_frame_pose
@@ -131,7 +132,6 @@ class SimSlam(TfModule):
         self._map_from_world: np.ndarray | None = None
         # Every sample's body poses (wall ns, sim ns, ids, rows), for deskewing the sweeps cast from them.
         self._poses: deque[tuple[int, int, list[str], NDArray[np.float64]]] = deque()
-        self._epoch = -1
         # Sweeps waiting for the samples that cover them.
         self._pending: deque[PointCloud2] = deque()
 
@@ -153,8 +153,7 @@ class SimSlam(TfModule):
         body = self.frame.body
         if body not in body_names(sample):
             return
-        start = body_names(sample).index(body) * BODY_WIDTH
-        row = np.asarray(sample.body_values[start : start + BODY_WIDTH])
+        row = body_rows(sample)[body_names(sample).index(body)]
         world_from_body = np.eye(4)
         world_from_body[:3, :3] = Rotation.from_quat(row[ORIENTATION]).as_matrix()
         world_from_body[:3, 3] = row[POSITION]
@@ -163,7 +162,7 @@ class SimSlam(TfModule):
         # Twist in the body's own axes, as odometry reports it.
         linear = world_from_body[:3, :3].T @ row[LINEAR_VELOCITY]
         angular = world_from_body[:3, :3].T @ row[ANGULAR_VELOCITY]
-        ts = sample.acquired_at_wall_ns / 1e9
+        ts = measured_ns(sample) / NS_PER_SECOND
         self.odometry.publish(
             Odometry(
                 ts=ts,
@@ -191,10 +190,9 @@ class SimSlam(TfModule):
         if sample.incremental:
             return
         # Keyed by acquisition stamp, the clock the lidar sweeps are stamped on.
-        time_ns = sample.acquired_at_wall_ns
-        if sample.header.epoch != self._epoch:
-            # a new epoch (the sim reset) starts the history over
-            self._epoch = sample.header.epoch
+        time_ns = measured_ns(sample)
+        if self._poses and sample.header.time_ns < self._poses[-1][1]:
+            # sim time going back (the sim restarted) starts the history over
             self._poses.clear()
         if self._poses and time_ns <= self._poses[-1][0]:
             return

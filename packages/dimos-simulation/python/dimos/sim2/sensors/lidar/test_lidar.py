@@ -15,11 +15,19 @@
 import numpy as np
 import pytest
 
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
-from dimos.sim2.state import BODY_WIDTH, body_names
+from dimos.sim2.state import (
+    body_ids,
+    body_names,
+    body_rows,
+    joint_ids,
+    joint_rows,
+    world_state,
+)
 
 pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.
 
@@ -59,17 +67,23 @@ def test_scan_uses_timed_geometry_history_and_rejects_gap(poses, lidar):
     assert len(world_cloud) == len(cloud)
     assert np.ptp(cloud.offset_times_u32()) > 80_000_000
     assert lidar.measure(poses(300_000_000)) is None
-    assert lidar.measure(poses(0, epoch=1)) is None
+    # A restarted simulator's time starts over.
+    assert lidar.measure(poses(0)) is None
     assert lidar.statistics()["gaps"] >= 2
+
+
+def shifted(sample: WorldState, frame: str, dx: float) -> WorldState:
+    """``sample`` with the body ``frame`` moved ``dx`` along x."""
+    rows = body_rows(sample)
+    rows[body_names(sample).index(frame), 0] += dx
+    joints, properties = joint_rows(sample), sample.cbor_observations
+    return world_state(sample, body_ids(sample), rows, joint_ids(sample), joints, properties)
 
 
 def test_raw_scan_retains_motion_while_world_hits_use_each_firing_pose(poses, lidar):
     for tick in range(51):
-        sample = poses(tick * 2_000_000)
-        index = body_names(sample).index(
-            "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/lidar"
-        )
-        sample.body_values[index * BODY_WIDTH] += tick * 0.002
+        frame = "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/lidar"
+        sample = shifted(poses(tick * 2_000_000), frame, tick * 0.002)
         scan = lidar.measure(sample)
     assert scan is not None
     raw, world = scan

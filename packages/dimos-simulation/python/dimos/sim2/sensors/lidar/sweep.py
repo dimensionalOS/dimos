@@ -23,11 +23,12 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.sim2.geometry.poses import pose_array, poses_by_id
+from dimos.msgs.world_msgs.WorldState import WorldState
+from dimos.sim2.sensors.lidar.body_poses import pose_array, poses_by_id
 from dimos.sim2.sensors.lidar.config import LidarConfig, Raycaster
 from dimos.sim2.sensors.sampling import Acquisition
+from dimos.sim2.state import measured_ns
 
 
 def _scan_timing(
@@ -51,7 +52,7 @@ def _scan_timing(
             break
     if not window or window[0].header.time_ns > start_ns or window[-1].header.time_ns < end_ns:
         return None
-    wall = [state.acquired_at_wall_ns for state in window]
+    wall = [measured_ns(state) for state in window]
     if any(later < earlier for earlier, later in pairwise(wall)):
         return None
     # Interpolate small differences. Epoch nanoseconds lose precision as floats.
@@ -95,11 +96,10 @@ class LidarSweep:
         self._response = sensor.response() if sensor.response is not None else None
         self._history: deque[WorldState] = deque()
         self._sampling = Acquisition(sensor.scan_hz)
-        self._epoch = -1
 
-    @property
-    def epoch(self) -> int:
-        return self._epoch
+    def restarts_at(self, sample: WorldState) -> bool:
+        """Whether ``sample`` is earlier than the pose history: a restarted simulator, whose run starts the history over."""
+        return bool(self._history) and sample.header.time_ns < self._history[-1].header.time_ns
 
     def open(self, raycaster: Raycaster) -> None:
         """Cast on ``raycaster``, loaded with (at least) this lidar's excluded bodies."""
@@ -117,13 +117,9 @@ class LidarSweep:
     def due(self, sample: WorldState) -> int | None:
         """Keeps ``sample`` in the pose history; the start (ns) of the sweep it makes due, None when none is due or the history does not reach back to its start."""
         scan_hz = self.sensor.scan_hz
-        # Check the clock even when a scan is not due.
-        due = self._sampling.due(sample.header)
-        if sample.header.epoch < self._epoch:
-            return None
-        if sample.header.epoch != self._epoch:
+        if self.restarts_at(sample):
             self._history.clear()
-            self._epoch = sample.header.epoch
+        due = self._sampling.due(sample.header)
         if self._history and sample.header.time_ns <= self._history[-1].header.time_ns:
             return None
         self._history.append(sample)
@@ -174,7 +170,7 @@ class LidarSweep:
             world_rays = directions[indices] @ rotation.T
             origins = np.broadcast_to(pose[:3], world_rays.shape).copy()
             distance, normals = self.raycaster.cast(origins, world_rays, sensor.frame_id)
-            rng = np.random.default_rng([sensor.seed, state.header.epoch, stamp])
+            rng = np.random.default_rng([sensor.seed, stamp])
             hit = distance >= 0
             if self._response is not None:
                 distance = self._response.measure(

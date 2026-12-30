@@ -261,7 +261,9 @@ def m20_twins(
     return autoconnect(
         # namespaced as on_mount() would, its shared streams named, as the SLAM choice leaves on_mount() a deferred call a blueprint can't be saved with
         autoconnect(controller, yesense, *airys, _slam(spawn)).namespace(
-            spawn.name, shared=ROBOT_STREAMS | SIM_STREAMS
+            # None of the M20's modules reads the simulator's epoch.
+            spawn.name,
+            shared=ROBOT_STREAMS | SIM_STREAMS - {"epoch"},
         ),
         # One renderer casts both Airys' sweeps on one copy of the scene, publishing on each twin's own lidar stream.
         M20LidarRenderModule.blueprint(

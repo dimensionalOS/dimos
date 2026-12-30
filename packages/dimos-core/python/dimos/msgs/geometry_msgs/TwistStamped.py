@@ -20,7 +20,7 @@ from typing import Any, BinaryIO, TypeAlias
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import VectorConvertable
 from dimos.msgs.raw.geometry_msgs.TwistStamped import TwistStamped as LCMTwistStamped
-from dimos.types.timestamped import Timestamped
+from dimos.types.timestamped import Timestamped, split_timestamp
 
 # Types that can be converted to/from TwistStamped
 TwistConvertable: TypeAlias = (
@@ -29,8 +29,7 @@ TwistConvertable: TypeAlias = (
 
 
 def sec_nsec(ts):  # type: ignore[no-untyped-def]
-    s = int(ts)
-    return [s, int((ts - s) * 1_000_000_000)]
+    return list(split_timestamp(ts))
 
 
 class TwistStamped(Twist, Timestamped):

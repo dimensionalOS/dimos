@@ -32,8 +32,8 @@ from scipy.spatial.transform import Rotation
 from dimos.core.global_config import global_config
 from dimos.core.transport_factory import make_transport
 from dimos.m20_sim2.video.record import load_recording
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import (

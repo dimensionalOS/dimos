@@ -32,18 +32,28 @@ from dimos.core.stream import In, Out
 from dimos.m20_sim2.battery import SimBattery, SimBatteryConfig
 from dimos.m20_sim2.modules.robot import M20Body, M20BodyConfig
 from dimos.msgs.geometry_msgs.Twist import Twist
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.sensor_msgs.BatteryState import BatteryState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.deeprobotics.m20 import constants
 from dimos.robot.deeprobotics.m20.controller.module import NAVIGATION_GAITS, M20ControllerConfig
+from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.sensors.sampling import Acquisition
-from dimos.sim2.state import BODY_WIDTH, body_names, hashed_id, joint_names, joint_rows
+from dimos.sim2.state import (
+    POSITION,
+    body_names,
+    body_rows,
+    hashed_id,
+    joint_ids,
+    joint_names,
+    joint_rows,
+    measured_ns,
+)
 from dimos.simulation.m20_policy_sim import config as real
 from dimos.simulation.m20_policy_sim.runner import RobotState, Runner
 from dimos.utils.logging_config import setup_logger
@@ -111,7 +121,7 @@ class M20ControllerSim(M20Body):
     battery_left: Out[BatteryState]
     battery_right: Out[BatteryState]
     # The motors' targets, to the world.
-    actions: Out[ActionCommand]
+    actions: Out[SimActions]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -143,7 +153,6 @@ class M20ControllerSim(M20Body):
         self._wheel_hold: NDArray[np.float64] | None = None
         self._holding = ""
         self._sequence: int | None = None
-        self._clock_id: int | None = None
         self._joint_sampling = Acquisition(self.config.joint_state_hz)
         self._battery = SimBattery(self.config.battery)
         self._battery_sampling = Acquisition(self.config.battery_hz)
@@ -161,7 +170,6 @@ class M20ControllerSim(M20Body):
     @rpc
     def build(self) -> None:
         super().build()
-        self._clock_id = self._simulation.simulation_config()["sim_clock_id"]
         self._policy = self._runner()
 
     def _runner(self) -> Runner:
@@ -227,7 +235,7 @@ class M20ControllerSim(M20Body):
             return
         with self._lock:
             self._joints = joints
-            self._world_offset_ns = sample.header.time_ns - sample.acquired_at_wall_ns
+            self._world_offset_ns = sample.header.time_ns - measured_ns(sample)
         if self._joint_sampling.due(sample.header):
             self.joint_state.publish(joints)
         self._update_battery(sample)
@@ -237,8 +245,7 @@ class M20ControllerSim(M20Body):
         body = self.tf_frames[constants.BASE_FRAME]
         if body not in body_names(sample):
             return
-        start = body_names(sample).index(body) * BODY_WIDTH
-        x, y = sample.body_values[start : start + 2]
+        x, y = body_rows(sample)[body_names(sample).index(body), POSITION][:2]
         with self._lock:
             if self._where is not None and self._where_ns is not None:
                 walked = math.dist((x, y), self._where)
@@ -248,7 +255,7 @@ class M20ControllerSim(M20Body):
             if not self._battery_sampling.due(sample.header):
                 return
             state = BatteryState(
-                ts=sample.acquired_at_wall_ns / 1e9,
+                ts=measured_ns(sample) / NS_PER_SECOND,
                 frame_id=body,
                 percentage=self._battery.percentage,
                 power_supply_status=self._battery.power_supply_status,
@@ -310,9 +317,10 @@ class M20ControllerSim(M20Body):
         index = {name: i for i, name in enumerate(paths)}
         rows = [index[name] for name in self._world_names]
         # The ids its commands address, as this sample's producer assigned them.
-        self._world_ids = tuple(sample.joint_ids[i] for i in rows)
+        ids = joint_ids(sample)
+        self._world_ids = tuple(ids[i] for i in rows)
         return JointState(
-            ts=sample.acquired_at_wall_ns / 1e9,
+            ts=measured_ns(sample) / NS_PER_SECOND,
             name=list(self._names),
             position=values[rows, 0].tolist(),
             velocity=values[rows, 1].tolist(),
@@ -352,7 +360,7 @@ class M20ControllerSim(M20Body):
             return "the IMU's orientation is no rotation"
         return joints, imu
 
-    def act(self, now_ns: int) -> ActionCommand | None:
+    def act(self, now_ns: int) -> SimActions | None:
         """One policy step at wall time ``now_ns``; its last leg targets (wheels stopped) while it cannot step; None before its first step."""
         with self._lock:
             self.ticks += 1
@@ -449,9 +457,9 @@ class M20ControllerSim(M20Body):
         self,
         targets: tuple[NDArray[np.float64], ...],
         now_ns: int,
-    ) -> ActionCommand:
+    ) -> SimActions:
         """The targets as the world's motor action on the world's clock: applied now (their readings' stamp has passed), valid for command_ttl_s."""
-        assert self._clock_id is not None and self._world_ids is not None
+        assert self._world_ids is not None
         position, velocity, kp, kd = targets
         period_ns = round(1e9 / self.config.rate_hz)
         tick = now_ns // period_ns
@@ -459,34 +467,28 @@ class M20ControllerSim(M20Body):
         based_on_ns = self._based_on_ns + self._world_offset_ns
         world_now_ns = now_ns + self._world_offset_ns
         joints = list(self._world_ids)
-        rows = (
-            ("position", position),
-            ("velocity", velocity),
-            ("kp", kp),
-            ("kd", kd),
-            ("effort", np.zeros(len(joints))),
-        )
-        return ActionCommand(
+        valid_until_ns = max(world_now_ns, based_on_ns) + round(self.config.command_ttl_s * 1e9)
+        return SimActions(
             header=SampleHeader(
-                clock_id=self._clock_id,
-                epoch=0,
                 time_ns=world_now_ns,
                 source_id=hashed_id(self.config.instance_name or "m20/controller"),
                 sequence=self._sequence,
             ),
-            based_on_time_ns=based_on_ns,
             apply_at_ns=based_on_ns,
-            valid_until_ns=max(world_now_ns, based_on_ns) + round(self.config.command_ttl_s * 1e9),
-            joint_commands_length=len(rows),
+            duration_ns=valid_until_ns - based_on_ns,
+            joint_commands_length=len(joints),
             joint_commands=[
                 JointCommand(
-                    interface_name=interface,
-                    joint_ids_length=len(joints),
-                    joint_ids=joints,
-                    values_length=len(joints),
-                    values=[float(v) for v in values],
+                    joint_id=joint,
+                    position=float(p),
+                    velocity=float(v),
+                    effort=0.0,
+                    kp=float(stiffness),
+                    kd=float(damping),
                 )
-                for interface, values in rows
+                for joint, p, v, stiffness, damping in zip(
+                    joints, position, velocity, kp, kd, strict=True
+                )
             ],
         )
 

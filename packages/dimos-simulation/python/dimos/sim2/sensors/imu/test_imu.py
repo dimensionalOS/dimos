@@ -12,14 +12,31 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import cbor2
 from pydantic import ValidationError
 import pytest
 from scipy.spatial.transform import Rotation
 
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.msgs.world_msgs.WorldState import WorldState
+from dimos.robot.assets.model import UsdModel
 from dimos.sim2.sensors.imu.modules.imu import ImuConfig, ImuModuleConfig, SimImuModule
-from dimos.sim2.state import LINEAR_ACCELERATION, ORIENTATION, body_rows, hashed_id
+from dimos.sim2.state import (
+    LINEAR_ACCELERATION,
+    ORIENTATION,
+    PATH,
+    body_ids,
+    body_names,
+    body_rows,
+    joint_ids,
+    joint_rows,
+    world_state,
+)
+from dimos.utils.usd_utils.pxr import layer_from, load_pxr
+
+IMU = "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/imu"
 
 pytestmark = pytest.mark.self_hosted  # Motion truth is acquired from a real USD physics scene.
 
@@ -36,9 +53,8 @@ def imu(mocker, world):
         ),
     )
     client = mocker.Mock()
-    client.simulation_config.return_value = {"sim_gravity_world": (0, 0, -9.81)}
+    client.get_world_usd.return_value = world.usd
     module._simulation = client
-    module.build()
     yield module
     module.dispose()
 
@@ -56,21 +72,22 @@ def test_noise_is_acquired_once_and_timestamp_survives_codec(poses, imu):
     )
     assert restored.linear_acceleration.z == a.linear_acceleration.z
     assert restored.orientation_covariance[0] == -1
-    truth.header = SampleHeader(
-        clock_id=hashed_id("test"),
-        epoch=1,
-        frame_id="world/world/left_mount/cartesian_pusher/base_link/carriage/tool/imu",
-    )
+    truth.header = SampleHeader(time_ns=5_000_000, source_id=truth.header.source_id)
     c = imu.measure(truth)
-    assert c.ts == 0
+    assert c.ts == pytest.approx(0.005)
     assert c.linear_acceleration.z != a.linear_acceleration.z
 
 
 def test_wrong_frame_cannot_feed_imu(poses, imu):
     truth = poses()
-    truth.body_ids[
-        truth.body_ids.index("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/imu")
-    ] = "other/imu"
+    other = cbor2.dumps("other/imu")
+    # New rows, as the "path" rows are shared by every packet of a producer.
+    truth.cbor_observations = [
+        CborObservation(entity_id=prop.entity_id, key=PATH, value_length=len(other), value=other)
+        if prop.key == PATH and cbor2.loads(bytes(prop.value)) == IMU
+        else prop
+        for prop in truth.cbor_observations
+    ]
     with pytest.raises(ValueError, match="lacks configured IMU body"):
         imu.measure(truth)
 
@@ -85,9 +102,8 @@ def ideal_imu(mocker, world):
         ),
     )
     client = mocker.Mock()
-    client.simulation_config.return_value = {"sim_gravity_world": (0, 0, -9.81)}
+    client.get_world_usd.return_value = world.usd
     module._simulation = client
-    module.build()
     yield module
     module.dispose()
 
@@ -105,32 +121,60 @@ def test_stationary_motion_is_kinematic_and_imu_adds_specific_force(backend, pos
     assert backend.model.nsensor == 0
 
 
-@pytest.mark.parametrize("gravity", [(0.0, 0.0, -1.62), (0.0, 0.0, 0.0)])
-def test_configured_gravity_is_rotated_into_sensor_axes(poses, ideal_imu, gravity, mocker):
-    client = mocker.Mock()
-    client.simulation_config.return_value = {"sim_gravity_world": gravity}
-    ideal_imu._simulation = client
-    ideal_imu.build()
-    truth = poses()
+def with_gravity(usd: str, prim: str, direction=None, magnitude=None) -> str:
+    """``usd`` with physics:gravityDirection and physics:gravityMagnitude authored on ``prim`` (a new PhysicsScene when there is none) where given."""
+    pxr = load_pxr()
+    layer = layer_from(pxr, usd, "gravity test", None)
+    stage = pxr.Usd.Stage.Open(layer)
+    target = stage.GetPrimAtPath(prim)
+    if not target:
+        target = pxr.UsdPhysics.Scene.Define(stage, prim).GetPrim()
+    if direction is not None:
+        attr = target.CreateAttribute("physics:gravityDirection", pxr.Sdf.ValueTypeNames.Vector3f)
+        attr.Set(pxr.Gf.Vec3f(*direction))
+    if magnitude is not None:
+        attr = target.CreateAttribute("physics:gravityMagnitude", pxr.Sdf.ValueTypeNames.Float)
+        attr.Set(magnitude)
+    return str(layer.ExportToString())
+
+
+def tilted(truth: WorldState) -> WorldState:
+    """``truth`` with the IMU's body pitched 90 degrees about y."""
     rows = body_rows(truth)
-    rows[
-        truth.body_ids.index("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/imu"),
-        ORIENTATION,
-    ] = Rotation.from_euler("y", 90, degrees=True).as_quat()
-    truth.body_values = rows.ravel().tolist()
-    measured = ideal_imu.measure(truth)
+    rows[body_names(truth).index(IMU), ORIENTATION] = Rotation.from_euler(
+        "y", 90, degrees=True
+    ).as_quat()
+    properties = truth.cbor_observations
+    return world_state(
+        truth, body_ids(truth), rows, joint_ids(truth), joint_rows(truth), properties
+    )
+
+
+@pytest.mark.parametrize("gravity", [(0.0, 0.0, -1.62), (0.0, 0.0, 0.0)])
+def test_the_imus_own_gravity_is_rotated_into_sensor_axes(poses, ideal_imu, world, gravity, mocker):
+    ideal_imu.config.usd = UsdModel.from_layer(
+        with_gravity(world.usd, "/" + IMU, (0, 0, -1), -gravity[2]), world.source_path
+    )
+    ideal_imu._simulation.get_world_usd.side_effect = AssertionError("not needed")
+    measured = ideal_imu.measure(tilted(poses()))
     assert measured is not None
     a = measured.linear_acceleration
-    assert [a.x, a.y, a.z] == pytest.approx([gravity[2], 0, 0], abs=1e-9)
+    assert [a.x, a.y, a.z] == pytest.approx([gravity[2], 0, 0], abs=1e-6)
 
 
-@pytest.mark.parametrize("gravity", [(0, 0), (0, 0, float("nan"))])
-def test_invalid_gravity_fails_build(ideal_imu, gravity, mocker):
-    client = mocker.Mock()
-    client.simulation_config.return_value = {"sim_gravity_world": gravity}
-    ideal_imu._simulation = client
-    with pytest.raises(ValueError, match="finite 3-vector"):
-        ideal_imu.build()
+def test_the_scenes_gravity_is_the_default_and_one_imu_attribute_miscalibrates_it(
+    poses, ideal_imu, world
+):
+    moon = with_gravity(world.usd, "/PhysicsScene", (0, 0, -1), 1.62)
+    ideal_imu._simulation.get_world_usd.return_value = moon
+    measured = ideal_imu.measure(tilted(poses()))
+    assert measured is not None and measured.linear_acceleration.x == pytest.approx(-1.62, abs=1e-6)
+    ideal_imu.config.usd = UsdModel.from_layer(
+        with_gravity(world.usd, "/" + IMU, magnitude=2.0), world.source_path
+    )
+    ideal_imu._gravity_world = None
+    measured = ideal_imu.measure(tilted(poses(time_ns=5_000_000)))
+    assert measured is not None and measured.linear_acceleration.x == pytest.approx(-2.0)
 
 
 async def test_rate_warning_counts_only_successfully_published_imu_samples(

@@ -85,7 +85,7 @@ without native extensions can use MuJoCo.
 Mounted devices announce their robot and joint layout through the hardware
 composition. The physics owner resolves mounts once at startup. A device
 reads its rows from the same complete observation through `DeviceState`
-and submits named joint targets through `ActionCommand`.
+and submits named joint targets through `SimActions`.
 
 ## Timing
 
@@ -93,8 +93,8 @@ Every [WorldState](/packages/dimos-core/msgs/world_msgs/WorldState.lcm) carries
 two timestamps, even when a change packet has no rows.
 
 * `header.time_ns` advances by one fixed step per solve. It drives acquisition
-  rates, rolling scan geometry, policy ticks and `ActionCommand` deadlines.
-* `acquired_at_wall_ns` is the Unix time in nanoseconds when the physics owner
+  rates, rolling scan geometry, policy ticks and `SimActions` deadlines.
+* `timestamp` is the Unix time when the physics owner
   captured the state. Public IMU, encoder, camera and TF messages use that
   stamp even if they leave different workers later. A camera checks image age
   before and after rendering. Contacts measured on that step share the stamp.
@@ -118,7 +118,7 @@ The next complete window can publish normally.
 
 ## Observations
 
-Adding `acquired_at_wall_ns` changes the LCM fingerprint. Rebuild readers and
+A change to a world message changes its LCM fingerprint. Rebuild readers and
 writers together. In a checkout, add `--reinstall-package dimos-core` to the
 `uv sync` command above to regenerate the Python bindings. Convert older
 recordings with their original schema before reading them with this one.
@@ -127,17 +127,24 @@ CBOR properties carry optional data such as hardware layouts and contacts.
 * `observations` carries a complete `world_msgs.WorldState`. Bodies and joints
   are int64 ids the sim assigns (0 is the world); every complete packet names
   each one with a `path` CBOR property, which `body_names(sample)`,
-  `joint_names(sample)` and `entity_ids(sample)` read. `body_rows(sample)` views
-  the flat double array as one 19-value row per rigid link or sensor frame.
+  `joint_names(sample)` and `entity_ids(sample)` read. `body_rows(sample)` reads
+  the `BodyState` rows as one 19-value row per rigid link or sensor frame
+  (a received packet is read in place with numpy, without one object per row).
   Each row has position, quaternion XYZW, linear and angular velocity, then
   linear and angular acceleration, in world axes at the frame origin.
   Acceleration is without gravity: a body at rest reads 0, and an IMU adds
   gravity itself. `joint_rows(sample)` gives each joint's position, velocity and
   actuator effort. Each full packet replaces the entire set of CBOR properties.
-* `header` carries the simulation time in nanoseconds, the clock's random id,
-  epoch, the source's hashed name, sequence and frame. A sequence measures physics steps.
-  Sampling at a lower rate can skip steps. Host clock changes do not advance or
-  rewind this clock.
+* `header` carries the simulation time in nanoseconds, the source's hashed name
+  and a sequence. A sequence measures physics steps. Sampling at a lower rate can
+  skip steps. Host clock changes do not advance or rewind this clock.
+* `epoch` is a separate `std_msgs.Int32` output: the simulator publishes its run
+  count when physics starts. Sensors start over (their mirrors and sampling) on each
+  message, and a sensor's sampling also starts over when simulation time goes back.
+* Gravity comes from the scene's UsdPhysics Scene prim (`physics:gravityDirection`
+  and `physics:gravityMagnitude`). An IMU subtracts the gravity authored with the
+  same attributes on its own prim, which defaults to the scene's; a different
+  value models a miscalibrated IMU.
 * `publish_changes=True` additionally enables `changes` for subscribers that
   benefit from sparse updates. Subscribe only to that topic on a constrained
   link. It uses the same schema with an explicit base sequence. The publisher
@@ -175,13 +182,14 @@ streams on the target scene before adding incremental delivery.
 
 ## Commands and recovery
 
-Send one `world_msgs.ActionCommand` through the `actions` port or `submit` RPC.
+Send one `world_msgs.SimActions` through the `actions` port or `submit` RPC.
 It addresses joints and entities by the ids of the observed packets (an
-`EntityIds` learns them). The source supplies a strictly increasing sequence
-and the observed clock and epoch. `based_on_time_ns` identifies the measurement. `apply_at_ns` schedules
-the command and `valid_until_ns` is exclusive. Late, still valid commands apply
-before the next step. Stale epochs, duplicate sequences, malformed values and
-unsupported operations reject the whole command. A joint keeps its target
+`EntityIds` learns them), with one `JointCommand` per joint: position, velocity,
+effort, kp and kd, NaN where not set. The source supplies a strictly increasing
+sequence. `apply_at_ns` schedules the command on the simulation clock and it
+applies for `duration_ns`. Late, still valid commands apply before the next step.
+Duplicate sequences, malformed values and unsupported operations reject the
+whole command. A joint keeps its target
 until replacement or expiry. Expiry holds only the affected joints. A backend
 that implements a CBOR operation executes it once on acceptance. MuJoCo and
 DimSim reject actions containing CBOR commands, including any accompanying

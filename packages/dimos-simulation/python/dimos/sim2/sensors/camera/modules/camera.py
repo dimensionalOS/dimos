@@ -21,7 +21,7 @@ from pydantic import Field, model_validator
 
 from dimos.core.core import rpc
 from dimos.core.rpc_client import RPCClient
-from dimos.core.stream import Out
+from dimos.core.stream import Out, Transport
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image
@@ -50,8 +50,7 @@ class CameraModuleConfig(SimHardwareConfig):
 
 
 class CompressedCameraModuleConfig(CameraModuleConfig):
-    # The quality CompressedImage.from_image uses, so a simulated camera and a
-    # hardware driver that encodes with the default send comparable bytes.
+    # CompressedImage.from_image's default quality, so a simulated camera and a hardware driver that encodes with the default send comparable bytes.
     jpeg_quality: int = Field(default=75, ge=1, le=100)
 
 
@@ -94,6 +93,14 @@ class _SimCameraDevice(SimHardwareModule):
 
     def _bind_renderer(self, renderer: RPCClient | None) -> None:
         self._renderer = renderer
+
+    @rpc
+    def set_transport(self, stream_name: str, transport: Transport[Any]) -> bool:
+        """Its renderer publishes on this device's transports, so a running renderer is told to use the new one."""
+        changed = super().set_transport(stream_name, transport)
+        if (renderer := self._renderer) is not None:
+            renderer.rebind_camera(self.config.instance_name)
+        return changed
 
     @rpc
     def statistics(self) -> dict[str, Any]:

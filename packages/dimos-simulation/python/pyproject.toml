@@ -38,8 +38,6 @@ dependencies = [
     "reactivex",
     "scipy",
     "typing_extensions",
-    # The camera renderer imports UsdLux (sim2/sensors/camera/renderers/mujoco_native.py); dimos-core[usd] sets the range.
-    "usd-core; sys_platform != 'linux' or platform_machine != 'aarch64' or python_version >= '3.11'",
     "websocket-client>=1.8", # the scene client of DimSim (dimsim/scene_client.py)
 ]
 
@@ -87,11 +85,9 @@ DEP002 = ["dimos-contracts", "dimos-control", "dimos-core", "dimos-hardware", "d
 # Ignore both codes, so that what is installed cannot change the result.
 # - The test tools of the root project, which the tests run with.
 # - habitat_sim is in Habitat's own Python and is not on PyPI.
-# - If Drake is already installed, preload its parser before MuJoCo USD on Linux.
-#   Simulation itself does not require Drake.
-DEP001 = ["pytest", "pytest_mock", "habitat_sim", "pydrake"]
+DEP001 = ["pytest", "pytest_mock", "habitat_sim"]
 # Two tests use the Open3D and the structlog of dimos-core.
-DEP003 = ["pytest", "pytest_mock", "habitat_sim", "pydrake", "open3d", "structlog"]
+DEP003 = ["pytest", "pytest_mock", "habitat_sim", "open3d", "structlog"]
 
 [tool.deptry.package_module_name_map]
 # Keys match dependency spelling, including case, in this deptry release.
@@ -99,6 +95,5 @@ DEP003 = ["pytest", "pytest_mock", "habitat_sim", "pydrake", "open3d", "structlo
 eclipse-zenoh = "zenoh"
 mjcf-to-urdf = "mjcf_to_urdf"
 mujoco-usd = "mujoco"
-usd-core = "pxr"
 Pillow = "PIL"
 websocket-client = "websocket"

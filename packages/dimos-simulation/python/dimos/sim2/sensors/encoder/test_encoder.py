@@ -89,7 +89,7 @@ def test_encoder_noise_is_independent_of_the_imu_stream(poses):
     try:
         truth = poses()
         sample = encoder.measure(truth)
-        gyro_noise = np.random.default_rng([0, truth.header.epoch, truth.header.time_ns]).normal()
+        gyro_noise = np.random.default_rng([0, truth.header.time_ns]).normal()
         assert sample.position[0] - joint_rows(truth)[0, 0] != pytest.approx(gyro_noise)
     finally:
         encoder.dispose()

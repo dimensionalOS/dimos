@@ -37,7 +37,15 @@ from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import (
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
 from dimos.sim2.sensors.lidar.raycasters.test_ray_scene import pushers  # noqa: F401
-from dimos.sim2.state import BODY_WIDTH
+from dimos.sim2.state import (
+    body_ids,
+    body_names,
+    body_rows,
+    joint_ids,
+    joint_rows,
+    unix_time,
+    world_state,
+)
 from dimos.simulation.sensors.airy import pattern as airy
 
 LIDAR_FRAME = "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/lidar"
@@ -211,9 +219,13 @@ def test_the_gpu_renderer_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves
         cpu_scan = None
         for tick in range(51):
             sample = poses(tick * 2_000_000)
-            sample.acquired_at_wall_ns = 4_000_000_000 + tick * 5_000_000
-            index = sample.body_ids.index(LIDAR_FRAME)
-            sample.body_values[index * BODY_WIDTH] += tick * 0.002
+            sample.timestamp = unix_time(4_000_000_000 + tick * 5_000_000)
+            rows = body_rows(sample)
+            rows[body_names(sample).index(LIDAR_FRAME), 0] += tick * 0.002
+            joints, properties = joint_rows(sample), sample.cbor_observations
+            sample = world_state(
+                sample, body_ids(sample), rows, joint_ids(sample), joints, properties
+            )
             gpu.acquire(sample, latest=True)
             scan = cpu.measure(sample)
             if scan is not None:

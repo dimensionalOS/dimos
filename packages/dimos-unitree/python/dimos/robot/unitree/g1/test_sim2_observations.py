@@ -26,14 +26,14 @@ from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParse
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.protocol.tf.tf import MultiTBuffer
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sim2 import (
     LIDAR,
@@ -43,12 +43,18 @@ from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sim2 import (
 from dimos.robot.unitree.g1.modules.sim2_policy import G1PolicyConfig, G1PolicyModule
 from dimos.robot.unitree.g1.modules.sim2_scene import PELVIS, TORSO
 from dimos.sim2.description import compose_scene, scene_revision
-from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.modules.camera import SimCameraModule
+from dimos.sim2.sensors.lidar.body_poses import poses_by_id
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
-from dimos.sim2.state import hashed_id, joint_names, joint_rows, named_world_state
+from dimos.sim2.state import (
+    joint_names,
+    joint_rows,
+    measured_ns,
+    named_world_state,
+    unix_time,
+)
 from dimos.utils.testing.waiting import wait_until
 
 pytestmark = pytest.mark.self_hosted
@@ -79,7 +85,7 @@ def g1_measurements(deployed_g1):
     samples = {}
     with ExitStack() as cleanup:
         for topic, message in (
-            ("actions", ActionCommand),
+            ("actions", SimActions),
             ("camera_mount/camera_info", CameraInfo),
             ("global_map", PointCloud2),
             ("lidar_raw", PointCloud2),
@@ -146,17 +152,16 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
     )
     actions = list(g1_measurements["actions"])
     latest = sim.inspect()
-    acquired = latest.acquired_at_wall_ns / 1e9
+    acquired = measured_ns(latest) / 1e9
     # Public streams share the physics owner's acquisition clock. The controller
     # sends commands in the elapsed time domain of the WorldState header.
     assert all(deployed_g1_start <= sample.ts <= acquired for sample in samples)
     assert all(deployed_g1_start <= transform.ts <= acquired for transform in transforms)
     config = G1PolicyConfig()
     for action in actions:
-        assert action.header.clock_id == latest.header.clock_id
-        assert action.based_on_time_ns == action.apply_at_ns <= latest.header.time_ns
-        assert action.based_on_time_ns % config.period_ns == 0
-        assert action.valid_until_ns == action.based_on_time_ns + config.command_ttl_ns
+        assert action.header.time_ns == action.apply_at_ns <= latest.header.time_ns
+        assert action.apply_at_ns % config.period_ns == 0
+        assert action.duration_ns == config.command_ttl_ns
     buffer = MultiTBuffer()
     buffer.receive_transform(*transforms)
     assert buffer.get(TORSO, raw.frame_id, time_point=raw.ts, time_tolerance=0.1) is not None
@@ -197,7 +202,7 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
         [
             deployed_g1.get_instance(d.instance_name)
             for d in deployed_g1.list_modules()
-            if "get_usd" in d.rpc_names
+            if "attached_to" in d.rpc_names
         ]
     )
     with ExitStack() as cleanup:
@@ -218,10 +223,8 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
             bodies = backend.read_bodies()
             state = named_world_state(
                 WorldState(
-                    header=SampleHeader(
-                        clock_id=hashed_id("g1-mount-test"), time_ns=tick * 2_000_000
-                    ),
-                    acquired_at_wall_ns=1_000_000_000 + tick * 2_000_000,
+                    header=SampleHeader(time_ns=tick * 2_000_000),
+                    timestamp=unix_time(1_000_000_000 + tick * 2_000_000),
                     model_revision=scene_revision(scene),
                 ),
                 list(backend.body_ids),

@@ -66,7 +66,6 @@ def twin(tmp_path, monkeypatch):
     monkeypatch.setattr(runner_module.ort, "InferenceSession", FakeSession)
     (tmp_path / "policy_m20_5.onnx").write_bytes(b"")
     module = M20ControllerSim(policy_dir=tmp_path, battery=SimBatteryConfig(charger_xy=CHARGER))
-    module._clock_id = "sim"
     module._policy = module._runner()
     module._world_names = tuple(f"robot_open/{name}" for name in JOINT_NAMES)
     # The ids a world would give those joints, as its readings name them.
@@ -102,7 +101,8 @@ def readings(
 
 
 def rows(action) -> dict[str, list[float]]:
-    return {row.interface_name: list(row.values) for row in action.joint_commands}
+    fields = ("position", "velocity", "kp", "kd", "effort")
+    return {field: [getattr(row, field) for row in action.joint_commands] for field in fields}
 
 
 def drive(twin: M20ControllerSim, monkeypatch, vx: float, wz: float = 0.0) -> None:
@@ -247,10 +247,10 @@ def test_no_step_before_any_reading(twin):
 def test_fresh_readings_step_onto_the_world_joints(twin):
     readings(twin, NOW - 10_000_000)
     action = twin.act(NOW)
-    assert list(action.joint_commands[0].joint_ids) == list(twin._world_ids)
+    assert [row.joint_id for row in action.joint_commands] == list(twin._world_ids)
     # applied from the readings' stamp, valid for its TTL past now
     assert abs(action.apply_at_ns - (NOW - 10_000_000)) < 1_000
-    assert action.valid_until_ns == NOW + round(twin.config.command_ttl_s * 1e9)
+    assert action.apply_at_ns + action.duration_ns == NOW + round(twin.config.command_ttl_s * 1e9)
 
 
 def test_a_cmd_vel_is_clamped_and_a_non_finite_one_is_zero(twin, monkeypatch):
@@ -267,8 +267,9 @@ def test_on_a_world_with_its_own_clock_commands_are_scheduled_on_that_clock(twin
     readings(twin, NOW - 10_000_000)
     action = twin.act(NOW)
     assert abs(action.apply_at_ns - (world_now - 10_000_000)) < 1_000
-    assert action.based_on_time_ns == action.apply_at_ns
-    assert action.valid_until_ns == world_now + round(twin.config.command_ttl_s * 1e9)
+    assert action.apply_at_ns + action.duration_ns == world_now + round(
+        twin.config.command_ttl_s * 1e9
+    )
     assert action.header.time_ns == world_now
 
 
@@ -314,7 +315,6 @@ def test_the_twin_s_steps_are_the_rust_controller_s_golden_steps(monkeypatch):
     steps = json.loads((real.policy_dir() / "golden.json").read_text())["basic_stair"]
     twin = M20ControllerSim()
     try:
-        twin._clock_id = "sim"
         twin._policy = twin._runner()
         twin._world_names = tuple(f"robot_open/{name}" for name in JOINT_NAMES)
         twin._world_ids = tuple(range(1, len(JOINT_NAMES) + 1))

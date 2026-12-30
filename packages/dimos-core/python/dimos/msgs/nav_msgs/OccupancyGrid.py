@@ -27,7 +27,7 @@ from dimos.msgs.helpers import needs_rerun
 from dimos.msgs.raw.nav_msgs.MapMetaData import MapMetaData
 from dimos.msgs.raw.nav_msgs.OccupancyGrid import OccupancyGrid as LCMOccupancyGrid
 from dimos.msgs.raw.std_msgs.Time import Time as LCMTime
-from dimos.types.timestamped import Timestamped
+from dimos.types.timestamped import Timestamped, split_timestamp
 
 
 @lru_cache(maxsize=16)
@@ -203,8 +203,8 @@ class OccupancyGrid(Timestamped):
     def _to_lcm_time(self):  # type: ignore[no-untyped-def]
         """Convert timestamp to LCM Time."""
 
-        s = int(self.ts)
-        return LCMTime(sec=s, nsec=int((self.ts - s) * 1_000_000_000))
+        sec, nsec = split_timestamp(self.ts)
+        return LCMTime(sec=sec, nsec=nsec)
 
     @property
     def width(self) -> int:
@@ -348,9 +348,7 @@ class OccupancyGrid(Timestamped):
         lcm_msg = LCMOccupancyGrid()
 
         # Build header on demand
-        s = int(self.ts)
-        lcm_msg.header.stamp.sec = s
-        lcm_msg.header.stamp.nsec = int((self.ts - s) * 1_000_000_000)
+        lcm_msg.header.stamp.sec, lcm_msg.header.stamp.nsec = split_timestamp(self.ts)
         lcm_msg.header.frame_id = self.frame_id
 
         # Copy map metadata

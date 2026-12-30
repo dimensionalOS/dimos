@@ -29,14 +29,14 @@ from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
 from dimos.evals.environments.base import Environment, EnvironmentConfig
 from dimos.evals.runner import EvalRunner
 from dimos.evals.types import EvalCase, Outcome, RunningEnvironment, Trajectory
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.robot.assets.model import UsdModel
 import dimos.sim2.description
-from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.sensors.lidar.body_poses import poses_by_id
 from dimos.sim2.state import entity_ids, hashed_id
 from dimos.utils.testing.waiting import wait_until
 
@@ -109,33 +109,17 @@ class PushEnvironment(Environment):
         slide = entity_ids(state)["world/world/left_mount/cartesian_pusher/joints/slide_x"]
         end_ns = sample.time_ns + 100_000_000
         sim.submit(
-            ActionCommand(
+            SimActions(
                 header=SampleHeader(
-                    clock_id=sample.clock_id,
-                    epoch=sample.epoch,
                     time_ns=sample.time_ns,
                     source_id=hashed_id("eval"),
                     sequence=sample.sequence,
                 ),
-                based_on_time_ns=sample.time_ns,
                 apply_at_ns=sample.time_ns,
-                valid_until_ns=end_ns + 100_000_000,
-                joint_commands_length=5,
+                duration_ns=end_ns + 100_000_000 - sample.time_ns,
+                joint_commands_length=1,
                 joint_commands=[
-                    JointCommand(
-                        interface_name=interface,
-                        joint_ids_length=1,
-                        joint_ids=[slide],
-                        values_length=1,
-                        values=[value],
-                    )
-                    for interface, value in (
-                        ("position", x),
-                        ("velocity", 0),
-                        ("kp", 200),
-                        ("kd", 20),
-                        ("effort", 0),
-                    )
+                    JointCommand(joint_id=slide, position=x, velocity=0, effort=0, kp=200, kd=20)
                 ],
             )
         )

@@ -1,10 +1,16 @@
 package world_msgs;
 
-// Targets for one command interface ("position", "velocity", "effort", ...), one value per joint id.
+// Targets for one joint; effort applied = kp * (position - q) + kd * (velocity - dq) + effort.
 struct JointCommand {
-    string interface_name;
-    int32_t joint_ids_length;
-    int64_t joint_ids[joint_ids_length];
-    int32_t values_length;
-    double values[values_length];
+    int64_t joint_id;
+    // rad or m; NaN = not set
+    double position;
+    // rad/s or m/s; NaN = not set
+    double velocity;
+    // N*m or N; NaN = not set
+    double effort;
+    // Position gain, N*m/rad or N/m; NaN = not set
+    double kp;
+    // Velocity gain, N*m*s/rad or N*s/m; NaN = not set
+    double kd;
 }

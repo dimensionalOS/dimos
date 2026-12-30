@@ -31,7 +31,7 @@ from dimos.m20_sim2.blueprints.m20_sim2 import M20CamerasConfig
 from dimos.m20_sim2.modules.robot import M20_LOOK
 from dimos.m20_sim2.scenes.modules.aic_loop import AicLoop
 from dimos.m20_sim2.video.record import load_recording
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.deeprobotics.m20 import constants
 from dimos.sim2.sensors.camera.config import CameraConfig

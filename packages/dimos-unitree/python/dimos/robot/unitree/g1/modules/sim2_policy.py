@@ -38,12 +38,13 @@ from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Twist import Twist
-from dimos.msgs.raw.common_msgs.SampleHeader import SampleHeader
-from dimos.msgs.raw.world_msgs.ActionCommand import ActionCommand
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
-from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.std_msgs.Int32 import Int32
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.modules.sim2_scene import desk_model
 from dimos.sim2.description import SceneConfig, joint_paths
@@ -71,12 +72,11 @@ class EntityIds:
 
     def __init__(self) -> None:
         self.ids: dict[str, int] = {}
-        self._identity: tuple[int, int, int, int] | None = None
+        self._identity: tuple[int, int] | None = None
 
     def learn(self, state: WorldState) -> None:
-        """Take the ids of ``state``'s producer, once per (clock, epoch, source, model revision)."""
-        header = state.header
-        identity = header.clock_id, header.epoch, header.source_id, state.model_revision
+        """Take the ids of ``state``'s producer, once per (source, model revision)."""
+        identity = state.header.source_id, state.model_revision
         if not state.incremental and identity != self._identity:
             self.ids = entity_ids(state)
             self._identity = identity
@@ -103,7 +103,9 @@ class G1PolicyModule(Module):
     # The simulated world, for the joint ids its commands address.
     observations: In[WorldState]
     cmd_vel: In[Twist]
-    actions: Out[ActionCommand]
+    # Each message is the simulator starting a run, whose time starts over.
+    epoch: In[Int32]
+    actions: Out[SimActions]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -112,10 +114,9 @@ class G1PolicyModule(Module):
         self._velocity = np.zeros(3)
         self._until = 0.0
         self._identity = -1
-        self._last_action: ActionCommand | None = None
+        self._last_action: SimActions | None = None
         self._joints: dict[int, JointState] = {}
         self._imus: dict[int, Imu] = {}
-        self._clock_id: int | None = None
         self._ids = EntityIds()
         self._arm_targets = np.array(POLICY.default_positions_29[15:])
         self.inferences = 0
@@ -128,7 +129,6 @@ class G1PolicyModule(Module):
         super().build()
         if self.config.period_ns <= 0 or self.config.command_ttl_ns < self.config.period_ns:
             raise ValueError("command TTL must cover a positive policy period")
-        self._clock_id = self._simulation.simulation_config()["sim_clock_id"]
         scene = self.config.scene if self.config.scene is not None else desk_model()
         if not isinstance(scene, UsdModel):
             raise ValueError("G1PolicyModule requires its robot USD for joint names and limits")
@@ -144,6 +144,13 @@ class G1PolicyModule(Module):
     async def handle_observations(self, sample: WorldState) -> None:
         with self._lock:
             self._ids.learn(sample)
+
+    async def handle_epoch(self, _run: Int32) -> None:
+        with self._lock:
+            self._identity = -1
+            self._last_action = None
+            self._joints.clear()
+            self._imus.clear()
 
     async def handle_cmd_vel(self, twist: Twist) -> None:
         self.move(twist)
@@ -208,15 +215,13 @@ class G1PolicyModule(Module):
             self._joints = {k: v for k, v in self._joints.items() if k >= identity}
             self._imus = {k: v for k, v in self._imus.items() if k >= identity}
 
-    def compute(self, joints: JointState, imu: Imu) -> ActionCommand | None:
+    def compute(self, joints: JointState, imu: Imu) -> SimActions | None:
         with self._lock:
             identity = self._control_time(joints.ts)
             if identity is None or identity != self._control_time(imu.ts):
                 raise ValueError(
                     "policy requires joint and IMU measurements at the same acquisition"
                 )
-            if self._clock_id is None:
-                raise ValueError("policy must be built before control")
             if identity < self._identity:
                 return None
             if identity == self._identity:
@@ -271,32 +276,21 @@ class G1PolicyModule(Module):
             joint_ids = self._ids.resolve(self._joint_ids)
             if joint_ids is None:
                 return None
-            self._last_action = ActionCommand(
+            self._last_action = SimActions(
                 header=SampleHeader(
-                    clock_id=self._clock_id,
-                    epoch=0,
                     time_ns=identity,
                     source_id=hashed_id(self.config.instance_name or "g1/groot"),
                     sequence=identity // self.config.period_ns,
                 ),
-                based_on_time_ns=identity,
                 apply_at_ns=identity,
-                valid_until_ns=identity + self.config.command_ttl_ns,
-                joint_commands_length=5,
+                duration_ns=self.config.command_ttl_ns,
+                joint_commands_length=len(joint_ids),
                 joint_commands=[
                     JointCommand(
-                        interface_name=interface,
-                        joint_ids_length=len(joint_ids),
-                        joint_ids=joint_ids,
-                        values_length=len(joint_ids),
-                        values=list(values),
+                        joint_id=joint, position=position, velocity=0.0, effort=0.0, kp=kp, kd=kd
                     )
-                    for interface, values in (
-                        ("position", positions),
-                        ("velocity", [0.0] * len(JOINTS)),
-                        ("kp", G1_GROOT_KP),
-                        ("kd", G1_GROOT_KD),
-                        ("effort", [0.0] * len(JOINTS)),
+                    for joint, position, kp, kd in zip(
+                        joint_ids, positions, G1_GROOT_KP, G1_GROOT_KD, strict=True
                     )
                 ],
             )
