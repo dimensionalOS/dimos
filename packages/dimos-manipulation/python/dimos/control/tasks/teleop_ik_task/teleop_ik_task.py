@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import Enum
 import threading
+import time
 from typing import TYPE_CHECKING, Literal
 
 import attrs
@@ -149,6 +150,24 @@ class TeleopIKTask(PoseTargetIKTask):
             publish_pose=publish_pose,
         )
 
+    def _target_time(self, t_now: float) -> float:
+        # The operator is live even when the robot's simulation is paused.
+        if self._task_clock is not None and self._task_clock.simulated:
+            return time.monotonic()
+        return t_now
+
+    def _expire_session_locked(self, now: float) -> None:
+        if self._task_clock is None or not self._task_clock.simulated:
+            return
+        timeout = self._teleop_config.timeout
+        if self._session_state is not _SessionState.ENGAGED or timeout <= 0:
+            return
+        if now - self._last_button_update_time > timeout or any(
+            hand.latest_pose is not None and now - hand.last_update_time > timeout
+            for hand in self._hands.values()
+        ):
+            self._end_session_locked(_SessionState.DISENGAGED)
+
     def is_active(self) -> bool:
         with self._lock:
             return self._session_state is _SessionState.ENGAGED and all(
@@ -185,9 +204,11 @@ class TeleopIKTask(PoseTargetIKTask):
         with self._lock:
             if self._session_state is _SessionState.ESTOPPED:
                 return False
+            now = self._target_time(t_now)
+            self._expire_session_locked(now)
             state = self._hands[hand]
             state.latest_pose = sample
-            state.last_update_time = t_now
+            state.last_update_time = now
         return True
 
     def on_teleop_buttons(self, msg: Buttons, t_now: float) -> bool:
@@ -197,7 +218,9 @@ class TeleopIKTask(PoseTargetIKTask):
             OperatorHand.RIGHT: msg.right_grip,
         }
         with self._lock:
-            self._last_button_update_time = t_now
+            now = self._target_time(t_now)
+            self._expire_session_locked(now)
+            self._last_button_update_time = now
             condition = all(grip_by_hand[hand] for hand in self._bindings)
             if self._session_state is _SessionState.ESTOPPED:
                 return True

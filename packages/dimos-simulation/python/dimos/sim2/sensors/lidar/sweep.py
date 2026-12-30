@@ -37,8 +37,13 @@ def _scan_timing(
     offsets: NDArray[np.int64],
     *,
     duration_ns: int | None = None,
+    use_sim_time: bool = False,
 ) -> tuple[float, NDArray[np.uint32]] | None:
     """Map firing times through the recorded acquisitions bracketing this sweep."""
+    if use_sim_time:
+        if offsets.size and (offsets.min() < 0 or offsets.max() > np.iinfo(np.uint32).max):
+            return None
+        return start_ns / 1e9, offsets.astype(np.uint32)
     # Even an empty scan covers the entire scheduled period.
     if duration_ns is None:
         duration_ns = int(offsets.max()) if offsets.size else 0
@@ -70,7 +75,10 @@ def _scan_timing(
 class LidarSweep:
     """One lidar's sweeps: its pose history, when a sweep is due, and the sweep cast from that history on a raycaster (its own, or one it shares with other lidars)."""
 
-    def __init__(self, sensor: LidarConfig, count: Callable[[str], None]) -> None:
+    def __init__(
+        self, sensor: LidarConfig, count: Callable[[str], None], *, use_sim_time: bool = False
+    ) -> None:
+        self.use_sim_time = use_sim_time
         if (
             not all(
                 map(
@@ -149,7 +157,13 @@ class LidarSweep:
     def timing(
         self, start: int, offsets: NDArray[np.int64]
     ) -> tuple[float, NDArray[np.uint32]] | None:
-        timing = _scan_timing(self._history, start, offsets, duration_ns=self._sampling.period_ns)
+        timing = _scan_timing(
+            self._history,
+            start,
+            offsets,
+            duration_ns=self._sampling.period_ns,
+            use_sim_time=self.use_sim_time,
+        )
         if timing is None:
             self._count("gaps")
         return timing

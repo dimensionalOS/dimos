@@ -22,6 +22,7 @@ from reactivex import Observable, Subject
 from reactivex.disposable import CompositeDisposable
 
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
+from dimos.core.clock import Clock
 from dimos.core.resource import Resource
 from dimos.mapping.occupancy.path_resampling import smooth_resample_path
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -32,7 +33,10 @@ from dimos.msgs.nav_msgs.Path import Path
 from dimos.msgs.raw.std_msgs.Bool import Bool
 from dimos.navigation.base import NavigationState
 from dimos.navigation.go2.replanning_a_star.goal_validator import find_safe_goal
-from dimos.navigation.go2.replanning_a_star.local_planner import LocalPlanner, StopMessage
+from dimos.navigation.go2.replanning_a_star.local_planner import (
+    LocalPlanner,
+    StopMessage,
+)
 from dimos.navigation.go2.replanning_a_star.min_cost_astar import min_cost_astar
 from dimos.navigation.go2.replanning_a_star.navigation_map import NavigationMap
 from dimos.navigation.go2.replanning_a_star.position_tracker import PositionTracker
@@ -92,7 +96,11 @@ class GlobalPlanner(Resource):
         robot_rotation_diameter: float,
         nerf_speed: float = 1.0,
         simulation: bool = False,
+        clock: Clock | None = None,
     ) -> None:
+        if clock is not None and not simulation:
+            raise ValueError("The simulation clock requires a simulated planner")
+        self._clock = clock
         self.path = Subject()
         self.goal_reached = Subject()
 
@@ -108,19 +116,30 @@ class GlobalPlanner(Resource):
             robot_width=robot_width,
             nerf_speed=nerf_speed,
             simulation=simulation,
+            clock=clock,
         )
 
         stuck_threshold = self._stuck_threshold
         if simulation:
             stuck_threshold = 1.0
 
-        self._position_tracker = PositionTracker(self._stuck_time_window, stuck_threshold)
+        self._position_tracker = PositionTracker(
+            self._stuck_time_window, stuck_threshold, now=clock.now if clock is not None else None
+        )
         self._replan_limiter = ReplanLimiter()
         self._disposables = CompositeDisposable()
         self._stop_planner = Event()
         self._replan_event = Event()
         self._replan_reason = None
         self._reset_safe_goal_clearance()
+
+    def _now(self) -> float:
+        return time.perf_counter() if self._clock is None else self._clock.now()
+
+    def _signal_monitor(self) -> None:
+        self._replan_event.set()
+        if self._clock is not None:
+            self._clock.wake()
 
     def start(self) -> None:
         self._local_planner.start()
@@ -136,7 +155,7 @@ class GlobalPlanner(Resource):
         self._local_planner.stop()
         self._disposables.dispose()
         self._stop_planner.set()
-        self._replan_event.set()
+        self._signal_monitor()
 
         if self._thread is not None and self._thread is not current_thread():
             self._thread.join(DEFAULT_THREAD_JOIN_TIMEOUT)
@@ -144,9 +163,19 @@ class GlobalPlanner(Resource):
                 logger.error("GlobalPlanner thread did not stop in time.")
             self._thread = None
 
+    def reset_episode(self) -> None:
+        """Do not compare new odometry with a receipt from the preceding episode."""
+        with self._lock:
+            self._current_odom = None
+            self._local_planner.clear_odometry()
+            self._position_tracker.reset_data()
+            self._replan_reason = None
+            self.cancel_goal(reason="simulation reset")
+        self._signal_monitor()
+
     def handle_odom(self, msg: PoseStamped) -> None:
         # A velocity send may be holding the lock when this sample arrives.
-        received_at = time.monotonic()
+        received_at = time.monotonic() if self._clock is None else self._clock.now()
         with self._lock:
             if self._local_planner.handle_odom(msg, received_at):
                 self._current_odom = msg
@@ -221,7 +250,7 @@ class GlobalPlanner(Resource):
                     cancelled=not arrived and not failed,
                     reason=None if arrived else reason,
                 )
-            self.path.on_next(Path())
+            self.path.on_next(Path(ts=self._clock.time() if self._clock else None))
 
             if not but_will_try_again:
                 self.goal_reached.on_next(Bool(arrived))
@@ -261,11 +290,14 @@ class GlobalPlanner(Resource):
         """Monitor if the robot is stuck, veers off track, or stopped navigating."""
 
         last_id = -1
-        last_stuck_check = time.perf_counter()
+        last_stuck_check = self._now()
 
         while not self._stop_planner.is_set():
             # Wait for either timeout or replan signal from local planner.
-            replanning_wanted = self._replan_event.wait(timeout=0.1)
+            if self._clock is None:
+                replanning_wanted = self._replan_event.wait(timeout=0.1)
+            else:
+                replanning_wanted = self._clock.wait_until(self._now() + 0.1, self._replan_event)
 
             if self._stop_planner.is_set():
                 break
@@ -279,7 +311,7 @@ class GlobalPlanner(Resource):
 
                 if reason is not None:
                     self._handle_stop_message(*reason)
-                    last_stuck_check = time.perf_counter()
+                    last_stuck_check = self._now()
                     continue
 
             with self._lock:
@@ -321,17 +353,17 @@ class GlobalPlanner(Resource):
                     threshold=self._max_path_deviation,
                 )
                 self._replan_path("Robot veered off track", expected_plan=plan_id)
-                last_stuck_check = time.perf_counter()
+                last_stuck_check = self._now()
                 continue
 
             state, new_id = self._local_planner.get_unique_state()
 
             if new_id != last_id:
                 last_id = new_id
-                last_stuck_check = time.perf_counter()
+                last_stuck_check = self._now()
                 continue
 
-            elapsed = time.perf_counter() - last_stuck_check
+            elapsed = self._now() - last_stuck_check
             if state in ("initial_rotation", "final_rotation") and elapsed > self._rotation_timeout:
                 with self._lock:
                     if (
@@ -350,7 +382,7 @@ class GlobalPlanner(Resource):
             ):
                 logger.info("Robot is stuck. Replanning.")
                 self._replan_path("Robot is stuck", expected_plan=plan_id)
-                last_stuck_check = time.perf_counter()
+                last_stuck_check = self._now()
 
     def _on_stopped_navigating(self, stop: tuple[int, StopMessage]) -> None:
         with self._lock:
@@ -360,7 +392,7 @@ class GlobalPlanner(Resource):
             self._replan_reason = stop
         # Signal the monitoring thread to do the replanning. This is so we don't have two
         # threads which could be replanning at the same time.
-        self._replan_event.set()
+        self._signal_monitor()
 
     def _handle_stop_message(self, plan_id: int, stop_message: StopMessage) -> None:
         # A new goal can arrive while the stop waits for the monitoring thread.

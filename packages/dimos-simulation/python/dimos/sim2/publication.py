@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Wall-clock publication warnings; independent of simulation-time acquisition scheduling."""
+"""Check publication rates in the acquisition clock with a host-side reporting timer."""
 
 import math
 from threading import Lock
@@ -50,13 +50,24 @@ class PublicationRate:
         self._lock = Lock()
         self._since: float | None = None
         self._published = 0
+        if module.clock.simulated:
+            module.clock.on_reset(self._reset)
+
+    def _now(self) -> float:
+        clock = self._module.clock
+        return clock.now() if clock.simulated else monotonic()
+
+    def _reset(self) -> None:
+        with self._lock:
+            if self._since is not None:
+                self._since, self._published = self._now(), 0
 
     def begin(self) -> None:
         """Arm once input is available; loading assets does not count as lost throughput."""
         with self._lock:
             if self._since is not None:
                 return
-            self._since = monotonic()
+            self._since = self._now()
             self._module.register_disposable(
                 interval(self._window_s).subscribe(lambda _: self._check())
             )
@@ -67,10 +78,13 @@ class PublicationRate:
 
     def _check(self) -> None:
         with self._lock:
-            now = monotonic()
+            now = self._now()
             if self._since is None or now <= self._since:
                 return
             elapsed = now - self._since
+            # Deliberately slow or paused playback can span several host intervals.
+            if self._module.clock.simulated and elapsed < self._window_s:
+                return
             count = self._published
             self._since, self._published = now, 0
         actual_hz = count / elapsed

@@ -68,7 +68,7 @@ class VoxelMapTransformer(Transformer[PointCloud2, PointCloud2]):
             count = 0
 
             for obs in upstream:
-                grid.add_frame(obs.data)
+                grid.add_frame(obs.data, observation_ts=obs.ts)
                 last_obs = obs
                 count += 1
 

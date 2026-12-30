@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from dimos.core.clock import Clock
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.utils.logging_config import setup_logger
 
@@ -57,6 +58,8 @@ class RobotStateMonitor:
         lock: threading.RLock,
         joint_names: list[str],
         timeout: float = 1.0,
+        *,
+        clock: Clock | None = None,
     ) -> None:
         """Create a robot state monitor.
 
@@ -66,6 +69,7 @@ class RobotStateMonitor:
             joint_names: Ordered list of canonical model joint names
             timeout: Timeout for waiting for initial state (seconds)
         """
+        self._clock = clock or Clock()
         self._backend = backend
         self._lock = lock
         self._joint_names = joint_names
@@ -122,7 +126,7 @@ class RobotStateMonitor:
             self._msg_count = getattr(self, "_msg_count", 0) + 1
 
             with self._lock:
-                current_time = time.time()
+                current_time = self._clock.now()
 
                 # Store latest state FIRST - this ensures planning always has
                 # current positions even if the backend refuses the state
@@ -228,9 +232,9 @@ class RobotStateMonitor:
             True if state was received, False if timeout
         """
         timeout = timeout if timeout is not None else self._timeout
-        start_time = time.time()
+        start_time = time.monotonic()
 
-        while time.time() - start_time < timeout:
+        while time.monotonic() - start_time < timeout:
             with self._lock:
                 if self._latest_positions is not None:
                     return True
@@ -247,7 +251,7 @@ class RobotStateMonitor:
         with self._lock:
             if self._last_update_time is None:
                 return None
-            return time.time() - self._last_update_time
+            return self._clock.now() - self._last_update_time
 
     def is_state_stale(self, max_age: float = 1.0) -> bool:
         """Check if state is stale (older than max_age).

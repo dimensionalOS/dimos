@@ -19,7 +19,6 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 from threading import RLock
-import time
 import xml.etree.ElementTree as ET
 
 import numpy as np
@@ -100,9 +99,9 @@ class UrdfManager(Module):
 
     def add_joint_state(self, state: JointState) -> None:
         """Publish the state's joints on tf."""
-        if not self.config.publish_joint_tf or time.monotonic() < self._next_joint_tf_t:
+        if not self.config.publish_joint_tf or self.clock.now() < self._next_joint_tf_t:
             return
-        self._next_joint_tf_t = time.monotonic() + 1.0 / self.config.joint_tf_hz
+        self._next_joint_tf_t = self.clock.now() + 1.0 / self.config.joint_tf_hz
         with self._lock:
             transforms = self._edges_to_send(self.joint_transforms(state))
         if transforms:
@@ -110,7 +109,7 @@ class UrdfManager(Module):
 
     def _edges_to_send(self, transforms: list[Transform]) -> list[Transform]:
         """The edges that moved since they were last sent, and those not sent for one keepalive period."""
-        now = time.monotonic()
+        now = self.clock.now()
         keepalive_s = 1.0 / self.config.unchanged_tf_hz
         due = []
         for transform in transforms:

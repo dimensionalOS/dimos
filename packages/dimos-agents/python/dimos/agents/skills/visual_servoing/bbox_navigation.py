@@ -74,6 +74,7 @@ class BBoxNavigationModule(Module):
             position=Vector3(z, -x, -y),
             orientation=Quaternion(0, 0, 0, 1),
             frame_id=det.header.frame_id,
+            ts=det.header.stamp.sec + det.header.stamp.nsec / 1e9,
         )
         logger.debug(
             f"BBox center: ({center_x:.1f}, {center_y:.1f}) → "

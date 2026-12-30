@@ -112,10 +112,10 @@ class MovementManager(Module):
         # It can be REALLY bad if a robot is supposed to stop moving but wont
         # we should probably think a more robust/strict requirement on planners
         cancel = PointStamped(
-            ts=time.time(), frame_id="map", x=float("nan"), y=float("nan"), z=float("nan")
+            ts=self.time(), frame_id="map", x=float("nan"), y=float("nan"), z=float("nan")
         )
         self.way_point.publish(cancel)
-        self.goal.publish(cancel_goal(frame_id="map"))
+        self.goal.publish(cancel_goal(frame_id="map", ts=self.time()))
 
     def _on_nav(self, msg: Twist) -> None:
         with self._lock:

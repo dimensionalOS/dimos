@@ -23,6 +23,8 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use dimos_module::lcm_msgs::world_msgs::SampleHeader;
+use dimos_module::time::Clock;
 use dimos_module::warn_throttled;
 use dimos_module::zenoh::{open_session, SessionSettings};
 use dimos_transport_recorder::{stream_name, Options, Recorder, Stats, Topics};
@@ -41,6 +43,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
+    clock_topic: Option<String>,
     /// The prefix of the run's keys, `dimos/` or `dimos-domains/<domain>/`. Every key under it is recorded.
     key_prefix: String,
     /// Globs on the stream name, which comes from the key. A key is recorded when one matches its stream.
@@ -72,6 +75,7 @@ type Recording = Arc<RwLock<Option<Recorder>>>;
 
 /// Which of the run's keys are recorded.
 struct Selection {
+    clock: Option<(String, Clock)>,
     key_prefix: String,
     topics: Topics,
     /// The keys recorded so far, so each is logged once. Only keys the recorder kept are added.
@@ -137,6 +141,16 @@ fn init_logging(path: &Path) -> io::Result<()> {
 
 async fn run(config: &Config) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let selection = Selection {
+        clock: config.clock_topic.as_ref().map(|topic| {
+            (
+                format!(
+                    "{}{}/world_msgs.SampleHeader",
+                    config.key_prefix,
+                    topic.trim_matches('/')
+                ),
+                Clock::simulated(),
+            )
+        }),
         key_prefix: config.key_prefix.clone(),
         topics: Topics::new(&config.topics)?,
         seen: RwLock::new(HashSet::new()),
@@ -250,6 +264,15 @@ fn record(
         return Ok(());
     }
     let key = sample.key_expr().as_str();
+    // Clock ticks must reach the recorder even when excluded by the topic filter.
+    let sim_ns = selection.clock.as_ref().map(|(topic, clock)| {
+        if key == topic {
+            if let Ok(header) = SampleHeader::decode(&sample.payload().to_bytes()) {
+                clock.advance(header);
+            }
+        }
+        clock.time_ns() as u64
+    });
     if !selection.selects(key) {
         return Ok(());
     }
@@ -258,7 +281,7 @@ fn record(
         return Ok(());
     };
     // A large message arrives in pieces, and joining them is a copy the recorder makes only when it keeps the message.
-    if recorder.record(key, || sample.payload().slices(), now_ns())? {
+    if recorder.record_at(key, || sample.payload().slices(), now_ns(), sim_ns)? {
         // Logged once the message is with the recorder, so a key in the log is a key in the file.
         if selection.is_new(key) {
             info!(key, "recording a key");

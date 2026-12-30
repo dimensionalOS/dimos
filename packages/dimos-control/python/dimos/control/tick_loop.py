@@ -42,6 +42,7 @@ from dimos.control.task import (
     ResourceClaim,
     SensorStateSnapshot,
 )
+from dimos.core.clock import Clock
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
@@ -111,7 +112,9 @@ class TickLoop:
         publish_command_callback: Callable[[JointState], None] | None = None,
         connections: dict[str, ConnectionSource] | None = None,
         connection_command_callback: Callable[[str, dict[str, float]], None] | None = None,
+        clock: Clock | None = None,
     ) -> None:
+        self._clock = clock or Clock()
         self._tick_rate = tick_rate
         self._connections: dict[str, ConnectionSource] = (
             connections if connections is not None else {}
@@ -119,7 +122,7 @@ class TickLoop:
         self._connection_command_callback = connection_command_callback
         # Robots already told off for never reporting, so each is told off once.
         self._silence_logged: set[str] = set()
-        self._started_at = time.monotonic()
+        self._started_at = self._clock.now()
         self._hardware_lock = hardware_lock
         self._tasks = tasks
         self._task_lock = task_lock
@@ -161,7 +164,7 @@ class TickLoop:
             return
 
         self._stop_event.clear()
-        self._last_tick_time = time.perf_counter()
+        self._last_tick_time = self._clock.now() if self._clock.simulated else time.perf_counter()
         self._tick_count = 0
 
         self._tick_thread = threading.Thread(
@@ -175,12 +178,25 @@ class TickLoop:
     def stop(self) -> None:
         """Stop the tick loop."""
         self._stop_event.set()
+        self._clock.wake()
         if self._tick_thread and self._tick_thread.is_alive():
             self._tick_thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
         logger.info("TickLoop stopped")
 
     def _loop(self) -> None:
         """Main control loop - deterministic read → compute → arbitrate → write."""
+        if self._clock.simulated:
+            period = 1.0 / self._tick_rate
+            for tick in self._clock.ticks(period, self._stop_event):
+                if not self._tick_count:
+                    self._last_tick_time = tick - period
+                    self._started_at = tick
+                try:
+                    self._tick(tick)
+                except Exception:
+                    logger.exception("TickLoop tick error")
+            self._stop_event.set()
+            return
         period_ns = round(1_000_000_000 / self._tick_rate)
         next_tick_time = time.perf_counter_ns()
 
@@ -200,14 +216,20 @@ class TickLoop:
                 # Over a full period behind, reset the timer.
                 next_tick_time = time.perf_counter_ns()
 
-    def _tick(self) -> None:
+    def _tick(self, tick: float | None = None) -> None:
         """Single tick: read → compute → arbitrate → route → write."""
-        t_now = time.perf_counter()
+        t_now = (
+            tick
+            if tick is not None
+            else (self._clock.now() if self._clock.simulated else time.perf_counter())
+        )
         dt = t_now - self._last_tick_time
         self._last_tick_time = t_now
         self._tick_count += 1
 
         joint_states = self._read_all_joints()
+        if self._clock.simulated:
+            joint_states.timestamp = t_now
         state = CoordinatorState(
             joints=joint_states,
             t_now=t_now,
@@ -261,7 +283,7 @@ class TickLoop:
 
         A robot whose readings stopped keeps its last joints in the snapshot.
         """
-        snapshot = JointStateSnapshot(timestamp=time.time())
+        snapshot = JointStateSnapshot(timestamp=self._clock.time())
         with self._hardware_lock:
             for source in self._connections.values():
                 joints = source.read_joints()
@@ -403,7 +425,7 @@ class TickLoop:
         try:
             self._publish_command_callback(
                 JointState(
-                    ts=time.time(),
+                    ts=self._clock.time(),
                     frame_id=self._frame_id,
                     name=list(positions),
                     position=list(positions.values()),
@@ -427,7 +449,7 @@ class TickLoop:
         publish = self._connection_command_callback
         if publish is None:
             return
-        now = time.monotonic()
+        now = self._clock.now()
         positions: dict[str, float] = {}
         with self._hardware_lock:
             for name, source in self._connections.items():

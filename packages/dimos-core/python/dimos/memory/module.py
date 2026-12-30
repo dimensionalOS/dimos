@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 import inspect
+import math
 from pathlib import Path
 import sqlite3
 import time
@@ -34,6 +35,7 @@ from dimos.core.stream import In
 from dimos.memory.store.null import NullStore
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.stream import Stream
+from dimos.memory.timestamps import observation_time
 from dimos.memory.type.recording import OnExisting
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.utils.data import backup_file, writable_data_path
@@ -137,8 +139,11 @@ class StreamModule(Module, Generic[TIn, TOut]):
 
         stream: Stream[TIn] = store.stream(in_name, in_port.type)
 
-        # we push input into the stream
-        self.register_disposable(Disposable(in_port.subscribe(stream.append)))
+        # Stream.append defaults to Unix time. Keep the acquisition stamp through transforms.
+        def append(msg: TIn) -> None:
+            stream.append(msg, ts=observation_time(msg, self._module_clock))
+
+        self.register_disposable(Disposable(in_port.subscribe(append)))
 
         # and we push stream output to the output port
         self.register_disposable(stream_to_port(self._apply_pipeline(stream.live()), out_port))
@@ -339,9 +344,8 @@ class Recorder(MemoryModule):
         and registers the subscription for cleanup on stop().
         """
 
-        async def on_msg(stamped: tuple[float, Any]) -> None:
-            recv_ts, msg = stamped
-            ts = self._resolve_ts(name, msg)
+        async def on_msg(stamped: tuple[float, float, Any]) -> None:
+            recv_ts, ts, msg = stamped
             pose = await self._resolve_pose(name, msg, ts)
             if not pose and name not in self.config.poseless_streams:
                 logger.warning(
@@ -352,9 +356,25 @@ class Recorder(MemoryModule):
                 )
             stream.append(msg, ts=ts, pose=pose, tags={"reception_ts": recv_ts})
 
-        # Stamp arrival time before the coalescing dispatch queue.
-        stamped = input_topic.pure_observable().pipe(ops.map(lambda msg: (time.time(), msg)))
-        self.process_observable(stamped, on_msg)
+        def stamp(msg: Any) -> tuple[float, float, Any] | None:
+            # Capture before dispatch. Only reception_ts is host latency metadata.
+            try:
+                received = time.time()
+                ts = self._resolve_ts(name, msg)
+                if not math.isfinite(ts):
+                    raise ValueError("Non-finite recording timestamp")
+                return received, ts, msg
+            except Exception:
+                # An exception escaping an Rx operator terminates this subscription.
+                logger.exception("Skipping message with invalid timestamp on %s", name)
+                return None
+
+        stamped = input_topic.pure_observable().pipe(
+            ops.map(stamp), ops.filter(lambda item: item is not None)
+        )
+        # A start and stop can arrive in one tick before the async loop runs.
+        # Keep both by default and let high-rate streams choose a larger buffer.
+        self.process_observable(stamped, on_msg, queue_depth=self.input_queue_depths.get(name, 2))
 
     def _prepare_streams(self) -> None:
         """On APPEND, drop the streams this recorder is about to (re)write — the
@@ -370,7 +390,7 @@ class Recorder(MemoryModule):
 
     def _resolve_ts(self, name: str, msg: Any) -> float:
         """Timestamp to record *msg* at. Override to re-base onto another clock."""
-        return getattr(msg, "ts", None) or time.time()
+        return observation_time(msg, self._module_clock)
 
     async def _resolve_pose(self, name: str, msg: Any, ts: float) -> Pose | None:
         """Pose to anchor *msg* with.
@@ -411,7 +431,11 @@ class Recorder(MemoryModule):
         def on_tf(msg: TFMessage) -> None:
             try:
                 for transform in msg.transforms:
-                    tf_stream.append(TFMessage(transform), ts=transform.ts, pose=None)
+                    tf_stream.append(
+                        TFMessage(transform),
+                        ts=observation_time(transform, self._module_clock),
+                        pose=None,
+                    )
             except sqlite3.ProgrammingError:
                 # A late LCM callback raced teardown and hit the closed store.
                 pass

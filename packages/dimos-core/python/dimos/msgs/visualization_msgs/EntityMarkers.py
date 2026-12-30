@@ -70,7 +70,7 @@ class EntityMarkers(Timestamped):
         ts: float | None = None,
     ) -> None:
         self.markers: list[Marker] = markers or []
-        self.ts: float = ts or time.time()
+        self.ts: float = time.time() if ts is None else ts
 
     # -- LCM serialization (JSON payload) --
 

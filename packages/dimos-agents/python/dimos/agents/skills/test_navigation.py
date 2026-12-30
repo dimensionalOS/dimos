@@ -21,7 +21,6 @@ import pytest
 
 pytest.importorskip("dimos.registry.models", reason="dimos-models is not installed")
 
-from dimos.agents.skills import navigation
 from dimos.agents.skills.navigation import NavigationSkillContainer
 from dimos.core.core import rpc
 from dimos.core.module import Module
@@ -418,8 +417,7 @@ def test_object_tracking_timeout_reports_cancel_source(container, mocker):
     tracker.track.return_value = {"status": "tracking_started"}
     mocker.patch.object(container, "_object_tracking", tracker)
     mocker.patch.object(container, "_get_bbox_for_current_frame", return_value=[16, 16, 48, 48])
-    clock = mocker.patch.object(navigation, "time")
-    clock.time.side_effect = [0.0, 31.0]
+    mocker.patch.object(container.clock, "now", side_effect=[0.0, 31.0])
 
     assert container._navigate_to_object("chair") is None
 

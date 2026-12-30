@@ -26,8 +26,9 @@ from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig,
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.description import joint_paths
+from dimos.sim2.projection import sample_time_ns
 from dimos.sim2.sensors.sampling import Acquisition
-from dimos.sim2.state import entity_paths, wall_time_ns
+from dimos.sim2.state import entity_paths
 
 if TYPE_CHECKING:
     from dimos.core.coordination.blueprints import Blueprint
@@ -62,7 +63,7 @@ class SimHardwareModule(HardwareModule):
     async def handle_observations(self, sample: WorldState) -> None:
         if not self._tf_acquisition.due(sample.header):
             return
-        stamp = wall_time_ns(sample) / 1e9
+        stamp = sample_time_ns(sample, self.clock.simulated) / 1e9
         paths = entity_paths(sample)
         q = {paths[j.entity_id]: j.position for j in sample.joints}
         positions = {name: q[path] for name, path in self._joint_paths.items() if path in q}

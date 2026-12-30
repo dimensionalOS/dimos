@@ -65,17 +65,18 @@ class VoxelGrid:
         if show_startup_log:
             logger.info(f"VoxelGrid using device: {device if use_cuda else 'CPU:0 (packed-numpy)'}")
 
-        self._latest_frame_ts: float = 0.0
+        self._latest_frame_ts: float | None = None
         self._disposed = False
 
     def _check_disposed(self) -> None:
         if self._disposed:
             raise RuntimeError("VoxelGrid has been disposed and cannot be used")
 
-    def add_frame(self, frame: PointCloud2) -> None:
+    def add_frame(self, frame: PointCloud2, *, observation_ts: float | None = None) -> None:
         self._check_disposed()
-        if frame.ts is not None:
-            self._latest_frame_ts = frame.ts
+        stamp = frame.ts if frame.ts is not None else observation_ts
+        if stamp is not None:
+            self._latest_frame_ts = stamp
 
         self._impl.add_frame(frame)
         self.get_global_pointcloud.invalidate_cache(self)
@@ -87,7 +88,7 @@ class VoxelGrid:
         return PointCloud2(
             ensure_legacy_pcd(self.get_global_pointcloud()),
             frame_id=self._frame_id,
-            ts=self._latest_frame_ts if self._latest_frame_ts else time.time(),
+            ts=self._latest_frame_ts if self._latest_frame_ts is not None else time.time(),
         )
 
     @simple_mcache

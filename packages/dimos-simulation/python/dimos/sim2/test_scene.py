@@ -405,8 +405,12 @@ def test_a_robot_is_placed_only_where_it_fits_its_spawn_point(
 
 
 # Office 555's scene is LFS, over the hosted runner's pull cap.
+@pytest.mark.parametrize("use_sim_time", [False, True])
 def test_viewer_pose_samples_only_declared_scene_objects_and_repeats_still_ones(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+    use_sim_time: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
 ) -> None:
     path = tmp_path / "objects.usda"
     path.write_text(_room(_spot("spot", "0, 3, 0")))
@@ -418,7 +422,7 @@ def test_viewer_pose_samples_only_declared_scene_objects_and_repeats_still_ones(
     request.addfinalizer(sim.stop)
     capture = Mock()
     monkeypatch.setattr(sim.scene_object_poses, "publish", capture)
-    world = DeviceState()
+    world = DeviceState(use_sim_time=use_sim_time)
     bodies = {name: (0.2, 0.3, 0.4, 0, 0, 0.6, 0.8) for name in ("desk", "unknown", "main/desk")}
     sim._pose_timer = Acquisition(sim.config.object_pose_rate_hz)
     world.on_frame(sim._publish_scene_objects)
@@ -434,7 +438,7 @@ def test_viewer_pose_samples_only_declared_scene_objects_and_repeats_still_ones(
     assert len(poses) == 1
     pose = poses[0]
     assert (pose.frame_id, pose.child_frame_id) == ("room", "room/desk")
-    assert pose.ts == world.ts / 1e9 == 0.95
+    assert pose.ts == world.ts / 1e9 == (1.04 if use_sim_time else 0.95)
     assert pose.translation.x == 0.2 and pose.rotation.z == 0.6 and pose.rotation.w == 0.8
     world.apply(acquisition(1.08, bodies, robots=("desk",)))
     assert not sim._object_transforms(world)

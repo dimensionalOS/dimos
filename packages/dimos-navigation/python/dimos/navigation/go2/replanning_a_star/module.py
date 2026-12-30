@@ -67,8 +67,10 @@ class ReplanningAStarPlanner(Module, NavigationInterface):
             robot_width=self.config.robot_width,
             robot_rotation_diameter=self.config.robot_rotation_diameter,
             nerf_speed=self.config.nerf_speed,
-            simulation=bool(self.config.g.simulation),
+            simulation=self.clock.simulated or bool(self.config.g.simulation),
+            clock=self.clock if self.clock.simulated else None,
         )
+        self.clock.on_reset(self._planner.reset_episode)
 
     @rpc
     def start(self) -> None:

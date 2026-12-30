@@ -649,6 +649,10 @@ class McapStore(Store):
     def list_streams(self) -> list[str]:
         return sorted((set(self._available) | set(self._streams)) - set(self._ambiguous))
 
+    def recorded_topic(self, name: str) -> str:
+        wire = _dimos_wire(self._stream_topic[name])
+        return wire[0] if wire else name
+
     def ambiguous_streams(self) -> dict[str, str]:
         """Stream names two topics fold to (name -> error), left out of :meth:`list_streams`."""
         return dict(self._ambiguous)

@@ -311,12 +311,12 @@ class MujocoBackend:
             )
         ]
 
-    def read_cbor_observations(self, acquired_at_wall_ns: int) -> list[CborObservation]:
+    def read_cbor_observations(self, stamp_ns: int) -> list[CborObservation]:
         if self._mounted is None:
             return []
-        return self._mounted.observations(self.data, acquired_at_wall_ns)
+        return self._mounted.observations(self.data, stamp_ns)
 
-    def frame(self) -> WorldState:
+    def frame(self, *, use_sim_time: bool = False) -> WorldState:
         """Capture a complete acquisition for a stepped evaluation."""
         if not self._offline:
             raise RuntimeError("live snapshots belong to SimModule")
@@ -328,7 +328,9 @@ class MujocoBackend:
         )
         # A stepped evaluation may supply a deterministic wall clock.
         stamp = None if self.wall_origin_ns is None else self.wall_origin_ns + header.time_ns
-        self._last_frame = capture(self, header, self._revision, acquired_at_wall_ns=stamp)
+        self._last_frame = capture(
+            self, header, self._revision, acquired_at_wall_ns=stamp, use_sim_time=use_sim_time
+        )
         return self._last_frame
 
     def snapshot(self) -> WorldState:

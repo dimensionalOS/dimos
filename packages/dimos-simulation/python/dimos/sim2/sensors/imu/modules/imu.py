@@ -15,7 +15,7 @@
 """Mounted IMU measurement from physical motion, independent of the physics engine."""
 
 from dataclasses import replace
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -66,6 +66,9 @@ class ImuModuleConfig(SimHardwareConfig):
 
 
 class SimImuModule(SimHardwareModule):
+    # Preserve 40 ms of 200 Hz observations when the worker wakes up late.
+    input_queue_depths: ClassVar[dict[str, int]] = {"observations": 8}
+
     _simulation: SimModule
     config: ImuModuleConfig
     observations: In[WorldState]
@@ -137,5 +140,5 @@ class SimImuModule(SimHardwareModule):
         if sample is not None:
             if self.config.publish_sim_time:
                 self.sim_imu.publish(sample)
-            self.imu.publish(public_measurement(truth, sample))
+            self.imu.publish(public_measurement(truth, sample, use_sim_time=self.clock.simulated))
             self._publication_rate.published()

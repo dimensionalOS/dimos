@@ -242,6 +242,8 @@ class GpuLidarSweep(LidarSweep):
         )
         native = gpu_ray_scene_native()
         step = native.POINT_STEP
+        if self.use_sim_time:
+            return PackedPointCloud2(data, step, sensor.frame_id, start / 1e9), None
         # Map the retained returns through exactly the same acquisition stamps
         # as the CPU path. Leave the other packed fields on the fast path.
         field = next(offset for name, offset, _ in native.POINT_FIELDS if name == "offset_time")

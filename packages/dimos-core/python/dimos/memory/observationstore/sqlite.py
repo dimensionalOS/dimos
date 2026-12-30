@@ -173,6 +173,9 @@ def _compile_query(
             raise ValueError(f"Invalid order_field: {query.order_field!r}")
         direction = "DESC" if query.order_desc else "ASC"
         sql += f" ORDER BY {prefix}{query.order_field} {direction}"
+        if query.order_field == "ts":
+            # Events received in the same physics tick retain arrival order.
+            sql += f", {prefix}id {direction}"
     else:
         sql += f" ORDER BY {prefix}id ASC"
 

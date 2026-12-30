@@ -106,10 +106,11 @@ struct Submission {
 
 impl RecorderHandle {
     pub fn record(&self, stream: Arc<StreamConfig>, data: &[u8]) {
-        self.record_owned(stream, data.to_vec());
+        self.record_owned(stream, data.to_vec(), None);
     }
 
-    fn record_owned(&self, stream: Arc<StreamConfig>, data: Vec<u8>) {
+    fn record_owned(&self, stream: Arc<StreamConfig>, data: Vec<u8>, sim_time: Option<f64>) {
+        let reception_ts = wall_time();
         let Some(Submission {
             pool,
             sender,
@@ -126,12 +127,12 @@ impl RecorderHandle {
             return;
         }
         let sequence = self.sequence.fetch_add(1, Ordering::Relaxed);
-        let reception_ts = wall_time();
         pool.spawn_fifo(move || {
-            let observations =
-                catch_unwind(AssertUnwindSafe(|| process(&stream, &data, reception_ts)))
-                    .map_err(|_| "encoding task panicked".to_string())
-                    .and_then(|result| result.map_err(|error| format!("{error:#}")));
+            let observations = catch_unwind(AssertUnwindSafe(|| {
+                process(&stream, &data, reception_ts, sim_time)
+            }))
+            .map_err(|_| "encoding task panicked".to_string())
+            .and_then(|result| result.map_err(|error| format!("{error:#}")));
             let _ = sender.send(EncodedBatch {
                 sequence,
                 stream,
@@ -245,8 +246,9 @@ fn process(
     stream: &StreamConfig,
     data: &[u8],
     reception_ts: f64,
+    sim_time: Option<f64>,
 ) -> Result<Vec<StoredObservation>> {
-    decoding::decode(stream, data, reception_ts)?
+    decoding::decode(stream, data, reception_ts, sim_time)?
         .into_iter()
         .map(|observation| encoding::encode(stream, observation))
         .collect()
@@ -266,6 +268,7 @@ struct RecorderInput {
 
 /// Dynamically configured native recorder run by the standard DimOS module runtime.
 pub struct MemoryRecorder {
+    clock: dimos_module::time::Clock,
     engine: Option<RecorderEngine>,
     inputs: Vec<RecorderInput>,
     forwarders: JoinSet<()>,
@@ -309,6 +312,7 @@ impl Module for MemoryRecorder {
             })
             .collect();
         Self {
+            clock: builder.clock(),
             engine,
             inputs,
             forwarders: JoinSet::new(),
@@ -323,10 +327,12 @@ impl Module for MemoryRecorder {
         let handle = engine.handle();
         for RecorderInput { stream, mut input } in self.inputs.drain(..) {
             let handle = handle.clone();
+            let clock = self.clock.clone();
             self.forwarders.spawn(async move {
                 while let Some(data) = input.recv().await {
                     let stream = Arc::clone(&stream);
-                    tokio::task::block_in_place(|| handle.record_owned(stream, data));
+                    let sim_time = clock.is_simulated().then(|| clock.seconds());
+                    tokio::task::block_in_place(|| handle.record_owned(stream, data, sim_time));
                 }
             });
         }
@@ -519,7 +525,7 @@ mod tests {
         };
 
         let stream = typed_stream("camera", IMAGE_PAYLOAD_TYPE, Codec::Jpeg);
-        let observations = process(&stream, &image.encode(), 100.0).unwrap();
+        let observations = process(&stream, &image.encode(), 100.0, None).unwrap();
         let decoded = Image::decode(&observations[0].data).unwrap();
 
         assert_eq!(observations[0].ts, 12.000_000_034);
@@ -543,7 +549,7 @@ mod tests {
         let stream = stream("tf", Codec::Lcm, true);
         let data = message.encode();
 
-        let observations = process(&stream, &data, 100.0).unwrap();
+        let observations = process(&stream, &data, 100.0, None).unwrap();
 
         assert_eq!(observations.len(), 2);
         assert_eq!(observations[0].ts, 10.000_000_005);
@@ -571,7 +577,7 @@ mod tests {
             json_schema: None,
         });
 
-        let observations = decoding::decode(&stream, &message.encode(), 100.0).unwrap();
+        let observations = decoding::decode(&stream, &message.encode(), 100.0, None).unwrap();
         assert_eq!(observations[0].ts, 42.000_000_025);
     }
 
@@ -591,7 +597,7 @@ mod tests {
         };
         let stream = typed_stream("camera", IMAGE_PAYLOAD_TYPE, Codec::Lcm);
 
-        let observations = process(&stream, &image.encode(), 100.0).unwrap();
+        let observations = process(&stream, &image.encode(), 100.0, None).unwrap();
 
         assert_eq!(observations.len(), 1);
         assert_eq!(observations[0].ts, 42.000_000_025);
@@ -826,7 +832,7 @@ mod tests {
             timestamp_field: Some("sent".into()),
             json_schema: Some(schema.clone()),
         });
-        let mut encoded = process(&stream, &message.encode(), 13.0).unwrap();
+        let mut encoded = process(&stream, &message.encode(), 13.0, None).unwrap();
         let stored = encoded.pop().unwrap();
         assert_eq!(stored.data, text.as_bytes());
         let observations = [Observation {

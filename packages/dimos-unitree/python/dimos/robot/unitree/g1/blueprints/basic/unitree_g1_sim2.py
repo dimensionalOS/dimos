@@ -58,9 +58,9 @@ LIDAR = LidarConfig(
 )
 
 
-_imu = SimImuModule.attach(
-    G1Desk.mounts.imu_mount, instance_name="imu", sensor=IMU, publish_sim_time=True
-).remappings([(SimImuModule, "imu", "imu"), (SimImuModule, "sim_imu", "sim_imu")])
+_imu = SimImuModule.attach(G1Desk.mounts.imu_mount, instance_name="imu", sensor=IMU).remappings(
+    [(SimImuModule, "imu", "imu")]
+)
 _camera = SimCameraModule.attach(G1Desk.mounts.camera_mount, instance_name="camera", sensor=CAMERA)
 _lidar = SimLidarModule.attach(
     G1Desk.mounts.lidar_mount,
@@ -83,9 +83,9 @@ unitree_g1_sim2 = autoconnect(
         backend=MujocoBackend,
         observation_hz=200,
     ),
-    SimJointEncoderModule.blueprint(sensor=ENCODERS, publish_sim_time=True),
+    SimJointEncoderModule.blueprint(sensor=ENCODERS),
     VoxelGridMapper.blueprint(
         device="CPU:0", carve_columns=False, block_count=100_000, emit_every=5
     ).remappings([(VoxelGridMapper, "lidar", "pointcloud")]),
     G1PolicyModule.blueprint(),
-).global_config(viewer="none", transport="zenoh", n_workers=8)
+).global_config(use_sim_time=True, viewer="none", transport="zenoh", n_workers=8)

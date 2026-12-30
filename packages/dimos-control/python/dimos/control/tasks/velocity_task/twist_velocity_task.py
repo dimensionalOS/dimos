@@ -79,6 +79,7 @@ def create_task(cfg: Any) -> TwistVelocityTask:
             priority=cfg.priority,
             timeout=params.timeout,
             zero_on_timeout=params.zero_on_timeout,
+            live_input=params.live_input,
         ),
         axes=params.axes,
     )

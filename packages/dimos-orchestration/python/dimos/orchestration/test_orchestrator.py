@@ -32,13 +32,22 @@ from dimos.core.rpc_client import ModuleProxyProtocol, RPCClient
 from dimos.core.stream import In, Out
 from dimos.msgs.raw.actionlib_msgs.GoalID import GoalID
 from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.std_msgs.Bool import Bool
 from dimos.msgs.std_msgs.String import String
 from dimos.orchestration import engine
 from dimos.orchestration.binding import Deployed, bind, resolve
-from dimos.orchestration.engine import Call, ReturnItem, SendCancel, SendStart, StreamItem
+from dimos.orchestration.engine import (
+    AfterTimer,
+    Call,
+    CancelDeadline,
+    ReturnItem,
+    SendCancel,
+    SendStart,
+    StreamItem,
+)
 from dimos.orchestration.loader import load_and_check
-from dimos.orchestration.orchestrator import Orchestrator
+from dimos.orchestration.orchestrator import Orchestrator, _remaining
 from dimos.utils.testing.waiting import wait_until
 
 JOB = """\
@@ -647,3 +656,84 @@ def test_the_state_stream_has_each_fault(
     assert heard[-1]["handled"] == handled
     assert heard[-1]["fault"] == fault
     assert heard[-1]["active"] == []
+
+
+def test_only_cancellation_counts_down_while_the_graph_is_paused() -> None:
+    after = AfterTimer("work", 4.0, 0)
+    cancel = CancelDeadline("work", 2.0, 1)
+    deadlines = {cancel: 102.0}
+    assert _remaining(after, 0.0, 101.9, deadlines) == 4.0
+    assert _remaining(cancel, 0.0, 101.9, deadlines) == pytest.approx(0.1)
+    assert _remaining(cancel, 4.0, 101.9, deadlines) == pytest.approx(0.1)
+
+
+def test_after_transition_wakes_on_its_simulation_tick(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    job = """
+root = "Job"
+[[node]]
+name = "Job"
+children = ["Waiting", "Finished"]
+initial = "Waiting"
+[[node]]
+name = "Waiting"
+[[node.transition]]
+after = 4.0
+goto = "Finished"
+[[node]]
+name = "Finished"
+[[node.transition]]
+after = 1.0
+goto = "Waiting"
+"""
+    orchestrator = Orchestrator(file=_written(tmp_path, job), use_sim_time=True)
+    heard = _heard(orchestrator)
+    waiting = threading.Event()
+    wait = orchestrator._wake.wait
+
+    def waiting_for_tick(timeout: float | None = None) -> bool:
+        waiting.set()
+        return wait(timeout)
+
+    mocker.patch.object(orchestrator._wake, "wait", side_effect=waiting_for_tick)
+    try:
+        orchestrator.start()
+        orchestrator.clock.advance(SampleHeader(source_id=1, time_ns=0, sequence=0))
+        assert waiting.wait(2)
+        assert heard[-1]["active"] == ["Job", "Waiting"]
+        waiting.clear()
+        orchestrator.clock.advance(SampleHeader(source_id=1, time_ns=3_999_000_000, sequence=1))
+        assert waiting.wait(2)
+        assert heard[-1]["active"] == ["Job", "Waiting"]
+        orchestrator.clock.advance(SampleHeader(source_id=1, time_ns=4_000_000_000, sequence=2))
+        wait_until(lambda: heard[-1]["active"] == ["Job", "Finished"], timeout=2)
+        assert heard[-1]["handled"] == "after timer of Waiting"
+    finally:
+        orchestrator.stop()
+
+
+def test_state_request_uses_cancellation_deadline_from_published_step(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    orchestrator = Orchestrator(
+        file=_written(tmp_path, JOB), use_sim_time=True, cancel_deadline_s=2.0
+    )
+    checked = bind(load_and_check(orchestrator.config.file), _deployed())
+    heard = _heard(orchestrator)
+    host = mocker.patch("dimos.orchestration.orchestrator.time")
+    host.monotonic.return_value = 100.0
+    cancel = CancelDeadline("Going", 2.0, 1)
+    try:
+        orchestrator._running = True
+        orchestrator._perform([engine.SetTimer(cancel)])
+        orchestrator._publish(checked, engine.Runtime({}, timers=(cancel,)), 0.0, "startup", [])
+        host.monotonic.return_value = 101.9
+        orchestrator._on_state_request(Bool(True))
+        host.monotonic.return_value = 102.0
+        assert orchestrator._next() == engine.TimerItem(cancel)
+        orchestrator._perform([engine.ClearTimer(cancel)])
+        orchestrator._on_state_request(Bool(True))
+        assert [msg["timers"][0]["due_in_s"] for msg in heard] == pytest.approx([2.0, 0.1, 0.0])
+    finally:
+        orchestrator.stop()

@@ -37,19 +37,19 @@ logger = setup_logger()
 
 
 class SimSensorConfig(HardwareModuleConfig):
-    # Seconds a reading's stamp (the world time it read) may be off wall time and still go out; None is one sample period.
+    # Seconds a reading's stamp (the world time it read) may be behind the graph clock and still go out; None is one sample period.
     stamp_tolerance: float | None = None
 
 
 class SimSensor(HardwareModule):
-    """Stamps each reading with the world time it read, which is wall time when the world keeps up; a reading too far off it is not sent."""
+    """Stamp readings at acquisition and drop stale samples in the selected clock."""
 
     world: SimulatedWorldSpec
     observations: In[WorldState]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        # The streams whose last reading was too far off wall time, warned about once until one is not.
+        # The streams whose last reading was too far behind the graph clock, warned about once until one is not.
         self._late: set[str] = set()
 
     @classmethod
@@ -75,20 +75,20 @@ class SimSensor(HardwareModule):
             self.tf.publish(TFMessage(*transforms))
 
     def on_time(self, stream: str, stamp: float, period: float, tolerance: float | None) -> bool:
-        """Whether a ``stream`` reading stamped ``stamp`` is within ``tolerance`` (None: ``period``) of wall time: one that is not, the real sensor would have missed."""
-        off = time.time() - stamp
+        """Drop stale readings in their own time domain. A tick may arrive after a frame."""
+        off = max(0.0, self.time() - stamp) if self.clock.simulated else time.time() - stamp
         if abs(off) <= (period if tolerance is None else tolerance):
             self._late.discard(stream)
             return True
         if stream not in self._late:
             self._late.add(stream)
             logger.warning(
-                f"{self.frame_id} {stream}: the world is {off:.3f} s off wall time, so its readings are dropped until it is back"
+                f"{self.frame_id} {stream}: the world is {off:.3f} s behind the graph clock, so its readings are dropped until it is back"
             )
         return False
 
     def mirror_world(self) -> DeviceState:
-        world = DeviceState()
+        world = DeviceState(use_sim_time=self.clock.simulated)
         self.register_disposable(
             Disposable(world.subscribe(self.observations, self.world.snapshot))
         )

@@ -117,7 +117,7 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         sensor = replace(self.config.sensor, frame_id=self.tf_frames[self.config.sensor.frame_id])
-        self._sweep = self.sweep_type(sensor, self.count)
+        self._sweep = self.sweep_type(sensor, self.count, use_sim_time=self.clock.simulated)
         self._publication_rate = PublicationRate(self, "lidar", sensor.scan_hz)
 
     @rpc

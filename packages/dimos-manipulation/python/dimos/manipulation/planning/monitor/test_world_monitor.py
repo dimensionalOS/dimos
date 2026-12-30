@@ -656,7 +656,6 @@ def test_world_obstacle_monitor_rejects_invalid_add_and_handles_update_and_callb
 
 def test_world_obstacle_monitor_detection_add_update_and_stale_cleanup(
     mocker: MockerFixture,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     parent = world_monitor_module.WorldMonitor(MockMotionBackend("world"))
     parent.start_obstacle_monitor()
@@ -665,11 +664,7 @@ def test_world_obstacle_monitor_detection_add_update_and_stale_cleanup(
     add = mocker.patch.object(parent, "add_obstacle", return_value="first-id")
     update = mocker.patch.object(parent, "update_obstacle_pose")
     remove = mocker.patch.object(parent, "remove_obstacle", return_value=False)
-    timestamps = iter([1.0, 1.0, 1.0, 1.0, 1.0, 10.0])
-    monkeypatch.setattr(
-        "dimos.manipulation.planning.monitor.world_obstacle_monitor.time.time",
-        lambda: next(timestamps, 10.0),
-    )
+    mocker.patch.object(obstacle_monitor._clock, "now", side_effect=[1.0, 1.0, 10.0])
     center = SimpleNamespace(position=Vector3(1, 2, 3), orientation=Quaternion([0, 0, 0, 1]))
     bbox = SimpleNamespace(center=center, size=Vector3(1, 2, 3))
     detection = SimpleNamespace(id="det-1", bbox=bbox)

@@ -63,10 +63,15 @@ def property_row(entity: int, key: str, value: Any) -> CborObservation:
 T = TypeVar("T", bound=Timestamped)
 
 
-def public_measurement(sample: WorldState, measurement: T) -> T:
+def sample_time_ns(sample: WorldState, use_sim_time: bool) -> int:
+    """Select the stamp at acquisition, even if a worker processes the frame later."""
+    return int(sample.header.time_ns if use_sim_time else wall_time_ns(sample))
+
+
+def public_measurement(sample: WorldState, measurement: T, *, use_sim_time: bool = False) -> T:
     """Relabel a reading without changing the cached control sample or redrawing noise."""
     public = copy(measurement)
-    public.ts = wall_time_ns(sample) / 1e9
+    public.ts = sample_time_ns(sample, use_sim_time) / 1e9
     return public
 
 
@@ -89,7 +94,8 @@ def _resolve(future: asyncio.Future[None]) -> None:
 class DeviceState:
     """A read-only projection of body, IMU, joint and contact samples for mounted sensors."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, use_sim_time: bool = False) -> None:
+        self._use_sim_time = use_sim_time
         self.lock = RLock()
         self.frame = 0
         self.time = 0.0
@@ -177,7 +183,7 @@ class DeviceState:
                 or [j.entity_id for j in previous.joints] != [j.entity_id for j in packet.joints]
             ):
                 self._index(packet, layout)
-            stamp = wall_time_ns(packet)
+            stamp = sample_time_ns(packet, self._use_sim_time)
             self.time = stamp / 1e9
             self.ts = stamp
             self.frame = packet.header.sequence + 1

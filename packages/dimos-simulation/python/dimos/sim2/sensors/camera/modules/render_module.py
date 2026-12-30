@@ -28,11 +28,11 @@ from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.projection import sample_time_ns
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.camera.config import CameraConfig, CameraRenderer
 from dimos.sim2.sensors.poses import PoseSensorConfig, _PoseSensorModule
 from dimos.sim2.sensors.sampling import Acquisition
-from dimos.sim2.state import wall_time_ns
 
 
 class CameraRenderConfig(PoseSensorConfig):
@@ -122,7 +122,11 @@ class CameraRenderModule(_PoseSensorModule):
 
     def _fresh(self, names: tuple[str, ...], acquired: float) -> tuple[str, ...]:
         """Check both sides of GPU work. Pipeline startup can consume a whole period."""
-        age = abs(time.time() - acquired)
+        age = (
+            max(0.0, self.time() - acquired)
+            if self.clock.simulated
+            else abs(time.time() - acquired)
+        )
         fresh: list[str] = []
         for name in names:
             camera = self._cameras[name]
@@ -143,7 +147,7 @@ class CameraRenderModule(_PoseSensorModule):
         )
         if not due:
             return
-        stamp = wall_time_ns(sample) / 1e9
+        stamp = sample_time_ns(sample, self.clock.simulated) / 1e9
         due = self._fresh(due, stamp)
         if not due:
             return

@@ -52,7 +52,9 @@ pub(crate) fn decode(
     stream: &StreamConfig,
     data: &[u8],
     reception_ts: f64,
+    sim_time: Option<f64>,
 ) -> Result<Vec<DecodedObservation>> {
+    let fallback = sim_time.unwrap_or(reception_ts);
     if stream.codec == Codec::Json {
         anyhow::ensure!(
             stream.payload_type == "dimos.msgs.std_msgs.String.String",
@@ -70,7 +72,7 @@ pub(crate) fn decode(
             anyhow::ensure!(ts.is_finite(), "JSON timestamp must be finite");
             ts
         } else {
-            reception_ts
+            fallback
         };
         return Ok(vec![DecodedObservation {
             ts,
@@ -78,14 +80,15 @@ pub(crate) fn decode(
         }]);
     }
     if stream.is_tf() {
-        return decode_tf(data, reception_ts);
+        return decode_tf(data, fallback, sim_time.is_some());
     }
     if stream.payload_type == IMAGE_PAYLOAD_TYPE {
         let image = Image::decode(data).context("invalid LCM Image")?;
         let ts = header_timestamp(
             image.header.stamp.sec,
             image.header.stamp.nsec,
-            reception_ts,
+            fallback,
+            sim_time.is_some(),
         );
         return Ok(vec![DecodedObservation {
             ts,
@@ -93,14 +96,14 @@ pub(crate) fn decode(
         }]);
     }
 
-    let ts = source_timestamp(&stream.payload_type, data, reception_ts)?;
+    let ts = source_timestamp(&stream.payload_type, data, fallback, sim_time.is_some())?;
     Ok(vec![DecodedObservation {
         ts,
         payload: DecodedPayload::Lcm(data.to_vec()),
     }])
 }
 
-fn decode_tf(data: &[u8], reception_ts: f64) -> Result<Vec<DecodedObservation>> {
+fn decode_tf(data: &[u8], fallback: f64, simulated: bool) -> Result<Vec<DecodedObservation>> {
     let message = TFMessage::decode(data).context("invalid LCM TFMessage")?;
     Ok(message
         .transforms
@@ -109,7 +112,8 @@ fn decode_tf(data: &[u8], reception_ts: f64) -> Result<Vec<DecodedObservation>> 
             ts: header_timestamp(
                 transform.header.stamp.sec,
                 transform.header.stamp.nsec,
-                reception_ts,
+                fallback,
+                simulated,
             ),
             payload: DecodedPayload::Lcm(
                 TFMessage {
@@ -125,7 +129,12 @@ fn decode_tf(data: &[u8], reception_ts: f64) -> Result<Vec<DecodedObservation>> 
 ///
 /// Unknown LCM payloads remain opaque and use reception time, matching the
 /// Python recorder's fallback for messages without a ``ts`` attribute.
-fn source_timestamp(payload_type: &str, data: &[u8], reception_ts: f64) -> Result<f64> {
+fn source_timestamp(
+    payload_type: &str,
+    data: &[u8],
+    fallback: f64,
+    simulated: bool,
+) -> Result<f64> {
     macro_rules! stamped {
         ($message_type:ty) => {{
             let message = <$message_type>::decode(data)
@@ -134,6 +143,27 @@ fn source_timestamp(payload_type: &str, data: &[u8], reception_ts: f64) -> Resul
         }};
     }
 
+    const WORLD_STATE: &str = "dimos.msgs.raw.world_msgs.WorldState.WorldState";
+    if matches!(
+        payload_type,
+        "dimos.msgs.raw.world_msgs.SampleHeader.SampleHeader"
+            | WORLD_STATE
+            | "dimos.msgs.raw.world_msgs.SimActions.SimActions"
+    ) {
+        // Read the fixed prefix without deserializing body and joint arrays.
+        let mut body = data.get(8..).context("missing LCM fingerprint")?;
+        if payload_type == WORLD_STATE {
+            let stamp = dimos_module::lcm_msgs::std_msgs::Time::decode_one(&mut body)?;
+            if !simulated {
+                return Ok(header_timestamp(stamp.sec, stamp.nsec, fallback, false));
+            }
+        }
+        if simulated {
+            let header = dimos_module::lcm_msgs::world_msgs::SampleHeader::decode_one(&mut body)?;
+            return Ok(header.time_ns as f64 / 1e9);
+        }
+        return Ok(fallback);
+    }
     let (sec, nsec) = match payload_type {
         "dimos.msgs.geometry_msgs.PointStamped.PointStamped" => stamped!(PointStamped),
         "dimos.msgs.geometry_msgs.PoseStamped.PoseStamped" => stamped!(PoseStamped),
@@ -172,17 +202,17 @@ fn source_timestamp(payload_type: &str, data: &[u8], reception_ts: f64) -> Resul
         "dimos.msgs.geometry_msgs.Transform.Transform" => {
             let message = TFMessage::decode(data).context("invalid LCM TFMessage")?;
             let Some(transform) = message.transforms.first() else {
-                return Ok(reception_ts);
+                return Ok(fallback);
             };
             (transform.header.stamp.sec, transform.header.stamp.nsec)
         }
-        _ => return Ok(reception_ts),
+        _ => return Ok(fallback),
     };
-    Ok(header_timestamp(sec, nsec, reception_ts))
+    Ok(header_timestamp(sec, nsec, fallback, simulated))
 }
 
-pub(crate) fn header_timestamp(sec: i32, nsec: i32, fallback: f64) -> f64 {
-    if sec > 0 {
+fn header_timestamp(sec: i32, nsec: i32, fallback: f64, simulated: bool) -> f64 {
+    if (sec > 0 || (simulated && sec == 0)) && (0..1_000_000_000).contains(&nsec) {
         f64::from(sec) + f64::from(nsec) / 1_000_000_000.0
     } else {
         fallback
@@ -209,7 +239,7 @@ mod tests {
     fn json_codec_preserves_document_and_explicit_source_time() {
         let text = r#"{"sent":42.25,"label":"拿起积木","counter":2147483647}"#;
         let message = LcmString { data: text.into() };
-        let mut result = decode(&json_stream(Some("sent")), &message.encode(), 99.0).unwrap();
+        let mut result = decode(&json_stream(Some("sent")), &message.encode(), 99.0, None).unwrap();
         let obs = result.pop().unwrap();
         assert_eq!(obs.ts, 42.25);
         let DecodedPayload::Json(data) = obs.payload else {
@@ -217,16 +247,69 @@ mod tests {
         };
         assert_eq!(data, text.as_bytes());
         assert_eq!(
-            decode(&json_stream(None), &message.encode(), 99.0).unwrap()[0].ts,
+            decode(&json_stream(None), &message.encode(), 99.0, None).unwrap()[0].ts,
             99.0
         );
+    }
+
+    #[test]
+    fn simulated_source_and_receipt_times_stay_in_the_same_window() {
+        use dimos_module::lcm_msgs::world_msgs::{SimActions, WorldState};
+        let mut stream = json_stream(None);
+        stream.codec = Codec::Lcm;
+        let receipt = 1_800_000_000.0;
+        let sample = LcmString {
+            data: "event".into(),
+        };
+        assert_eq!(
+            decode(&stream, &sample.encode(), receipt, Some(0.1)).unwrap()[0].ts,
+            0.1
+        );
+        for ns in [0, 20_000_000] {
+            let mut state = WorldState::default();
+            state.header.time_ns = ns;
+            state.timestamp.sec = 1_700_000_000;
+            state.timestamp.nsec = 250_000_000;
+            stream.payload_type = "dimos.msgs.raw.world_msgs.WorldState.WorldState".into();
+            assert_eq!(
+                decode(&stream, &state.encode(), receipt, None).unwrap()[0].ts,
+                1_700_000_000.25
+            );
+            let actions = SimActions {
+                header: state.header.clone(),
+                ..Default::default()
+            };
+            let mut imu = Imu::default();
+            imu.header.stamp.nsec = ns as i32;
+            for (name, payload) in [
+                ("dimos.msgs.sensor_msgs.Imu.Imu", imu.encode()),
+                (
+                    "dimos.msgs.raw.world_msgs.SimActions.SimActions",
+                    actions.encode(),
+                ),
+                (
+                    "dimos.msgs.raw.world_msgs.SampleHeader.SampleHeader",
+                    state.header.encode(),
+                ),
+                (
+                    "dimos.msgs.raw.world_msgs.WorldState.WorldState",
+                    state.encode(),
+                ),
+            ] {
+                stream.payload_type = name.into();
+                assert_eq!(
+                    decode(&stream, &payload, receipt, Some(0.1)).unwrap()[0].ts,
+                    ns as f64 / 1e9
+                );
+            }
+        }
     }
 
     #[test]
     fn json_codec_rejects_malformed_or_invalid_explicit_time() {
         for data in ["not json", r#"{"sent":"42"}"#, "{}", r#"{"sent":NaN}"#] {
             let message = LcmString { data: data.into() };
-            assert!(decode(&json_stream(Some("sent")), &message.encode(), 99.0).is_err());
+            assert!(decode(&json_stream(Some("sent")), &message.encode(), 99.0, None).is_err());
         }
     }
 
@@ -236,7 +319,7 @@ mod tests {
         stream.codec = Codec::Lcm;
         for data in ["not json", r#"{"ts":42.25}"#] {
             let message = LcmString { data: data.into() };
-            let result = decode(&stream, &message.encode(), 99.0).unwrap();
+            let result = decode(&stream, &message.encode(), 99.0, None).unwrap();
             assert_eq!(result[0].ts, 99.0);
         }
     }

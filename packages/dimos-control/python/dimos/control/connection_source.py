@@ -43,6 +43,7 @@ from dimos.control.contract.convert import (
 from dimos.control.contract.keys import SEPARATOR, Interface, Key
 from dimos.control.contract.limits import Limits, limits as limits_of
 from dimos.control.task import ControlMode, JointStateSnapshot, MotorCommand
+from dimos.core.clock import Clock
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
@@ -152,7 +153,10 @@ class ConnectionSource:
         reading_timeout_s: float,
         *,
         zero_stiffness_joints: Collection[str] = (),
+        clock: Clock | None = None,
     ) -> None:
+        self._clock = clock or Clock()
+        self._clock.on_reset(self.drop_holds)
         robot = config.source
         if commands and not readings:
             raise ValueError(f"{robot!r} reports nothing; it needs a reading port")
@@ -239,7 +243,7 @@ class ConnectionSource:
         # The ports that have ever reported in full.
         self._heard: set[str] = set()
         self._received_at = 0.0
-        # When the last reading arrived, by time.monotonic().
+        # When the last reading arrived, in the selected clock.
         self._port_receipts: dict[str, float] = {}
         # Readings came back after stopping for longer than the timeout, or
         # after drop_holds. The tick loop drops the holds when it sees this.
@@ -317,7 +321,7 @@ class ConnectionSource:
         mine = {key: value for key, value in values.items() if key in self._port_keys[port]}
         if not mine:
             return
-        now = time.monotonic()
+        now = self._clock.now()
         with self._lock:
             latest, reported = self._latest, self._reported
             if self._restart or any(
@@ -338,7 +342,7 @@ class ConnectionSource:
                 self._heard.add(port)
             self._latest, self._reported = latest, reported
             self._port_receipts[port] = now
-            self._received_at = time.time()
+            self._received_at = self._clock.time()
 
     def drop_holds(self) -> None:
         """Send nothing until the robot reports again, then hold each joint
@@ -357,7 +361,7 @@ class ConnectionSource:
             now: The current ``time.monotonic()``, in seconds. Defaults to now.
         """
         if now is None:
-            now = time.monotonic()
+            now = self._clock.now()
         with self._lock:
             return len(self._reported) == len(self._needed) and all(
                 now - self._port_receipts[port] <= self._timeout for port in self._needed

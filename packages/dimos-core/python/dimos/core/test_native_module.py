@@ -383,6 +383,17 @@ def _launch(
     return native_launch_line(monkeypatch, transport, module_cls, **config_kwargs)
 
 
+@pytest.mark.parametrize("backend", ["lcm", "zenoh"])
+def test_launch_includes_the_resolved_clock_channel_only_when_enabled(monkeypatch, backend):
+    assert "clock" not in _launch(monkeypatch, backend)
+    launch = _launch(monkeypatch, backend, use_sim_time=True)
+    suffix = (
+        "/clock#world_msgs.SampleHeader" if backend == "lcm" else "clock/world_msgs.SampleHeader"
+    )
+    assert launch["clock"].endswith(suffix)
+    assert "use_sim_time" not in (launch["config"] or {})
+
+
 def test_the_launch_line_carries_the_session(monkeypatch) -> None:
     session = _launch(monkeypatch, "zenoh")["session"]
     assert session["mode"] == "peer"

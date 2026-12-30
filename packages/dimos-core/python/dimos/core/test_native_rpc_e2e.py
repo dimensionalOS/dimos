@@ -29,7 +29,9 @@ from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.core.global_config import global_config
 from dimos.core.module_events import ModuleEvent, ModuleEventWatcher
 from dimos.core.native_module import NativeModule, NativeModuleConfig, native_rpc
-from dimos.core.transport_factory import rpc_backend
+from dimos.core.transport_factory import make_transport, rpc_backend
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.utils.testing.waiting import wait_until
 
 pytestmark = pytest.mark.native_e2e
 
@@ -74,6 +76,9 @@ class Counter(NativeModule):
     def fail(self, message: str) -> None: ...
 
     @native_rpc
+    def clock_ns(self) -> int: ...
+
+    @native_rpc
     def started(self) -> bool: ...
 
 
@@ -104,6 +109,33 @@ def counter(transport: str, counter_binary: Path, stop_marker: Path) -> Iterator
             client.stop()
         yield module
     finally:
+        module.stop()
+
+
+def test_rust_clock_receives_python_ticks(
+    transport: str, counter_binary: Path, stop_marker: Path
+) -> None:
+    module = Counter(
+        executable=str(counter_binary),
+        stop_marker=str(stop_marker),
+        instance_name="clock-counter",
+        use_sim_time=True,
+    )
+    ticks = make_transport(module.config.g.clock_topic, SampleHeader, g=module.config.g)
+    try:
+        module.start()
+        assert module.clock_ns() == -1
+
+        def deliver(ns: int) -> bool:
+            ticks.broadcast(None, SampleHeader(source_id=1, time_ns=ns, sequence=ns))
+            return module.clock_ns() == ns
+
+        # A publisher can start before its peer has discovered it.
+        wait_until(lambda: deliver(0), timeout=5.0)
+        wait_until(lambda: deliver(42_000_000), timeout=5.0)
+        assert module.clock_ns() == 42_000_000
+    finally:
+        ticks.stop()
         module.stop()
 
 

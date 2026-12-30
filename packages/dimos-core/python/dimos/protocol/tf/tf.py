@@ -20,6 +20,7 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
+from dimos.core.clock import Clock
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
@@ -97,6 +98,18 @@ class MultiTBuffer:
         self.buffer_size = buffer_size
         self._cv = threading.Condition()
         self._has_received_transform = False
+        self._clock = Clock()
+
+    def bind_clock(self, clock: Clock) -> None:
+        self._clock = clock
+        if clock.simulated:
+            clock.on_reset(self._reset_history)
+
+    def _reset_history(self) -> None:
+        with self._cv:
+            self.buffers.clear()
+            self._has_received_transform = False
+            self._cv.notify_all()
 
     def receive_transform(self, *args: Transform) -> None:
         with self._cv:
@@ -141,7 +154,7 @@ class MultiTBuffer:
             return Transform(
                 frame_id=parent_frame,
                 child_frame_id=child_frame,
-                ts=time_point if time_point is not None else time.time(),
+                ts=time_point if time_point is not None else self._clock.time(),
             )
 
         # No explicit tolerance means "anything still buffered" — the buffer
@@ -226,7 +239,7 @@ class MultiTBuffer:
             # Replay may evict its cache or populate static buffers directly.
             log = logger.warning if self._has_received_transform or self.buffers else logger.debug
         log(
-            f"No direct transform found between '{parent_frame}' and '{child_frame}' at '{to_human_readable(time_point or time.time())}'"
+            f"No direct transform found between '{parent_frame}' and '{child_frame}' at '{to_human_readable(time_point if time_point is not None else self._clock.time())}'"
         )
         return result
 

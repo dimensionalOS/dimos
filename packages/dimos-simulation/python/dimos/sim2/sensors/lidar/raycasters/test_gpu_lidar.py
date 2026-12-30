@@ -188,7 +188,10 @@ class _Recorder:
 
 
 @pytest.mark.self_hosted  # MuJoCo's native USD importer and a GPU with ray queries.
-def test_the_gpu_renderer_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves(world, poses):
+@pytest.mark.parametrize("simulated", [False, True])
+def test_the_gpu_renderer_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves(
+    world, poses, simulated
+):
     sensor = LidarConfig(
         LIDAR_FRAME,
         pattern=partial(_DownwardAiry, 3),
@@ -197,10 +200,12 @@ def test_the_gpu_renderer_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves
         max_range=100.0,
         publish_truth=False,
     )
-    gpu = LidarRenderModule(lidars=("lidar",), lidar_backend="gpu")
+    gpu = LidarRenderModule(lidars=("lidar",), lidar_backend="gpu", use_sim_time=simulated)
     sent = _Recorder()
     gpu.add_lidar(sensor, sent, _Recorder(), "lidar")
-    cpu = SimLidarModule(scene=world, usd=world, sensor=sensor, raycaster=RaySceneRaycaster)
+    cpu = SimLidarModule(
+        scene=world, usd=world, sensor=sensor, raycaster=RaySceneRaycaster, use_sim_time=simulated
+    )
     modules = (gpu, cpu)
     for module in modules:
         module.open_sensor(world)
@@ -228,6 +233,7 @@ def test_the_gpu_renderer_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves
     assert cpu_scan is not None
     assert isinstance(gpu_scan, PackedPointCloud2)
     assert gpu_scan.frame_id == cpu_scan.frame_id and gpu_scan.ts == cpu_scan.ts
+    assert gpu_scan.ts == (0.0 if simulated else 4.0)
     assert len(cpu_scan.points_f32()) // 3 > 1000
     keys = [
         c.offset_times_u32().astype(np.int64) * 256 + c.lines_u8() for c in (gpu_scan, cpu_scan)

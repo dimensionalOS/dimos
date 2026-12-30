@@ -104,6 +104,8 @@ struct Shared {
 #[derive(Module)]
 #[module(setup = spawn_worker, teardown = stop_worker)]
 pub struct LocalPlanner {
+    #[clock]
+    clock: dimos_module::time::Clock,
     #[input(decode = PointCloud2::decode, handler = on_local_map)]
     local_map: Input<PointCloud2>,
 
@@ -133,6 +135,7 @@ impl LocalPlanner {
         let model = obstacles::load(&self.config.obstacle_model, &emb, self.config.step_cost)
             .expect("validated obstacle model name");
         let worker = Worker {
+            clock: self.clock.clone(),
             shared: Arc::clone(&self.shared),
             config: self.config.clone(),
             emb,
@@ -156,7 +159,7 @@ impl LocalPlanner {
         let mut s = self.shared.lock().expect("shared mutex");
         s.cloud = Some(Arc::new(msg));
         s.cloud_seq = s.cloud_seq.wrapping_add(1);
-        s.cloud_at = Some(Instant::now());
+        s.cloud_at = Some(self.clock.instant());
     }
 
     /// MLS emits an empty path when it finds no route; the next tick clears what was published.
@@ -305,8 +308,34 @@ pub fn plan_once(
     ground: &Plane,
     incumbent: Option<&[[f64; 3]]>,
 ) -> Path {
+    plan_at(
+        dimos_module::time::Clock::default().seconds(),
+        config,
+        emb,
+        model,
+        points,
+        pose,
+        approach,
+        heading,
+        ground,
+        incumbent,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_at(
+    t0: f64,
+    config: &Config,
+    emb: &Emb,
+    model: &dyn ObstacleModel,
+    points: &[[f32; 3]],
+    pose: (f64, f64, f64),
+    approach: &[[f64; 2]],
+    heading: Option<f64>,
+    ground: &Plane,
+    incumbent: Option<&[[f64; 3]]>,
+) -> Path {
     let started = Instant::now();
-    let t0 = msg::now_secs();
     // The model decides which returns are obstacles; the search only sees xy.
     let FieldPoints { hard, soft } = obstacles::field_points(model, points, ground);
     let seen = obstacles::ground_points(points, ground, emb.steppable);
@@ -372,6 +401,7 @@ pub fn plan_once(
 
 /// Owns the replan cadence and the publishing, off the dispatch loop.
 struct Worker {
+    clock: dimos_module::time::Clock,
     shared: Arc<Mutex<Shared>>,
     config: Config,
     emb: Emb,
@@ -392,8 +422,9 @@ struct Snapshot {
 
 impl Worker {
     async fn run(self) {
-        let mut ticker =
-            tokio::time::interval(Duration::from_secs_f64(1.0 / self.config.replan_hz));
+        let mut ticker = self
+            .clock
+            .interval(Duration::from_secs_f64(1.0 / self.config.replan_hz));
         // A tick lost to an overrunning replan is gone; a burst afterwards makes the next late.
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
@@ -408,7 +439,7 @@ impl Worker {
 
         loop {
             ticker.tick().await;
-            let now = Instant::now();
+            let now = self.clock.instant();
             let snap = self.snapshot(now);
             let pose = watch.get(
                 &self.tf,
@@ -442,7 +473,7 @@ impl Worker {
                     let held = hold_stub(
                         pose,
                         &self.config.world_frame,
-                        msg::now_secs(),
+                        self.clock.seconds(),
                         body_z.unwrap_or(0.0),
                     );
                     published = true;
@@ -453,8 +484,13 @@ impl Worker {
                     planned = None;
                     incumbent = None;
                     published = false;
-                    let empty =
-                        msg::build_path(&[], &[], msg::now_secs(), &self.config.world_frame, 0.0);
+                    let empty = msg::build_path(
+                        &[],
+                        &[],
+                        self.clock.seconds(),
+                        &self.config.world_frame,
+                        0.0,
+                    );
                     msg::publish(&self.path, &empty).await;
                 }
                 Tick::Plan => {
@@ -496,7 +532,8 @@ impl Worker {
                         let pts = self.points(&cloud, snap.cloud_seq, &mut points)?;
                         let body = body_z.unwrap_or(0.0);
                         let ground = ground::read(&pts, pose.0, pose.1, body, &self.emb);
-                        let path = plan_once(
+                        let path = plan_at(
+                            self.clock.seconds(),
                             &self.config,
                             &self.emb,
                             self.model.as_ref(),
@@ -510,8 +547,11 @@ impl Worker {
                         Some((path, ground.support))
                     });
                     if let Some((produced, support)) = produced {
-                        let floor =
-                            msg::build_cloud(&support, &self.config.world_frame, msg::now_secs());
+                        let floor = msg::build_cloud(
+                            &support,
+                            &self.config.world_frame,
+                            self.clock.seconds(),
+                        );
                         msg::publish(&self.ground_support, &floor).await;
                         planned = Some((snap.cloud_seq, goal, heading));
                         incumbent = Some(msg::path_states(&produced));

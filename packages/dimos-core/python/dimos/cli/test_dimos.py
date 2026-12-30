@@ -680,6 +680,26 @@ def test_rust_recording_starts_before_the_build_and_stops_after_the_run(
     assert "Recording finished: memory.mcap" in result.output
 
 
+def test_rust_recording_uses_the_blueprints_clock_topic(
+    stubbed_run: dict[str, Any], mocker: MockerFixture
+) -> None:
+    blueprint = autoconnect(RunModuleWithStream.blueprint()).global_config(
+        use_sim_time=True, clock_topic="sim/ticks"
+    )
+    mocker.patch.object(get_all_blueprints, "get_by_name_or_exit", return_value=blueprint)
+    start = mocker.patch.object(
+        rust_cli_recorder, "start_recorder", side_effect=lambda entry, **_: _attached(entry)
+    )
+    mocker.patch.object(rust_cli_recorder, "stop_recorder", return_value=True)
+    result = CliRunner().invoke(
+        main, ["--record", "mcap", "--record-topics", "sim_ticks", "run", "alpha"]
+    )
+    assert result.exit_code == 0, result.output
+    session = rust_cli_recorder.run_zenoh(start.call_args.args[0])
+    assert session is not None
+    assert session.clock_topic == "sim/ticks"
+
+
 def test_rust_record_topics_select_a_stream_by_the_topic_it_is_pinned_to(
     stubbed_run: dict[str, Any], mocker: MockerFixture
 ) -> None:

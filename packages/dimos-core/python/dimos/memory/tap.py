@@ -24,19 +24,24 @@ Poses are not resolved here; ``tf`` is recorded like any other stream and
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, closing, contextmanager
 import fnmatch
 import os
 from pathlib import Path
 import queue
+import re
 import threading
 import time
 from typing import TYPE_CHECKING, Any
 
 from dimos.constants import RECORDINGS_DIR
+from dimos.core.clock import Clock
 from dimos.core.global_config import global_config
+from dimos.core.transport_factory import make_transport
 from dimos.memory.codecs.base import codec_for
 from dimos.memory.store.sqlite import SqliteStore
+from dimos.memory.timestamps import observation_time
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -81,8 +86,16 @@ class TransportRecorder:
     stream carries: depth images are stored losslessly, colour images as JPEG.
     """
 
-    def __init__(self, store: SqliteStore, topics: str = "*", queue_size: int = 1000) -> None:
+    def __init__(
+        self,
+        store: SqliteStore,
+        topics: str = "*",
+        queue_size: int = 1000,
+        *,
+        clock: Clock | None = None,
+    ) -> None:
         self.store = store
+        self._clock = clock or Clock(global_config.use_sim_time)
         self._topics = topics
         self._queue: queue.Queue[tuple[str, type, Any, float] | None] = queue.Queue(queue_size)
         self._streams: dict[str, Stream[Any]] = {}
@@ -91,13 +104,24 @@ class TransportRecorder:
         self._writer.start()
 
     def _drain(self) -> None:
+        used: set[str] = set()
         while (item := self._queue.get()) is not None:
             name, stream_type, msg, ts = item
             try:
                 stream = self._streams.get(name)
                 if stream is None:
                     codec = codec_for(stream_type, sample=msg)
-                    stream = self.store.stream(name, stream_type, codec=codec)
+                    # SQL identifiers cannot contain a namespace separator. Retain the
+                    # wire name in the registry, even when two names have the same slug.
+                    identifier = re.sub(r"[^a-zA-Z0-9_]", "_", name.strip("/"))
+                    if not identifier or not identifier[0].isalpha():
+                        identifier = "stream_" + identifier
+                    while identifier.casefold() in used:
+                        identifier += "_"
+                    stream = self.store.stream(
+                        identifier, stream_type, codec=codec, recorded_topic=name
+                    )
+                    used.add(identifier.casefold())
                     self._streams[name] = stream
                 stream.append(msg, ts=ts)
             except Exception:
@@ -122,7 +146,11 @@ class TransportRecorder:
 
         def on_msg(msg: Any) -> None:
             try:
-                ts = getattr(msg, "ts", None) or time.time()
+                ts = observation_time(msg, self._clock)
+            except Exception:
+                logger.exception("--record: skipping invalid timestamp on %s", name)
+                return
+            try:
                 self._queue.put_nowait((name, stream_type, msg, ts))
             except queue.Full:
                 self.dropped += 1
@@ -144,24 +172,31 @@ def recording(coordinator: ModuleCoordinator) -> Iterator[None]:
         yield
         return
     transports = coordinator.transports
-    check_topics(global_config.record_topics, {n for n, _ in transports})
+    names = {n for n, _ in transports}
+    if global_config.use_sim_time:
+        names.add(global_config.clock_topic)
+    check_topics(global_config.record_topics, names)
 
     path = recording_dir() / "memory.db"
-    store = SqliteStore(path=str(path))
-    store.start()
-    recorder = TransportRecorder(store, global_config.record_topics)
-    unsubscribes: list[Callable[[], None]] = []
+    with ExitStack() as stack:
+        store = stack.enter_context(SqliteStore(path=str(path)))
+        clock = stack.enter_context(closing(Clock(global_config.use_sim_time)))
+        if clock.simulated:
+            # The clock is private to the graph and may be outside the topic filter.
+            ticks = make_transport(global_config.clock_topic, SampleHeader, g=global_config)
+            stack.callback(ticks.stop)
+            stack.callback(ticks.subscribe(clock.advance))
+        recorder = stack.enter_context(
+            closing(TransportRecorder(store, global_config.record_topics, clock=clock))
+        )
 
-    def tap_transport(name: str, payload_type: type, transport: Transport[Any]) -> None:
-        if (unsubscribe := recorder.tap(name, payload_type, transport)) is not None:
-            unsubscribes.append(unsubscribe)
+        def tap_transport(name: str, payload_type: type, transport: Transport[Any]) -> None:
+            if (unsubscribe := recorder.tap(name, payload_type, transport)) is not None:
+                stack.callback(unsubscribe)
 
-    try:
+        # Include the private clock in an all-topics recording for replay.
+        if clock.simulated and (global_config.clock_topic, SampleHeader) not in transports:
+            tap_transport(global_config.clock_topic, SampleHeader, ticks)
         with coordinator.observe_transports(tap_transport):
             logger.info("Recording to %s", path)
             yield
-    finally:
-        for unsubscribe in unsubscribes:
-            unsubscribe()
-        recorder.close()
-        store.stop()

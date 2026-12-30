@@ -591,6 +591,7 @@ class JointTrajectoryTask(BaseControlTask):
         if self._state == TrajectoryState.EXECUTING:
             progress, elapsed, remaining = self._active_run_status(t_now)
             return TrajectoryStatus(
+                timestamp=self.timestamp(t_now),
                 state=self._state,
                 progress=progress,
                 time_elapsed=elapsed,
@@ -598,6 +599,7 @@ class JointTrajectoryTask(BaseControlTask):
             )
         completed = self._state == TrajectoryState.COMPLETED
         return TrajectoryStatus(
+            timestamp=self.timestamp(t_now),
             state=self._state,
             progress=1.0 if completed else 0.0,
             time_elapsed=self._last_duration if completed else self._last_elapsed,

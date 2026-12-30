@@ -45,7 +45,10 @@ from dimos.memory.store.mcap import McapStore
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
+from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.protocol.service.zenoh_wire import make_zenoh_config
 from dimos.protocol.service.zenohservice import ZenohConfig
@@ -96,8 +99,13 @@ def _kill(process: subprocess.Popen[bytes]) -> None:
 
 
 @pytest.fixture
-def record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str], Recording]]:
+def record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> Iterator[Callable[[str], Recording]]:
     """Starts a recorder as ``dimos run`` does, on a run that is a child process."""
+    clock_topic = getattr(request, "param", None)
+    # The fixture synchronizes with the recorder via its per-key info logs.
+    monkeypatch.setenv("RUST_LOG", "info")
     monkeypatch.setattr(rust_cli_recorder, "RECORDINGS_DIR", tmp_path / "recordings")
     with ExitStack() as cleanup:
 
@@ -117,7 +125,7 @@ def record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable
                 started_at="2026-01-01T00:00:00+00:00",
                 log_dir=str(tmp_path / "logs"),
             )
-            save_run_zenoh(entry, RunZenoh(key_prefix, listening.to_wire()))
+            save_run_zenoh(entry, RunZenoh(key_prefix, listening.to_wire(), clock_topic))
             recorder = start_recorder(entry, file_name="memory.mcap", topics=topics)
             cleanup.callback(stop_recorder, recorder, force=True)
             dialer = ZenohConfig(
@@ -218,3 +226,36 @@ def test_records_only_the_streams_its_topics_name(record: Callable[[str], Record
 
     with McapStore(path=recorder.path) as store:
         assert set(store.list_streams()) == {"odom", "front_odom", "go2_odom"}
+
+
+@pytest.mark.parametrize("record", ["sim/ticks"], indirect=True)
+def test_filtered_clock_still_stamps_unstamped_mcap_events(
+    record: Callable[[str], Recording],
+) -> None:
+    reader = pytest.importorskip("mcap.reader")
+    recorder, _watched, session, prefix = record("imu,event")
+    ticks = f"{prefix}sim/ticks/world_msgs.SampleHeader"
+    imu = f"{prefix}imu/sensor_msgs.Imu"
+    event = f"{prefix}event/std_msgs.String"
+    for ns in (0, 20_000_000):
+        _publish(
+            session,
+            ticks,
+            [
+                SampleHeader(
+                    source_id=1, time_ns=ns + 5_000_000, sequence=ns + 5_000_000
+                ).lcm_encode()
+            ],
+        )
+        _publish(session, imu, [Imu(ts=ns / 1e9).lcm_encode()])
+    _publish(session, event, [String("event").lcm_encode()])
+    _wait_for_log(recorder, lambda text: _records(text, event), "a message on event")
+    assert stop_recorder(recorder)
+    with Path(recorder.path).open("rb") as file:
+        messages = list(reader.make_reader(file).iter_messages())
+    assert [(channel.topic, msg.publish_time) for _, channel, msg in messages] == [
+        ("dimos/imu/sensor_msgs.Imu", 0),
+        ("dimos/imu/sensor_msgs.Imu", 20_000_000),
+        ("dimos/event/std_msgs.String", 25_000_000),
+    ]
+    assert all(msg.log_time > 1_000_000_000_000_000_000 for _, _, msg in messages)

@@ -12,10 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from concurrent.futures import ThreadPoolExecutor
 from itertools import pairwise
 import math
 from queue import Queue
-from time import monotonic
+from time import monotonic, sleep
 
 import cbor2
 import pytest
@@ -37,6 +38,24 @@ def test_physics_advances_without_any_controller(make_sim):
     wait_until(lambda: sim.status()["time_ns"] >= start + 100_000_000, timeout=3)
     assert sim.status()["status"] == "running"
     assert sim.status()["accepted_commands"] == 0
+
+
+def test_pause_holds_physics_until_resume(make_sim, command):
+    sim = make_sim(use_sim_time=True)
+    sim.set_paused(True)
+    frozen = sim.inspect().header
+    assert sim.status()["paused"]
+    assert sim.status()["real_time_factor"] == 0
+    sim.set_playback_rate(0.35)
+    assert sim.status()["playback_rate"] == 0.35
+    sim.submit(command(frozen, ttl=0.1))
+    # Each inspect is a round trip through the owner thread, including while paused.
+    assert sim.inspect().header.time_ns == frozen.time_ns
+    assert sim.status()["accepted_commands"] == 0
+    sim.set_paused(False)
+    wait_until(lambda: sim.status()["expired_targets"] > 0, timeout=3)
+    assert sim.status()["accepted_commands"] == 1
+    assert sim.inspect().header.time_ns >= frozen.time_ns + 100_000_000
 
 
 def test_independent_controllers_in_one_burst_reach_physics(make_sim, command):
@@ -423,3 +442,28 @@ def test_invalid_action_is_rejected_before_it_can_reserve_a_future_slot(make_sim
     wait_until(lambda: sim.status()["rejected_commands"] == 1, timeout=2)
     assert sim.status()["accepted_commands"] == 0
     assert sim.status()["status"] == "running"
+
+
+def test_slow_pacing_allows_inspection_and_pause_between_steps(make_sim):
+    sim = make_sim(playback_rate=0.0003)
+    wait_until(lambda: sim.status()["time_ns"] > 0, timeout=2)
+    stamp = sim.inspect().header.time_ns
+    sim.set_paused(True)
+    assert sim.inspect().header.time_ns == stamp
+    sim.set_playback_rate(1.0)
+    sim.set_paused(False)
+    wait_until(lambda: sim.status()["time_ns"] > stamp, timeout=2)
+
+
+class SlowReadBackend(MujocoBackend):
+    def read_bodies(self):
+        sleep(0.002)
+        return super().read_bodies()
+
+
+def test_backlogged_inspections_yield_to_physics(make_sim):
+    sim = make_sim(backend_type=SlowReadBackend)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        stamps = list(pool.map(lambda _: sim.inspect().header.time_ns, range(60)))
+    # Inspect requests keep arriving faster than the backend can answer.
+    assert len(set(stamps)) > 2

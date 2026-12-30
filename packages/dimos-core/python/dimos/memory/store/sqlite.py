@@ -219,14 +219,17 @@ class SqliteStore(Store):
 
         # Persist to registry
         payload_module = f"{payload_type.__module__}.{payload_type.__qualname__}"
-        self._registry.put(
-            name,
-            self._serialize_backend(
-                backend, payload_module, config["observation_store"].config.page_size
-            ),
+        stored = self._serialize_backend(
+            backend, payload_module, config["observation_store"].config.page_size
         )
-
+        if "recorded_topic" in config:
+            stored["recorded_topic"] = config["recorded_topic"]
+        self._registry.put(name, stored)
         return backend
+
+    def recorded_topic(self, name: str) -> str:
+        stored = self._registry.get(name) or {}
+        return str(stored.get("recorded_topic", name))
 
     def list_streams(self) -> list[str]:
         db_names = set(self._registry.list_streams())

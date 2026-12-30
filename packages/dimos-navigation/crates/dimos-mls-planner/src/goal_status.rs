@@ -232,6 +232,7 @@ impl StatusReporter {
         }
     }
 
+    /// Retransmit the latest status even while motion and its progress deadline are paused.
     pub(crate) async fn heartbeat(self) {
         let mut tick = tokio::time::interval(STATUS_HEARTBEAT);
         loop {

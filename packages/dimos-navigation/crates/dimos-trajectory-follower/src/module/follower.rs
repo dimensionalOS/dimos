@@ -152,6 +152,8 @@ struct Shared {
 #[derive(Module)]
 #[module(setup = spawn_worker, teardown = stop_worker)]
 pub struct TrajectoryFollower {
+    #[clock]
+    clock: dimos_module::time::Clock,
     #[input(decode = Path::decode, handler = on_path)]
     path: Input<Path>,
 
@@ -174,6 +176,7 @@ pub struct TrajectoryFollower {
 impl TrajectoryFollower {
     async fn spawn_worker(&mut self) {
         let worker = Worker {
+            clock: self.clock.clone(),
             shared: Arc::clone(&self.shared),
             config: self.config.clone(),
             nav_cmd_vel: self.nav_cmd_vel.clone(),
@@ -205,7 +208,7 @@ impl TrajectoryFollower {
         let goal = goal_of(&path);
         let mut s = self.shared.lock().expect("shared mutex");
         s.path = Some(Arc::new(path));
-        s.path_at = Some(Instant::now());
+        s.path_at = Some(self.clock.instant());
         if let Some(goal) = goal {
             s.goals.push(goal);
         }
@@ -267,6 +270,7 @@ impl Gate {
 }
 
 struct Worker {
+    clock: dimos_module::time::Clock,
     shared: Arc<Mutex<Shared>>,
     config: Config,
     nav_cmd_vel: Output<Twist>,
@@ -282,8 +286,9 @@ struct Snapshot {
 
 impl Worker {
     async fn run(self) {
-        let mut ticker =
-            tokio::time::interval(Duration::from_secs_f64(1.0 / self.config.control_frequency));
+        let mut ticker = self
+            .clock
+            .interval(Duration::from_secs_f64(1.0 / self.config.control_frequency));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
         let hinted = emb::hinted_params(&self.config.embodiment);
@@ -293,7 +298,7 @@ impl Worker {
 
         loop {
             ticker.tick().await;
-            let now = Instant::now();
+            let now = self.clock.instant();
             let snap = self.snapshot(now);
             for goal in &snap.goals {
                 latch.set_goal(*goal);

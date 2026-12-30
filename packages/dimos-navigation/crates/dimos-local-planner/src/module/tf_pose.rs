@@ -14,7 +14,7 @@
 
 //! The base pose off tf per tick: rust twin of `dimos/navigation/tf_pose.py::TfPose`.
 //! tf carries `odom -> base_link` (e.g. Point-LIO's `odom -> mid360_link` plus the
-//! static mounts). The deadman is on our clock, keyed by the edge's stamp.
+//! static mounts). The edge's stamp identifies updates. Its age uses the worker's graph clock.
 
 use std::time::Instant;
 

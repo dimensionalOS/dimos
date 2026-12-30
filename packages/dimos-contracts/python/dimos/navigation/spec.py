@@ -44,10 +44,10 @@ from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 NO_HEADING = (0.0, 0.0, 0.0, 0.0)
 
 
-def cancel_goal(frame_id: str) -> PoseStamped:
+def cancel_goal(frame_id: str, *, ts: float | None = None) -> PoseStamped:
     """The goal that cancels the one under way."""
     return PoseStamped(
-        frame_id=frame_id, position=[math.nan, math.nan, math.nan], orientation=NO_HEADING
+        frame_id=frame_id, ts=ts, position=[math.nan, math.nan, math.nan], orientation=NO_HEADING
     )
 
 

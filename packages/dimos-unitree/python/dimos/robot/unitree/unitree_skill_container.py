@@ -17,7 +17,6 @@ from __future__ import annotations
 import datetime
 import difflib
 import math
-import time
 
 from dimos.agents.annotation import skill
 from dimos.core.core import rpc
@@ -206,7 +205,7 @@ def _goal_pose(
         position = Vector3(x, y, current.position.z)
         yaw = euler.yaw if degrees is None else math.radians(degrees)
     orientation = Quaternion.from_euler(Vector3(euler.roll, euler.pitch, yaw))
-    return PoseStamped(position=position, orientation=orientation, frame_id="world")
+    return PoseStamped(ts=current.ts, position=position, orientation=orientation, frame_id="world")
 
 
 def _pose_text(pose: PoseStamped) -> str:
@@ -265,6 +264,7 @@ class UnitreeSkillContainer(Module):
             return "Failed to get the position of the robot."
 
         goal = _goal_pose(tf.to_pose(), x, y, degrees, relative)
+        goal.ts = self.time()
         self._navigation.set_goal(goal)
         outcome = self._wait_for_goal()
 
@@ -281,24 +281,26 @@ class UnitreeSkillContainer(Module):
         """
         # TODO: Improve this. This is not a nice way to do it. I should
         # subscribe to arrival/cancellation events instead.
-        time.sleep(1.0)
+        if self.sleep(1.0):
+            return "Navigation interrupted"
 
-        deadline = time.monotonic() + timeout
+        deadline = self.clock.now() + timeout
         idle_since: float | None = None
-        while time.monotonic() < deadline:
+        while self.clock.now() < deadline:
             if self._navigation.is_goal_reached():
                 return "Navigation goal reached"
             if self._navigation.get_state() == NavigationState.FOLLOWING_PATH:
                 idle_since = None
             elif idle_since is None:
-                idle_since = time.monotonic()
-            elif time.monotonic() - idle_since > settle:
+                idle_since = self.clock.now()
+            elif self.clock.now() - idle_since > settle:
                 reason = self._navigation.get_goal_cancel_reason()
                 if reason is not None:
                     outcome = "cancelled" if self._navigation.is_goal_cancelled() else "failed"
                     return f"Navigation {outcome}: {reason}"
                 return "Navigation was cancelled or failed"
-            time.sleep(0.1)
+            if self.sleep(0.1):
+                return "Navigation interrupted"
         return "Navigation timed out"
 
     @skill
@@ -308,7 +310,8 @@ class UnitreeSkillContainer(Module):
         Args:
             seconds: Seconds to wait
         """
-        time.sleep(seconds)
+        if self.sleep(seconds):
+            return "Wait interrupted"
         return f"Wait completed with length={seconds}s"
 
     @skill

@@ -355,6 +355,40 @@ class TestTwistRouting:
         assert out.velocities == expected
         assert len(capable.velocity_commands) == 1
 
+    @pytest.mark.parametrize("live_input", [True, False])
+    def test_velocity_watchdog_during_physics_pause(self, make_coordinator, mocker, live_input):
+        from dimos.control.task import CoordinatorState, JointStateSnapshot
+        from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+
+        params = {"axes": ["linear.x", "linear.y", "angular.z"]}
+        if not live_input:
+            params["live_input"] = False
+        coordinator, taps = make_coordinator(
+            use_sim_time=True,
+            tasks=[
+                TaskConfig(
+                    name="drive",
+                    type="twist_velocity",
+                    joint_names=make_twist_base_joints("base"),
+                    params=params,
+                )
+            ],
+        )
+        coordinator.start()
+        task = coordinator.get_task("drive")
+        clock = coordinator.clock
+        host = mocker.patch("dimos.control.tasks.velocity_task.velocity_task.time")
+        host.monotonic.return_value = 8.0
+        clock.advance(SampleHeader(source_id=1, time_ns=15_000_000, sequence=0))
+        taps["twist_command"].emit(Twist(linear=[0.5, 0.0, 0.0]))
+        host.monotonic.return_value = 8.35
+        clock.advance(SampleHeader(source_id=1, time_ns=35_000_000, sequence=1))
+        out = task.compute(CoordinatorState(joints=JointStateSnapshot(), t_now=clock.now()))
+        assert out.velocities == [0.0 if live_input else 0.5, 0.0, 0.0]
+        clock.advance(SampleHeader(source_id=1, time_ns=235_000_000, sequence=2))
+        out = task.compute(CoordinatorState(joints=JointStateSnapshot(), t_now=clock.now()))
+        assert out.velocities == [0.0, 0.0, 0.0]
+
     def test_unregistered_velocity_tasks_do_not_subscribe(self, make_coordinator):
         coordinator, taps = make_coordinator(
             tasks=[

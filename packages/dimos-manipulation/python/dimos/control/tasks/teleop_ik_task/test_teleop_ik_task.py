@@ -33,6 +33,7 @@ from dimos.control.tasks.teleop_ik_task.teleop_ik_task import (
     create_task,
 )
 from dimos.control.teleop_coordinator import TeleopControlCoordinator
+from dimos.core.clock import Clock
 from dimos.manipulation.planning.spec.config import RobotModelConfig
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -502,3 +503,23 @@ def test_the_registry_has_the_tasks_card() -> None:
         StreamBinding("right_cartesian_command", "on_right_cartesian_command", Routing.DIRECT),
         StreamBinding("teleop_buttons", "on_teleop_buttons", Routing.BROADCAST),
     )
+
+
+@pytest.mark.parametrize("refresh", ["neither", "pose", "grip"])
+def test_operator_deadman_runs_through_a_simulation_pause(
+    mocker: MockerFixture, refresh: str
+) -> None:
+    host = mocker.patch("dimos.control.tasks.teleop_ik_task.teleop_ik_task.time")
+    host.monotonic.return_value = 10.0
+    task = TeleopIKTask("teleop", _config((_binding("left", "left_tool"),)), solver=_solver(mocker))
+    task.bind_clock(Clock(simulated=True))
+    task.on_teleop_buttons(_buttons(left=True), 0.0)
+    task.on_left_cartesian_command(_pose(0.1), 0.0)
+    assert task.compute(_state(0.0)) is not None
+    host.monotonic.return_value = 10.65
+    if refresh == "pose":
+        task.on_left_cartesian_command(_pose(0.2), 0.01)
+    if refresh == "grip":
+        task.on_teleop_buttons(_buttons(left=True), 0.01)
+    assert task.compute(_state(0.01)) is None
+    assert not task.is_active()

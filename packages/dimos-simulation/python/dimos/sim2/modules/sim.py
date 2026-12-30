@@ -29,6 +29,8 @@ from reactivex.disposable import Disposable
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
+from dimos.core.transport import PubSubTransport
+from dimos.core.transport_factory import make_transport
 from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
@@ -57,6 +59,8 @@ class SimConfig(SceneConfig):
     backend: Callable[[], PhysicsBackend]
     dt_ns: int = 2_000_000
     pace_to_wall_time: bool = True
+    # Host pacing only. Physics dt, sample times and command leases are unchanged.
+    playback_rate: float = 1.0
     observation_hz: float = 500
     # The local observations stream stays complete, even for LATEST mailboxes.
     # This additional stream is opt-in for remote subscribers with WorldMirror.
@@ -88,6 +92,9 @@ class SimModule(Module):
         self._composed: Future[None] = Future()
         self._first_sample = threading.Event()
         self._threads: list[threading.Thread] = []
+        self._ticks: PubSubTransport[SampleHeader] | None = None
+        self._paused = False
+        self._playback_rate = self.config.playback_rate
         self._time_ns = 0
         self._observations: Queue[WorldState] = Queue(4)
         self._published: WorldState | None = None
@@ -96,9 +103,11 @@ class SimModule(Module):
         self._pending: list[SimActions] = []
         self._operations: Queue[tuple[str, tuple[Any, ...], Future[Any]]] = Queue(32)
         self._done = threading.Event()
+        self._wake = threading.Event()
         self._status_lock = threading.Lock()
         self._status: dict[str, Any] = {
             "status": "starting",
+            "paused": False,
             "error": "",
             "publication_error": "",
             "rejected_commands": 0,
@@ -109,6 +118,7 @@ class SimModule(Module):
             "expired_targets": 0,
             "dropped_observations": 0,
             "real_time_factor": 0.0,
+            "playback_rate": self.config.playback_rate,
         }
         self._sequences: dict[int, int] = {}
         self._expires: dict[str, int] = {}
@@ -120,6 +130,26 @@ class SimModule(Module):
     def simulation_config(self) -> dict[str, Any]:
         """Read configured gravity before physics starts."""
         return {"sim_gravity_world": self.config.gravity_world}
+
+    def _start_clock(self) -> None:
+        # The physics owner publishes the clock. It must never wait for itself.
+        if self.clock.simulated:
+            g = self.config.g
+            self._ticks = self.register_disposable(make_transport(g.clock_topic, SampleHeader, g=g))
+
+    @rpc
+    def set_playback_rate(self, rate: float) -> None:
+        """Change the target rate of paced physics without changing its step size."""
+        if not self.config.pace_to_wall_time:
+            raise ValueError("playback_rate requires pace_to_wall_time")
+        if not math.isfinite(rate) or rate <= 0:
+            raise ValueError("playback_rate must be finite and positive")
+        self._request("rate", rate)
+
+    @rpc
+    def set_paused(self, paused: bool) -> None:
+        """Acknowledge on the physics thread, between steps."""
+        self._request("pause", paused)
 
     @rpc
     def start(self) -> None:
@@ -222,6 +252,7 @@ class SimModule(Module):
 
     def _stop_physics(self) -> None:
         self._done.set()
+        self._wake.set()
         for thread in self._threads:
             if thread.ident is None:
                 continue
@@ -231,6 +262,8 @@ class SimModule(Module):
 
     def _load(self) -> None:
         c = self.config
+        if not math.isfinite(c.playback_rate) or c.playback_rate <= 0:
+            raise ValueError("playback_rate must be finite and positive")
         if c.keyframe_interval < 1:
             raise ValueError("keyframe interval must be positive")
         if not 0 < c.dt_ns <= 20_000_000:
@@ -260,6 +293,7 @@ class SimModule(Module):
             self._header("sim/observations"),
             self._model_revision,
             self.config.joint_ids,
+            use_sim_time=self.clock.simulated,
         )
 
     def _apply_commands(self) -> None:
@@ -360,11 +394,21 @@ class SimModule(Module):
             self._load()
             deadline = time.monotonic()
             report_at, report_time_ns = deadline, self._time_ns
-            step_s = self.config.dt_ns / 1e9
+            physics_step_s = self.config.dt_ns / 1e9
             while not self._done.is_set():
+                self._wake.clear()
+                previous_rate = self._playback_rate
                 self._process_operations()
+                if previous_rate != self._playback_rate:
+                    deadline = time.monotonic()
+                    report_at, report_time_ns = deadline, self._time_ns
+                if self._paused:
+                    self._wake.wait(0.01)
+                    deadline = time.monotonic()
+                    report_at, report_time_ns = deadline, self._time_ns
+                    continue
                 if self.status()["status"] == "fault":
-                    self._done.wait(0.01)
+                    self._wake.wait(0.01)
                     continue
                 self._apply_commands()
                 self._sample_truth()
@@ -373,17 +417,37 @@ class SimModule(Module):
                 if now - report_at >= 1.0:
                     factor = (self._time_ns - report_time_ns) / 1e9 / (now - report_at)
                     self._set_status(real_time_factor=factor)
-                    if factor < 0.9:
-                        self._warn("Simulation is running below real time", real_time_factor=factor)
+                    if factor < 0.9 * self._playback_rate:
+                        self._warn(
+                            "Simulation is running below the requested playback rate",
+                            real_time_factor=factor,
+                            playback_rate=self._playback_rate,
+                        )
                     report_at, report_time_ns = now, self._time_ns
                 if self.config.pace_to_wall_time:
+                    paced_rate = self._playback_rate
+                    step_s = physics_step_s / paced_rate
                     deadline += step_s
                     delay = deadline - now
                     if delay < -step_s:
                         with self._status_lock:
                             self._status["late_steps"] += 1
                         deadline = now
-                    self._done.wait(max(0, delay))
+                    # An inspection can wake physics but must never advance a step.
+                    while not self._done.is_set():
+                        self._wake.clear()
+                        # A continuous backlog of inspections must yield to a due step.
+                        remaining = deadline - time.monotonic()
+                        if self._done.is_set() or remaining <= 0:
+                            break
+                        if self._operations.empty() and not self._wake.wait(remaining):
+                            break
+                        self._process_operations()
+                        if self._paused or self._playback_rate != paced_rate:
+                            deadline = time.monotonic()
+                            report_at, report_time_ns = deadline, self._time_ns
+                            break
+
         except Exception as error:
             # Thread boundary: preserve the error for RPC/status and unblock startup.
             self._set_status(status="fault", error=repr(error))
@@ -391,6 +455,7 @@ class SimModule(Module):
                 self._ready.set_exception(error)
         finally:
             self._done.set()
+            self._wake.set()
             self._backend.close()
 
     def _request(self, operation: str, *args: Any) -> Any:
@@ -399,14 +464,31 @@ class SimModule(Module):
             raise RuntimeError("simulation stopped")
         future: Future[Any] = Future()
         self._operations.put_nowait((operation, args, future))
-        return future.result(timeout=5)
+        self._wake.set()
+        try:
+            return future.result(timeout=5)
+        except TimeoutError:
+            future.cancel()
+            raise
 
     def _process_operations(self) -> None:
         try:
             operation, args, future = self._operations.get_nowait()
         except Empty:
             return
+        if not future.set_running_or_notify_cancel():
+            return
         try:
+            if operation == "rate":
+                self._playback_rate = args[0]
+                self._set_status(playback_rate=self._playback_rate)
+                future.set_result(None)
+                return
+            if operation == "pause":
+                self._paused = args[0]
+                self._set_status(paused=self._paused, real_time_factor=0.0)
+                future.set_result(None)
+                return
             if operation == "place":
                 self._backend.place(*args)
             elif operation != "inspect":
@@ -425,6 +507,9 @@ class SimModule(Module):
                     continue
                 previous = self._published
                 self._published = sample
+                if self._ticks is not None:
+                    self.clock.advance(sample.header)
+                    self._ticks.broadcast(None, sample.header)
                 if previous is None:
                     self._first_sample.set()
                     self.announce_ready()

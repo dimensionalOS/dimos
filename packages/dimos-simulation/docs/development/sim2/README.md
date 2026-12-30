@@ -94,27 +94,68 @@ two timestamps, even when a change packet has no rows.
 
 * `header.time_ns` advances by one fixed step per solve. It drives acquisition
   rates, rolling scan geometry, policy ticks and `SimActions` deadlines.
-* `timestamp` is the Unix time (seconds and nanoseconds) when the physics owner
-  captured the state. Public IMU, encoder, camera and TF messages use that
-  stamp even if they leave different workers later. A camera checks image age
-  before and after rendering. Contacts measured on that step share the stamp.
+* `timestamp` records Unix seconds and nanoseconds at capture for latency analysis.
+  Both values travel with the sample even if the worker publishes it later.
 
-The host uses a monotonic timer to pace the loop. If the host wakes 160 ms late
-between the 40 ms and 42 ms steps, physics resumes at 42 ms. A target valid
-until 100 ms still has 58 ms of physics left. At 100 ms the simulator holds
-the measured joint position unless a new command has arrived. A slow policy
-can still miss its deadline while physics continues.
+Set `.global_config(use_sim_time=True)` on a blueprint to follow physics.
+The `sim2-basic` and `unitree-g1-sim2` examples enable it. The framework
+default is off. A module can override the graph with `use_sim_time=False`
+for live input or an external service. Keep one physics owner per transport
+domain and `clock_topic` (default `clock`). Each exported observation sends
+its small `world_msgs.SampleHeader` on this topic. A consumer can miss ticks
+and catch up at the next observation. Delivery across topics is asynchronous.
 
-For a controller that needs simulation time, set `publish_sim_time=True` on
-the IMU and encoder. In `sim2-basic` the mounted IMU publishes elapsed timestamps
-on `imu_mount/sim_imu` alongside `imu_mount/imu`. The unmounted encoder publishes
-`sim_joint_state` alongside `joint_state`. A different mount changes the IMU prefix.
+| Operation | Simulation enabled | Host mode |
+| --- | --- | --- |
+| Python `self.time()` or Rust `clock.time()` | Latest physics stamp | Unix time |
+| Python `self.clock.now()` or Rust `clock.instant()` | Elapsed physics time | Monotonic host clock |
+| IMU, encoder, camera, contact and TF data | Physics time at acquisition | Unix time at acquisition |
+| Lidar scan start and point offsets | Original simulated firing times | Interpolated acquisition times |
+| Host pacing, transport timeouts and live operator watchdogs | Host monotonic | Host monotonic |
 
-A rolling scan uses the recorded wall time at its start. The public cloud's
-point offsets interpolate between acquisition stamps, so the scan and TF
-stay aligned when the simulator slows down. A backwards wall jump or an
-offset exceeding the uint32 limit drops that scan and increments `gaps`.
-The next complete window can publish normally.
+Stamp a derived measurement from the input that produced it. Use the module
+clock for deadlines and newly generated events. An IMU sample taken at 40 ms
+keeps that stamp even if its handler runs at 60 ms. In host mode a backwards
+wall adjustment can make a scan impossible to interpolate. Either mode drops
+a sweep whose point offsets cannot fit in unsigned 32-bit nanoseconds.
+
+With simulation enabled, SQLite and MCAP record observation times from the
+message, including the first transform of a TF batch and the `SampleHeader`
+of a `WorldState`. Unstamped events take the latest graph time at receipt,
+even when the clock topic is filtered out. MCAP `log_time` still records
+host receipt for diagnostics. dimOS replay uses `publish_time`. Include
+the clock topic when recording if downstream modules need ticks on replay.
+Replay restores the original clock topic, including names like `sim/ticks`, from
+the recording. Use the same `clock_topic` for consumers. Replay a recorded clock
+once per run. Looping would rewind it while consumers still hold the previous
+run's state, so replay rejects that combination.
+
+Streaming joint and Twist velocity tasks assume live input by default. Set
+`live_input=False` for a simulated producer whose watchdog should pause with physics.
+
+Python modules can use `self.sleep(seconds)`, `await self.clock.sleep_async(seconds)`
+or `self.clock.ticks(period)`. A synchronous wait returns true on interruption.
+Rust modules declare `#[clock] clock: dimos_module::time::Clock` and use
+`clock.sleep(delay).await` or `clock.interval(period)`. Check `self.clock.ready`
+or Rust `clock.ready()` before acting on the first stamp. Zero is a valid
+acquisition. Timers skip missed periods and a pause freezes graph time.
+
+If the host wakes 160 ms late between the 40 ms and 42 ms steps, physics
+resumes at 42 ms. A target valid until 100 ms still has 58 ms of physics
+left. If only the policy stalls while physics keeps running, its old target
+expires at 100 ms and the simulator holds the measured joint position.
+A shared clock cannot guarantee CPU time for the policy.
+
+`set_playback_rate(0.35)` changes host pacing while preserving the fixed
+step size. `set_paused(True)` acknowledges between steps. Queued observations
+may still arrive. Sensor rate warnings count publications per simulated
+second. Compare `real_time_factor` with `playback_rate` in the simulator
+status to check host throughput.
+Call `set_paused(False)` to continue. A simulated clock follows one numeric
+`source_id` and ignores older or duplicate sequence numbers. When a newer
+tick moves time backwards, Python invokes `on_reset` callbacks and native
+modules stop to avoid carrying estimates into the next episode.
+Source IDs identify producers across runs. They do not isolate separate runs.
 
 ## Observations
 

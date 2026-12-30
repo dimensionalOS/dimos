@@ -20,6 +20,8 @@ from collections.abc import Mapping, Sequence
 import math
 from typing import Any
 
+import pytest
+
 from dimos.msgs.raw.world_msgs.JointState import JointState
 from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
@@ -80,7 +82,8 @@ def acquisition(
     return WorldState.lcm_decode(sample.lcm_encode())
 
 
-def test_mounted_device_keeps_sim_clock_and_commands_named_rows() -> None:
+@pytest.mark.parametrize("use_sim_time", [False, True])
+def test_mounted_device_keeps_sim_clock_and_commands_named_rows(use_sim_time: bool) -> None:
     name = "main/right"
     hand = f"{name}/finger"
 
@@ -89,7 +92,7 @@ def test_mounted_device_keeps_sim_clock_and_commands_named_rows() -> None:
 
     first, missed, last = map(frame, (0.0, 0.01, 0.02))
     last.timestamp = timestamp(1_750_000_000_020_000_001)
-    seen = DeviceState()
+    seen = DeviceState(use_sim_time=use_sim_time)
 
     class Reader:
         def subscribe(self, callback: Any) -> None:
@@ -97,7 +100,7 @@ def test_mounted_device_keeps_sim_clock_and_commands_named_rows() -> None:
             callback(changes_from(missed, last))
 
     seen.subscribe(Reader(), lambda: last)
-    assert seen.ts == wall_time_ns(last)
+    assert seen.ts == (last.header.time_ns if use_sim_time else wall_time_ns(last))
     names, values = seen.joints(name)
     assert names == ["finger"] and values.tolist() == [[0.02, 0.0, 0.0]]
     cmd = seen.action(JointTargets(name, ("finger",), position=(0.04,)))

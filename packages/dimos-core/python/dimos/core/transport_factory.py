@@ -63,7 +63,7 @@ def transport_topic(name: str, g: GlobalConfig = global_config) -> str:
 
 # High-rate sensor streams: drop stale frames under congestion, never stall the
 # publisher. Matched by message type since that is what makes them high-rate.
-_LATEST_WINS_TYPES = ("sensor_msgs.Image", "sensor_msgs.PointCloud2")
+_LATEST_WINS_TYPES = ("sensor_msgs.Image", "sensor_msgs.PointCloud2", "world_msgs.SampleHeader")
 # Low-rate channels where a drop loses something that never comes back: a whole
 # turn of agent/human conversation, a one-shot robot action verb, a push-to-talk
 # chunk where one gap discards the whole utterance, or a region of a seeded map

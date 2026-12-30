@@ -21,7 +21,7 @@ not a replacement connection, coordinator, or hardware firmware emulator.
 import math
 import threading
 import time
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 
@@ -69,10 +69,12 @@ class G1PolicyConfig(SceneConfig):
 
 
 class G1PolicyModule(Module):
+    # Preserve two control periods at 200 Hz IMU and 50 Hz joint rates.
+    input_queue_depths: ClassVar[dict[str, int]] = {"imu": 8, "joint_state": 2}
     config: G1PolicyConfig
     # Only physics-time measurements can set the command validity window.
-    sim_imu: In[Imu]
-    sim_joint_state: In[JointState]
+    imu: In[Imu]
+    joint_state: In[JointState]
     cmd_vel: In[Twist]
     actions: Out[SimActions]
 
@@ -81,7 +83,8 @@ class G1PolicyModule(Module):
         self._task = G1GrootWBCTask("groot_wbc", POLICY)
         self._lock = threading.RLock()
         self._velocity = np.zeros(3)
-        self._until = 0.0
+        self._until_ns = 0
+        self._live = False
         self._identity = -1
         self._last_action: SimActions | None = None
         self._joints: dict[int, JointState] = {}
@@ -95,6 +98,10 @@ class G1PolicyModule(Module):
     def build(self) -> None:
         """Load the policy before any module starts advancing physics."""
         super().build()
+        if not self.clock.simulated:
+            raise ValueError(
+                "G1PolicyModule requires use_sim_time=True for sensor acquisition stamps"
+            )
         if self.config.period_ns <= 0 or self.config.command_ttl_ns < self.config.period_ns:
             raise ValueError("command TTL must cover a positive policy period")
         self._source_id = source_id(self.config.instance_name or "g1/groot")
@@ -110,18 +117,36 @@ class G1PolicyModule(Module):
 
         self._task.start()
         self._task.reset_runtime_state(reactivate=True)
+        self.clock.on_reset(self._reset_policy)
+
+    def _reset_policy(self) -> None:
+        with self._lock:
+            self._identity = -1
+            self._last_action = None
+            self._imus.clear()
+            self._joints.clear()
+            self._until_ns = 0
+            self._velocity.fill(0)
+            self._arm_targets[:] = POLICY.default_positions_29[15:]
+            self._task.reset_runtime_state(reactivate=True)
 
     async def handle_cmd_vel(self, twist: Twist) -> None:
-        self.move(twist)
+        # A dropped live input must stop commanding motion even across a pause.
+        self._set_velocity(twist, 0.3, live=True)
 
     @rpc
     def move(self, twist: Twist, duration: float = 0.3) -> None:
+        self._set_velocity(twist, duration, live=False)
+
+    def _set_velocity(self, twist: Twist, duration: float, *, live: bool) -> None:
         values = (twist.linear.x, twist.linear.y, twist.angular.z)
         if not np.isfinite((*values, duration)).all() or duration <= 0:
             raise ValueError("finite velocity and positive duration required")
         with self._lock:
             self._velocity = np.clip(values, [-0.5, -0.3, -0.6], [0.5, 0.3, 0.6])
-            self._until = time.monotonic() + duration
+            self._live = live
+            start_ns = time.monotonic_ns() if live else round(self.clock.now() * 1e9)
+            self._until_ns = start_ns + round(duration * 1e9)
 
     @rpc
     def arm_joint(self, name: str, position: float) -> None:
@@ -131,10 +156,10 @@ class G1PolicyModule(Module):
         with self._lock:
             self._arm_targets[index - 15] = position
 
-    async def handle_sim_joint_state(self, sample: JointState) -> None:
+    async def handle_joint_state(self, sample: JointState) -> None:
         self._receive(sample)
 
-    async def handle_sim_imu(self, sample: Imu) -> None:
+    async def handle_imu(self, sample: Imu) -> None:
         self._receive(sample)
 
     def _control_time(self, stamp: float) -> int | None:
@@ -151,9 +176,17 @@ class G1PolicyModule(Module):
         if identity is None:
             return
         with self._lock:
-            if identity < self._identity:
-                return
-            if identity == self._identity:
+            # An early IMU for t+20 ms must not evict the sample for t while
+            # its matching encoder packet is still in flight. Drop pairs once
+            # the command based on that acquisition would already be invalid.
+            newest = max(
+                identity,
+                round(self.clock.now() * 1e9),
+                max(self._imus, default=-1),
+                max(self._joints, default=-1),
+            )
+            cutoff = max(self._identity, newest - self.config.command_ttl_ns)
+            if identity <= cutoff:
                 return
             if isinstance(sample, JointState):
                 self._joints[identity] = sample
@@ -170,9 +203,9 @@ class G1PolicyModule(Module):
                 action = self.compute(self._joints.pop(identity), self._imus.pop(identity))
                 if action is not None:
                     self.actions.publish(action)
-            # Bounded join; old samples can never satisfy a later boundary.
-            self._joints = {k: v for k, v in self._joints.items() if k >= identity}
-            self._imus = {k: v for k, v in self._imus.items() if k >= identity}
+            cutoff = max(cutoff, self._identity)
+            self._joints = {k: v for k, v in self._joints.items() if k > cutoff}
+            self._imus = {k: v for k, v in self._imus.items() if k > cutoff}
 
     def compute(self, joints: JointState, imu: Imu) -> SimActions | None:
         with self._lock:
@@ -186,7 +219,12 @@ class G1PolicyModule(Module):
             if identity == self._identity:
                 return self._last_action
             now = identity / 1e9
-            velocity = self._velocity if time.monotonic() < self._until else np.zeros(3)
+            # A delayed acquisition cannot extend an expired move. The reading
+            # may also beat its corresponding clock tick over the transport.
+            lease_ns = (
+                time.monotonic_ns() if self._live else max(identity, round(self.clock.now() * 1e9))
+            )
+            velocity = self._velocity if lease_ns < self._until_ns else np.zeros(3)
             self._task.set_velocity_command(
                 float(velocity[0]), float(velocity[1]), float(velocity[2]), t_now=now
             )
@@ -263,6 +301,7 @@ class G1PolicyModule(Module):
     def status(self) -> dict[str, Any]:
         with self._lock:
             return {
+                "clock_s": self.time(),
                 "inferences": self.inferences,
                 "missed_samples": self._missed_samples,
                 **self._task.state_snapshot(),

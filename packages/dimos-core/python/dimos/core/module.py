@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 import asyncio
+from collections import deque
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 from functools import partial
@@ -37,6 +38,7 @@ from reactivex import operators as ops
 from reactivex.disposable import CompositeDisposable, Disposable
 from reactivex.scheduler import TimeoutScheduler
 
+from dimos.core.clock import Clock
 from dimos.core.core import T, rpc
 from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.introspection.module.info import (
@@ -57,7 +59,8 @@ from dimos.core.resource import CompositeResource
 from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import IO, In, Out, RemoteOut, Transport, TransportSpec
 from dimos.core.transport import PubSubTransport
-from dimos.core.transport_factory import rpc_backend
+from dimos.core.transport_factory import make_transport, rpc_backend
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.protocol.rpc.spec import DEFAULT_RPC_TIMEOUT, DEFAULT_RPC_TIMEOUTS, RPCSpec
 from dimos.protocol.service.spec import BaseConfig, Configurable
 from dimos.protocol.tf.tf import TF
@@ -138,6 +141,7 @@ class ModuleConfig(BaseConfig):
     # passes them, so that a module can tell when all of them have started.
     deployed_modules: tuple[str, ...] = ()
     g: GlobalConfig = global_config
+    use_sim_time: bool | None = None
 
 
 ModuleConfigT = TypeVar("ModuleConfigT", bound=ModuleConfig, default=ModuleConfig)
@@ -165,6 +169,9 @@ class ModuleBase(Configurable, CompositeResource):
     # input is optional.
     warm_up_inputs: ClassVar[bool] = True
 
+    # LATEST by default. Exact-time joins can retain a short burst per input.
+    input_queue_depths: ClassVar[dict[str, int]] = {}
+
     # The dotted path of a class that `dimos shell` builds with this module's handle
     # and binds to the variable the class gives as `name`. Its `banner` is one line
     # of the shell's banner that says what the helper is for.
@@ -180,7 +187,7 @@ class ModuleBase(Configurable, CompositeResource):
     _loop: asyncio.AbstractEventLoop | None = None
     _loop_thread: threading.Thread | None
     _module_closed: bool = False
-    _module_closed_lock: threading.Lock
+    _module_lifecycle: threading.RLock
     _loop_lock: threading.Lock
     _loop_thread_timeout: float = 2.0
     _main_gen: AsyncGenerator[None, None] | None = None
@@ -191,10 +198,18 @@ class ModuleBase(Configurable, CompositeResource):
 
     def __init__(self, config_args: dict[str, Any]) -> None:
         super().__init__(**config_args)
-        self._module_closed_lock = threading.Lock()
+        enabled = self.config.use_sim_time
+        self._module_clock = Clock(self.config.g.use_sim_time if enabled is None else enabled)
+        # A recorded graph can itself expose an input/output named "clock".
+        if not isinstance(getattr(self, "clock", None), (In, Out, IO)):
+            self.clock = self._module_clock
+        self._module_lifecycle = threading.RLock()
         self._loop_lock = threading.Lock()
         self._tools = {}
         self._tools_lock = threading.Lock()
+        self._open_module()
+
+    def _open_module(self) -> None:
         self._loop, self._loop_thread = get_loop()
         self._events = ModuleEventPublisher(
             self.config.instance_name or type(self).__name__, self._rpc_address, type(self).rpcs
@@ -259,16 +274,44 @@ class ModuleBase(Configurable, CompositeResource):
         must resolve any missing config defaults and must not create runtime resources.
         """
 
+    def time(self) -> float:
+        """Timestamp in this module's graph, in seconds."""
+        return self._module_clock.time()
+
+    def sleep(self, seconds: float) -> bool:
+        """Sleep on this module's clock. True means shutdown or a clock reset."""
+        return self._module_clock.sleep(seconds)
+
+    def _start_clock(self) -> None:
+        if self._module_clock.simulated:
+            ticks = make_transport(self.config.g.clock_topic, SampleHeader, g=self.config.g)
+            unsubscribe = ticks.subscribe(self._module_clock.advance)
+            self.register_disposable(Disposable(unsubscribe))
+            self.register_disposable(ticks)
+
     @rpc
     def start(self) -> None:
+        # Reopening must wait for the previous RPC and event loop to finish closing.
+        with self._module_lifecycle:
+            if self._module_closed:
+                self._disposables = None
+                self._module_clock.restart()
+                self._module_closed = self._main_stopping = False
+                for port in [*self.inputs.values(), *self.outputs.values(), *self.ios.values()]:
+                    port.owner = self
+                self._open_module()
+            self._start_clock()
+        # Setup may be waiting for hardware. Allow stop() to cancel it.
         self._start_main()
         self._auto_bind_handlers()
 
     @rpc
     def stop(self) -> None:
-        self._stop_main()
-        super().stop()
-        self._close_module()
+        with self._module_lifecycle:
+            self._module_clock.close()
+            self._stop_main()
+            super().stop()
+            self._close_module()
 
     def _start_and_announce(self) -> None:
         """The ``start`` that other processes call: it also publishes how the start went."""
@@ -338,38 +381,40 @@ class ModuleBase(Configurable, CompositeResource):
         )
 
     def _close_module(self) -> None:
-        with self._module_closed_lock:
+        with self._module_lifecycle:
             if self._module_closed:
                 return
             self._module_closed = True
 
-        self._close_all_tools()
-        self._close_rpc()
-        self._events.close()
+            self._close_all_tools()
+            self._close_rpc()
+            self._events.close()
 
-        # Save into local variables to avoid race when stopping concurrently
-        # (from RPC and worker shutdown)
-        with self._loop_lock:
-            loop_thread = getattr(self, "_loop_thread", None)
-            loop = getattr(self, "_loop", None)
+            # Save into local variables to avoid race when stopping concurrently
+            # (from RPC and worker shutdown)
+            with self._loop_lock:
+                loop_thread = getattr(self, "_loop_thread", None)
+                loop = getattr(self, "_loop", None)
 
-            if loop_thread:
-                if loop_thread.is_alive():
-                    if loop:
-                        loop.call_soon_threadsafe(loop.stop)
-                    loop_thread.join(timeout=self._loop_thread_timeout)
-                self._loop = None
-                self._loop_thread = None
+                if loop_thread:
+                    if loop_thread.is_alive():
+                        if loop:
+                            # Let dispatchers process the cancellations queued by dispose()
+                            # before closing the loop that owns their cleanup callbacks.
+                            loop.call_soon_threadsafe(loop.call_soon, loop.stop)
+                        loop_thread.join(timeout=self._loop_thread_timeout)
+                    self._loop = None
+                    self._loop_thread = None
 
-        if self._tf is not None:
-            self._tf.dispose()
-            self._tf = None
+            if self._tf is not None:
+                self._tf.dispose()
+                self._tf = None
 
-        # Stop transports and break the In/Out -> owner -> self reference
-        # cycle so the instance can be freed by refcount instead of waiting for GC.
-        for attr in [*self.inputs.values(), *self.outputs.values(), *self.ios.values()]:
-            attr.stop()
-            attr.owner = None
+            # Stop transports and break the In/Out -> owner -> self reference
+            # cycle so the instance can be freed by refcount instead of waiting for GC.
+            for attr in [*self.inputs.values(), *self.outputs.values(), *self.ios.values()]:
+                attr.stop()
+                attr.owner = None
 
     def _close_all_tools(self) -> None:
         with self._tools_lock:
@@ -430,6 +475,7 @@ class ModuleBase(Configurable, CompositeResource):
                     "deploy via a blueprint or call set_transport('tf', ...) first"
                 )
             self._tf = self._create_tfbuffer(port)
+            self._tf.bind_clock(self._module_clock)
         return self._tf
 
     def _create_tfbuffer(self, port: Any) -> TF:
@@ -685,14 +731,19 @@ class ModuleBase(Configurable, CompositeResource):
         self,
         observable: "Observable[Any]",
         async_cb: Callable[[Any], Any],
+        *,
+        queue_depth: int = 1,
     ) -> "DisposableBase":
         """Subscribe `async_cb` (an async function) to `observable`, dispatching
         each emitted value onto self._loop. Invocations are serialized through a
-        per-subscription dispatcher task with LATEST coalescing. The subscription
-        is registered for cleanup on stop()."""
+        per-subscription dispatcher task. Keep the last queue_depth pending
+        messages in arrival order, dropping the oldest on overflow. The default
+        keeps only the latest message. The subscription is disposed on stop()."""
         if not inspect.iscoroutinefunction(async_cb):
             raise TypeError("process_observable requires an `async def` callback")
-        on_msg, dispatcher_disp = self._make_async_dispatch(async_cb)
+        if queue_depth < 1:
+            raise ValueError("input queue depth must be positive")
+        on_msg, dispatcher_disp = self._make_async_dispatch(async_cb, queue_depth)
         sub = observable.subscribe(on_msg)
         return self.register_disposable(CompositeDisposable(sub, dispatcher_disp))
 
@@ -838,7 +889,7 @@ class ModuleBase(Configurable, CompositeResource):
         subscribe it via process_observable so it runs on self._loop.
         """
         # Validate every handler before subscribing any of them.
-        bindings: list[tuple[Any, Callable[[Any], Any]]] = []
+        bindings: list[tuple[Any, Callable[[Any], Any], int]] = []
         for input_name, in_stream in {**self.inputs, **self.ios}.items():
             handler = getattr(self, f"handle_{input_name}", None)
             if handler is None:
@@ -853,48 +904,31 @@ class ModuleBase(Configurable, CompositeResource):
                     f"{type(self).__name__}.handle_{input_name} must be `async def` "
                     "(use a manual self.<input>.subscribe(...) for sync handlers)"
                 )
-            bindings.append((in_stream, handler))
+            bindings.append((in_stream, handler, self.input_queue_depths.get(input_name, 1)))
 
-        for in_stream, handler in bindings:
-            # process_observable runs each handler through a per-subscription
-            # dispatcher task on self._loop that serializes invocations and
-            # keeps only the latest unprocessed message. We subscribe to
-            # pure_observable() because the dispatcher already provides
-            # backpressure.
-            self.process_observable(in_stream.pure_observable(), handler)
+        for in_stream, handler, depth in bindings:
+            # The dispatcher already bounds pending work for each subscription.
+            self.process_observable(in_stream.pure_observable(), handler, queue_depth=depth)
 
     def _make_async_dispatch(
-        self, async_handler: Callable[[Any], Any]
+        self, async_handler: Callable[[Any], Any], queue_depth: int = 1
     ) -> tuple[Callable[[Any], None], "DisposableBase"]:
-        """Build a sync callback that delivers `msg` into a single-slot LATEST
-        mailbox drained by a dedicated dispatcher task on `self._loop`.
-
-        Guarantees:
-          - The handler is invoked at most one-at-a-time (no interleaving across
-            awaits).
-          - If messages arrive faster than the handler can process them,
-            intermediate messages are dropped and only the most recent unprocessed
-            message is kept (LATEST policy).
-          - The returned Disposable cancels the dispatcher task.
-        """
+        """Serialize handler invocations across awaits on this module's loop."""
         loop = self._loop
         if loop is None or not loop.is_running():
             raise RuntimeError(f"{type(self).__name__}._loop is not running")
 
-        async def _bootstrap() -> tuple[asyncio.Event, dict[str, Any], asyncio.Task[None]]:
+        async def _bootstrap() -> tuple[asyncio.Event, deque[Any], asyncio.Task[None]]:
             event = asyncio.Event()
-            slot: dict[str, Any] = {"value": None, "has_value": False}
+            pending: deque[Any] = deque(maxlen=queue_depth)
 
             async def dispatcher() -> None:
                 try:
                     while True:
                         await event.wait()
-                        event.clear()
-                        if not slot["has_value"]:
-                            continue
-                        msg = slot["value"]
-                        slot["value"] = None
-                        slot["has_value"] = False
+                        msg = pending.popleft()
+                        if not pending:
+                            event.clear()
                         try:
                             await async_handler(msg)
                         except asyncio.CancelledError:
@@ -904,9 +938,11 @@ class ModuleBase(Configurable, CompositeResource):
                 except asyncio.CancelledError:
                     return
 
-            return event, slot, asyncio.create_task(dispatcher())
+            return event, pending, asyncio.create_task(dispatcher())
 
-        event, slot, task = asyncio.run_coroutine_threadsafe(_bootstrap(), loop).result(timeout=5.0)
+        event, pending, task = asyncio.run_coroutine_threadsafe(_bootstrap(), loop).result(
+            timeout=5.0
+        )
 
         def on_msg(msg: Any) -> None:
             loop_now = self._loop
@@ -914,8 +950,7 @@ class ModuleBase(Configurable, CompositeResource):
                 return
 
             def _set() -> None:
-                slot["value"] = msg
-                slot["has_value"] = True
+                pending.append(msg)
                 event.set()
 
             loop_now.call_soon_threadsafe(_set)

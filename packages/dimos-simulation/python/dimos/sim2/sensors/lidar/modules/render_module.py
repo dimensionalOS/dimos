@@ -90,7 +90,9 @@ class LidarRenderModule(_PoseSensorModule):
         """Cast ``sensor``'s sweeps (its frame_id its tf frame) and publish them on ``lidar`` and, with publish_truth, ``pointcloud``."""
         if sensor.frame_id in self._sweeps:
             raise ValueError(f"duplicate lidar frame: {sensor.frame_id}")
-        self._sweeps[sensor.frame_id] = self.sweep_type(sensor, self.count)
+        self._sweeps[sensor.frame_id] = self.sweep_type(
+            sensor, self.count, use_sim_time=self.clock.simulated
+        )
         self._outputs[sensor.frame_id] = (lidar, pointcloud)
         self._publication_rates[sensor.frame_id] = PublicationRate(
             self, f"{label}: lidar", sensor.scan_hz

@@ -291,7 +291,7 @@ class DimSimBackend:
             for name in joint_ids
         ]
 
-    def read_cbor_observations(self, acquired_at_wall_ns: int) -> list[CborObservation]:
+    def read_cbor_observations(self, stamp_ns: int) -> list[CborObservation]:
         if self._layout is None:
             return []
         return [self._layout]

@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from copy import copy
 from pathlib import Path
 import threading
 import time
@@ -256,7 +257,9 @@ class PGOVoxelMapper(Module):
             self.global_map.publish(global_map)
             placement = self._map.pgo.world_to_map()
             if placement is not None:
-                self.tf.publish(TFMessage(placement.now()))
+                stamped = copy(placement)
+                stamped.ts = cloud.ts
+                self.tf.publish(TFMessage(stamped))
         if self._map.pgo.n_keyframes != self._graph_keyframes:
             self._graph_keyframes = self._map.pgo.n_keyframes
             self._publish_graph(cloud.ts)

@@ -27,9 +27,9 @@ Example:
 from __future__ import annotations
 
 from dataclasses import replace
-import time
 from typing import TYPE_CHECKING, Any
 
+from dimos.core.clock import Clock
 from dimos.manipulation.planning.spec.enums import ObstacleType
 from dimos.manipulation.planning.spec.models import (
     DEFAULT_OBSTACLE_RGBA,
@@ -74,6 +74,8 @@ class WorldObstacleMonitor:
         parent: WorldMonitor,
         detection_timeout: float = 2.0,
         use_mesh_obstacles: bool = False,
+        *,
+        clock: Clock | None = None,
     ) -> None:
         """Create a world obstacle monitor.
 
@@ -82,6 +84,7 @@ class WorldObstacleMonitor:
             detection_timeout: Time before removing stale detections (seconds)
             use_mesh_obstacles: Use convex hull meshes from pointclouds instead of bounding boxes
         """
+        self._clock = clock or Clock()
         self._parent = parent
         self._lock = parent._lock
         self._detection_timeout = detection_timeout
@@ -273,7 +276,7 @@ class WorldObstacleMonitor:
             return
 
         with self._lock:
-            current_time = time.time()
+            current_time = self._clock.now()
             seen_ids = set()
 
             for detection in detections:
@@ -315,6 +318,7 @@ class WorldObstacleMonitor:
         """Convert Detection3D bbox.center to PoseStamped."""
         center = detection.bbox.center
         return PoseStamped(
+            ts=self._clock.time(),
             position=center.position,
             orientation=center.orientation,
         )
@@ -462,7 +466,7 @@ class WorldObstacleMonitor:
 
         from dimos.perception.experimental.object import Object
 
-        now = time.time()
+        now = self._clock.now()
         seen: set[str] = set()
 
         with self._lock:

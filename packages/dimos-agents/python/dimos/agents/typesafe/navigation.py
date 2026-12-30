@@ -132,7 +132,7 @@ class TypeSafeNavigationAgent(TypeSafeAgent):
             msg: Timestamped = self._latest[name]()
         except TimeoutError:
             return None
-        return msg if time.time() - msg.ts <= self.config.stale_s else None
+        return msg if self.time() - msg.ts <= self.config.stale_s else None
 
     def state(self, trigger: object) -> WorldState | None:
         with self._lock:
@@ -239,7 +239,7 @@ class TypeSafeNavigationAgent(TypeSafeAgent):
             with self._lock:
                 if gen != self._goal_gen or self._zero_since is None:
                     return False
-                if time.monotonic() - self._zero_since <= self.config.give_up_s:
+                if self.clock.now() - self._zero_since <= self.config.give_up_s:
                     return False
             self._change_goal(None)
         return True
@@ -301,7 +301,10 @@ class TypeSafeNavigationAgent(TypeSafeAgent):
         if prev is None or abs(prev[0] - x) > 0.1 or abs(prev[1] - y) > 0.1:
             self.goal.publish(
                 PoseStamped(
-                    frame_id=self._state_frame, position=[x, y, 0.0], orientation=NO_HEADING
+                    ts=self.time(),
+                    frame_id=self._state_frame,
+                    position=[x, y, 0.0],
+                    orientation=NO_HEADING,
                 )
             )
 
@@ -315,7 +318,10 @@ class TypeSafeNavigationAgent(TypeSafeAgent):
             if immediate:
                 self._current = ZERO
                 self.cmd_vel.publish(Twist.zero())
-            self._zero_since = (self._zero_since or now) if target == ZERO else None
+            if target != ZERO:
+                self._zero_since = None
+            elif self._zero_since is None:
+                self._zero_since = self.clock.now()
 
     def _publish_loop(self) -> None:
         dt = 1.0 / PUBLISH_HZ

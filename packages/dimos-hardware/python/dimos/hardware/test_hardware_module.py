@@ -28,6 +28,7 @@ from pytest_mock import MockerFixture
 # Its hardware is described in USD, built as the module is imported.
 pytest.importorskip("pxr")
 
+from dimos.core.clock import Clock
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import (
     MetaBlueprint,
@@ -50,6 +51,7 @@ from dimos.hardware.hardware_module import (
 )
 from dimos.msgs.files.File import File
 from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.std_msgs.String import String
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.robot.assets.model import UsdModel
@@ -340,10 +342,10 @@ class _Clock:
 
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> _Clock:
-    """HardwareModule's time.time and asyncio.sleep, on a clock the test moves."""
+    """Advance the clock explicitly as the hardware republishes TF."""
     fake = _Clock()
-    monkeypatch.setattr(hardware_module, "time", fake)
-    monkeypatch.setattr(hardware_module, "asyncio", fake)
+    monkeypatch.setattr(Clock, "time", fake.time)
+    monkeypatch.setattr(Clock, "sleep_async", fake.sleep)
     return fake
 
 
@@ -730,6 +732,17 @@ def _providing(**kwargs: Any) -> tuple[Arm, _Wire, list[File]]:
     arm.hardware_file_response.subscribe(replies.append)
     arm.provide_hardware_files()
     return arm, requests, replies
+
+
+def test_file_service_stamps_announcements_and_replies_in_graph_time() -> None:
+    arm, requests, replies = _providing(use_sim_time=True, check_usd_skeleton=False)
+    try:
+        arm.clock.advance(SampleHeader(source_id=1, time_ns=15_000_000))
+        requests.send(String(HARDWARE_USD))
+        requests.send(String("missing.usda"))
+        assert [reply.ts for reply in replies] == [0.0, 0.015, 0.015]
+    finally:
+        arm.stop()
 
 
 def test_its_files_are_held_back_until_its_usd_passes_the_check(

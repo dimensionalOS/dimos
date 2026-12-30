@@ -22,6 +22,7 @@ import threading
 from typing import TYPE_CHECKING, Any
 
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
+from dimos.core.clock import Clock
 from dimos.manipulation.planning.groups.identifiers import assert_valid_group_id
 from dimos.manipulation.planning.groups.registry import PlanningGroupRegistry
 from dimos.manipulation.planning.groups.utils import filter_joint_state_to_selected_joints
@@ -66,7 +67,10 @@ class WorldMonitor:
         self,
         backend: MotionBackend,
         visualization: VisualizationSpec | None = None,
+        *,
+        clock: Clock | None = None,
     ) -> None:
+        self._clock = clock or Clock()
         self._backend = backend
         self._visualization = visualization
         self._lock = threading.RLock()
@@ -260,6 +264,7 @@ class WorldMonitor:
                 return
             config = self.get_model_config()
             monitor = RobotStateMonitor(
+                clock=self._clock,
                 backend=self._backend,
                 lock=self._lock,
                 joint_names=config.joint_names,
@@ -282,6 +287,7 @@ class WorldMonitor:
                 return
 
             self._obstacle_monitor = WorldObstacleMonitor(
+                clock=self._clock,
                 parent=self,
             )
             self._obstacle_monitor.start()

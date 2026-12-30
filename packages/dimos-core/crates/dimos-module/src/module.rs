@@ -373,6 +373,7 @@ pub trait TraitRuntime: Send {
 pub type TraitStart = Pin<Box<dyn Future<Output = io::Result<Box<dyn Any + Send>>> + Send>>;
 
 pub struct Builder {
+    clock: crate::time::Clock,
     topics: HashMap<String, String>,
     // Every port the module asked for a topic, matched against topics after build.
     requested: BTreeSet<String>,
@@ -389,6 +390,7 @@ impl Builder {
     pub(crate) fn new(topics: HashMap<String, String>) -> Self {
         Self {
             topics,
+            clock: crate::time::Clock::default(),
             requested: BTreeSet::new(),
             routes: HashMap::new(),
             outputs: Vec::new(),
@@ -396,6 +398,11 @@ impl Builder {
             rpc_inbox: None,
             tf_decl: None,
         }
+    }
+
+    /// The time source shared by all ports and workers in this module.
+    pub fn clock(&self) -> crate::time::Clock {
+        self.clock.clone()
     }
 
     /// The module's frame ids by role. `#[frames]` calls this.
@@ -519,6 +526,7 @@ impl Builder {
                 self.tf_decl.as_ref(),
             );
             self.routes.entry(topic).or_default().push(route);
+            tf.bind_clock(self.clock());
             self.tf = Some(tf);
         }
         // On the shared handle, so port order cannot cost a handler its messages.
@@ -646,6 +654,7 @@ async fn run_module_core<M, T>(
     config: M::Config,
     rpc: Option<crate::rpc::RpcWiring>,
     mut runtimes: Vec<Box<dyn TraitRuntime>>,
+    clock_topic: Option<&str>,
     mut shutdown: watch::Receiver<bool>,
 ) -> io::Result<()>
 where
@@ -653,6 +662,14 @@ where
     T: Transport,
 {
     let mut builder = Builder::new(topics);
+    if let Some(topic) = clock_topic {
+        builder.clock = crate::time::Clock::simulated();
+        builder
+            .routes
+            .entry(topic.to_owned())
+            .or_default()
+            .push(Box::new(builder.clock.clone()));
+    }
     for runtime in &mut runtimes {
         runtime.prepare(&mut builder);
     }
@@ -729,6 +746,10 @@ where
             }
         };
         let stop_call = tokio::select! {
+            _ = builder.clock.reset() => {
+                error!("simulation clock rewound");
+                None
+            },
             _ = module.handle() => None,
             _ = shutdown.changed() => None,
             Some(call) = next_stop_call => Some(call),
@@ -861,7 +882,16 @@ where
 
     log_wiring(&exe_name(), &topics, &config);
 
-    run_module_core::<M, T>(transport, topics, config, rpc, runtimes, shutdown).await
+    run_module_core::<M, T>(
+        transport,
+        topics,
+        config,
+        rpc,
+        runtimes,
+        json.get("clock").and_then(|v| v.as_str()),
+        shutdown,
+    )
+    .await
 }
 
 #[cfg(unix)]

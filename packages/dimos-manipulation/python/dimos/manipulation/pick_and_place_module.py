@@ -680,10 +680,17 @@ class PickAndPlaceModule(Module):
                 f"Gripper command to {position:.2f} on {planning_group} was not accepted: "
                 f"{result.message}"
             )
+
+        def wait_for_poll(delay: float) -> None:
+            if self.sleep(delay):
+                raise RuntimeError("Gripper wait interrupted by shutdown or reset")
+
         return await_gripper_settle(
             lambda: self._gripper_position(planning_group),
             position,
             self.config.grasp_verification,
+            clock=self.clock.now,
+            sleep=wait_for_poll,
             arrival_tolerance=arrival_tolerance,
         )
 

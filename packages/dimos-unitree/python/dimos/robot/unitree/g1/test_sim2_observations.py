@@ -145,12 +145,14 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
         g1_measurements["camera_mount/camera_info"][-1],
     )
     actions = list(g1_measurements["actions"])
+    policy_time = policy.status()["clock_s"]
     latest = sim.inspect()
+    assert 0 < policy_time <= latest.header.time_ns / 1e9
     acquired = wall_time_ns(latest) / 1e9
-    # Public streams share the physics owner's acquisition clock. The controller
-    # sends commands in the elapsed time domain of the WorldState header.
-    assert all(deployed_g1_start <= sample.ts <= acquired for sample in samples)
-    assert all(deployed_g1_start <= transform.ts <= acquired for transform in transforms)
+    assert deployed_g1_start <= acquired <= time.time()
+    sim_time = latest.header.time_ns / 1e9
+    assert all(0 <= sample.ts <= sim_time for sample in samples)
+    assert all(0 <= transform.ts <= sim_time for transform in transforms)
     config = G1PolicyConfig()
     for action in actions:
         assert {cmd.joint_id for cmd in action.joint_commands} == {
@@ -205,6 +207,7 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
         backend.load(scene, 2_000_000)
         lidar = SimLidarModule(
             scene=scene,
+            use_sim_time=True,
             usd=LIDAR_MODEL,
             instance_name="lidar_mount/lidar",
             sensor=LIDAR,
@@ -226,9 +229,52 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
             scan = lidar.measure(state)
         assert scan is not None
         raw, world = scan
-        assert raw.ts == world.ts == 1.0
+        assert raw.ts == world.ts == 0.0
         floor = world.points_f32()[np.abs(world.points_f32()[:, 2]) < 0.05]
         assert len(floor) > 700
         assert np.ptp(floor[:, 0]) > 4
         assert np.ptp(floor[:, 1]) > 4
         assert np.median(raw.points_f32()[:, 2]) > 0
+
+
+@pytest.mark.parametrize("imu_first", [True, False])
+def test_g1_pairs_out_of_order_samples_only_within_the_command_window(request, mocker, imu_first):
+    policy = G1PolicyModule(use_sim_time=True)
+    request.addfinalizer(policy.dispose)
+    compute = mocker.patch.object(policy, "compute", return_value=None)
+    first, second = (Imu, JointState) if imu_first else (JointState, Imu)
+    policy._receive(first(ts=0.02))
+    policy._receive(first(ts=0.04))
+    policy._receive(second(ts=0.02))
+    policy._receive(second(ts=0.04))
+    assert [(j.ts, i.ts) for (j, i), _ in compute.call_args_list] == [(0.02, 0.02), (0.04, 0.04)]
+    policy._receive(first(ts=0.06))
+    assert policy.clock.advance(SampleHeader(source_id=1, time_ns=160_000_000))
+    policy._receive(second(ts=0.06))
+    assert compute.call_count == 2
+    for step in range(9, 50):
+        policy._receive(first(ts=step * 0.02))
+    assert len(policy._imus) + len(policy._joints) <= 5
+
+
+@pytest.mark.parametrize(
+    ("start_ms", "pair_ms", "graph_ms", "vx"),
+    [(0, 80, 80, 0.2), (0, 80, 160, 0.0), (200, 300, 300, 0.0), (200, 300, 280, 0.0)],
+)
+def test_scripted_move_expires_even_when_sensor_or_clock_is_late(
+    request, mocker, start_ms, pair_ms, graph_ms, vx
+):
+    policy = G1PolicyModule(use_sim_time=True)
+    request.addfinalizer(policy.dispose)
+    policy._joint_paths = tuple(f"joint_{i}" for i in range(29))
+    command = mocker.spy(policy._task, "set_velocity_command")
+    mocker.patch.object(policy._task, "compute", return_value=None)
+    policy.clock.advance(SampleHeader(source_id=1, time_ns=start_ms * 1_000_000))
+    policy.move(Twist(linear=Vector3(0.2, 0, 0)), duration=0.1)
+    policy.clock.advance(SampleHeader(source_id=1, sequence=1, time_ns=graph_ms * 1_000_000))
+    stamp = pair_ms / 1000
+    joints = JointState(
+        ts=stamp, name=list(policy._joint_paths), position=[0.0] * 29, velocity=[0.0] * 29
+    )
+    policy.compute(joints, Imu(ts=stamp))
+    command.assert_called_once_with(vx, 0.0, 0.0, t_now=stamp)

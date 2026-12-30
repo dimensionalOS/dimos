@@ -64,6 +64,7 @@ from dimos.core.core import rpc
 from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.transport_factory import make_transport, session_config
+from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.protocol.service.lcmservice import LCMConfig, default_lcm_url
 from dimos.protocol.service.spec import SessionConfig
 from dimos.protocol.service.zenohservice import ZENOH_LOG_DIRECTIVES, ZenohConfig
@@ -461,6 +462,10 @@ class NativeModule(Module):
             "rpc": self._rpc_section(),
             **sections,
         }
+        if self._module_clock.simulated:
+            blob["clock"] = make_transport(
+                self.config.g.clock_topic, SampleHeader, g=self.config.g
+            ).channel
         qos = self._collect_output_qos()
         if qos:
             blob["qos"] = qos

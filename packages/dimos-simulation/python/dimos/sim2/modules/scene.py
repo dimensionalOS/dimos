@@ -46,7 +46,7 @@ class SimSceneConfig(HardwareModuleConfig):
 
 
 class SimScene(SimSensor):
-    """Static hardware: a room whose spawn points are where robots, sensors and objects start. Its tf goes out stamped with wall time."""
+    """A room whose spawn points locate robots, sensors and objects in the scene."""
 
     config: SimSceneConfig
     scene_object_poses: Out[TFMessage]

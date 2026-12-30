@@ -82,6 +82,7 @@ impl TraitRuntime for HardwareLaunch {
 
 /// The ports Python's HardwareModule declares, claimed for the library so the module's own struct does not name them.
 struct HardwarePorts {
+    clock: time::Clock,
     tf: Tf,
     tf_static: Output<dimos_module::lcm_msgs::tf2_msgs::TFMessage>,
     request: Input<String>,
@@ -93,6 +94,7 @@ struct HardwarePorts {
 impl HardwarePorts {
     fn claim(builder: &mut Builder, poses_joints: bool) -> Self {
         Self {
+            clock: builder.clock(),
             tf: builder.tf(),
             tf_static: builder.output("tf_static", encode_tf),
             request: builder.input(REQUEST_STREAM, decode_uri),
@@ -145,6 +147,7 @@ async fn start(launch: HardwareLaunch, ports: HardwarePorts) -> io::Result<Hardw
         .map_err(|e| invalid(e.to_string()))?;
 
     let HardwarePorts {
+        clock,
         tf,
         tf_static,
         request,
@@ -159,7 +162,7 @@ async fn start(launch: HardwareLaunch, ports: HardwarePorts) -> io::Result<Hardw
         tasks.push(tokio::spawn(publish_joints(tf.clone(), poser, joint_state)));
     }
     if !static_edges.is_empty() {
-        let stamped = stamp(&static_edges, now_secs());
+        let stamped = stamp(&static_edges, clock.seconds());
         tf_static
             .publish(&dimos_module::lcm_msgs::tf2_msgs::TFMessage {
                 transforms: stamped.iter().map(dimos_module::tf::to_stamped).collect(),
@@ -167,10 +170,16 @@ async fn start(launch: HardwareLaunch, ports: HardwarePorts) -> io::Result<Hardw
             .await?;
         if launch.static_tf_rate_hz > 0.0 {
             let period = Duration::from_secs_f64(1.0 / launch.static_tf_rate_hz);
-            tasks.push(tokio::spawn(republish(tf.clone(), static_edges, period)));
+            tasks.push(tokio::spawn(republish(
+                clock.clone(),
+                tf.clone(),
+                static_edges,
+                period,
+            )));
         }
     }
     tasks.push(tokio::spawn(provide_files(
+        clock,
         hardware,
         launch.check_usd_skeleton,
         request,
@@ -198,11 +207,11 @@ async fn publish_joints(tf: Tf, poser: JointPoser, mut joint_state: Input<JointS
     }
 }
 
-async fn republish(tf: Tf, static_edges: Vec<TfEdge>, period: Duration) {
-    let mut ticker = tokio::time::interval(period);
+async fn republish(clock: time::Clock, tf: Tf, static_edges: Vec<TfEdge>, period: Duration) {
+    let mut ticker = clock.interval(period);
     loop {
         ticker.tick().await;
-        if let Err(e) = tf.publish(&stamp(&static_edges, now_secs())).await {
+        if let Err(e) = tf.publish(&stamp(&static_edges, clock.seconds())).await {
             warn!(error = %e, "could not republish the static tf");
         }
     }
@@ -210,6 +219,7 @@ async fn republish(tf: Tf, static_edges: Vec<TfEdge>, period: Duration) {
 
 // Requests go unanswered until the USD passes the skeleton check; an asker then gets root.usda from the announcement.
 async fn provide_files(
+    clock: time::Clock,
     hardware: Hardware,
     check_usd_skeleton: bool,
     mut request: Input<String>,
@@ -239,12 +249,13 @@ async fn provide_files(
         })
     };
     let announce = {
+        let clock = clock.clone();
         let response = response.clone();
         async move {
             match build.await {
                 Ok(Ok((uri, data))) => {
                     let file = File {
-                        ts: now_secs(),
+                        ts: clock.seconds(),
                         uri,
                         data,
                     };
@@ -265,7 +276,7 @@ async fn provide_files(
             let data = files.reply(&uri);
             if let Err(e) = response
                 .publish(&File {
-                    ts: now_secs(),
+                    ts: clock.seconds(),
                     uri,
                     data,
                 })
@@ -276,12 +287,6 @@ async fn provide_files(
         }
     };
     tokio::join!(announce, serve);
-}
-
-/// The wall clock in seconds, from the message stamp `time::now()` gives.
-fn now_secs() -> f64 {
-    let now = time::now();
-    now.sec as f64 + now.nsec as f64 * 1e-9
 }
 
 fn stamp(edges: &[TfEdge], ts: f64) -> Vec<Transform> {
