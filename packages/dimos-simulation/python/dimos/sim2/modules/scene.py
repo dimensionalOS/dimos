@@ -75,11 +75,15 @@ class SimScene(SimSensor):
         # Resolved before the observation callback, which must never open the stage under the mirror lock.
         usd, root = self.config.usd, self.attach_frame
         root_pose = usd_frame_pose(usd.usd, usd.top_frame, usd.asset_root)
-        return Transform.from_matrix(root_pose).inverse(), {
-            child.rsplit("/", 1)[-1]: (parent, child)
+        edges = [
+            (parent, child)
             for parent, child in self.tf_edge_ids
             if parent == root and child.rpartition("/")[0] == root
-        }
+        ]
+        # By the short name a hardware layout gives and by the full path a world without one gives.
+        frames = {child.rsplit("/", 1)[-1]: (parent, child) for parent, child in edges}
+        frames.update({child: (parent, child) for parent, child in edges})
+        return Transform.from_matrix(root_pose).inverse(), frames
 
     def _object_transforms(self, world: DeviceState) -> list[Transform]:
         """Only direct children of the scene root, with an unambiguous declared USD edge."""

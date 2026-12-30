@@ -23,7 +23,7 @@ pytest.importorskip("pxr")
 from dimos.core.coordination.module_coordinator import _connect_module_refs
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.modules.scene import Logistics, SimScene, SimSceneConfig
-from dimos.sim2.projection import DeviceState
+from dimos.sim2.projection import LAYOUT, DeviceState
 from dimos.sim2.scene import SpawnMounts, scene_usd
 from dimos.sim2.test_projection import acquisition
 
@@ -56,8 +56,9 @@ def test_a_scene_without_viewer_poses_builds_without_a_simulated_world() -> None
     _connect_module_refs(Logistics.blueprint(), Mock())
 
 
+@pytest.mark.parametrize("name", ["desk", "room/desk"])
 def test_scene_object_poses_are_relative_to_a_moved_scene_root(
-    tmp_path: Path, request: pytest.FixtureRequest
+    tmp_path: Path, request: pytest.FixtureRequest, name: str
 ) -> None:
     path = tmp_path / "moved.usda"
     path.write_text(_MOVED_ROOM)
@@ -73,7 +74,12 @@ def test_scene_object_poses_are_relative_to_a_moved_scene_root(
     request.addfinalizer(room.stop)
     world = DeviceState()
     # Physics reports the desk where the USD puts it in the world: 1 m along the root's turned x.
-    world.apply(acquisition(1.0, {"desk": (5, 1, 0, 0, 0, 0.70710678, 0.70710678)}))
+    sample = acquisition(1.0, {name: (5, 1, 0, 0, 0, 0.70710678, 0.70710678)})
+    if "/" in name:
+        # A world with no mounted hardware sends no layout, so its entity is the body's full path.
+        sample.cbor_observations = [prop for prop in sample.cbor_observations if prop.key != LAYOUT]
+        sample.cbor_observations_length = len(sample.cbor_observations)
+    world.apply(sample)
     (pose,) = room._object_transforms(world)
     assert (pose.frame_id, pose.child_frame_id) == ("room", "room/desk")
     assert pose.translation.x == pytest.approx(1) and pose.translation.y == pytest.approx(0)

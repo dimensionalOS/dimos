@@ -303,3 +303,18 @@ def test_a_drive_allowed_no_force_leaves_its_joint_where_it_is(mujoco_usd, world
         assert backend.read_joints((hinge,)).position == pytest.approx([0.0])
     finally:
         backend.close()
+
+
+def test_gravity_is_the_scenes(mujoco_usd, world):
+    pxr = load_pxr()
+    layer = layer_from(pxr, world.usd, "gravity test", world.source_path.parent)
+    stage = pxr.Usd.Stage.Open(layer)
+    gravity = pxr.UsdPhysics.Scene.Define(stage, "/PhysicsScene")
+    gravity.CreateGravityDirectionAttr(pxr.Gf.Vec3f(0, 0, -1))
+    gravity.CreateGravityMagnitudeAttr(1.62)
+    moon = MujocoBackend()
+    moon.load(UsdModel.from_layer(str(layer.ExportToString()), world.source_path), 2_000_000)
+    try:
+        assert moon.model.opt.gravity == pytest.approx((0, 0, -1.62))
+    finally:
+        moon.close()
