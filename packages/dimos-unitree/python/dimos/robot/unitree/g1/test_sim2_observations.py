@@ -222,6 +222,7 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
             instance_name="lidar_mount/lidar",
             sensor=LIDAR,
             lidar_backend="auto",
+            sim_step_ns=2_000_000,
         )
         cleanup.callback(lidar.dispose)
         lidar.open_sensor(scene)
@@ -230,7 +231,9 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
             bodies = backend.read_bodies()
             state = named_world_state(
                 WorldState(
-                    header=SampleHeader(time_ns=1_000_000_000 + tick * 2_000_000),
+                    header=SampleHeader(
+                        time_ns=1_000_000_000 + tick * 2_000_000, sequence=500 + tick
+                    ),
                     timestamp=unix_time(1_000_000_000 + tick * 2_000_000),
                     model_revision=scene_revision(scene),
                 ),
