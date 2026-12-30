@@ -198,6 +198,9 @@ class SimModule(Module):
                 self._start_physics()
             else:
                 when_scene_modules_started(self, self._begin_scene, self._fail_startup)
+        except Exception as error:
+            self._fail_startup(error)
+            raise
         finally:
             self._starting = False
 
@@ -543,8 +546,11 @@ class SimModule(Module):
                     deadline = time.monotonic()
                 waker.wait(delay)
                 # A request ends the wait early: serve it, then sleep out the rest of the step.
-                while not self._done.is_set() and (delay := deadline - time.monotonic()) > 0:
+                while not self._done.is_set():
                     self._process_operations()
+                    # Measured after serving, so the time a request took is not slept again.
+                    if (delay := deadline - time.monotonic()) <= 0:
+                        break
                     waker.wait(delay)
 
     def _report(self, report_at: float, report_sim_ns: int) -> tuple[float, int]:

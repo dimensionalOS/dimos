@@ -57,7 +57,7 @@ class Mounts:
         layout = []
         for name, body in self._roots.items():
             robot = self._robots.get(name)
-            indices, _ = self._joints_of(name, body)
+            indices = self._joints_of(body)
             joints = [joint_ids.index(model.joint(index).name) for index in indices]
             layout.append(
                 [name, body - 1, joints, robot is not None, robot.odom_frame if robot else None]
@@ -224,17 +224,15 @@ class Mounts:
         """The id a WorldState gives ``body``, or the world's own path for the world body."""
         return self._body_ids[body - 1] if body else WORLD_PATH
 
-    def _joints_of(self, name: str, body: int) -> tuple[list[int], list[str]]:
+    def _joints_of(self, body: int) -> list[int]:
         """The single-dof joints in this body's subtree, not its kinematic tree, whose root is the scene frame the robot hangs off."""
         model = self.model
-        joints = [
+        return [
             j
             for j in range(model.njnt)
             if self._descends(int(model.jnt_bodyid[j]), body)
             and int(model.jnt_type[j]) in SCALAR_JOINTS
         ]
-        prefix = f"{name}/" if name in self._robots else ""
-        return joints, [model.joint(j).name.removeprefix(prefix) for j in joints]
 
     def _descends(self, body: int, ancestor: int) -> bool:
         parents = self.model.body_parentid

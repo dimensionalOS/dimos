@@ -17,9 +17,9 @@ import pytest
 
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
-from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import DeviceState
+from dimos.sim2.state import POSITION, body_names, body_rows
 from dimos.utils.usd_utils.frames import usd_with_frame_names
 from dimos.utils.usd_utils.pxr import frame_path, layer_from, load_pxr
 
@@ -52,7 +52,11 @@ def test_targets_push_box_and_do_not_move_other_robot(backend, poses, motor_comm
         )
     )
     assert joints.position == pytest.approx([0.65, 0], abs=0.001)
-    assert poses_by_id(poses())["world/world/box_mount/box/box"].position.x > 0.15
+    state = poses()
+    assert (
+        body_rows(state)[body_names(state).index("world/world/box_mount/box/box"), POSITION][0]
+        > 0.15
+    )
 
 
 def test_unsupported_cbor_rejects_whole_action_before_joint_mutation(backend, motor_commands):
@@ -125,7 +129,7 @@ def test_sample_is_owned_and_complete(backend, poses, motor_commands):
     for _ in range(100):
         backend.step()
     assert sample.lcm_encode() == before
-    assert set(poses_by_id(sample)) == set(backend.body_ids)
+    assert body_names(sample) == list(backend.body_ids)
 
 
 @pytest.mark.parametrize(
