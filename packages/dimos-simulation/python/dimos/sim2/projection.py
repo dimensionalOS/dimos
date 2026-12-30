@@ -211,7 +211,6 @@ class DeviceState:
                 for future, timer in self._waiters.items()
                 if timer is None
                 or header.clock_id != timer.clock_id
-                or header.epoch != timer.epoch
                 or header.time_ns >= timer.next_ns
             ]
             for future in waiters:
@@ -287,7 +286,6 @@ class DeviceState:
             return ActionCommand(
                 header=SampleHeader(
                     clock_id=header.clock_id,
-                    epoch=header.epoch,
                     time_ns=header.time_ns,
                     source_id=hashed_id(f"{target.entity}/{self._source}"),
                     sequence=self._sequence,

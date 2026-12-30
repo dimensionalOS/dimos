@@ -141,9 +141,9 @@ def _path_row(entity: int, path: str) -> CborObservation:
     return CborObservation(entity_id=entity, key=PATH, value=raw, value_length=len(raw))
 
 
-def _identity(state: WorldState) -> tuple[int, int, int, int]:
+def _identity(state: WorldState) -> tuple[int, int, int]:
     header = state.header
-    return header.clock_id, header.epoch, header.source_id, state.model_revision
+    return header.clock_id, header.source_id, state.model_revision
 
 
 def validate_state(state: WorldState) -> None:
@@ -153,7 +153,7 @@ def validate_state(state: WorldState) -> None:
         not header.clock_id
         or not header.source_id
         or not state.model_revision
-        or min(header.epoch, header.sequence, header.time_ns, state.acquired_at_wall_ns) < 0
+        or min(header.sequence, header.time_ns, state.acquired_at_wall_ns) < 0
     ):
         raise ValueError("invalid acquisition identity")
     if state.incremental and not 0 <= state.base_sequence < header.sequence:
@@ -312,27 +312,20 @@ class WorldMirror:
         self._snapshot = snapshot
         self.current: WorldState | None = None
         self.recoveries = 0
-        self._latest: tuple[int, int, int, int] | None = None
+        self._latest: tuple[int, int, int] | None = None
         self._latest_time_ns = -1
 
     def apply(self, packet: WorldState) -> WorldState | None:
         current = self.current
         header = packet.header
         # The newest sequence is kept even through a gap, so a late keyframe cannot bring back state from before it.
-        stamp = header.clock_id, header.epoch, header.source_id, header.sequence
+        stamp = header.clock_id, header.source_id, header.sequence
         if self._latest is not None and header.clock_id == self._latest[0]:
-            # Epoch orders the run. Sequence numbers belong to their own producer.
-            if header.epoch < self._latest[1]:
+            # A handoff restarts sequence numbers, but simulation time stays ordered across sources on one clock.
+            if header.source_id != self._latest[1] and header.time_ns <= self._latest_time_ns:
                 return None
-            # A handoff restarts sequence numbers, but simulation time stays ordered across sources in an epoch.
-            if (
-                header.epoch == self._latest[1]
-                and header.source_id != self._latest[2]
-                and header.time_ns <= self._latest_time_ns
-            ):
-                return None
-            if stamp[:3] == self._latest[:3] and (
-                header.sequence < self._latest[3] or (stamp == self._latest and current is not None)
+            if stamp[:2] == self._latest[:2] and (
+                header.sequence < self._latest[2] or (stamp == self._latest and current is not None)
             ):
                 return None
         validate_state(packet)
@@ -355,12 +348,7 @@ class WorldMirror:
                 return None
             if current.header.sequence >= header.sequence:
                 self.current = current
-                self._latest = (
-                    header.clock_id,
-                    header.epoch,
-                    header.source_id,
-                    current.header.sequence,
-                )
+                self._latest = header.clock_id, header.source_id, current.header.sequence
                 self._latest_time_ns = current.header.time_ns
                 self.recoveries += 1
                 return current

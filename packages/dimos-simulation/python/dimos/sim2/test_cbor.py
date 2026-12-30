@@ -84,7 +84,7 @@ def test_scheduled_action_round_trips_with_joint_ids_and_cbor() -> None:
     payload = cbor2.dumps({"enabled": True})
     action = ActionCommand(
         header=SampleHeader(
-            clock_id=hashed_id("sim"), source_id=hashed_id("controller"), epoch=2, sequence=3
+            clock_id=hashed_id("sim"), source_id=hashed_id("controller"), sequence=3
         ),
         based_on_time_ns=4_000_000_000,
         apply_at_ns=4_100_000_000,
@@ -105,7 +105,7 @@ def test_scheduled_action_round_trips_with_joint_ids_and_cbor() -> None:
         ],
     )
     decoded = ActionCommand.lcm_decode(action.lcm_encode())
-    assert decoded.header.epoch == 2
+    assert decoded.header.sequence == 3
     assert decoded.based_on_time_ns == action.based_on_time_ns
     assert decoded.apply_at_ns == action.apply_at_ns
     assert decoded.valid_until_ns == action.valid_until_ns

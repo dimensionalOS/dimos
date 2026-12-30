@@ -2,9 +2,9 @@ package world_msgs;
 
 // One acquisition, independent of publication time. A complete packet replaces
 // all rows. A change packet replaces listed body, joint and property rows of the
-// exact base in this (clock_id, epoch, source_id, model_revision). Optional CBOR
+// exact base in this (clock_id, source_id, model_revision). Optional CBOR
 // properties use (entity_id, key). Layout changes require a complete packet.
-// Entities are int64 ids (0 is the world) the producer assigns, stable within (clock_id, epoch, source_id, model_revision).
+// Entities are int64 ids (0 is the world) the producer assigns, stable within (clock_id, source_id, model_revision).
 // Each entity's name is its CborObservation with key "path" (a CBOR text string), in every complete packet, so a late listener can name everything from the next complete one.
 struct WorldState {
     common_msgs.SampleHeader header;

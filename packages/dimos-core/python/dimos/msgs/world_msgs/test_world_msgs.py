@@ -42,7 +42,6 @@ def sample_header(sequence: int, frame_id: str = "") -> SampleHeader:
     return SampleHeader(
         time_ns=TIME_NS,
         clock_id=CLOCK_ID,
-        epoch=3,
         source_id=SOURCE_ID,
         sequence=sequence,
         frame_id=frame_id,
@@ -116,7 +115,7 @@ def test_complete_world_state_round_trips_with_ids_and_names() -> None:
     received = WorldState.lcm_decode(sent.lcm_encode())
 
     header = received.header
-    assert (header.time_ns, header.clock_id, header.epoch) == (TIME_NS, CLOCK_ID, 3)
+    assert (header.time_ns, header.clock_id) == (TIME_NS, CLOCK_ID)
     assert (header.source_id, header.sequence, header.frame_id) == (SOURCE_ID, 42, "")
     assert received.acquired_at_wall_ns == ACQUIRED_AT_WALL_NS
     assert (received.model_revision, received.incremental, received.base_sequence) == (
