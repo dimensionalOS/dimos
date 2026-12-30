@@ -217,9 +217,6 @@ class mjtWrap:
     mjWRAP_SPHERE: int
     mjWRAP_CYLINDER: int
 
-class mjtIntegrator:
-    mjINT_IMPLICITFAST: int
-
 class mjtBias:
     mjBIAS_NONE: int
     mjBIAS_AFFINE: int
