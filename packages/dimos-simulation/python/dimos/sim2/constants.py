@@ -16,20 +16,20 @@
 
 import numpy as np
 
-# macOS <sys/event.h> kqueue timer flags (Python's select module has neither): the timer's data is in nanoseconds.
-KQ_NOTE_NSECONDS = 0x4
-# macOS <sys/event.h>: the timer is never coalesced with others.
-KQ_NOTE_CRITICAL = 0x20
-# The longest one kqueue timer can wait: its nanoseconds must fit the kevent's signed 64-bit data field.
-KQ_MAX_TIMER_S = (2**63 - 1) // 10**9
-# Bytes per pixel of the 8-bit RGB images the usdcam worker writes.
-RGB_BYTES = 3
 # How far an orientation quaternion's length may be from 1: 16 float32 rounding steps, a margin for poses from float32 code (sim2's own float64 poses are ~1e-15 off).
 UNIT_QUATERNION_TOLERANCE = 16 * float(np.finfo(np.float32).eps)
 # A part's volume may overshoot its spawn point's by one float32 rounding step, as volumes are float scales.
 SPAWN_FIT_SLACK = float(np.finfo(np.float32).eps)
 # Nanoseconds in a second, a unit.
 NS_PER_SECOND = 1_000_000_000
+# macOS <sys/event.h> kqueue timer flags (Python's select module has neither): the timer's data is in nanoseconds.
+KQ_NOTE_NSECONDS = 0x4
+# macOS <sys/event.h>: the timer is never coalesced with others.
+KQ_NOTE_CRITICAL = 0x20
+# The longest one kqueue timer can wait: its nanoseconds must fit the kevent's signed 64-bit data field.
+KQ_MAX_TIMER_S = (2**63 - 1) // NS_PER_SECOND
+# Bytes per pixel of the 8-bit RGB images the usdcam worker writes.
+RGB_BYTES = 3
 # Bytes of a header or entity id: an int64.
 ID_BYTES = np.dtype(np.int64).itemsize
 # Hex digits of a layer's sha256 that name its cache file: an id's 64 bits (two digits a byte), so two different layers never share one.

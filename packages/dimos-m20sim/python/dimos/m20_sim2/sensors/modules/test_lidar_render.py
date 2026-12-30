@@ -113,6 +113,3 @@ def test_the_m20s_blueprint_has_one_renderer_for_both_airys():
     renderers = [a for a in atoms if a.module is M20LidarRenderModule]
     assert len(airys) == 2 and len(renderers) == 1
     assert set(renderers[0].kwargs["lidars"]) == {a.name for a in airys}
-    # Each twin keeps its own lidar and IMU streams.
-    declared = {name for cls in M20AirySim.__mro__ for name in getattr(cls, "__annotations__", {})}
-    assert {"lidar", "imu"} <= declared

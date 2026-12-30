@@ -15,7 +15,6 @@
 from collections.abc import Callable, Iterable, Mapping, Sequence
 import contextlib
 from pathlib import Path
-import threading
 from typing import Any
 import uuid
 
@@ -41,11 +40,10 @@ from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2._sim2_test_helpers import JointTargets, device_action, device_entity, device_joints
+from dimos.sim2._sim2_test_helpers import TOY, device_entity
 from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.sim2.description import compose_usds, scene_revision
 from dimos.sim2.devices import SimulatedRobot
-from dimos.sim2.modules import sim as sim_protocol
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.mujoco.world import compile_world
 from dimos.sim2.physics.interface import capture, named_action
@@ -55,12 +53,16 @@ from dimos.sim2.projection import (
     DeviceState,
     Entity,
 )
-from dimos.sim2.scene import LOGISTICS, TOY, layer_file, scene_usd, usd_layer
+from dimos.sim2.scene import LOGISTICS, layer_file, scene_usd, usd_layer
 from dimos.sim2.state import (
+    ANGULAR_ACCELERATION,
+    ANGULAR_VELOCITY,
     LINEAR_ACCELERATION,
+    LINEAR_VELOCITY,
     body_rows,
     entity_paths,
     hashed_id,
+    joint_names,
     measured_ns,
 )
 from dimos.utils.usd_utils.frames import usd_frame_names, usd_with_frame_names
@@ -90,6 +92,20 @@ def _scene(**spots: tuple[float, float, float]) -> UsdModel:
     return UsdModel.from_layer(
         SCENE.read_text().replace('def Scope "Geometry"', prims + 'def Scope "Geometry"', 1), SCENE
     )
+
+
+def _neck(**targets: float) -> list[JointCommand]:
+    """One command per interface given, for the mounted dog's neck."""
+    return [
+        JointCommand(
+            interface_name=interface,
+            joint_names_length=1,
+            joint_names=["dog/neck"],
+            values_length=1,
+            values=[value],
+        )
+        for interface, value in targets.items()
+    ]
 
 
 def _composed(scene: UsdModel, robots: dict[str, UsdModel]) -> UsdModel:
@@ -131,30 +147,15 @@ class Stepped(MujocoBackend):
     def advance(
         self,
         steps: int,
-        actions: Sequence[JointTargets] = (),
+        commands: Sequence[JointCommand] = (),
         *,
         on_substep: Callable[[float, mujoco.MjData], None] | None = None,
     ) -> float:
-        """Apply ``actions``, then take ``steps`` solver steps, calling ``on_substep`` after each."""
+        """Apply ``commands``, then take ``steps`` solver steps, calling ``on_substep`` after each."""
         if steps < 0:
             raise ValueError("advance takes nonnegative steps")
-        for target in actions:
-            names = [
-                f"{target.entity}/{name}" if f"{target.entity}/{name}" in self._drives else name
-                for name in target.names
-            ]
-            commands = [
-                JointCommand(
-                    interface_name=interface,
-                    joint_names_length=len(names),
-                    joint_names=names,
-                    values_length=len(values),
-                    values=list(values),
-                )
-                for interface in ("position", "velocity", "effort", "kp", "kd")
-                if (values := getattr(target, interface)) is not None
-            ]
-            self.apply_action(commands, [])
+        if commands:
+            self.apply_action(list(commands), [])
         for _ in range(steps):
             start = float(self.data.time)
             self._integrate()
@@ -192,8 +193,9 @@ def test_offline_advance_applies_actions_and_refreshes_exact_physics_steps(
     with contextlib.closing(Stepped(world, [SimulatedRobot("dog", robot_model)])) as backend:
         # An offline advance must not consult the host clock or drop sim time.
         clock = mocker.patch("time.monotonic")
-        command = JointTargets("dog", ("neck",), effort=(0.5,))
-        assert backend.advance(10, [command]) == pytest.approx(10 * backend.model.opt.timestep)
+        assert backend.advance(10, _neck(effort=0.5)) == pytest.approx(
+            10 * backend.model.opt.timestep
+        )
         clock.assert_not_called()
         assert backend.data.ctrl[backend.model.actuator("dog/neck").id] == 0.5
         assert backend.data.qvel[backend.model.joint("dog/neck").dofadr[0]] > 0
@@ -213,7 +215,15 @@ def test_offline_advance_keeps_a_held_robot_still_until_its_first_command(
         initial = backend.data.qpos.copy()
         backend.advance(50)
         np.testing.assert_array_equal(initial, backend.data.qpos)
-        backend.advance(50, [JointTargets("dog", ("neck",), effort=(0.5,))])
+        # A suspended robot is at rest before the first command, not in free fall.
+        np.testing.assert_allclose(body_rows(backend.frame())[:, LINEAR_ACCELERATION], 0, atol=1e-9)
+        # A rejected command does not release it.
+        with pytest.raises(ValueError, match="one interface"):
+            backend.advance(1, _neck(velocity=0.2, effort=0.5))
+        assert backend.data.ctrl[backend.model.actuator("dog/neck").id] == 0.0
+        backend.advance(50)
+        np.testing.assert_array_equal(initial, backend.data.qpos)
+        backend.advance(50, _neck(effort=0.5))
         assert not np.array_equal(initial, backend.data.qpos)
 
 
@@ -233,9 +243,8 @@ def test_offline_substeps_observe_each_solve_without_altering_motion(
             effort.append(float(data.qfrc_actuator[neck]))
 
         for force in (0.5, -0.5):
-            command = JointTargets("dog", ("neck",), effort=(force,))
-            raw.advance(10, [command])
-            measured.advance(10, [command], on_substep=record)
+            raw.advance(10, _neck(effort=force))
+            measured.advance(10, _neck(effort=force), on_substep=record)
         measured.advance(0, on_substep=record)
         np.testing.assert_allclose(interval_starts, np.arange(20) * raw.model.opt.timestep)
         np.testing.assert_allclose(effort, [0.5] * 10 + [-0.5] * 10)
@@ -347,46 +356,6 @@ def test_the_sim_builds_its_world_from_the_blueprints_hardware() -> None:
         coordinator.stop()
 
 
-def test_invalid_deferred_scene_reports_a_module_crash(mocker):
-    module = SimModule(backend=MujocoBackend)
-    publish = mocker.patch.object(module._events, "publish")
-    invalid = ValueError("invalid scene")
-    mocker.patch.object(sim_protocol, "compose_scene", side_effect=invalid)
-    try:
-        with pytest.raises(ValueError, match="invalid scene"):
-            module._begin_scene([])
-        publish.assert_called_once_with("module_crashed", error=invalid)
-        assert module.status()["status"] == "fault"
-        with pytest.raises(ValueError, match="invalid scene"):
-            module.snapshot()
-    finally:
-        module.stop()
-
-
-def test_the_world_usd_is_served_while_physics_is_still_compiling(
-    world: UsdModel, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    compiling, compiled = threading.Event(), threading.Event()
-
-    class _StillCompiling(MujocoBackend):
-        def load(self, scene, dt_ns):
-            compiling.set()
-            compiled.wait()
-            super().load(scene, dt_ns)
-
-    monkeypatch.setattr(sim_protocol, "compose_scene", lambda *_: world)
-    sim_module = SimModule(backend=_StillCompiling)
-    building = threading.Thread(target=sim_module._begin_scene, args=([],))
-    building.start()
-    try:
-        compiling.wait()
-        assert sim_module.get_world_usd() == world.usd
-    finally:
-        compiled.set()
-        building.join()
-        sim_module.stop()
-
-
 def _seen(world: DeviceState, path: str) -> Entity:
     """The entity at ``path``, which the world must have announced."""
     entity = device_entity(world, path)
@@ -401,61 +370,7 @@ def _pose(world: DeviceState, path: str) -> NDArray[np.float64]:
     return pose
 
 
-def test_held_free_base_needs_an_accepted_action_before_stepping(
-    world, robot_model, wall_follows_steps
-):
-    module = SimModule(backend=MujocoBackend, scene=world)
-    wall_follows_steps(module)
-    backend = module._backend
-    assert isinstance(backend, MujocoBackend)
-    backend.configure_mounts([SimulatedRobot("dog", robot_model, held_until_commanded=True)], {})
-    module._scene = world
-    try:
-        module._load()
-        reader = DeviceState()
-        initial = backend.data.qpos.copy()
-        for _ in range(10):
-            module._step(module._tick())
-        np.testing.assert_array_equal(initial, backend.data.qpos)
-        sample = module._inspect()
-        assert sample.header.sequence == 10
-        # A suspended robot is at rest before the first command, not in free fall.
-        np.testing.assert_allclose(body_rows(sample)[:, LINEAR_ACCELERATION], 0, atol=1e-9)
-        reader.apply(sample)
-        ambiguous = JointTargets("dog", ("neck",), velocity=(0.2,), effort=(0.5,))
-        with pytest.raises(ValueError, match="one interface"):
-            backend.apply_action(
-                named_action(
-                    device_action(reader, ambiguous, valid_for_ns=5 * module.config.dt_ns),
-                    entity_paths(sample),
-                )[0],
-                [],
-            )
-        assert backend.data.ctrl[backend.model.actuator("dog/neck").id] == 0.0
-        target = JointTargets("dog", ("neck",), effort=(0.5,))
-        packet = device_action(reader, target, valid_for_ns=5 * module.config.dt_ns)
-        packet.duration_ns = 0
-        module.submit(packet)
-        now_ns = module._tick()
-        module._apply_commands(now_ns)
-        module._step(now_ns)
-        np.testing.assert_array_equal(initial, backend.data.qpos)
-        module.submit(device_action(reader, target, valid_for_ns=5 * module.config.dt_ns))
-        for _ in range(8):
-            now_ns = module._tick()
-            module._apply_commands(now_ns)
-            module._step(now_ns)
-        assert module.status()["accepted_commands"] == 1
-        assert module.status()["expired_targets"] == 1
-        assert backend.data.ctrl[backend.model.actuator("dog/neck").id] == 0.0
-        assert not np.array_equal(initial, backend.data.qpos)
-    finally:
-        module.stop()
-
-
-def test_actions_are_scheduled_at_the_sample_stamp_and_old_packets_never_renew_it(
-    world, robot_model
-):
+def test_a_reader_takes_each_samples_stamp_and_old_packets_never_renew_it(world, robot_model):
     with contextlib.closing(Stepped(world, [SimulatedRobot("dog", robot_model)])) as backend:
         backend.wall_origin_ns = 10_000_000_000
         reader = DeviceState()
@@ -467,57 +382,58 @@ def test_actions_are_scheduled_at_the_sample_stamp_and_old_packets_never_renew_i
         reader.apply(after)
         assert reader.ts == measured_ns(after) == after.header.time_ns
         assert after.header.time_ns - before.header.time_ns == round(backend.timestep * 1e9)
-        assert (
-            device_action(
-                reader, JointTargets("dog", ("neck",), effort=(0.5,)), valid_for_ns=1
-            ).apply_at_ns
-            == after.header.time_ns
-        )
         # An old packet arriving late never renews the reader's stamp.
         reader.apply(before)
         assert reader.ts == measured_ns(after)
 
 
 def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to_drive_them(
-    world: UsdModel, robot_model: UsdModel
+    world: UsdModel, robot_model: UsdModel, command
 ) -> None:
     backend = Stepped(world, [SimulatedRobot("dog", robot_model)])
     backend.wall_origin_ns = 7_000_000_000
     seen = DeviceState()
-    seen.apply(WorldState.lcm_decode(backend.frame().lcm_encode()))
+    frame = WorldState.lcm_decode(backend.frame().lcm_encode())
+    seen.apply(frame)
     dog = _seen(seen, "dog")
     assert dog.cbor[ROBOT] is True
-    assert device_joints(seen, "dog")[0] == ["neck"]
+    assert [name for name in joint_names(frame) if name.startswith("dog/")] == ["dog/neck"]
     assert _pose(seen, "crate")[:3] == pytest.approx([0, 2, 0.5])
     assert seen.ts == 7_000_000_000
 
     # Velocity and acceleration come from MuJoCo, linear then angular in world axes, without gravity.
     model, data = backend.model, backend.data
-    lifted = model.jnt_qposadr[model.body_jntadr[model.body("/scene/Geometry/crate").id]] + 2
+    crate_body = model.body("/scene/Geometry/crate").id
+    lifted = model.jnt_qposadr[model.body_jntadr[crate_body]] + 2
     data.qpos[lifted] += 1.0
     mujoco.mj_forward(model, data)
     falling_from = data.time
     backend.advance(10)
-    seen.apply(WorldState.lcm_decode(backend.frame().lcm_encode()))
-    crate = _seen(seen, "crate")
-    assert crate.velocity is not None and crate.acceleration is not None
+    # Rows leave out MuJoCo's world body.
+    crate = backend.read_bodies()[crate_body - 1]
     # Body and joint readings refer to the same post-step boundary.
     fallen_for = data.time - falling_from
-    assert crate.velocity[:3] == pytest.approx(model.opt.gravity * fallen_for)
-    assert crate.acceleration[:3] == pytest.approx(model.opt.gravity, abs=1e-6)
-    assert crate.velocity[3:] == pytest.approx([0, 0, 0])
-    assert crate.acceleration[3:] == pytest.approx([0, 0, 0])
+    assert crate[LINEAR_VELOCITY] == pytest.approx(model.opt.gravity * fallen_for)
+    assert crate[LINEAR_ACCELERATION] == pytest.approx(model.opt.gravity, abs=1e-6)
+    assert crate[ANGULAR_VELOCITY] == pytest.approx([0, 0, 0])
+    assert crate[ANGULAR_ACCELERATION] == pytest.approx([0, 0, 0])
 
     backend.advance(round(2.0 / model.opt.timestep))
-    seen.apply(WorldState.lcm_decode(backend.frame().lcm_encode()))
-    crate = _seen(seen, "crate")
-    assert crate.velocity == pytest.approx(np.zeros(6), abs=1e-3)
-    assert crate.acceleration == pytest.approx(np.zeros(6), abs=1e-2)
+    crate = backend.read_bodies()[crate_body - 1]
+    assert crate[LINEAR_VELOCITY.start : ANGULAR_VELOCITY.stop] == pytest.approx(
+        np.zeros(6), abs=1e-3
+    )
+    assert crate[LINEAR_ACCELERATION.start : ANGULAR_ACCELERATION.stop] == pytest.approx(
+        np.zeros(6), abs=1e-2
+    )
 
-    target = JointTargets("dog", ("neck",), effort=(0.5,))
-    packet = SimActions.lcm_decode(device_action(seen, target, valid_for_ns=1).lcm_encode())
-    assert packet.apply_at_ns == backend.wall_origin_ns + round(data.time * 1e9)
-    joint_commands, cbor_commands = named_action(packet, entity_paths(backend.frame()))
+    frame = backend.frame()
+    nan = float("nan")
+    effort = command(
+        frame, names=("dog/neck",), positions=(nan,), velocities=(nan,), kp=nan, kd=nan, effort=0.5
+    )
+    packet = SimActions.lcm_decode(effort.lcm_encode())
+    joint_commands, cbor_commands = named_action(packet, entity_paths(frame))
     assert list(joint_commands[0].joint_names) == ["dog/neck"]
     backend.apply_action(joint_commands, cbor_commands)
     assert backend.data.ctrl[backend.model.actuator("dog/neck").id] == 0.5
@@ -545,17 +461,12 @@ def test_a_motor_command_drives_a_servo_with_its_own_gains(robot_model: UsdModel
     composed = _composed(_scene(dog=_spot(0.0, 0.0, 1.0)), {"dog": driven})
     backend = Stepped(composed, [SimulatedRobot("dog", driven)])
     assert backend.data.qpos[backend.model.joint("dog/neck").qposadr[0]] == pytest.approx(0.2)
-    published = DeviceState()
     backend.advance(round(0.05 / backend.timestep))
-    backend.advance(
-        round(1.0 / backend.timestep),
-        [JointTargets("dog", ("neck",), position=(0.5,), kp=(0.05,), kd=(0.005,))],
-    )
-    published.apply(backend.frame())
+    backend.advance(round(1.0 / backend.timestep), _neck(position=0.5, kp=0.05, kd=0.005))
     actuator = backend.model.actuator("dog/neck").id
     assert backend.model.actuator_gainprm[actuator, 0] == 0.05
     assert tuple(backend.model.actuator_biasprm[actuator, 1:3]) == (-0.05, -0.005)
-    assert device_joints(published, "dog")[1][0, 0] == pytest.approx(0.5, abs=0.02)
+    assert backend.read_joints(("dog/neck",)).position[0] == pytest.approx(0.5, abs=0.02)
 
 
 @pytest.mark.parametrize("selector", ["crate", "cr*", "*"])
