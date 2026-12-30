@@ -331,15 +331,13 @@ class Mid360(NativeModule, perception.Lidar, perception.IMU):
     imu: Out[Imu]
 ```
 
-Usage:
+Configure the driver with the sensor's address. The driver chooses a local
+interface on the same subnet. For [replay without hardware](/packages/dimos-navigation/docs/capabilities/navigation/ray_tracing.md#how-to-run), use `pcap` instead.
 
-```python skip
+```python no-result
 from dimos.hardware.sensors.lidar.livox.module import Mid360
 
-autoconnect(
-    Mid360.blueprint(host_ip="192.168.1.5"),
-    SomeConsumer.blueprint(),
-)
+driver = Mid360.blueprint(lidar_ip="192.0.2.10")
 ```
 
 ## Native sources in pip installations
