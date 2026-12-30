@@ -41,6 +41,7 @@ from dimos.robot.deeprobotics.m20 import constants
 from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.sensors.camera.config import USD_FROM_OPTICAL, CameraConfig
 from dimos.sim2.sensors.camera.renderers import mujoco_native
+from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderSettings
 from dimos.sim2.sensors.camera.renderers.usdcam import UsdcamRenderer, _Mount, transform
 from dimos.sim2.state import ORIENTATION, POSITION, body_names, body_rows
 from dimos.utils.logging_config import setup_logger
@@ -263,7 +264,9 @@ def main() -> None:
     with ExitStack() as cleanup:
         renderers: dict[str, Any] = {}
         if args.renderer in ("mujoco", "both"):
-            renderers["MuJoCo Filament"] = ChaseRenderer(dome_lux=args.dome_lux)
+            renderers["MuJoCo Filament"] = ChaseRenderer(
+                MujocoRenderSettings(dome_lux=args.dome_lux)
+            )
         if args.renderer in ("usdcam", "both"):
             renderers["usdcam"] = ChaseUsdcamRenderer(
                 environment=args.environment or None,

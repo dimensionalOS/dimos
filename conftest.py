@@ -17,7 +17,6 @@ from collections.abc import Generator
 from contextlib import suppress
 import faulthandler
 import hashlib
-import importlib.util
 import os
 import pathlib
 import platform
@@ -91,10 +90,6 @@ from _pytest.mark.expression import Expression
 from dotenv import dotenv_values
 import pytest
 import tqdm
-
-# On Linux, MuJoCo USD's RTLD_GLOBAL libraries crash Drake's URDF parser unless Drake loads first.
-if platform.system() == "Linux" and importlib.util.find_spec("pydrake") is not None:
-    import pydrake.multibody.parsing  # noqa: F401
 
 from dimos.core import packages
 from dimos.core.coordination.module_coordinator import ModuleCoordinator

@@ -24,7 +24,14 @@ import numpy as np
 from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
-from dimos.sim2.projection import LAYOUT, DeviceState, JointTargets, property_row
+from dimos.sim2._sim2_test_helpers import (
+    JointTargets,
+    device_action,
+    device_entity,
+    device_joints,
+)
+from dimos.sim2.constants import NS_PER_SECOND
+from dimos.sim2.projection import LAYOUT, DeviceState, property_row
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import (
     BODY_WIDTH,
@@ -44,18 +51,17 @@ def acquisition(
     *,
     joints: Mapping[str, float] | None = None,
     robots: Sequence[str] = (),
-    odom: Mapping[str, str] | None = None,
     properties: Mapping[tuple[str, str], Any] | None = None,
 ) -> WorldState:
     """A complete wire sample. Poses are xyzw and all unspecified rates are zero."""
-    stamp_ns = round(stamp * 1e9)
+    stamp_ns = round(stamp * NS_PER_SECOND)
     layout = []
     names = list(joints or {})
     count = len(names)
     rows = []
     for body, (name, pose) in enumerate(bodies.items()):
         members = [joint for joint, path in enumerate(names) if path.startswith(name + "/")]
-        layout.append([name, body, members, name in robots, (odom or {}).get(name)])
+        layout.append([name, body, members, name in robots])
         assert len(pose) in (7, 13, 19)
         rows.extend([*pose, *([0.0] * (19 - len(pose)))])
     cbor = [property_row("world", LAYOUT, layout)]
@@ -100,9 +106,9 @@ def test_mounted_device_keeps_sim_clock_and_commands_its_joints_by_id() -> None:
 
     seen.subscribe(Reader(), lambda: last)
     assert seen.ts == measured_ns(last)
-    names, values = seen.joints(name)
+    names, values = device_joints(seen, name)
     assert names == ["finger"] and values.tolist() == [[0.02, 0.0, 0.0]]
-    cmd = seen.action(JointTargets(name, ("finger",), position=(0.04,)), valid_for_ns=1)
+    cmd = device_action(seen, JointTargets(name, ("finger",), position=(0.04,)), valid_for_ns=1)
     message = SimActions.lcm_decode(cmd.lcm_encode())
     assert message.header.time_ns == message.apply_at_ns == last.header.time_ns
     assert message.duration_ns == 1
@@ -126,7 +132,7 @@ def test_device_takes_its_first_sample_without_requesting_an_unavailable_snapsho
     seen.subscribe(reader, premature)
     assert not seen.due(Acquisition(50))
     reader.callback(acquisition(1.0, {"camera": (0, 0, 1, 0, 0, 0, 1)}))
-    assert seen.entity("camera") is not None
+    assert device_entity(seen, "camera") is not None
 
 
 def test_device_reindexes_renamed_joints_even_with_unchanged_mount_layout() -> None:
@@ -140,8 +146,8 @@ def test_device_reindexes_renamed_joints_even_with_unchanged_mount_layout() -> N
                 joints={f"arm/{name}": float(stamp)},
             )
         )
-        assert seen.entity(f"arm/{name}") is not None
-    assert seen.entity("arm/a") is None
+        assert device_entity(seen, f"arm/{name}") is not None
+    assert device_entity(seen, "arm/a") is None
 
 
 def test_device_rates_follow_source_time_and_never_repeat_a_paused_frame() -> None:
@@ -175,7 +181,7 @@ def test_a_joints_own_properties_reach_its_entity() -> None:
             properties={("arm/elbow", "temperature"): 41.5},
         )
     )
-    elbow = seen.entity("arm/elbow")
+    elbow = device_entity(seen, "arm/elbow")
     assert elbow is not None and elbow.cbor["temperature"] == 41.5
     assert (seen.ids["arm/elbow"], "temperature", 41.5) in seen.received
 
@@ -200,5 +206,5 @@ def test_a_world_without_mounted_hardware_still_projects_its_bodies() -> None:
     sample.cbor_observations_length = len(sample.cbor_observations)
     seen = DeviceState()
     seen.apply(sample)
-    box = seen.entity("box")
+    box = device_entity(seen, "box")
     assert box is not None and list(box.pose[:3]) == [1, 2, 3]

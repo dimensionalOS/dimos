@@ -65,7 +65,7 @@ from dimos.sim2.devices import SIM_STREAMS, on_mount
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
-from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
+from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer, MujocoRenderSettings
 from dimos.sim2.sensors.camera.renderers.usdcam import (
     UsdcamRenderer,
     worker_available as usdcam_worker_available,
@@ -209,7 +209,10 @@ def m20_cameras(
                     cameras=names,
                 ),
                 "mujoco": CameraRenderModule.blueprint(
-                    renderer=partial(MujocoRenderer, dome_lux=config.dome_lux), cameras=names
+                    renderer=partial(
+                        MujocoRenderer, MujocoRenderSettings(dome_lux=config.dome_lux)
+                    ),
+                    cameras=names,
                 ),
             },
         ),

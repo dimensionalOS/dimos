@@ -14,7 +14,7 @@
 
 """MuJoCo 4 RGB-D rendering through a bounded process and shared pixel buffer."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import mmap
 from multiprocessing.connection import Connection
 import socket
@@ -55,24 +55,66 @@ def normalize_legacy_lights(model: "mujoco.MjModel") -> float:
     return scale
 
 
+@dataclass(frozen=True)
+class MujocoRenderSettings:
+    """How the MuJoCo Filament renderer draws every camera of one scene."""
+
+    # Headlight ambient RGB (0 to 1) for a scene with no authored light: lower it if such scenes look washed out, raise it if their shadowed sides look black.
+    unlit_ambient: tuple[float, float, float] = (0.45, 0.45, 0.45)
+    # Headlight diffuse RGB (0 to 1) for a scene with no authored light: lower it if surfaces facing the camera look washed out, raise it if they look dark.
+    unlit_diffuse: tuple[float, float, float] = (0.7, 0.7, 0.7)
+    # Nearest distance drawn, in metres, shared by every camera of the scene: lower it for a camera that must see closer, raise it if far depth looks banded.
+    near_clip_m: float = 0.01
+    # A point or spot light's falloff with distance (constant, linear, quadratic): (1, 0, 1) is physical inverse-square; (1, 0, 0) lights far surfaces as brightly as near ones.
+    light_falloff: tuple[float, float, float] = (1.0, 0.0, 1.0)
+    # Color (RGB, 0 to 1) where no surface is hit: change it to match a real camera's background or to make misses stand out.
+    background: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    # Shadows from authored lights: turn on for more realistic color images, at the cost of frame time.
+    shadows: bool = False
+    # Mirror-like reflections: turn on for a scene whose shiny surfaces matter to perception, at the cost of frame time.
+    reflections: bool = False
+    # The scene's sky texture where no surface is hit: turn on to see an authored sky instead of the background color.
+    skybox: bool = False
+    # Distance haze: turn on to fade far surfaces as a real outdoor camera sees them.
+    haze: bool = False
+    # Lux of the image-based light a USD dome of intensity 1 adds (0: only its ambient light, which Filament ignores): raise it if a domed scene renders dark.
+    dome_lux: float = 0.0
+
+
 _NO_COLOR: NDArray[np.uint8] = np.empty((0, 0, 3), dtype=np.uint8)
 _NO_DEPTH: NDArray[np.float32] = np.empty((0, 0), dtype=np.float32)
+
+
+def _pixel_layout(
+    cameras: tuple[CameraConfig, ...],
+) -> tuple[dict[str, tuple[int, int]], int]:
+    """Each camera's color and depth byte offsets in the shared pixels, and their total size; depth starts on a float32 boundary."""
+    offsets = {}
+    offset = 0
+    for camera in cameras:
+        color_at = depth_at = offset
+        if camera.color:
+            offset += camera.height * camera.width * _NO_COLOR.shape[-1] * _NO_COLOR.itemsize
+        if camera.depth:
+            depth_at = -(-offset // _NO_DEPTH.itemsize) * _NO_DEPTH.itemsize
+            offset = depth_at + camera.height * camera.width * _NO_DEPTH.itemsize
+        offsets[camera.frame_id] = color_at, depth_at
+    return offsets, offset
 
 
 def _shared_views(
     memory: mmap.mmap, cameras: tuple[CameraConfig, ...]
 ) -> dict[str, tuple[NDArray[np.uint8], NDArray[np.float32]]]:
+    offsets, _ = _pixel_layout(cameras)
     images = {}
-    offset = 0
     for camera in cameras:
+        color_at, depth_at = offsets[camera.frame_id]
         color, depth = _NO_COLOR, _NO_DEPTH
         if camera.color:
-            color = np.ndarray((camera.height, camera.width, 3), np.uint8, memory, offset)
-            offset += color.nbytes
+            shape = (camera.height, camera.width, _NO_COLOR.shape[-1])
+            color = np.ndarray(shape, _NO_COLOR.dtype, memory, color_at)
         if camera.depth:
-            offset = (offset + 3) // 4 * 4
-            depth = np.ndarray((camera.height, camera.width), np.float32, memory, offset)
-            offset += depth.nbytes
+            depth = np.ndarray((camera.height, camera.width), _NO_DEPTH.dtype, memory, depth_at)
         images[camera.frame_id] = color, depth
     return images
 
@@ -89,9 +131,8 @@ class MujocoRenderer:
     their existing workers and the camera module keeps its latest-pose mailbox.
     """
 
-    def __init__(self, dome_lux: float = 0.0) -> None:
-        # The image-based light a USD dome of intensity 1 gives (0: its ambient light alone, which Filament ignores).
-        self._dome_lux = dome_lux
+    def __init__(self, settings: MujocoRenderSettings | None = None) -> None:
+        self._settings = settings or MujocoRenderSettings()
         self._process: subprocess.Popen[bytes] | None = None
         self._connection: Connection | None = None
         self._memory: mmap.mmap | None = None
@@ -123,7 +164,7 @@ class MujocoRenderer:
             raise RuntimeError("camera load cancelled")
         parent, child = socket.socketpair()
         self._connection = Connection(parent.detach())
-        size = sum(c.width * c.height * (3 * c.color + 4 * c.depth) + 3 for c in cameras)
+        _, size = _pixel_layout(cameras)
         try:
             # Pixels go through an inherited file, never the pipe: it needs no named SHM tracker and vanishes if either process crashes.
             with tempfile.TemporaryFile() as pixels:
@@ -148,7 +189,7 @@ class MujocoRenderer:
                 self.cancel()
                 raise RuntimeError("camera load cancelled")
             # Copy just the description fields, not cached USD objects.
-            self._connection.send((replace(scene), cameras, self._dome_lux))
+            self._connection.send((replace(scene), cameras, self._settings))
             self._receive()
         except BaseException:
             child.close()
@@ -186,11 +227,8 @@ class MujocoRenderer:
             self._connection.close()
             self._connection = None
         if self._process is not None:
-            try:
-                self._process.wait(timeout=1.0)
-            except subprocess.TimeoutExpired:
-                self._process.kill()
-                self._process.wait(timeout=1.0)
+            # The closed pipe ends the worker's wait for its next request, so it exits.
+            self._process.wait()
             self._process = None
         self._images.clear()
         if self._memory is not None:

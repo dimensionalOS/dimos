@@ -39,6 +39,7 @@ from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.lidar.body_poses import poses_by_id
 from dimos.sim2.state import entity_ids, hashed_id
 from dimos.utils.testing.waiting import wait_until
+from dimos.utils.usd_utils.pxr import load_pxr
 
 if TYPE_CHECKING:
     from dimos.core.rpc_client import ModuleProxy
@@ -52,6 +53,9 @@ _STEP_NS = 100_000_000
 # The two fixtures of the sim2 conftest.py, which a test of another package does not see.
 @pytest.fixture(scope="session")
 def mujoco_usd() -> None:
+    """Only native scene compilation needs this optional MuJoCo extension, loaded through load_pxr (after Drake)."""
+    pytest.importorskip("pxr")
+    load_pxr()
     pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
 
 

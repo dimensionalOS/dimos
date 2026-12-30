@@ -33,6 +33,7 @@ from dimos.sim2.sensors.camera.config import USD_CAMERA
 from dimos.sim2.sensors.camera.modules.camera import CameraModuleConfig
 from dimos.simulation.m20_sim.world import STAND_HEIGHT as M20_STAND_HEIGHT
 from dimos.utils.usd_utils.frames import usd_frame_pose
+from dimos.utils.usd_utils.pxr import load_pxr
 
 # Read off the field, not a built config: building one makes its USD, at collection.
 SETTLE_M = M20BodyConfig.model_fields["settle_m"].default
@@ -92,12 +93,9 @@ def test_with_no_slam_the_body_s_true_pose_goes_on_tf():
 
 def test_only_its_collision_shapes_touch_the_world():
     mujoco = pytest.importorskip("mujoco")
-    from importlib import import_module
-
-    try:
-        import_module("mujoco._usd")
-    except ImportError:
-        pytest.skip("MuJoCo's USD reader is not installed")
+    # MuJoCo USD loads through load_pxr, so on Linux Drake loads before it.
+    load_pxr()
+    pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
     from dimos.sim2.scene import usd_layer
 
     model = mujoco.MjSpec.from_file(str(usd_layer(M20BodyConfig().usd))).compile()

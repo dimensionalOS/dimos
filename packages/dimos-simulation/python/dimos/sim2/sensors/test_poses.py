@@ -22,15 +22,32 @@ from reactivex.subject import Subject
 from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
 from dimos.sim2.sensors.poses import _PoseSensorModule
+
+
+class PoseSensor(_PoseSensorModule):
+    """A pose sensor whose opening, acquisition and closing each test replaces."""
+
+    def open_sensor(self, scene):
+        pass
+
+    def acquire(self, sample, *, latest):
+        pass
+
+    def close_sensor(self):
+        pass
+
+
+def pose_sensor():
+    # Not deployed, so start() begins acquisition at once, from this scene.
+    return PoseSensor(
+        scene=UsdModel.from_layer('#usda 1.0\ndef Xform "world" {}\n'), stop_timeout=None
+    )
 
 
 @pytest.fixture
 def sensor_input(mocker):
-    # This exercises the input queue; opening the rendering scene is mocked below.
-    scene = UsdModel.from_layer('#usda 1.0\ndef Xform "world" {}\n')
-    module = CameraRenderModule(scene=scene, renderer=mocker.Mock(), cameras=("camera",))
+    module = pose_sensor()
     received = []
     consuming, release, drained = threading.Event(), threading.Event(), threading.Event()
 
@@ -42,8 +59,6 @@ def sensor_input(mocker):
         if latest and sample.header.time_ns > 0:
             drained.set()
 
-    mocker.patch.object(module, "open_sensor")
-    mocker.patch.object(module, "close_sensor")
     mocker.patch.object(module, "acquire", side_effect=acquire)
     with ExitStack() as cleanup:
         source = Subject()
@@ -52,10 +67,7 @@ def sensor_input(mocker):
             module.observations, "subscribe", side_effect=lambda cb: source.subscribe(cb).dispose
         )
         cleanup.callback(module.stop)
-        # Not deployed, so there are no camera devices to find: the queue starts without them.
-        mocker.patch("dimos.sim2.sensors.poses.when_scene_modules_started")
         module.start()
-        _PoseSensorModule._configure(module, [])
         blocked, unblock = threading.Event(), threading.Event()
 
         async def busy_loop():
@@ -95,16 +107,17 @@ def test_sensor_bounds_backlog_and_reports_each_overflow(sensor_input):
 
 
 def test_a_failing_interrupt_still_stops_the_worker_and_releases_the_module(mocker):
-    scene = UsdModel.from_layer('#usda 1.0\ndef Xform "world" {}\n')
-    module = CameraRenderModule(scene=scene, renderer=mocker.Mock(), cameras=("camera",))
-    mocker.patch.object(module, "open_sensor")
-    mocker.patch.object(module, "close_sensor")
+    module = pose_sensor()
     mocker.patch.object(module, "interrupt_sensor", side_effect=RuntimeError("renderer gone"))
-    released = threading.Event()
+    opened, closed, released = threading.Event(), threading.Event(), threading.Event()
+    mocker.patch.object(module, "open_sensor", side_effect=lambda scene: opened.set())
+    mocker.patch.object(module, "close_sensor", side_effect=closed.set)
     module.register_disposable(Disposable(released.set))
-    _PoseSensorModule._configure(module, [])
-    worker = module._thread
+    mocker.patch.object(module.observations, "subscribe", return_value=lambda: None)
+    module.start()
+    assert opened.wait()
     with pytest.raises(RuntimeError, match="renderer gone"):
         module.stop()
-    assert not worker.is_alive()
+    # stop() returned after the worker left its loop.
+    assert closed.is_set()
     assert released.is_set()

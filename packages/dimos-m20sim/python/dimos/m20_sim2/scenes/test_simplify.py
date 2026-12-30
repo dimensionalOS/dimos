@@ -22,6 +22,7 @@ import pytest
 
 from dimos.m20_sim2.scenes.simplify import SCENE, Simplification, Spawn, simplify_scene
 from dimos.sim2.scene import is_spawn_point
+from dimos.utils.usd_utils.pxr import load_pxr
 
 pxr = pytest.importorskip("pxr")
 mujoco = pytest.importorskip("mujoco")
@@ -131,12 +132,9 @@ def test_a_scene_is_cut_flattened_and_loads(tmp_path):
     assert door and not door.HasAPI(UsdPhysics.CollisionAPI)
     assert UsdShade.MaterialBindingAPI(door).ComputeBoundMaterial()[0]
 
-    from importlib import import_module
-
-    try:
-        import_module("mujoco._usd")
-    except ImportError:
-        pytest.skip("MuJoCo's USD reader is not installed")
+    # MuJoCo USD loads through load_pxr, so on Linux Drake loads before it.
+    load_pxr()
+    pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
     spec = mujoco.MjSpec.from_file(str(tmp_path / "out" / SCENE))
     model = spec.compile()
     geoms = {model.geom(i).name: i for i in range(model.ngeom)}

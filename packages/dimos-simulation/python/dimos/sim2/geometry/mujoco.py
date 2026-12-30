@@ -34,6 +34,8 @@ from dimos.utils.usd_utils.pxr import load_pxr, open_stage
 
 def register_usd_reader() -> None:
     """Load the optional native importer before asking MuJoCo to read a USD layer."""
+    # load_pxr loads it in the one order that does not crash Drake.
+    load_pxr()
     try:
         import_module("mujoco._usd")
     except ImportError as exc:

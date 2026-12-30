@@ -19,7 +19,7 @@ Use MuJoCo for articulated dynamics. Scheduling, observations and acquisition
 clocks are owned by the same module for both backends.
 """
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 import json
 import math
@@ -36,7 +36,6 @@ from dimos.msgs.raw.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.description import scene_gravity
-from dimos.sim2.devices import SimulatedRobot, validate
 from dimos.sim2.mujoco.names import short_names
 from dimos.sim2.physics.dimsim.scene import PURPOSES, stage_bodies
 from dimos.sim2.physics.interface import JointLayout, LayoutEntity
@@ -52,7 +51,7 @@ from dimos.sim2.state import (
 )
 from dimos.utils.deno import ensure_deno
 from dimos.utils.usd_utils.frames import world_frame_prims
-from dimos.utils.usd_utils.pxr import frame_name, load_pxr, open_stage
+from dimos.utils.usd_utils.pxr import load_pxr, open_stage
 
 WORLD = Path(__file__).with_name("world.ts")
 
@@ -92,26 +91,10 @@ class DimSimBackend:
     ) -> None:
         self._robots = robots
         self._controller = controller or DimSimControllerConfig()
-        self._devices: dict[str, SimulatedRobot] = {}
         self._layout: JointLayout | None = None
         # The joints the last read published, which the layout row indexes into; all of them until a read.
         self._selection: tuple[str, ...] | None = None
         self._world: subprocess.Popen[str] | None = None
-
-    def configure_mounts(
-        self, devices: list[SimulatedRobot], object_contact_rates: Mapping[str, float]
-    ) -> None:
-        """Discover the same mounted velocity servos as MuJoCo, without emulating articulation."""
-        validate(devices)
-        if object_contact_rates or any(device.contact_rate_hz for device in devices):
-            raise ValueError("DimSim does not export solved contact forces")
-        if any(device.free or device.held_until_commanded for device in devices):
-            raise ValueError("DimSim requires a mounted planar base, use MuJoCo for free robots")
-        mounts = {device.robot_id: device for device in devices}
-        if self._robots and set(self._robots) != set(mounts):
-            raise ValueError("configured and discovered DimSim robot names differ")
-        self._devices = mounts
-        self._robots = tuple(mounts)
 
     def load(self, scene: UsdModel, dt_ns: int) -> None:
         if self._world is not None:
@@ -141,18 +124,12 @@ class DimSimBackend:
         self.driven_joint_ids = self.joint_ids
         self.root_ids = tuple(b["name"] for b in bodies if "mass" in b)
         layout: list[LayoutEntity] = [
-            (
-                name,
-                self.body_ids.index(servo.tip),
-                list(servo.names),
-                True,
-                self._devices[name].odom_frame if name in self._devices else None,
-            )
+            (name, self.body_ids.index(servo.tip), list(servo.names), True)
             for name, servo in self._servos.items()
         ]
         short = short_names(self.root_ids)
         layout.extend(
-            (short[name], self.body_ids.index(name), [], False, None)
+            (short[name], self.body_ids.index(name), [], False)
             for name in self.root_ids
             if short[name] not in self._servos
         )
@@ -434,10 +411,7 @@ class DimSimBackend:
         start = (x_start, y_start, z_start)
         start_yaw = _yaw(pxr, placed)
 
-        names = tuple(
-            f"{robot_id}/{frame_name(joint)}" if robot_id in self._devices else self._name(joint)
-            for joint in (x_slider, y_slider, yaw_joint)
-        )
+        names = tuple(self._name(joint) for joint in (x_slider, y_slider, yaw_joint))
         servos = PlanarServos(
             names=(names[0], names[1], names[2]),
             mount_yaw=mount_yaw,

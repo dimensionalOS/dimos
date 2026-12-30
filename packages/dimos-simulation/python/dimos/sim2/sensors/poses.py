@@ -20,7 +20,6 @@ from contextlib import ExitStack
 from pathlib import Path
 from queue import Empty, Full, Queue
 import threading
-import time
 from typing import Any, ClassVar
 
 from pydantic import Field
@@ -78,8 +77,8 @@ def watch_renderer(
 class PoseSensorConfig(SceneConfig):
     # Observations kept while acquisition is busy; the oldest is dropped past this. Raise it for a sensor that needs a longer pose history.
     observation_backlog: int = Field(default=128, gt=0)
-    # Seconds stop() waits for the worker after interrupting it: raise it for a renderer that is slow to tear down.
-    stop_timeout: float = Field(default=5.0, gt=0)
+    # Seconds stop() waits for the worker after interrupting it: raise it for a renderer that is slow to tear down, or None to wait however long it takes.
+    stop_timeout: float | None = Field(default=5.0, gt=0)
 
 
 class _PoseSensorModule(Module, ABC):
@@ -103,7 +102,8 @@ class _PoseSensorModule(Module, ABC):
             "overruns": 0,
             "error": "",
         }
-        self._next_warning = 0.0
+        # The last reason warned about: a sensor that keeps falling behind warns once, not every frame.
+        self._warned: str | None = None
 
     @rpc
     def start(self) -> None:
@@ -198,10 +198,9 @@ class _PoseSensorModule(Module, ABC):
     def count(self, key: str) -> None:
         with self._stats_lock:
             self._stats[key] += 1
-            now = time.monotonic()
             if (
                 key in ("dropped_inputs", "dropped_sweeps", "gaps", "overruns")
-                and now >= self._next_warning
+                and key != self._warned
             ):
                 logger.warning(
                     "Simulated sensor cannot keep up with its input or acquisition rate",
@@ -209,7 +208,7 @@ class _PoseSensorModule(Module, ABC):
                     reason=key,
                     count=self._stats[key],
                 )
-                self._next_warning = now + 5.0
+                self._warned = key
 
     @rpc
     def statistics(self) -> dict[str, Any]:

@@ -40,6 +40,7 @@ from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
 from dimos.sim2.state import named_world_state, unix_time
+from dimos.utils.usd_utils.pxr import load_pxr
 
 
 class CameraScene(SimHardwareModule):
@@ -48,6 +49,8 @@ class CameraScene(SimHardwareModule):
 
 @pytest.mark.self_hosted
 def test_a_frame_older_than_the_camera_period_is_still_published(tmp_path, monkeypatch):
+    # MuJoCo USD loads through load_pxr, so on Linux Drake loads before it.
+    load_pxr()
     pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))

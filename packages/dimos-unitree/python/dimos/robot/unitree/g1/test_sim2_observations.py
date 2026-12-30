@@ -57,6 +57,7 @@ from dimos.sim2.state import (
     unix_time,
 )
 from dimos.utils.testing.waiting import wait_until
+from dimos.utils.usd_utils.pxr import load_pxr
 
 pytestmark = pytest.mark.self_hosted
 
@@ -68,6 +69,9 @@ def deployed_g1_start():
 
 @pytest.fixture
 def deployed_g1(tmp_path, monkeypatch, deployed_g1_start):
+    # MuJoCo USD loads through load_pxr, so on Linux Drake loads before it.
+    pytest.importorskip("pxr")
+    load_pxr()
     pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))

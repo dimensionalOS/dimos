@@ -27,6 +27,7 @@ pxr = pytest.importorskip("pxr")
 from pxr import Gf, Usd, UsdGeom, UsdPhysics
 
 from dimos.m20_sim2.scenes.colliders import ColliderPolicy, is_collider, simplify_colliders
+from dimos.utils.usd_utils.pxr import load_pxr
 
 
 def _collider(prim: Usd.Prim) -> None:
@@ -158,12 +159,9 @@ def test_colliders_become_a_ground_heightfield_merged_boxes_and_hulls() -> None:
 
 def test_the_simple_colliders_load_in_mujoco(tmp_path) -> None:
     mujoco = pytest.importorskip("mujoco")
-    from importlib import import_module
-
-    try:
-        import_module("mujoco._usd")
-    except ImportError:
-        pytest.skip("MuJoCo's USD reader is not installed")
+    # MuJoCo USD loads through load_pxr, so on Linux Drake loads before it.
+    load_pxr()
+    pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
     stage = _scene()
     simplify_colliders(
         stage,
@@ -185,12 +183,9 @@ def test_the_simple_colliders_load_in_mujoco(tmp_path) -> None:
 def test_the_ground_follows_a_diagonal_curb_a_corner_beside_a_wall_and_a_ramp(tmp_path) -> None:
     """A 15 cm curb running diagonally, two curbs meeting at a corner beside a 3 m wall, a 10% ramp and an awning over the road: the ground's top is the surface's to within a sample's rise everywhere off an edge by a sample, never over it near an edge, and has no hole."""
     pytest.importorskip("mujoco")
-    from importlib import import_module
-
-    try:
-        import_module("mujoco._usd")
-    except ImportError:
-        pytest.skip("MuJoCo's USD reader is not installed")
+    # MuJoCo USD loads through load_pxr, so on Linux Drake loads before it.
+    load_pxr()
+    pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
     curb = 0.15
 
     def surface(x: float, y: float) -> float:
