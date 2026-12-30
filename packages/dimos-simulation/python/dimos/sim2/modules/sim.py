@@ -53,6 +53,7 @@ from dimos.sim2.publication import PublicationRate, PublicationRateConfig
 from dimos.sim2.state import WORLD_ID, WORLD_PATH, changes_from, hashed_id, naming
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.assets import resolve_usd_assets
+from dimos.utils.usd_utils.lfs import pull_usd_assets
 
 logger = setup_logger()
 
@@ -169,6 +170,8 @@ class SimModule(Module):
             if self.config.scene is not None:
                 scene = self.config.scene
                 self._scene = UsdModel.from_file(scene) if isinstance(scene, Path) else scene
+                # Before the scene is hashed or compiled, as both would read a Git LFS pointer as the file.
+                pull_usd_assets([self._scene.usd], root=self._scene.asset_root)
                 self._configure_backend([])
                 self._start_physics()
             else:
@@ -277,10 +280,10 @@ class SimModule(Module):
         try:
             self._stop_physics()
         finally:
-            # Closing the transports also frees a publisher blocked on one.
-            super().stop()
+            # Before the transports close, as a publish after that would reopen them.
             if self._publisher is not None and self._publisher.ident is not None:
                 self._publisher.join()
+            super().stop()
 
     def _stop_physics(self) -> None:
         self._done.set()
@@ -319,7 +322,7 @@ class SimModule(Module):
         )
         return capture(self._backend, header, self._model_revision, self.config.joint_ids)
 
-    def _apply_commands(self) -> None:
+    def _apply_commands(self, now_ns: int) -> None:
         while True:
             try:
                 self._pending.append(self._commands.get_nowait())
@@ -327,8 +330,6 @@ class SimModule(Module):
                 break
         pending, self._pending = self._pending, []
         horizon = self.config.max_command_horizon_ns
-        # Actions are due on the wall clock now.
-        self._tick()
         for command in pending:
             try:
                 header = command.header
@@ -345,14 +346,14 @@ class SimModule(Module):
                     raise ValueError("command source limit reached")
                 if header.sequence <= self._sequences.get(header.source_id, -1):
                     raise ValueError("duplicate or out-of-order command")
-                if command.apply_at_ns > self._time_ns:
-                    if command.apply_at_ns - self._time_ns > horizon:
+                if command.apply_at_ns > now_ns:
+                    if command.apply_at_ns - now_ns > horizon:
                         raise ValueError("command scheduled too far ahead")
                     if len(self._pending) >= self.config.max_pending_commands:
                         raise ValueError("too many commands waiting for their time")
                     self._pending.append(command)
                     continue
-                if not self._time_ns < valid_until_ns <= self._time_ns + horizon:
+                if not now_ns < valid_until_ns <= now_ns + horizon:
                     raise ValueError("command validity must end within the command horizon")
                 if command.joint_commands_length != len(command.joint_commands):
                     raise ValueError("invalid joint target count")
@@ -371,16 +372,15 @@ class SimModule(Module):
                 self._sequences[header.source_id] = header.sequence
                 with self._status_lock:
                     self._status["accepted_commands"] += 1
-                    self._status["late_commands"] += int(command.apply_at_ns < self._time_ns)
+                    self._status["late_commands"] += int(command.apply_at_ns < now_ns)
             except ValueError as error:
                 with self._status_lock:
                     self._status["rejected_commands"] += 1
                     self._status["last_rejection"] = str(error)
                 self._warn("Simulation command rejected", reason=str(error))
 
-    def _step(self) -> None:
-        self._tick()
-        expired = tuple(name for name, end in self._expires.items() if end <= self._time_ns)
+    def _step(self, now_ns: int) -> None:
+        expired = tuple(name for name, end in self._expires.items() if end <= now_ns)
         if expired:
             self._backend.hold(expired)
             for name in expired:
@@ -390,12 +390,15 @@ class SimModule(Module):
             self._warn("Simulation joint targets expired; holding still", joints=expired)
         self._backend.step()
         self._sim_ns += self.config.dt_ns
+        # Status pairs the new sim time with the wall time the step finished.
+        self._tick()
         with self._status_lock:
             self._status.update(time_ns=self._time_ns, sim_time_ns=self._sim_ns)
 
-    def _tick(self) -> None:
+    def _tick(self) -> int:
         # The wall clock, kept strictly increasing so a clock step back never reorders stamps.
         self._time_ns = max(time.time_ns(), self._time_ns + 1)
+        return self._time_ns
 
     def _set_status(self, **fields: Any) -> None:
         with self._status_lock:
@@ -437,9 +440,11 @@ class SimModule(Module):
             step_s = self.config.dt_ns / 1e9
             while not self._done.is_set():
                 self._process_operations()
-                self._apply_commands()
+                # One wall-clock read for this iteration's command and expiry checks.
+                now_ns = self._tick()
+                self._apply_commands(now_ns)
                 self._sample_truth()
-                self._step()
+                self._step(now_ns)
                 now = time.monotonic()
                 if now - report_at >= self.config.real_time_window_s:
                     factor = (self._sim_ns - report_sim_ns) / 1e9 / (now - report_at)
@@ -504,7 +509,8 @@ class SimModule(Module):
     def _publish(self) -> None:
         count = 0
         try:
-            while (sample := self._observations.get()) is not None:
+            # Queued samples are dropped once stopping, so the publisher ends after at most one more publish.
+            while (sample := self._observations.get()) is not None and not self._done.is_set():
                 previous = self._published
                 self._published = sample
                 if previous is None:
