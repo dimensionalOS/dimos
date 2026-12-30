@@ -181,8 +181,9 @@ Video: 58 frames, Lidar: 30 scans
 Aligned pairs: 24 out of 58 video frames
 ```
 
-The input lists count both replays, but `aligned_pairs` counts only the second.
-That replay added 29 frames (58 − 29) and 15 scans (30 − 15), yielding 24 pairs.
+The input lists contain 58 frames and 30 scans across both unfiltered replays.
+`aligned_pairs` contains only the 24 pairs from the second replay. Comparing
+24 with 58 doesn't show that any frames were dropped.
 For a per-run count, reset both lists before each replay.
 
 ```python skip session=align output=assets/alignment_timeline2.png
@@ -234,9 +235,11 @@ plot_alignment_timeline(video_frames, lidar_scans, aligned_pairs, '{output}')
 
 ![output](assets/alignment_timeline3.png)
 
-To locate missing pairs, count messages immediately before alignment. Here the
-video counter runs **after** `sharpness_barrier`, so only six frames reached
-`align_timestamped`. Three of those matched a scan.
+This replay starts with fresh lists and counts video frames **after**
+`sharpness_barrier`. In the run shown, six frames reached `align_timestamped`
+and three matched a scan. The filter uses wall-clock time, so counts can vary
+between runs. Subtract the `Aligned pairs` count from the `Video` count in
+your own run to see how many frames passed the filter but had no match.
 
 ## How It Works
 
