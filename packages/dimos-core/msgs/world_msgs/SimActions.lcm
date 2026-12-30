@@ -6,7 +6,7 @@ struct SimActions {
     std_msgs.Time timestamp;
     // Who sent them: the first 8 bytes of the SHA-256 of the sender's UTF-8 name, as a big-endian signed int64
     int64_t source_id;
-    // When the targets start applying, Unix time in nanoseconds
+    // When the targets start applying, sim time in nanoseconds (the sim runs on wall time, so this is Unix time)
     int64_t apply_at_ns;
     // How long the targets apply, in nanoseconds from apply_at_ns
     int64_t duration_ns;
