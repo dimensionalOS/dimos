@@ -142,10 +142,10 @@ def _lidar_frames(spawn: Mount) -> tuple[str, ...]:
 
 
 class M20CamerasConfig(BaseModel):
-    # The camera twins: smaller than the real 1080p, as two rendered 1080p streams starve a laptop's physics; 60 Hz, twice the real 30, for smooth video (lower it to spare a slow GPU).
+    # The camera twins: smaller than the real 1080p, as two rendered 1080p streams starve a laptop's physics; 45 Hz, smoother than the real 30 and what the usdcam renderer sustains for both fisheyes (lower it to spare a slow GPU).
     width: int = Field(default=640, gt=0)
     height: int = Field(default=360, gt=0)
-    hz: float = Field(default=60.0, gt=0)
+    hz: float = Field(default=45.0, gt=0)
     # The cameras' calibrations, one ``<topic>.yaml`` each; point it at a newer calibration of the real cameras.
     calibration_dir: Path = CALIBRATION_DIR
     # The image-based light a USD dome of intensity 1 lights the scene with: Filament's default indirect light (Filament ignores a dome's ambient light).
