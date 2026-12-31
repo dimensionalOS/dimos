@@ -12,10 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Test-only reads of a DeviceState, an in-process topic to start a scene on, and the small scene file tests load."""
+"""Test-only reads of a DeviceState and an in-process topic to start a scene on."""
 
 from collections.abc import Callable
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from unittest.mock import Mock
 
@@ -24,8 +23,6 @@ from dimos.sim2.projection import DeviceState, Entity
 
 if TYPE_CHECKING:
     from dimos.sim2.modules.scene import SimScene
-
-TOY = Path(__file__).parent / "assets" / "toy.usda"
 
 
 def device_entity(world: DeviceState, path: str) -> Entity | None:
