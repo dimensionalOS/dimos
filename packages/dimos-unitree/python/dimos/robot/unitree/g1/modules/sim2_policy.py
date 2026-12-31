@@ -22,7 +22,6 @@ from collections.abc import Iterable
 from itertools import chain
 import math
 import threading
-import time
 from typing import Any
 
 import numpy as np
@@ -129,7 +128,9 @@ class G1PolicyModule(Module):
         self._task = G1GrootWBCTask("groot_wbc", policy)
         self._lock = threading.RLock()
         self._velocity = np.zeros_like(self.config.max_velocity)
-        self._until = 0.0
+        # A move's duration (s), until the next policy period starts its clock; then when it stops, in the readings' time.
+        self._hold: float | None = None
+        self._until = -math.inf
         self._identity = -1
         self._joints: dict[int, JointState] = {}
         self._imus: dict[int, Imu] = {}
@@ -177,6 +178,8 @@ class G1PolicyModule(Module):
             self._warned_missed = False
             self._joints.clear()
             self._imus.clear()
+            # A new run's clock starts again from zero, so a walk timed in the old one ends.
+            self._until = -math.inf
 
     @rpc
     def move(self, twist: Twist, duration: float | None = None) -> None:
@@ -188,7 +191,7 @@ class G1PolicyModule(Module):
         limit = np.array(self.config.max_velocity)
         with self._lock:
             self._velocity = np.clip(values, -limit, limit)
-            self._until = time.monotonic() + hold
+            self._hold = hold
 
     @rpc
     def arm_joint(self, name: str, position: float) -> None:
@@ -245,7 +248,10 @@ class G1PolicyModule(Module):
         if imu.orientation_covariance[0] < 0:
             raise ValueError("GR00T requires an attitude estimate or explicitly ideal orientation")
         now = identity / NS_PER_SECOND
-        walking = time.monotonic() < self._until
+        # Timed in the readings' own clock: the simulator's, which need not keep pace with the wall.
+        if self._hold is not None:
+            self._until, self._hold = now + self._hold, None
+        walking = now < self._until
         velocity = self._velocity if walking else np.zeros_like(self._velocity)
         self._task.set_velocity_command(
             float(velocity[0]), float(velocity[1]), float(velocity[2]), t_now=now
