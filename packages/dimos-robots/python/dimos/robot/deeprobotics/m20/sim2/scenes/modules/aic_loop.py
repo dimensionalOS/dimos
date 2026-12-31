@@ -86,6 +86,11 @@ def m20_spawn_volume(
     )
 
 
+# The ground heightfield's sample spacing (m), coarser than colliders.py's default: raise it for an even lighter file (curbs smear over a wider slope), lower it for a robot that must feel a narrower curb.
+AIC_LOOP_GROUND_SAMPLE_M = 0.2
+# How many ground samples make one heightfield tile's side; a bigger tile means fewer tile prims for the same samples.
+AIC_LOOP_GROUND_TILE_SAMPLES = 160
+
 AIC_LOOP = Simplification(
     center=(ROBOT_OPEN.translate[0], ROBOT_OPEN.translate[1]),
     # the patrol's stops within one Airy range of robot_open, and the buildings a further Airy range out that the lidars and relocalization see from them
@@ -96,12 +101,19 @@ AIC_LOOP = Simplification(
     spawns_root="/dimpi5_loop/spawns",
     # Moving cars and people are a later scene's (they are parked props here); the far skyline is past the square.
     drop=("/dimpi5_loop/far",),
-    # The street's and the lots' surfaces (2 m tiles and triangle slivers) become ground boxes that follow them; walls, docks and props become boxes or hulls.
+    # The street, the lots and the dock become a coarse ground heightfield; every tree two boxes (trunk, canopy); every other car, pole, lamp, bench, planter, prop, building or wall one box each (etc.: anything else under /things or /buildings too), so almost nothing stays a hull.
     colliders=ColliderPolicy(
         rules=(
             ("/dimpi5_loop/ground/street/collision/*", "support"),
-            ("/dimpi5_loop/ground/laid/collision/bayfill*", "support"),
+            ("/dimpi5_loop/ground/laid/collision/*", "support"),
+            ("/dimpi5_loop/ground/dock/collision/*", "support"),
+            ("/dimpi5_loop/things/tree_obj*/collision/*", "tree"),
+            ("/dimpi5_loop/things/*", "box"),
+            ("/dimpi5_loop/buildings/*", "box"),
         ),
+        support_sample_m=AIC_LOOP_GROUND_SAMPLE_M,
+        # A fixed sample count per tile side, so the tile stays the coarse one AIC_LOOP_GROUND_SAMPLE_M picked.
+        support_tile_m=AIC_LOOP_GROUND_SAMPLE_M * AIC_LOOP_GROUND_TILE_SAMPLES,
     ),
 )
 

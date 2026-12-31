@@ -89,6 +89,9 @@ def _source(folder: Path) -> Path:
     ground.AddScaleOp().Set(Gf.Vec3f(10, 10, 0.1))
     UsdPhysics.CollisionAPI.Apply(ground.GetPrim())
     UsdGeom.Xform.Define(stage, "/town/spawns/old")
+    # an inherited-from asset template (what Flatten() keeps for `inherits`, no longer needed once baked onto its instances)
+    template = stage.CreateClassPrim("/town/_template_bin")
+    UsdGeom.Cube.Define(stage, template.GetPath().AppendChild("mesh"))
     stage.GetRootLayer().Save()
     return folder / "src.usda"
 
@@ -118,6 +121,8 @@ def test_a_scene_is_cut_flattened_and_loads(tmp_path):
     stage = Usd.Stage.Open(str(tmp_path / "out" / SCENE))
     assert not stage.GetPrimAtPath("/town/far")
     assert not stage.GetPrimAtPath("/town/spawns/old")
+    # the asset-template class Flatten() kept is gone, baked values on its instances aside
+    assert not stage.GetRootLayer().GetPrimAtPath("/town/_template_bin")
     assert is_spawn_point(stage.GetPrimAtPath("/town/spawns/robot"))
     # the facade keeps only its panel inside the square
     points = UsdGeom.Mesh(stage.GetPrimAtPath("/town/facade")).GetPointsAttr().Get()
@@ -180,6 +185,10 @@ def test_visuals_false_drops_every_mesh_light_and_material_but_the_colliders(tmp
     assert not any(p.IsA(UsdShade.Material) for p in stage.Traverse())
     assert not any(p.HasAPI(UsdLux.LightAPI) for p in stage.Traverse())
     assert is_spawn_point(stage.GetPrimAtPath("/town/spawns/robot"))
+    # the asset-template class is gone, and so is the now-empty scaffolding its collider's move and its visual's drop left behind
+    assert not stage.GetRootLayer().GetPrimAtPath("/town/_template_bin")
+    assert not stage.GetPrimAtPath("/town/wall_box")
+    assert not stage.GetPrimAtPath("/town/door/visuals")
 
     load_pxr()
     pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)

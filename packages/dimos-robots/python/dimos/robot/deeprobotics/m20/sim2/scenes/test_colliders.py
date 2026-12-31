@@ -248,6 +248,51 @@ def test_the_ground_follows_a_diagonal_curb_a_corner_beside_a_wall_and_a_ramp(tm
     assert np.abs(tops - lowest)[level].max() < exact
 
 
+def test_a_tree_collider_becomes_a_thin_trunk_and_a_full_width_canopy() -> None:
+    stage = Usd.Stage.CreateInMemory()
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
+    stage.SetDefaultPrim(UsdGeom.Xform.Define(stage, "/town").GetPrim())
+    # a tree's one collider mesh, a column as wide as its canopy for its full height (4 m tall, 2x2 m footprint)
+    tree = UsdGeom.Mesh.Define(stage, "/town/things/tree_obj0001/collision/h0")
+    corners = [(x, y) for x in (-1, 1) for y in (-1, 1)]
+    tree.CreatePointsAttr([(x, y, z) for z in (0, 4) for x, y in corners])
+    tree.CreateFaceVertexCountsAttr([4] * 6)
+    tree.CreateFaceVertexIndicesAttr(
+        [0, 1, 3, 2, 4, 6, 7, 5, 0, 2, 6, 4, 1, 5, 7, 3, 0, 4, 5, 1, 2, 3, 7, 6]
+    )
+    _collider(tree.GetPrim())
+    policy = ColliderPolicy(
+        rules=(("/town/things/tree_obj0001/collision/*", "tree"),),
+        tree_trunk_height_fraction=0.5,
+        tree_trunk_width_fraction=0.25,
+    )
+    counts = simplify_colliders(
+        stage,
+        stage.GetDefaultPrim().GetPath().AppendChild("SimColliders"),
+        policy,
+        np.array([-4.0, -4.0]),
+        np.array([4.0, 4.0]),
+    )
+    assert counts["trees"] == 1 and counts["boxes"] == 2 and counts["hulls"] == 0
+    boxes = [p for p in stage.Traverse() if is_collider(p) and p.GetName().startswith("box")]
+    bounds = sorted(
+        (
+            UsdGeom.BBoxCache(Usd.TimeCode.Default(), ["default"])
+            .ComputeWorldBound(box)
+            .ComputeAlignedRange()
+            for box in boxes
+        ),
+        key=lambda b: b.GetMin()[2],
+    )
+    trunk, canopy = bounds
+    # the trunk: the bottom half, a quarter the footprint's width
+    assert np.allclose(trunk.GetMin(), (-0.25, -0.25, 0), atol=1e-6)
+    assert np.allclose(trunk.GetMax(), (0.25, 0.25, 2), atol=1e-6)
+    # the canopy: the top half, the full footprint
+    assert np.allclose(canopy.GetMin(), (-1, -1, 2), atol=1e-6)
+    assert np.allclose(canopy.GetMax(), (1, 1, 4), atol=1e-6)
+
+
 @pytest.mark.parametrize("mirrored", [False, True])
 def test_a_left_handed_or_mirrored_floor_still_becomes_ground(mirrored: bool) -> None:
     """A floor wound clockwise seen from above faces up when its mesh is ``leftHanded``, or when its transform mirrors it."""

@@ -40,12 +40,12 @@ _SQRT_EPS = _EPS**0.5
 # A box's axes (x, y, z), each one a box can be merged along.
 _XYZ = range(3)
 
-ColliderKind = Literal["auto", "support", "box", "hull", "skip"]
+ColliderKind = Literal["auto", "support", "box", "hull", "tree", "skip"]
 
 
 @dataclass(frozen=True)
 class ColliderPolicy:
-    """What a scene's colliders become. ``rules`` are (path glob, kind), first match wins, else ``default``; ``auto`` makes a box of a collider its box fills, else its convex hull."""
+    """What a scene's colliders become. ``rules`` are (path glob, kind), first match wins, else ``default``; ``auto`` makes a box of a collider its box fills, else its convex hull; ``tree`` makes two boxes (a trunk from the ground to the canopy, a canopy around the leaves)."""
 
     rules: tuple[tuple[str, ColliderKind], ...] = ()
     default: ColliderKind = "auto"
@@ -69,6 +69,10 @@ class ColliderPolicy:
     support_max_slope_deg: float = 45.0
     # A hull whose smallest side is under this (m) is a box instead, as MuJoCo rejects a flat hull; raise it if MuJoCo still rejects one.
     hull_min_extent_m: float = 0.005
+    # A ``tree`` collider's trunk is this share of its full height, the canopy the rest; raise it for a scene whose trees are bare-trunked higher up.
+    tree_trunk_height_fraction: float = 0.5
+    # A ``tree`` collider's trunk is this share of its footprint's width, the canopy its full width; raise it for a scene with thicker trunks.
+    tree_trunk_width_fraction: float = 0.2
 
     def kind(self, path: str) -> ColliderKind:
         for pattern, kind in self.rules:
@@ -140,6 +144,26 @@ def _oriented_box(points: NDArray[np.float64], axes: NDArray[np.float64] | None 
     local = centered @ axes
     low, high = local.min(0), local.max(0)
     return _Box(points.mean(0) + axes @ ((low + high) / 2), axes, (high - low) / 2)
+
+
+def _tree_boxes(points: NDArray[np.float64], policy: ColliderPolicy) -> list[_Box]:
+    """A tree's collider (its whole silhouette, trunk to canopy top) split into a thin trunk box and a full-width canopy box above it, by ``policy``'s trunk shares."""
+    box = _oriented_box(points)
+    up = box.rotation[:, 2]
+    bottom = box.center - up * box.half[2]
+    trunk_half_up = box.half[2] * policy.tree_trunk_height_fraction
+    canopy_half_up = box.half[2] - trunk_half_up
+    trunk = _Box(
+        bottom + up * trunk_half_up,
+        box.rotation,
+        np.array([*(box.half[:2] * policy.tree_trunk_width_fraction), trunk_half_up]),
+    )
+    canopy = _Box(
+        bottom + up * (2 * trunk_half_up + canopy_half_up),
+        box.rotation,
+        np.array([*box.half[:2], canopy_half_up]),
+    )
+    return [trunk, canopy]
 
 
 def _hull(points: NDArray[np.float64]) -> ConvexHull | None:
@@ -345,7 +369,14 @@ def simplify_colliders(
 ) -> dict[str, int]:
     """Replace every collider of ``stage`` by the shapes ``policy`` says, authored under ``holder`` (world-placed: ``holder``'s frame must be the world's); ground is kept within the square ``low``..``high`` (x, y). Returns counts of what was made."""
     xforms = UsdGeom.XformCache()
-    counts = {"colliders_in": 0, "skipped": 0, "boxes": 0, "hulls": 0, "ground_tiles": 0}
+    counts = {
+        "colliders_in": 0,
+        "skipped": 0,
+        "boxes": 0,
+        "hulls": 0,
+        "ground_tiles": 0,
+        "trees": 0,
+    }
     boxes: list[_Box] = []
     hulls: list[tuple[NDArray[np.float64], ConvexHull]] = []
     ground: list[NDArray[np.float64]] = []
@@ -373,6 +404,10 @@ def simplify_colliders(
             continue
         if kind == "box":
             boxes.append(_oriented_box(points))
+            continue
+        if kind == "tree":
+            boxes.extend(_tree_boxes(points, policy))
+            counts["trees"] += 1
             continue
         hull = _hull(points)
         box = _oriented_box(points)
