@@ -61,7 +61,7 @@ sim2 = [
     # USD, which the sim builds its scenes and bodies with (dimos-core sets usd-core's range)
     "dimos-core[usd]==0.1.0",
     "usd-core; sys_platform != 'linux' or platform_machine != 'aarch64' or python_version >= '3.11'",
-    "Pillow>=10.1", # the M20 sim's scene builder (a texture's mean color) and video renderer (captions with its built-in scalable font, from 10.1, and stills)
+    "Pillow", # the M20 sim's scene builder (a texture's mean color)
 ]
 
 [dependency-groups]
