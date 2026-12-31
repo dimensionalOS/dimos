@@ -28,7 +28,6 @@ from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.JointState import JointState
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState as LCMWorldState
 from dimos.msgs.world_msgs.WorldState import WorldState
@@ -44,14 +43,6 @@ def first_8_bytes_of_sha256(data: bytes) -> int:
 
 SOURCE_ID = first_8_bytes_of_sha256(b"mujoco")
 MODEL_REVISION = first_8_bytes_of_sha256(b"<mujoco model='go2'/>")
-
-
-def sample_header(sequence: int) -> SampleHeader:
-    return SampleHeader(
-        time_ns=TIME_NS,
-        source_id=SOURCE_ID,
-        sequence=sequence,
-    )
 
 
 def observation(entity_id: int, key: str, value: object) -> CborObservation:
@@ -76,7 +67,7 @@ def complete_world_state() -> WorldState:
         observation(WORLD, "gravity", [0.0, 0.0, -9.81]),
     ]
     return WorldState(
-        header=sample_header(sequence=42),
+        sequence=42,
         timestamp=Time(sec=MEASURED_SEC, nsec=MEASURED_NSEC),
         model_revision=MODEL_REVISION,
         incremental=False,
@@ -93,7 +84,8 @@ def complete_world_state() -> WorldState:
 def sim_actions() -> SimActions:
     base_velocity = cbor2.dumps([0.4, 0.0, 0.1])
     return SimActions(
-        header=sample_header(sequence=7),
+        timestamp=Time(sec=TIME_NS // 1_000_000_000, nsec=TIME_NS % 1_000_000_000),
+        source_id=SOURCE_ID,
         apply_at_ns=TIME_NS + 2_000_000,
         duration_ns=20_000_000,
         joint_commands_length=2,
@@ -124,9 +116,7 @@ def test_complete_world_state_round_trips_with_ids_and_names() -> None:
     sent = complete_world_state()
     received = WorldState.lcm_decode(sent.lcm_encode())
 
-    header = received.header
-    assert header.time_ns == TIME_NS
-    assert (header.source_id, header.sequence) == (SOURCE_ID, 42)
+    assert received.sequence == 42
     assert (received.timestamp.sec, received.timestamp.nsec) == (MEASURED_SEC, MEASURED_NSEC)
     assert (received.model_revision, received.incremental, received.base_sequence) == (
         MODEL_REVISION,
@@ -152,7 +142,7 @@ def test_complete_world_state_round_trips_with_ids_and_names() -> None:
 
 def test_incremental_world_state_with_one_joint_round_trips() -> None:
     change = WorldState(
-        header=sample_header(sequence=43),
+        sequence=43,
         incremental=True,
         base_sequence=42,
         joints_length=1,
@@ -195,7 +185,7 @@ def test_rows_match_the_generated_decoder() -> None:
 
 
 def test_rows_of_an_empty_world_state_are_empty() -> None:
-    bodies, joints = WorldState.rows(WorldState(header=sample_header(sequence=0)).lcm_encode())
+    bodies, joints = WorldState.rows(WorldState(sequence=0).lcm_encode())
     assert (len(bodies), len(joints)) == (0, 0)
 
 
@@ -203,14 +193,9 @@ def test_fast_decode_matches_the_generated_decoder() -> None:
     encoded = complete_world_state().lcm_encode()
     fast, generated = WorldState.lcm_decode(encoded), LCMWorldState.lcm_decode(encoded)
     assert isinstance(fast, WorldState)
-    for name in ("model_revision", "incremental", "base_sequence", "bodies_length"):
+    for name in ("sequence", "model_revision", "incremental", "base_sequence", "bodies_length"):
         assert getattr(fast, name) == getattr(generated, name)
     assert (fast.timestamp.sec, fast.timestamp.nsec) == (MEASURED_SEC, MEASURED_NSEC)
-    assert (fast.header.time_ns, fast.header.source_id, fast.header.sequence) == (
-        TIME_NS,
-        SOURCE_ID,
-        42,
-    )
     assert [b.lcm_encode() for b in fast.bodies] == [b.lcm_encode() for b in generated.bodies]
     assert [j.lcm_encode() for j in fast.joints] == [j.lcm_encode() for j in generated.joints]
     assert [(o.entity_id, o.key, bytes(o.value)) for o in fast.cbor_observations] == [
@@ -223,7 +208,11 @@ def test_sim_actions_round_trips_with_ids() -> None:
     sent = sim_actions()
     received = SimActions.lcm_decode(sent.lcm_encode())
 
-    assert (received.header.source_id, received.header.sequence) == (SOURCE_ID, 7)
+    assert received.source_id == SOURCE_ID
+    assert (received.timestamp.sec, received.timestamp.nsec) == (
+        TIME_NS // 1_000_000_000,
+        TIME_NS % 1_000_000_000,
+    )
     assert (received.apply_at_ns, received.duration_ns) == (TIME_NS + 2_000_000, 20_000_000)
     hip, thigh = received.joint_commands
     assert (hip.joint_id, hip.position, hip.velocity, hip.effort, hip.kp, hip.kd) == (
@@ -248,4 +237,3 @@ def test_sim_actions_round_trips_with_ids() -> None:
 def test_types_resolve_by_name() -> None:
     assert resolve_msg_type("world_msgs.WorldState") is WorldState
     assert resolve_msg_type("world_msgs.SimActions") is SimActions
-    assert resolve_msg_type("world_msgs.SampleHeader") is SampleHeader

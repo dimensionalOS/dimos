@@ -72,7 +72,7 @@ WORLD_PATH = "world"
 
 
 def hashed_id(text: str) -> int:
-    """A name as a header id: the first 8 bytes of its UTF-8 sha256, as a big-endian signed int64."""
+    """A name as a numeric id: the first 8 bytes of its UTF-8 sha256, as a big-endian signed int64."""
     return int.from_bytes(sha256(text.encode()).digest()[:ID_BYTES], "big", signed=True)
 
 
@@ -194,20 +194,16 @@ def _path_row(entity: int, path: str) -> CborObservation:
     return CborObservation(entity_id=entity, key=PATH, value=raw, value_length=len(raw))
 
 
-def _identity(state: WorldState) -> tuple[int, int]:
-    return state.header.source_id, state.model_revision
+def _identity(state: WorldState) -> int:
+    # Sims are namespaced by topic, so two sims never share one model_revision.
+    return state.model_revision
 
 
 def validate_state(state: WorldState) -> None:
     """Validate detached numeric data before it can become a reader's baseline."""
-    header = state.header
-    if (
-        not header.source_id
-        or not state.model_revision
-        or min(header.sequence, header.time_ns, measured_ns(state)) < 0
-    ):
+    if not state.model_revision or min(state.sequence, measured_ns(state)) < 0:
         raise ValueError("invalid acquisition identity")
-    if state.incremental and not 0 <= state.base_sequence < header.sequence:
+    if state.incremental and not 0 <= state.base_sequence < state.sequence:
         raise ValueError("invalid base sequence")
     rows = (*body_ids(state), *joint_ids(state))
     if WORLD_ID in rows or len(set(rows)) != len(rows):
@@ -243,7 +239,7 @@ def world_state(
     """A packet stamped as ``latest`` holding these rows; a change packet when ``base`` is given."""
     return WorldState(
         timestamp=latest.timestamp,
-        header=latest.header,
+        sequence=latest.sequence,
         model_revision=latest.model_revision,
         incremental=base is not None,
         base_sequence=base if base is not None else 0,
@@ -307,7 +303,7 @@ def changes_from(previous: WorldState | None, current: WorldState) -> WorldState
         or joint_ids(previous) != joints_now
         or list(map(_property_id, previous.cbor_observations))
         != list(map(_property_id, current.cbor_observations))
-        or previous.header.sequence >= current.header.sequence
+        or previous.sequence >= current.sequence
     ):
         return current
     bodies = body_rows(current)
@@ -333,7 +329,7 @@ def changes_from(previous: WorldState | None, current: WorldState) -> WorldState
         [joints_now[row] for row in changed_joints],
         joints[changed_joints],
         properties,
-        base=previous.header.sequence,
+        base=previous.sequence,
     )
 
 
@@ -359,38 +355,30 @@ class WorldMirror:
     def __init__(self, snapshot: Callable[[], WorldState] | None = None) -> None:
         self._snapshot = snapshot
         self.current: WorldState | None = None
-        self._latest: tuple[int, int] | None = None
-        self._latest_time_ns = -1
+        self._latest: int | None = None
 
     def restart(self) -> None:
         """Forget the baseline and the newest sequence seen, as the simulator started over."""
         self.current = None
         self._latest = None
-        self._latest_time_ns = -1
 
     def apply(self, packet: WorldState) -> WorldState | None:
         current = self.current
-        header = packet.header
-        # The newest sequence is kept even through a gap, so a late keyframe cannot bring back state from before it.
-        stamp = header.source_id, header.sequence
-        if self._latest is not None:
-            # A handoff restarts sequence numbers, but simulation time stays ordered across sources.
-            if header.source_id != self._latest[0] and header.time_ns <= self._latest_time_ns:
-                return None
-            if header.source_id == self._latest[0] and (
-                header.sequence < self._latest[1] or (stamp == self._latest and current is not None)
-            ):
-                return None
+        # One producer per topic, so only its sequence can duplicate or reorder a packet.
+        if self._latest is not None and (
+            packet.sequence < self._latest
+            or (packet.sequence == self._latest and current is not None)
+        ):
+            return None
         validate_state(packet)
-        self._latest = stamp
-        self._latest_time_ns = header.time_ns
+        self._latest = packet.sequence
         if not packet.incremental:
             self.current = packet
             return packet
         if (
             current is None
             or _identity(current) != _identity(packet)
-            or current.header.sequence != packet.base_sequence
+            or current.sequence != packet.base_sequence
         ):
             self.current = None
             if self._snapshot is None:
@@ -399,12 +387,11 @@ class WorldMirror:
             validate_state(current)
             if current.incremental or _identity(current) != _identity(packet):
                 return None
-            if current.header.sequence >= header.sequence:
+            if current.sequence >= packet.sequence:
                 self.current = current
-                self._latest = header.source_id, current.header.sequence
-                self._latest_time_ns = current.header.time_ns
+                self._latest = current.sequence
                 return current
-            if current.header.sequence != packet.base_sequence:
+            if current.sequence != packet.base_sequence:
                 return None
         self.current = None
         current_bodies, current_joints = body_ids(current), joint_ids(current)
