@@ -28,17 +28,24 @@ import tempfile
 
 from dimos.constants import CACHE_DIR
 
-# The Vulkan loader's own search path for ICD manifests (the loader spec's system locations).
-_ICD_DIRS = (Path("/usr/share/vulkan/icd.d"), Path("/etc/vulkan/icd.d"))
-_NVIDIA_ICD = "nvidia_icd.json"
-# glvnd's vendor manifest for NVIDIA's EGL, through which NVIDIA's ICD creates its instance.
-_NVIDIA_EGL_VENDOR = Path("/usr/share/glvnd/egl_vendor.d/10_nvidia.json")
+# Where the Vulkan loader looks for ICD manifests, and glvnd for EGL vendor manifests: their specs' system locations, in their order.
+_ICD_DIRS = (
+    Path("/etc/vulkan/icd.d"),
+    Path("/usr/local/share/vulkan/icd.d"),
+    Path("/usr/share/vulkan/icd.d"),
+)
+_EGL_VENDOR_DIRS = (Path("/etc/glvnd/egl_vendor.d"), Path("/usr/share/glvnd/egl_vendor.d"))
+# NVIDIA's Vulkan ICD library, and the EGL library its ICD creates an instance through.
+_NVIDIA_ICD_LIBRARY = "libGLX_nvidia"
+_NVIDIA_EGL_LIBRARY = "libEGL_nvidia"
+# Where NixOS puts its GPU driver, which its nix-built binaries already find.
+_NIXOS_DRIVER = Path("/run/opengl-driver")
 # Beside the ICD library and the driver's own libnvidia-* parts: the Vulkan loader and the EGL NVIDIA's ICD goes through.
 _DRIVER_LIBS = ("libvulkan.so.1", "libEGL.so.1", "libGLdispatch.so.0", "libEGL_nvidia.so.0")
 # The C runtime every process already has (the binary's own); a second copy from the host would shadow it.
 _RUNTIME = re.compile(r"^(ld-linux.*|libc|libm|libdl|libpthread|librt|libgcc_s|libstdc\+\+)\.so")
 # One ``ldconfig -p`` entry: ``libvulkan.so.1 (libc6,x86-64) => /usr/lib/x86_64-linux-gnu/libvulkan.so.1``.
-_CACHED = re.compile(r"^\s*(\S+) \(([^)]*)\) => (/\S+)$")
+_CACHED = re.compile(r"^\s*(?P<soname>\S+) \((?P<abi>[^)]*)\) => (?P<path>/\S+)$")
 _LINKED = re.compile(r"^\s*(\S+) => (/\S+)")
 
 
@@ -48,13 +55,22 @@ def _host_libraries() -> dict[str, Path]:
     arch = "x86-64" if os.uname().machine == "x86_64" else "AArch64"
     found: dict[str, Path] = {}
     for match in map(_CACHED.match, listed.stdout.splitlines()):
-        if match and arch in match.group(2):
-            found.setdefault(match.group(1), Path(match.group(3)))
+        if match and arch in match["abi"]:
+            found.setdefault(match["soname"], Path(match["path"]))
     return found
 
 
-def _nvidia_icd() -> Path | None:
-    return next((d / _NVIDIA_ICD for d in _ICD_DIRS if (d / _NVIDIA_ICD).exists()), None)
+def _manifest_for(dirs: tuple[Path, ...], library: str) -> Path | None:
+    """The first JSON manifest in ``dirs`` whose ICD is ``library`` (any version, by name or path)."""
+    for directory in dirs:
+        for manifest in sorted(directory.glob("*.json")):
+            try:
+                named = json.loads(manifest.read_text())["ICD"]["library_path"]
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            if Path(named).name.startswith(f"{library}."):
+                return manifest
+    return None
 
 
 def _driver_files(host: dict[str, Path], icd: Path) -> list[Path]:
@@ -104,9 +120,9 @@ def _link_dir(files: list[Path]) -> Path:
 
 def host_vulkan_env() -> dict[str, str]:
     """The environment a nix-built binary needs to draw on the host's NVIDIA GPU; empty on a Mac, NixOS, or a host without NVIDIA's Vulkan driver."""
-    if sys.platform != "linux" or Path("/run/opengl-driver").exists():
+    if sys.platform != "linux" or _NIXOS_DRIVER.exists():
         return {}
-    icd = _nvidia_icd()
+    icd = _manifest_for(_ICD_DIRS, _NVIDIA_ICD_LIBRARY)
     host = _host_libraries()
     if icd is None or "libvulkan.so.1" not in host:
         return {}
@@ -121,6 +137,7 @@ def host_vulkan_env() -> dict[str, str]:
         # The host's implicit layers (Mesa's device select) need libraries the directory leaves out.
         "VK_LOADER_LAYERS_DISABLE": "~implicit~",
     }
-    if _NVIDIA_EGL_VENDOR.exists():
-        env["__EGL_VENDOR_LIBRARY_FILENAMES"] = str(_NVIDIA_EGL_VENDOR)
+    egl_vendor = _manifest_for(_EGL_VENDOR_DIRS, _NVIDIA_EGL_LIBRARY)
+    if egl_vendor is not None:
+        env["__EGL_VENDOR_LIBRARY_FILENAMES"] = str(egl_vendor)
     return env

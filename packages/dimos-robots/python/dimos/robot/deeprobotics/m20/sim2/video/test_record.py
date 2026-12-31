@@ -29,12 +29,54 @@ from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.robot.deeprobotics.m20.sim2.video.record import (
     EventLog,
     FrameSchedule,
-    load_recording,
     path_event,
     save_recording,
     start_streaming,
     wait_for_goal_end,
 )
+
+
+def load_recording(out: Path) -> dict[str, Any]:
+    """A recording: its npz, or, for a run stopped before writing it, the world USD and states streamed beside it as they came (``<out>.usd``, ``<out>.states``)."""
+    if out.exists():
+        with np.load(out, allow_pickle=False) as archive:
+            blob = archive["states"].tobytes()
+            ends = np.cumsum(archive["state_sizes"])
+            meta = json.loads(str(archive["meta"]))
+            return {
+                "usd": archive["usd"].tobytes().decode(),
+                "states": [
+                    blob[end - size : end]
+                    for size, end in zip(archive["state_sizes"], ends, strict=True)
+                ],
+                "commands": [
+                    (int(time_ns), float(vx), float(wz))
+                    for time_ns, vx, wz in zip(
+                        archive["command_ns"],
+                        archive["command_vx"],
+                        archive["command_wz"],
+                        strict=True,
+                    )
+                ],
+                "status": meta["status"],
+                "hz": meta["hz"],
+            }
+    data = Path(f"{out}.states").read_bytes()
+    states, at = [], 0
+    while at + _LENGTH_BYTES <= len(data):
+        (size,) = struct.unpack_from("<I", data, at)
+        if at + _LENGTH_BYTES + size > len(data):
+            break
+        states.append(data[at + _LENGTH_BYTES : at + _LENGTH_BYTES + size])
+        at += _LENGTH_BYTES + size
+    meta = json.loads(Path(f"{out}.meta.json").read_text())
+    return {
+        "usd": Path(f"{out}.usd").read_text(),
+        "states": states,
+        "commands": [],
+        "status": {},
+        "hz": meta["hz"],
+    }
 
 
 def test_a_plan_whose_poses_have_no_heading_is_logged_with_null_yaws() -> None:

@@ -56,6 +56,8 @@ from dimos.sim2.constants import (
     ORIENTATION as ORIENTATION,
     POSITION as POSITION,
     UNIT_QUATERNION_TOLERANCE,
+    WORLD_ID,
+    WORLD_PATH,
 )
 
 Rows: TypeAlias = NDArray[np.float64]
@@ -63,12 +65,8 @@ BODY_WIDTH = ANGULAR_ACCELERATION.stop
 # A joint row's values, in order.
 JOINT_FIELDS = ("position", "velocity", "effort")
 JOINT_WIDTH = len(JOINT_FIELDS)
-# The entity id of the world itself.
-WORLD_ID = 0
 # The CborObservation key that names an entity (a CBOR text string), in every complete packet.
 PATH = "path"
-# The path a producer gives the world itself (its id is WORLD_ID).
-WORLD_PATH = "world"
 
 
 def hashed_id(text: str) -> int:
@@ -184,11 +182,6 @@ def entity_paths(state: WorldState, caches: StateCaches | None = None) -> dict[i
         for prop in state.cbor_observations
         if prop.key == PATH
     }
-
-
-def entity_ids(state: WorldState) -> dict[str, int]:
-    """Each named entity's path -> its id."""
-    return {path: entity for entity, path in entity_paths(state).items()}
 
 
 def _named(ids: Iterable[int], paths: dict[int, str]) -> list[str]:

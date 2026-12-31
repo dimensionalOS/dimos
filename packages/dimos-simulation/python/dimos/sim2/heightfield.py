@@ -74,8 +74,12 @@ def add_heightfields(spec: mujoco.MjSpec, stage: Any) -> int:
         shift = placed.GetTranslation()
         rows = np.asarray(attribute.Get(), dtype=np.float64).reshape(ny, nx)
         low, high = float(rows.min()), float(rows.max())
-        # MuJoCo needs a positive rise: a level tile gets the float32 step at |high| + 1 m, never the subnormal step at 0.
-        rise = max(high - low, float(np.spacing(np.float32(abs(high) + 1.0))))
+        # MuJoCo needs a positive rise: a level tile gets the float32 step at |high|, and at least float32's eps, never the subnormal step at 0.
+        rise = max(
+            high - low,
+            float(np.spacing(np.float32(abs(high)))),
+            float(np.finfo(np.float32).eps),
+        )
         name = str(prim.GetPath())
         half = ((nx - 1) * spacing / 2, (ny - 1) * spacing / 2)
         hfield = spec.add_hfield(name=name, nrow=ny, ncol=nx, size=[half[0], half[1], rise, depth])

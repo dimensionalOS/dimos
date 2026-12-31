@@ -17,6 +17,8 @@
 use dimos_module::lcm_msgs::sensor_msgs::{PointCloud2, PointField};
 use dimos_module::lcm_msgs::std_msgs::{Header, Time};
 
+use crate::constants::NS_PER_SECOND;
+
 fn field(name: &str, offset: i32, datatype: u8) -> PointField {
     PointField {
         name: name.to_string(),
@@ -108,7 +110,7 @@ fn assemble(
     stamp_s: f64,
 ) -> PointCloud2 {
     let sec = stamp_s.floor() as i32;
-    let nsec = ((stamp_s - stamp_s.floor()) * 1e9).round() as i32;
+    let nsec = ((stamp_s - stamp_s.floor()) * NS_PER_SECOND as f64).round() as i32;
     PointCloud2 {
         header: Header {
             seq: 0,

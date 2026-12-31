@@ -51,7 +51,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.modules.sim2_scene import desk_model
 from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.description import SceneConfig, joint_paths
-from dimos.sim2.state import entity_ids, hashed_id, unix_time
+from dimos.sim2.state import entity_paths, hashed_id, unix_time
 from dimos.utils.data import LfsPath
 from dimos.utils.logging_config import setup_logger
 
@@ -73,7 +73,7 @@ class EntityIds:
     def learn(self, state: WorldState) -> None:
         """Take the ids of ``state``'s producer, once per model revision."""
         if not state.incremental and state.model_revision != self._identity:
-            self.ids = entity_ids(state)
+            self.ids = {path: entity for entity, path in entity_paths(state).items()}
             self._identity = state.model_revision
 
     def resolve(self, paths: Iterable[str]) -> list[int] | None:

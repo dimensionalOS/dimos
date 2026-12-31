@@ -14,6 +14,7 @@
 
 import asyncio
 from typing import Any
+import zlib
 
 import numpy as np
 
@@ -22,7 +23,7 @@ from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.modules.camera import SimCameraDevice
-from dimos.sim2.state import BODY_WIDTH, ORIENTATION, POSITION, hashed_id, named_world_state
+from dimos.sim2.state import BODY_WIDTH, ORIENTATION, POSITION, named_world_state
 
 
 class TfStream(Transport[TFMessage]):
@@ -54,7 +55,7 @@ def test_a_device_publishes_its_edges_without_reading_the_tf_stream():
         rows[:, ORIENTATION] = (0.0, 0.0, 0.0, 1.0)
         rows[:, POSITION] = [(0.0, 0.0, height) for height in range(len(bodies))]
         sample = named_world_state(
-            WorldState(model_revision=hashed_id("test")),
+            WorldState(model_revision=zlib.crc32(b"test")),
             bodies,
             rows,
         )

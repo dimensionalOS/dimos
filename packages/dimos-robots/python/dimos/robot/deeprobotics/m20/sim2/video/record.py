@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Record a running M20 sim2 blueprint: the world's state at 30 Hz and the composed world USD. With ``--drive`` it walks the M20 itself on a plan of cmd_vel segments (published on ``cmd_vel``, as a planner would); without it, it only records (a nav goal or a person drives). ``load_recording`` reads the recording back, an npz read with ``allow_pickle=False`` so a shared one cannot run code."""
+"""Record a running M20 sim2 blueprint: the world's state at 30 Hz and the composed world USD. With ``--drive`` it walks the M20 itself on a plan of cmd_vel segments (published on ``cmd_vel``, as a planner would); without it, it only records (a nav goal or a person drives). The recording is an npz of plain arrays, so it reads back with ``allow_pickle=False`` and a shared one cannot run code."""
 
 from __future__ import annotations
 
@@ -101,49 +101,6 @@ def start_streaming(out: Path, world_usd: str, hz: float) -> BinaryIO:
     Path(f"{out}.usd").write_text(world_usd)
     Path(f"{out}.meta.json").write_text(json.dumps({"hz": hz}))
     return open(f"{out}.states", "wb")
-
-
-def load_recording(out: Path) -> dict[str, Any]:
-    """A recording: its npz, or, for a run stopped before writing it, the world USD and states streamed beside it as they came (``<out>.usd``, ``<out>.states``)."""
-    if out.exists():
-        with np.load(out, allow_pickle=False) as archive:
-            blob = archive["states"].tobytes()
-            ends = np.cumsum(archive["state_sizes"])
-            meta = json.loads(str(archive["meta"]))
-            return {
-                "usd": archive["usd"].tobytes().decode(),
-                "states": [
-                    blob[end - size : end]
-                    for size, end in zip(archive["state_sizes"], ends, strict=True)
-                ],
-                "commands": [
-                    (int(time_ns), float(vx), float(wz))
-                    for time_ns, vx, wz in zip(
-                        archive["command_ns"],
-                        archive["command_vx"],
-                        archive["command_wz"],
-                        strict=True,
-                    )
-                ],
-                "status": meta["status"],
-                "hz": meta["hz"],
-            }
-    data = Path(f"{out}.states").read_bytes()
-    states, at = [], 0
-    while at + _LENGTH_BYTES <= len(data):
-        (size,) = struct.unpack_from("<I", data, at)
-        if at + _LENGTH_BYTES + size > len(data):
-            break
-        states.append(data[at + _LENGTH_BYTES : at + _LENGTH_BYTES + size])
-        at += _LENGTH_BYTES + size
-    meta = json.loads(Path(f"{out}.meta.json").read_text())
-    return {
-        "usd": Path(f"{out}.usd").read_text(),
-        "states": states,
-        "commands": [],
-        "status": {},
-        "hz": meta["hz"],
-    }
 
 
 class FrameSchedule:
@@ -286,7 +243,7 @@ def main() -> None:
     app = Dimos.connect(timeout=args.connect_timeout)
     sim: Any = app.SimModule
     world_usd = sim.get_world_usd()
-    # streamed as they come, so a run stopped hard keeps what it recorded (load_recording reads them back)
+    # streamed as they come, so a run stopped hard keeps what it recorded
     streamed = start_streaming(Path(args.out), world_usd, args.hz)
     lock = threading.Lock()
     states: list[bytes] = []

@@ -21,6 +21,7 @@ import threading
 from time import monotonic
 from typing import TYPE_CHECKING, Any, cast
 import uuid
+import zlib
 
 import numpy as np
 import pytest
@@ -42,7 +43,7 @@ from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.modules.sim import SimConfig, SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.lidar.body_poses import poses_by_id
-from dimos.sim2.state import entity_ids, hashed_id, measured_ns
+from dimos.sim2.state import entity_paths, measured_ns
 
 if TYPE_CHECKING:
     from dimos.core.rpc_client import ModuleProxy
@@ -55,6 +56,19 @@ _PHYSICS_STEP_NS = SimConfig.model_fields["dt_ns"].default
 _STEP_NS = 100_000_000
 # A day, so no host stall expires a push target; the simulator's command horizon is raised to match.
 _TARGET_LIFETIME_NS = 24 * 60 * 60 * NS_PER_SECOND
+# The test world's pusher: its slide joint, held by a stiff position servo, stepped forward one push step an action up to its reach (m).
+_SLIDE = "world/world/left_mount/cartesian_pusher/joints/slide_x"
+_SLIDE_KP = 200
+_SLIDE_KD = 20
+_PUSH_ACTIONS = 40
+_PUSH_STEP_M = 0.02
+_PUSH_REACH_M = 0.65
+# The test world's +X goal region (m): x between its two bounds, |y| under its half width, z between its bounds (the box resting on the floor).
+_GOAL_X = (0.15, 0.8)
+_GOAL_HALF_WIDTH_Y = 0.2
+_GOAL_Z = (0.03, 0.08)
+# The last stretch of simulated time the box must stay in the goal (s).
+_SETTLED_WINDOW_S = 0.5
 
 
 class PushEvalConfig(EnvironmentConfig):
@@ -116,20 +130,25 @@ class PushEnvironment(Environment):
             raise RuntimeError("environment not started")
         sim = self._sim
         state = sim.inspect.call_with_timeout(_remaining(deadline))
-        slide = entity_ids(state)["world/world/left_mount/cartesian_pusher/joints/slide_x"]
+        slide = {path: entity for entity, path in entity_paths(state).items()}[_SLIDE]
         # Commands are stamped on the wall clock; how far physics got is counted in steps.
         end_step = state.sequence + _STEP_NS // _PHYSICS_STEP_NS
         sim.submit.call_with_timeout(
             _remaining(deadline),
             SimActions(
                 timestamp=state.timestamp,
-                source_id=hashed_id("eval"),
+                source_id=zlib.crc32(b"eval"),
                 apply_at_ns=measured_ns(state),
                 duration_ns=_TARGET_LIFETIME_NS,
                 joint_commands_length=1,
                 joint_commands=[
                     JointCommand(
-                        joint_id=slide, position=position, velocity=0, effort=0, kp=200, kd=20
+                        joint_id=slide,
+                        position=position,
+                        velocity=0,
+                        effort=0,
+                        kp=_SLIDE_KP,
+                        kd=_SLIDE_KD,
                     )
                 ],
             ),
@@ -186,13 +205,13 @@ class PushEnvironment(Environment):
 
 
 def box_in_goal(outcome: Outcome) -> float:
-    """Require the box to stay on the floor inside the target for the last .5 simulated seconds, seen every step of it."""
+    """Require the box to stay on the floor inside the target for the last _SETTLED_WINDOW_S simulated seconds, seen every step of it."""
     with np.load(outcome.artifacts["oracle"]) as data:
         rows = data["box"]
         if not len(rows):
             return 0.0
         times = rows[:, 0]
-        window_start = times[-1] - 0.5
+        window_start = times[-1] - _SETTLED_WINDOW_S
         if times[0] > window_start:
             return 0.0
         # From the last reading at or before the window's start, so the readings span all of it.
@@ -202,11 +221,11 @@ def box_in_goal(outcome: Outcome) -> float:
             return 0.0
         return float(
             np.all(
-                (tail[:, 1] > 0.15)
-                & (tail[:, 1] < 0.8)
-                & (np.abs(tail[:, 2]) < 0.2)
-                & (tail[:, 3] > 0.03)
-                & (tail[:, 3] < 0.08)
+                (tail[:, 1] > _GOAL_X[0])
+                & (tail[:, 1] < _GOAL_X[1])
+                & (np.abs(tail[:, 2]) < _GOAL_HALF_WIDTH_Y)
+                & (tail[:, 3] > _GOAL_Z[0])
+                & (tail[:, 3] < _GOAL_Z[1])
             )
         )
 
@@ -222,8 +241,10 @@ class ScriptedPusher(EvalSubject):
     ) -> Trajectory:
         # The whole script shares the case's time limit.
         deadline = monotonic() + timeout_s
-        for step in range(40):
-            self._action(min(0.65, step * 0.02) if self._push else 0.0, deadline=deadline)
+        for step in range(_PUSH_ACTIONS):
+            self._action(
+                min(_PUSH_REACH_M, step * _PUSH_STEP_M) if self._push else 0.0, deadline=deadline
+            )
         trajectory = TrajectoryBuilder(inputs, name="scripted-pusher", model="none")
         return trajectory.build("answer")
 

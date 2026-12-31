@@ -18,16 +18,17 @@
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+import cbor2
 import numpy as np
 
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2._sim2_test_helpers import device_entity
-from dimos.sim2.constants import ANGULAR_VELOCITY, NS_PER_SECOND, ORIENTATION
-from dimos.sim2.projection import LAYOUT, DeviceState, property_row
+from dimos.sim2.cbor import NamedCbor
+from dimos.sim2.constants import ANGULAR_VELOCITY, NS_PER_SECOND, ORIENTATION, WORLD_PATH
+from dimos.sim2.projection import LAYOUT, DeviceState
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import (
     BODY_WIDTH,
-    hashed_id,
     named_world_state,
     unix_time,
 )
@@ -47,13 +48,13 @@ def acquisition(
     template = WorldState(
         sequence=stamp_ns,
         timestamp=unix_time(stamp_ns),
-        model_revision=hashed_id("model"),
+        model_revision=1,
     )
     sample = named_world_state(
         template,
         list(bodies),
         np.asarray(rows, dtype=float).reshape(-1, BODY_WIDTH),
-        properties=[property_row("world", LAYOUT, layout)],
+        properties=[NamedCbor(WORLD_PATH, LAYOUT, cbor2.dumps(layout))],
     )
     return WorldState.lcm_decode(sample.lcm_encode())
 
