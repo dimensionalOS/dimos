@@ -23,7 +23,7 @@ from typing import Any
 import mujoco
 
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.constants import STANDARD_GRAVITY
+from dimos.sim2.constants import NS_PER_SECOND, STANDARD_GRAVITY
 from dimos.sim2.description import materialize_scene
 from dimos.sim2.mujoco.names import follow, tendon_paths
 from dimos.sim2.scene import spawn_volume_paths
@@ -65,7 +65,7 @@ def build_scene(
         spec.delete(geom)
     apply_sliding_friction(spec, load_pxr().Usd.Stage.Open(str(local.source_path)))
     bind_names(spec, local)
-    spec.option.timestep = dt_ns / 1e9
+    spec.option.timestep = dt_ns / NS_PER_SECOND
     spec.option.gravity = gravity_world
     return spec
 
