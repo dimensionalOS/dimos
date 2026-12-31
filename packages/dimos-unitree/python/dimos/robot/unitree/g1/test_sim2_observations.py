@@ -27,7 +27,6 @@ from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParse
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Imu import Imu
@@ -174,7 +173,7 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
     assert all(deployed_g1_start <= transform.ts <= acquired for transform in transforms)
     config = G1PolicyConfig()
     for action in actions:
-        assert action.header.time_ns == action.apply_at_ns <= latest.header.time_ns
+        assert measured_ns(action) == action.apply_at_ns <= measured_ns(latest)
         assert action.apply_at_ns % config.period_ns == 0
         assert action.duration_ns == COMMAND_TTL_NS
     buffer = MultiTBuffer()
@@ -257,10 +256,7 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
             state = named_world_state(
                 WorldState(
                     # one second into the run
-                    header=SampleHeader(
-                        time_ns=NS_PER_SECOND + tick * STEP_NS,
-                        sequence=NS_PER_SECOND // STEP_NS + tick,
-                    ),
+                    sequence=NS_PER_SECOND // STEP_NS + tick,
                     timestamp=unix_time(NS_PER_SECOND + tick * STEP_NS),
                     model_revision=revision,
                 ),

@@ -26,7 +26,6 @@ from pydantic import ValidationError
 import pytest
 
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
@@ -201,12 +200,8 @@ def test_one_mounted_velocity_command_works_through_both_engines(
         reader = DeviceState()
 
         def sample(step: int):
-            header = SampleHeader(
-                time_ns=1_000_000_000 + step * 2_000_000,
-                sequence=step,
-                source_id=hashed_id("sim"),
-            )
-            packet = capture(engine, header, hashed_id("fixture"))
+            wall_ns = 1_000_000_000 + step * 2_000_000
+            packet = capture(engine, wall_ns, step, hashed_id("fixture"))
             reader.apply(WorldState.lcm_decode(packet.lcm_encode()))
             assert reader.ts == measured_ns(packet) > 0
             assert [row.key for row in packet.cbor_observations if row.key != PATH] == [LAYOUT]

@@ -23,13 +23,12 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.sensors.lidar.body_poses import pose_array, poses_by_id
 from dimos.sim2.sensors.lidar.config import LidarConfig, NativeBackend, Raycaster
 from dimos.sim2.sensors.sampling import Acquisition
-from dimos.sim2.state import measured_ns
+from dimos.sim2.state import measured_ns, unix_time
 
 # A pose history entry: a sample and its simulation time (ns).
 Held = tuple[int, WorldState]
@@ -101,7 +100,7 @@ class LidarSweep:
 
     def restarts_at(self, sample: WorldState) -> bool:
         """Whether ``sample`` is earlier than the pose history: a restarted simulator, whose run starts the history over."""
-        return bool(self._history) and sample.header.sequence * self._step_ns < self._history[-1][0]
+        return bool(self._history) and sample.sequence * self._step_ns < self._history[-1][0]
 
     def open(self, raycaster: Raycaster, step_ns: int) -> None:
         """Cast on ``raycaster``, loaded with (at least) this lidar's excluded bodies, for a simulator stepping every ``step_ns`` (a sample's sequence counts its steps)."""
@@ -124,8 +123,8 @@ class LidarSweep:
         scan_hz = self.sensor.scan_hz
         if self.restarts_at(sample):
             self._history.clear()
-        sim_ns = sample.header.sequence * self._step_ns
-        due = self._sampling.due(SampleHeader(time_ns=sim_ns))
+        sim_ns = sample.sequence * self._step_ns
+        due = self._sampling.due(WorldState(timestamp=unix_time(sim_ns)))
         if self._history and sim_ns <= self._history[-1][0]:
             return None
         self._history.append((sim_ns, sample))

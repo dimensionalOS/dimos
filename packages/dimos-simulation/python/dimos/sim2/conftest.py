@@ -30,7 +30,6 @@ from reactivex.testing import TestScheduler
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand as WorldJointCommand
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
@@ -39,7 +38,7 @@ from dimos.sim2.description import scene_revision
 from dimos.sim2.modules.sim import SimConfig, SimModule
 from dimos.sim2.physics.interface import capture as capture_state
 from dimos.sim2.physics.mujoco import MujocoBackend
-from dimos.sim2.state import entity_paths, hashed_id, naming
+from dimos.sim2.state import entity_paths, hashed_id, measured_ns, naming
 from dimos.utils.usd_utils.pxr import load_pxr
 
 # The physics step the backend fixture steps at (the simulator's default), which numbers its samples.
@@ -81,10 +80,7 @@ def poses(backend, world):
     """Samples at ``time_ns`` of simulation, numbered as the simulator numbers them (one per step)."""
 
     def capture(time_ns=0):
-        header = SampleHeader(
-            time_ns=time_ns, source_id=hashed_id("sim/observations"), sequence=time_ns // STEP_NS
-        )
-        return capture_state(backend, header, scene_revision(world))
+        return capture_state(backend, time_ns, time_ns // STEP_NS, scene_revision(world))
 
     return capture
 
@@ -167,20 +163,8 @@ def motor_commands():
 
 @pytest.fixture
 def command(world, command_horizon_ns):
-    """A SimActions stamped as a sample (or its header), addressing joints by path (NaN sets no target); a bare header resolves them on the pushers world unmounted."""
+    """A SimActions stamped as ``sample``, addressing joints by path (NaN sets no target); a sample with no entity paths (no world yet) resolves them on the pushers world unmounted."""
     unmounted: dict[str, int] = {}
-
-    def joint_ids(names, state):
-        if state is not None:
-            ids = {path: entity for entity, path in entity_paths(state).items()}
-        else:
-            if not unmounted:
-                backend = MujocoBackend()
-                backend.load(world, 2_000_000)
-                unmounted.update(naming((*backend.body_ids, *backend.joint_ids))[0])
-                backend.close()
-            ids = unmounted
-        return [ids[name] for name in names]
 
     def make(
         sample,
@@ -192,9 +176,15 @@ def command(world, command_horizon_ns):
         effort=0.0,
         velocities=None,
     ):
-        state = sample if isinstance(sample, WorldState) else None
-        header = sample.header if state is not None else sample
-        ids = joint_ids(names, state)
+        ids = {path: entity for entity, path in entity_paths(sample).items()}
+        if not ids:
+            if not unmounted:
+                backend = MujocoBackend()
+                backend.load(world, STEP_NS)
+                unmounted.update(naming((*backend.body_ids, *backend.joint_ids))[0])
+                backend.close()
+            ids = unmounted
+        ids = [ids[name] for name in names]
         rows = [
             WorldJointCommand(
                 joint_id=joint, position=position, velocity=velocity, effort=effort, kp=kp, kd=kd
@@ -204,12 +194,9 @@ def command(world, command_horizon_ns):
             )
         ]
         return SimActions(
-            header=SampleHeader(
-                time_ns=header.time_ns,
-                source_id=hashed_id("test"),
-                sequence=header.sequence,
-            ),
-            apply_at_ns=header.time_ns,
+            timestamp=sample.timestamp,
+            source_id=hashed_id("test"),
+            apply_at_ns=measured_ns(sample),
             duration_ns=round(ttl * NS_PER_SECOND),
             joint_commands_length=len(rows),
             joint_commands=rows,

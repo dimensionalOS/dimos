@@ -1,6 +1,6 @@
 package world_msgs;
 
-// A scalar joint's reading.
+// Simulated ground truth for one scalar joint.
 struct JointState {
     int64_t entity_id;
     // rad or m

@@ -145,10 +145,10 @@ class DeviceState:
             listener(self)
 
     def due(self, timer: Acquisition) -> bool:
-        """Whether the current sample is due for ``timer``, on its simulation header."""
+        """Whether the current sample is due for ``timer``, on its measured time."""
         with self.lock:
             sample = self._mirrored.current
-            return sample is not None and timer.due(sample.header)
+            return sample is not None and timer.due(sample)
 
     def restart(self) -> None:
         """Start over with the simulator's next run, which numbers its packets again."""

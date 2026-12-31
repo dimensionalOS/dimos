@@ -72,7 +72,7 @@ class SimHardwareModule(HardwareModule):
         }
 
     async def handle_observations(self, sample: WorldState) -> None:
-        if not self._tf_acquisition.due(sample.header):
+        if not self._tf_acquisition.due(sample):
             return
         stamp = measured_ns(sample) / NS_PER_SECOND
         joint_positions = dict(zip(joint_names(sample), joint_rows(sample)[:, 0], strict=True))

@@ -18,7 +18,6 @@ import numpy as np
 import pytest
 
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.state import (
     BODY_WIDTH,
@@ -43,11 +42,7 @@ TIN, CART, JOINT = 1, 2, 3
 def frame(sequence: int, x: float = 0, *, acceleration: float = 0, effort: float = 0) -> WorldState:
     values = [x, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, *([0.0] * 6), acceleration, *([0.0] * 5)]
     template = WorldState(
-        header=SampleHeader(
-            source_id=hashed_id("sim"),
-            sequence=sequence,
-            time_ns=sequence * 2_000_000,
-        ),
+        sequence=sequence,
         timestamp=unix_time(1_750_000_000_000_000_001 + sequence),
         model_revision=hashed_id("kitchen"),
     )
@@ -95,7 +90,6 @@ def test_empty_delta_preserves_exact_wall_time_even_when_the_clock_steps_back() 
     assert measured(delta) == measured(second)
     result = mirror.apply(delta)
     assert result is not None
-    assert result.header.time_ns == 8_000_000
     assert measured(result) == measured(second)
 
 
@@ -109,7 +103,7 @@ def test_omitted_last_movement_recovers_and_ignores_out_of_order_packets() -> No
     assert empty.incremental and empty.base_sequence == 5 and not body_ids(empty)
     result = mirror.apply(empty)
     assert result is not None
-    assert body_rows(result)[0, 0] == 0.6 and result.header.sequence == 10
+    assert body_rows(result)[0, 0] == 0.6 and result.sequence == 10
     assert mirror.apply(wire(moved)) is None
     assert mirror.apply(empty) is None
     assert mirror.current is result
@@ -146,12 +140,9 @@ def test_acceleration_and_effort_only_changes_are_delivered() -> None:
     assert old is not None and old.lcm_encode() == a.lcm_encode()
 
 
-def test_another_source_or_layout_forces_a_complete_frame() -> None:
+def test_incompatible_layout_or_model_revision_forces_a_complete_frame() -> None:
     first, second = frame(5), frame(7)
     second = with_body_ids(second, body_ids(second)[::-1])
-    assert not changes_from(first, second).incremental
-    second = frame(7)
-    second.header.source_id = hashed_id("restarted")
     assert not changes_from(first, second).incremental
     second = frame(7)
     second.model_revision = hashed_id("table")
@@ -195,7 +186,7 @@ def test_malformed_state_is_rejected(damage: str) -> None:
         sample.timestamp.sec = -1
     if damage == "base":
         sample.incremental = True
-        sample.base_sequence = sample.header.sequence
+        sample.base_sequence = sample.sequence
     with pytest.raises(ValueError):
         WorldMirror().apply(sample)
 
@@ -241,7 +232,7 @@ def test_contact_updates_are_sparse_and_property_layout_changes_send_a_keyframe(
 
     # Missing an update invalidates even a later packet with no changed rows.
     stopped = wire(fourth)
-    stopped.header.sequence += 1
+    stopped.sequence += 1
     late = WorldMirror(lambda: wire(stopped))
     late.apply(wire(third))
     view = late.apply(wire(changes_from(fourth, stopped)))
@@ -261,24 +252,6 @@ def test_bad_sparse_properties_leave_no_usable_partial_frame(count: int, reason:
     with pytest.raises(ValueError, match=reason):
         mirror.apply(wire(change))
     assert mirror.current is None
-
-
-def test_replacement_producer_has_its_own_sequence_numbers() -> None:
-    mirror = WorldMirror()
-    before, after = frame(100), frame(1)
-    after.header.source_id = hashed_id("other")
-    after.header.time_ns = before.header.time_ns + 2_000_000
-    assert mirror.apply(before) is before
-    assert not changes_from(before, after).incremental
-    assert mirror.apply(after) is after
-    assert mirror.apply(after) is None
-    assert mirror.apply(wire(before)) is None
-    assert mirror.current is after
-    newer = frame(2, x=0.1)
-    newer.header.source_id = after.header.source_id
-    newer.header.time_ns = after.header.time_ns + 2_000_000
-    result = mirror.apply(changes_from(after, newer))
-    assert result is not None and result.header.sequence == 2
 
 
 def test_a_complete_packet_names_every_row_and_a_change_packet_keeps_the_names() -> None:

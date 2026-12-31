@@ -125,7 +125,7 @@ class M20AirySim(SimLidarDevice):
         self.register_disposable(Disposable(self.observations.subscribe(self._sample_imu)))
 
     def _sample_imu(self, truth: WorldState) -> None:
-        if self._imu_sampling.due(truth.header):
+        if self._imu_sampling.due(truth):
             self.imu.publish(self._imu_sample(truth))
 
     def _imu_sample(self, truth: WorldState) -> Imu:

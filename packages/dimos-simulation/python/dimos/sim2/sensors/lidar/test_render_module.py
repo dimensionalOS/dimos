@@ -27,7 +27,6 @@ from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.module_events import ModuleEvent
 from dimos.hardware.hardware_module import Mounts
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.conftest import STEP_NS
@@ -350,10 +349,7 @@ def test_two_mounted_lidars_publish_their_own_sweeps_in_their_own_frames(lidars)
             observations.publish(
                 named_world_state(
                     WorldState(
-                        header=SampleHeader(
-                            time_ns=1_000_000_000 + tick * 5_000_000,
-                            sequence=(1_000_000_000 + tick * 5_000_000) // STEP_NS,
-                        ),
+                        sequence=(1_000_000_000 + tick * 5_000_000) // STEP_NS,
                         timestamp=unix_time(3_000_000_000 + tick * 10_000_000),
                         model_revision=scene_revision(scene),
                     ),

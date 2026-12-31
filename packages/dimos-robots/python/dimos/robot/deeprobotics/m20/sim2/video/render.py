@@ -43,7 +43,7 @@ from dimos.sim2.sensors.camera.config import USD_FROM_OPTICAL, CameraConfig
 from dimos.sim2.sensors.camera.renderers import mujoco_native
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderSettings
 from dimos.sim2.sensors.camera.renderers.usdcam import UsdcamRenderer, _Mount, transform
-from dimos.sim2.state import ORIENTATION, POSITION, body_names, body_rows
+from dimos.sim2.state import ORIENTATION, POSITION, body_names, body_rows, measured_ns
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.pxr import open_stage
 
@@ -302,7 +302,7 @@ def main() -> None:
         )
         stream.options = {"crf": str(args.crf), "preset": args.preset}
         smooth_target = smooth_yaw = None
-        start = states[0].header.time_ns
+        start = measured_ns(states[0])
         slot = -1
         for frame_index, state in enumerate(states):
             ids = body_names(state)
@@ -324,7 +324,7 @@ def main() -> None:
                 views.append(renderer.render(state, (args.body,))[args.body][0])
             # A new array, so the renderers' own buffers are never drawn on.
             frame = np.hstack(views)
-            now_ns = state.header.time_ns
+            now_ns = measured_ns(state)
             command = [c for c in commands if c[0] <= now_ns]
             said = (
                 f"cmd_vel vx={command[-1][1]:.1f} m/s wz={command[-1][2]:.2f} rad/s"

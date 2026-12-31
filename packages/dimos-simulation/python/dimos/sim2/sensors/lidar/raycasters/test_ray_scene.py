@@ -17,7 +17,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 import dimos.sim2.description
@@ -26,7 +25,7 @@ from dimos.sim2.geometry.optical import build_optical_scene
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster, take_world_meshes
-from dimos.sim2.state import hashed_id, named_world_state
+from dimos.sim2.state import named_world_state
 
 pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.
 
@@ -42,7 +41,6 @@ def pushers(mujoco_usd) -> tuple[UsdModel, WorldState]:
         bodies = backend.read_bodies()
         sample = named_world_state(
             WorldState(
-                header=SampleHeader(source_id=hashed_id("sim/observations")),
                 model_revision=scene_revision(world),
             ),
             list(backend.body_ids),
@@ -196,7 +194,6 @@ def _resting(world: UsdModel) -> WorldState:
         bodies = backend.read_bodies()
         return named_world_state(
             WorldState(
-                header=SampleHeader(source_id=hashed_id("sim/observations")),
                 model_revision=scene_revision(world),
             ),
             list(backend.body_ids),
