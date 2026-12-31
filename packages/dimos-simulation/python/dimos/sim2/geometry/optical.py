@@ -22,6 +22,7 @@ import mujoco
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import materialize_scene
 from dimos.sim2.geometry.mujoco import add_named_sites, bind_names, register_usd_reader
+from dimos.sim2.heightfield import add_heightfields
 from dimos.sim2.scene import is_spawn_point
 from dimos.simulation.sim_world.body import SCENE_VISUAL_GROUP
 from dimos.utils.usd_utils.assets import resolve_usd_assets
@@ -83,6 +84,8 @@ def build_optical_scene(scene: UsdModel, *, cast_group: int = SCENE_VISUAL_GROUP
         prim.GetAttribute("mjc:group").Set(hidden_group)
     local = materialize_scene(UsdModel.from_layer(str(stage.GetRootLayer().ExportToString())))
     spec = mujoco.MjSpec.from_file(str(local.source_path))
+    # MuJoCo's USD reader leaves out heightfield ground (ColliderPolicy's, always COLLISION_GROUP), as compile_world adds it too.
+    add_heightfields(spec, stage)
     add_named_sites(spec, Path(str(local.source_path)))
     bind_names(spec, local)
     spec.compiler.fusestatic = False
