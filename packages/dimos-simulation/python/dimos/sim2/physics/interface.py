@@ -18,19 +18,15 @@ SimModule calls every operation on its physics thread, between native steps.
 A backend names bodies and joints by path; capture gives them the ids a WorldState carries.
 """
 
-from collections.abc import Mapping
-import math
-from typing import Protocol, runtime_checkable
+from typing import Protocol
 
 import numpy as np
 
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.sensor_msgs.JointState import JointState
-from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
-from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.state import (
     JOINT_WIDTH,
     Rows,
@@ -70,13 +66,6 @@ class PhysicsBackend(Protocol):
         ...
 
 
-@runtime_checkable
-class MountedBackend(Protocol):
-    """Backends with mounted, independently controlled articulated bodies."""
-
-    def configure_mounts(self, devices: list[SimulatedRobot]) -> None: ...
-
-
 def capture(
     backend: PhysicsBackend,
     wall_ns: int,
@@ -101,47 +90,3 @@ def capture(
     )
     validate_state(sample, caches)
     return sample
-
-
-# The JointCommand targets and gains, in the order a backend's motor interfaces take them.
-JOINT_TARGETS = ("position", "velocity", "effort", "kp", "kd")
-
-
-def named_action(
-    command: SimActions, paths: Mapping[int, str], joint_paths: Mapping[int, str] | None = None
-) -> tuple[list[JointCommand], list[NamedCbor]]:
-    """``command``'s joint targets as one backend interface command per target that some joint sets (NaN = not set), and its CBOR operations, ids resolved to the paths a backend takes; ``joint_paths`` (default ``paths``) are the ids a joint target may address."""
-    joints = paths if joint_paths is None else joint_paths
-    if len({row.joint_id for row in command.joint_commands}) != len(command.joint_commands):
-        raise ValueError("duplicate joint target")
-    interfaces: dict[str, tuple[list[str], list[float]]] = {}
-    for row in command.joint_commands:
-        try:
-            name = joints[row.joint_id]
-        except KeyError as exc:
-            raise ValueError(f"not a joint id: {exc.args[0]}") from exc
-        for target in JOINT_TARGETS:
-            value = float(getattr(row, target))
-            if math.isnan(value):
-                continue
-            names, values = interfaces.setdefault(target, ([], []))
-            names.append(name)
-            values.append(value)
-    joint_commands = [
-        JointCommand(
-            interface_name=target,
-            joint_names_length=len(names),
-            joint_names=names,
-            values_length=len(values),
-            values=values,
-        )
-        for target, (names, values) in interfaces.items()
-    ]
-    try:
-        cbor_commands = [
-            NamedCbor(paths[row.entity_id], row.key, bytes(row.value))
-            for row in command.cbor_commands
-        ]
-    except KeyError as exc:
-        raise ValueError(f"not an entity id: {exc.args[0]}") from exc
-    return joint_commands, cbor_commands

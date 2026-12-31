@@ -26,7 +26,6 @@ import pytest
 
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.description import scene_revision
 from dimos.sim2.physics.interface import capture as capture_state
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.utils.usd_utils.pxr import load_pxr
@@ -63,7 +62,7 @@ def poses(backend, world):
     """Samples at ``time_ns`` of simulation, numbered as the simulator numbers them (one per step)."""
 
     def capture(time_ns=0):
-        return capture_state(backend, time_ns, time_ns // STEP_NS, scene_revision(world))
+        return capture_state(backend, time_ns, time_ns // STEP_NS, revision=1)
 
     return capture
 
