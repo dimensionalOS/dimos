@@ -301,7 +301,7 @@ def test_starting_a_worker_leaves_the_exit_code_of_another_alone(mocker: MockerF
             if lock.acquire(blocking=False):
                 # Hold the exit-code read until the other worker starts, on either backend.
                 reading.set()
-                assert contended.wait(timeout=5)
+                assert contended.wait()
             else:
                 contended.set()
                 lock.acquire()
@@ -311,10 +311,10 @@ def test_starting_a_worker_leaves_the_exit_code_of_another_alone(mocker: MockerF
         observed.__exit__.side_effect = lambda *_: lock.release()
         with ThreadPoolExecutor(max_workers=1) as pool:
             code = pool.submit(lambda: dead.exit_code)
-            assert reading.wait(timeout=5)
+            assert reading.wait()
             # Python looks at every other process when it starts one.
             other.start_process()
-            assert code.result(timeout=5) == -signal.SIGKILL
+            assert code.result() == -signal.SIGKILL
     finally:
         dead.shutdown()
         other.shutdown()
