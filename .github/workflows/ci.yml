@@ -595,6 +595,7 @@ jobs:
       DIMOS_DATA_MAX_DOWNLOAD_BYTES: "1048576"
     permissions:
       contents: read  # For checkout
+      id-token: write  # For codecov-action's OIDC upload of the Sim2 run
 
     steps:
       - name: Checkout
@@ -638,7 +639,17 @@ jobs:
         run: |
           uv sync --frozen --package "$PACKAGE" --extra sim2 --python 3.12
           uv export --frozen --only-group test-tools --no-emit-workspace --no-hashes | uv pip install -r -
-          .venv/bin/python -m pytest "packages/$PACKAGE/python/dimos/sim2" --no-cov --error-for-skips
+          .venv/bin/python -m pytest "packages/$PACKAGE/python/dimos/sim2" --cov="packages/$PACKAGE" --cov-report=xml --error-for-skips
+      - name: Upload Sim2 coverage
+        # The tests jobs run Python 3.14 and skip these tests, so this is their only coverage.
+        if: matrix.package == 'dimos-simulation'
+        uses: codecov/codecov-action@v7.1.1
+        with:
+          disable_search: true
+          fail_ci_if_error: true
+          files: ./coverage.xml
+          flags: Sim2-MuJoCo-USD
+          use_oidc: true
 
   isolated-python-tests:
     # Keep each published check name stable as more isolated projects are added.
