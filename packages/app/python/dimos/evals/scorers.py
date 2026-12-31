@@ -316,7 +316,7 @@ def human(task: str) -> Callable[[Outcome], OperatorAnswer]:
             "[a] yes, alone  [h] yes, with help  [n] no  [u] couldn't tell: "
         )
         while (key := input(question).strip().lower()) not in answers:
-            question = "Please enter a, h, n or u: "
+            question = f"Task: {task}\nPlease enter a, h, n or u: "
         return answers[key]
 
     return grade
