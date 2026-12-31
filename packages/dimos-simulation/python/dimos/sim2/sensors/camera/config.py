@@ -68,6 +68,9 @@ class CameraConfig:
     usd_frame_id: str = ""
     # Look settings its USD Camera prim declares (dimos:look:<name>, as a stage's RenderSettings has them) for usdcam: e.g. ("contactShadow", 0.0) for a camera that sees its own robot's body.
     look: tuple[tuple[str, float], ...] = ()
+    # The prims camera_usd makes above the optical frame, the hardware root and the body it mounts by: rename them to match a robot's frame names.
+    root_frame: str = "camera"
+    link_frame: str = "camera_link"
 
     def __post_init__(self) -> None:
         if min(self.width, self.height, self.fx, self.fy, self.hz) <= 0 or not all(
@@ -88,7 +91,7 @@ class CameraConfig:
 def camera_usd(camera: CameraConfig) -> str:
     """As Isaac Sim mounts a camera: camera_link on the mount, its UsdGeom.Camera ``usd_camera`` (looks down -Z, +Y up) turned from the mount's axes, and below that the ROS optical frame ``frame_id``."""
     pxr = load_pxr()
-    model = sensor_model(_CAMERA_ROOT, _CAMERA_LINK)
+    model = sensor_model(camera.root_frame, camera.link_frame)
     layer = layer_from(pxr, model.usd, "camera", None)
     stage = pxr.Usd.Stage.Open(layer)
     path = "/" + model.root_link
@@ -117,13 +120,11 @@ def camera_usd(camera: CameraConfig) -> str:
 # The namespace of a look setting on a USD Camera prim or a stage's RenderSettings.
 LOOK_NAMESPACE = "dimos:look:"
 
-# The prims camera_usd makes above the optical frame: the hardware root and the body it mounts by.
-_CAMERA_ROOT, _CAMERA_LINK = "camera", "camera_link"
 
-
-def check_device_frame(frame_id: str) -> None:
+def check_device_frame(camera: CameraConfig) -> None:
     """Refuse an optical frame name a camera device cannot use as a tf role: one of its own prims' names, or not a USD identifier."""
-    if frame_id in (_CAMERA_ROOT, _CAMERA_LINK, USD_CAMERA):
+    frame_id = camera.frame_id
+    if frame_id in (camera.root_frame, camera.link_frame, USD_CAMERA):
         raise ValueError(f"camera frame_id {frame_id!r} names one of the camera's own prims")
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", frame_id):
         raise ValueError(
@@ -134,7 +135,7 @@ def check_device_frame(frame_id: str) -> None:
 def camera_frames(camera: CameraConfig) -> dict[str, str]:
     """camera_usd's tf roles: the optical frame (``frame_id``) and the USD Camera prim (``usd_camera``)."""
     pxr = load_pxr()
-    lens = f"{_CAMERA_ROOT}/{_CAMERA_LINK}/{USD_CAMERA}"
+    lens = f"{camera.root_frame}/{camera.link_frame}/{USD_CAMERA}"
     return {
         camera.frame_id: f"{lens}/{pxr.Tf.MakeValidIdentifier(camera.frame_id)}",
         USD_CAMERA: lens,

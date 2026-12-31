@@ -39,7 +39,7 @@ class CameraModuleConfig(SimHardwareConfig):
             try:
                 if isinstance(sensor, dict):
                     sensor = CameraConfig(**sensor)
-                check_device_frame(sensor.frame_id)
+                check_device_frame(sensor)
             except TypeError as error:
                 raise ValueError(f"sensor: {error}") from error
             # Its optical frame and USD Camera prim are tf roles, so their edges are its USD's.
