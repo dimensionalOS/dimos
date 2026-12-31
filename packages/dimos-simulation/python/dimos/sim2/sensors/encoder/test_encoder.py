@@ -24,8 +24,6 @@ from dimos.sim2.sensors.imu.modules.imu import ImuConfig, SimImuModule
 from dimos.sim2.sensors.imu.test_imu import IMU
 from dimos.sim2.state import joint_names, joint_rows
 
-pytestmark = pytest.mark.self_hosted  # Joint truth is acquired from a real USD physics scene.
-
 
 @pytest.fixture
 def encoder():
