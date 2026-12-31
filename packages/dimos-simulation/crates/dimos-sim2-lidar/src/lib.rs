@@ -16,6 +16,7 @@
 
 pub mod pattern;
 pub mod pointcloud;
+pub mod response;
 pub mod sampling;
 pub mod scene_cache;
 pub mod sweep;

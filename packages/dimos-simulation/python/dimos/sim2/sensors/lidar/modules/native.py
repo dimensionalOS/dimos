@@ -51,12 +51,28 @@ class Sim2LidarNativeConfig(NativeModuleConfig):
     motion_hz: float
     # Nearer returns than this are dropped (the Airy's blind range).
     min_range: float
-    # Farther returns than this are dropped; the native sweep has no reflectivity falloff model yet, so pass the sensor's raw max_range (not a reflectivity-derived detection_range).
+    # Farther returns than this are dropped outright; the reflectivity-scaled detection range below can only be nearer.
     max_range: float
-    # Per-return range noise in metres; 0 casts an exact ray, for a test or a parity check against the Python lidar.
-    range_std: float = 0.0
     # The noise RNG's seed, for a reproducible sweep.
     seed: int = 0
+    # Range noise (m) at zero range; 0 for an exact ray, e.g. a parity check against the Python lidar.
+    noise_floor_m: float
+    # Range noise (m) added per metre of range.
+    noise_per_m: float
+    # How steeply range noise grows as a ray grazes a surface; 1 for a plain 1/cos falloff.
+    incidence_exponent: float
+    # The grazing incidence cosine below which range noise stops growing; raise it to calm grazing returns.
+    min_cos_incidence: float = 0.05
+    # Incidence angles (degrees) a return's keep probability is interpolated over; must match incidence_p_return's length.
+    incidence_deg: tuple[float, ...]
+    # Each incidence_deg angle's probability a hit still returns (datasheet grazing dropout); all 1.0 disables it.
+    incidence_p_return: tuple[float, ...]
+    # The range (m) a target of reference_reflectivity returns at; pair with default_reflectivity for a brighter scene, or set equal to max_range with reference_reflectivity == default_reflectivity to disable reflectivity scaling (dimos.sim2.sensors.lidar.returns.response_fields does this for a ReturnModel whose own reference_range_m is None).
+    reference_range_m: float
+    # The reflectivity reference_range_m was measured at (the datasheet's target, usually 0.1).
+    reference_reflectivity: float
+    # The reflectivity of surfaces the scene gives none; raise for a brighter scene (concrete/asphalt/painted walls are 0.1-0.4 at 905 nm).
+    default_reflectivity: float
     # A sweep whose held pose is older than this (ns) is dropped rather than cast stale; raise it for a slower-posting simulator.
     max_pose_gap_ns: int = 10_000_000
     # Whether to also publish the privileged world-frame truth cloud: never wire this to a lidar-inertial estimator.

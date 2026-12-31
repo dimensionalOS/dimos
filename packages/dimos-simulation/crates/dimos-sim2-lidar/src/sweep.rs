@@ -12,19 +12,20 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A port of dimos.sim2.sensors.lidar.sweep.LidarSweep: pose history, when a sweep is due, and casting it. No range-response (reflectivity falloff) model yet: every hit within [min_range, max_range] is kept, as the plain UniformScan test pattern behaves in Python.
+//! A port of dimos.sim2.sensors.lidar.sweep.LidarSweep: pose history, when a sweep is due, and casting it with response.rs's falloff model always applied (its inert parameterization is "no falloff").
 
 use std::collections::{BTreeMap, VecDeque};
 
 use dimos_module::lcm_msgs::sensor_msgs::PointCloud2;
 use dimos_module::lcm_msgs::world_msgs::WorldState;
 use dimos_sim2_world::{body_names, body_rows, measured_ns};
-use rand::{Rng, SeedableRng};
+use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use sim2_ray_scene::scene::Poses;
 
 use crate::pattern::ScanPattern;
 use crate::pointcloud;
+use crate::response::ResponseModel;
 use crate::sampling::Acquisition;
 use crate::scene_cache::{self, LoadedScene};
 
@@ -61,10 +62,11 @@ pub struct LidarSweepConfig {
     pub motion_hz: f64,
     pub min_range: f64,
     pub max_range: f64,
-    pub range_std: f64,
     pub seed: i64,
     pub max_pose_gap_ns: i64,
     pub publish_truth: bool,
+    /// Detection range by target reflectivity, grazing dropout and range noise; min_range doubles as its blind_range.
+    pub response: ResponseModel,
 }
 
 /// One lidar's sweeps: its pose history, when a sweep is due, and the sweep cast from that history.
@@ -180,7 +182,6 @@ impl LidarSweep {
         let mut times: Vec<i64> = Vec::new();
         let mut lines_out: Vec<u8> = Vec::new();
         let seed = self.config.seed;
-        let range_std = self.config.range_std;
 
         let mut i = 0;
         while i < order.len() {
@@ -232,21 +233,23 @@ impl LidarSweep {
             let hits = scene
                 .scene
                 .cast(&poses, origin, &world_dirs, self.config.max_range);
-            // One RNG per bucket (seed, stamp), as the Python sweep reseeds per bucket; skipped entirely when range_std is 0, so the common (noiseless) case is bit-reproducible.
-            let mut rng = (range_std > 0.0).then(|| {
-                let mix = (seed as u64).wrapping_mul(0x9E3779B97F4A7C15) ^ (stamp as u64);
-                ChaCha8Rng::seed_from_u64(mix)
-            });
+            // One RNG per bucket (seed, stamp), as the Python sweep reseeds per bucket.
+            let mix = (seed as u64).wrapping_mul(0x9E3779B97F4A7C15) ^ (stamp as u64);
+            let mut rng = ChaCha8Rng::seed_from_u64(mix);
             for (k, &idx) in indices.iter().enumerate() {
-                let (distance, _normal) = hits[k];
-                let noisy = if distance >= 0.0 {
-                    distance
-                        + rng
-                            .as_mut()
-                            .map_or(0.0, |rng| rng.gen_range(-1.0..1.0) * range_std)
-                } else {
-                    -1.0
-                };
+                let (distance, normal) = hits[k];
+                if distance < 0.0 || distance <= self.config.min_range {
+                    continue;
+                }
+                let cos_incidence = world_dirs[k][0] * normal[0]
+                    + world_dirs[k][1] * normal[1]
+                    + world_dirs[k][2] * normal[2];
+                let noisy = self.config.response.measure(
+                    distance,
+                    cos_incidence,
+                    self.config.max_range,
+                    &mut rng,
+                );
                 if noisy < self.config.min_range || noisy > self.config.max_range {
                     continue;
                 }

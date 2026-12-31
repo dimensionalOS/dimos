@@ -78,6 +78,8 @@ from dimos.sim2.sensors.camera.modules.native_camera import (
 )
 from dimos.sim2.sensors.imu.modules.imu import ImuConfig
 from dimos.sim2.sensors.lidar.modules.native import Sim2LidarNative
+from dimos.sim2.sensors.lidar.returns import response_fields
+from dimos.simulation.sensors.airy.lidar import RETURNS as AIRY_RETURNS
 from dimos.utils.data import get_generated_data_dir
 from dimos.visualization.vis_module import vis_module
 
@@ -272,9 +274,11 @@ def m20_twins(
 
 
 def _airys(spawn: Mount) -> Blueprint:
-    """Both Airy twins on ``spawn``, each casting its own sweep with a sim2_lidar native module: no PyO3, Embree casts, the real Airy's reflectivity falloff not yet ported (a native cloud keeps a few more far/grazing hits than the real Airy would)."""
+    """Both Airy twins on ``spawn``, each casting its own sweep with a sim2_lidar native module: no PyO3, Embree casts, the real Airy's reflectivity falloff model (its default_reflectivity is M20AirySimConfig.surface_reflectivity's default, as sensor.response's own factory sets it)."""
     links = _m20_links(spawn)
     sensor = M20AirySimConfig.model_validate({}).sensor
+    surface_reflectivity = M20AirySimConfig.model_fields["surface_reflectivity"].default
+    falloff = response_fields(replace(AIRY_RETURNS, default_reflectivity=surface_reflectivity))
 
     def twin(mount: Mount) -> Blueprint:
         streams = [
@@ -297,6 +301,7 @@ def _airys(spawn: Mount) -> Blueprint:
             excluded_bodies=links,
             # AicLoop's scene builds only colliders (its ground is a heightfield), as the real Airy's cast group matches.
             collider_cast=True,
+            **falloff,
         ).remappings(
             [
                 (Sim2LidarNative, "world", "observations"),

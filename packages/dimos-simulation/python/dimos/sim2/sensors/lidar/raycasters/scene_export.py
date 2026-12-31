@@ -16,6 +16,7 @@
 
 import json
 from pathlib import Path
+import time
 
 import mujoco
 import numpy as np
@@ -26,6 +27,9 @@ from dimos.sim2.geometry.optical import build_optical_scene
 from dimos.sim2.geometry.query import MujocoGeometry
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import _matrices, scene_geoms, take_world_meshes
 from dimos.simulation.sim_world.body import SCENE_VISUAL_GROUP
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
 
 
 def scene_cache_path(scene: UsdModel, excluded_bodies: tuple[str, ...], cast_group: int) -> Path:
@@ -43,8 +47,12 @@ def export_scene_cache(
     cast_group: int = SCENE_VISUAL_GROUP,
     output: Path | None = None,
 ) -> Path:
-    """Write this scene's cast geoms as JSON (the sim2_lidar NativeModule's scene_cache config field); the same cast_group and exclusions as RaySceneRaycaster.load, so the native cast matches it exactly."""
+    """Write this scene's cast geoms as JSON (the sim2_lidar NativeModule's scene_cache config field); the same cast_group and exclusions as RaySceneRaycaster.load, so the native cast matches it exactly. A keyed path (``output`` unset) that already exists is reused rather than rebuilt, as the .mjb model cache does."""
     path = output or scene_cache_path(scene, excluded_bodies, cast_group)
+    if output is None and path.exists():
+        logger.info("scene cache hit", path=str(path))
+        return path
+    started = time.perf_counter()
     spec = build_optical_scene(scene, cast_group=cast_group)
     world_triangles = take_world_meshes(spec, cast_group)
     geometry = MujocoGeometry(spec.compile(), scene_revision(scene))
@@ -115,4 +123,7 @@ def export_scene_cache(
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(cache))
+    logger.info(
+        "scene cache built", path=str(path), seconds=round(time.perf_counter() - started, 2)
+    )
     return path
