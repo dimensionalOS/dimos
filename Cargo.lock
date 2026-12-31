@@ -3532,6 +3532,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "dimos-sim2-camera"
+version = "0.1.0"
+dependencies = [
+ "dimos-module",
+ "dimos-sim2-world",
+ "ffmpeg-next",
+ "serde",
+ "tokio",
+ "tracing",
+ "usdcam",
+ "validator",
+]
+
+[[package]]
 name = "dimos-sim2-gpu-ray-scene"
 version = "0.1.0"
 dependencies = [
