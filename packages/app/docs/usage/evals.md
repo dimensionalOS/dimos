@@ -115,7 +115,9 @@ What it cannot see:
 
 - Whether the robot moved at all, if its recording has no `coordinator_joint_state`, as with a Go2.
 - What happened in a case with `attach=True`, because the recording covers more than that case. It
-  then compares the results and only checks that the object was tracked at all.
+  compares the results and checks whether the grader saw the object. For attached runs,
+  `missing_bodies` in `results.jsonl` lists the bodies the grader could not find. Without
+  that field, comparison can only check whether they appear anywhere in the recording.
 - Whether a motion was the agent's. If an arm goes home at startup or shutdown while its joints are
   recorded, the report takes that for the start or the end of its work.
 - A moved camera or other light, except in the photos of the start.
@@ -663,8 +665,9 @@ package for tasks, scene setup and usage; use `--tags <scene>` to select a case.
 run <blueprint> <modules>` without `--simulation`. It needs an operator at an interactive terminal; preflight refuses to start without one.
 
 - Before each case, it shows the task and asks whether the scene is reset and the
-  robot is ready. Anything but `y` or `yes` fails the case without starting the robot. The code
-  never moves the robot to reset it.
+  robot is ready. Wait for the question, then type `yes` to start. Any other reply,
+  including `y`, fails the case without starting the robot. The code never moves the
+  robot to reset it.
 - When the case ends, `stop_tool` (for example the arm's `cancel` skill) halts motion
   in place. There is no move back to home. dimos then stops the way `dimos stop` does
   (`graceful_stop`, on by default for hardware), so every module's `stop()` runs: the Go2

@@ -75,9 +75,9 @@ class HardwareEnvironment(LiveEnvironment):
     def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> RunningEnvironment:
         answer = ask(
             f"\nNext eval task: {self.config.task}\n"
-            "Is the scene reset and the robot ready, with the area clear? [y/N] "
+            "Is the scene reset and the robot ready, with the area clear? Type yes to start: "
         )
-        if answer.strip().lower() not in ("y", "yes"):
+        if answer.strip().lower() != "yes":
             raise RuntimeError("operator did not confirm the robot is ready")
         return super().start(modules, requires_mcp=requires_mcp)
 

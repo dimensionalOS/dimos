@@ -305,7 +305,6 @@ def hung_tool(outcome: Outcome) -> float:
 
 def human(task: str) -> Callable[[Outcome], OperatorAnswer]:
     """The operator watched the run and says whether the robot did ``task``, and did it alone."""
-    # No "y": the next question is "ready? [y/N]", and an answer to this one must not start a robot.
     answers = {
         "a": OperatorAnswer.WITHOUT_HELP,
         "h": OperatorAnswer.WITH_HELP,

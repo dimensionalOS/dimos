@@ -33,6 +33,7 @@ import os
 from pathlib import Path
 import random
 import re
+import tempfile
 from typing import Any
 
 import numpy as np
@@ -420,10 +421,11 @@ def save_answer(before: list[Path], after: list[Path], report: str) -> None:
     answer = " ".join(lines[: 1 + lines[0].startswith("BEFORE")])  # with the warning about a swap
     path = after[-1].parent / "compare" / f"{_file_name(before, after)}.json"
     path.parent.mkdir(exist_ok=True)
-    partial = path.with_suffix(".tmp")
     saved = {"before": names[:cut], "after": names[cut:], "folders": folders}
-    partial.write_text(json.dumps(saved | {"answer": answer, "report": report}))
-    partial.replace(path)  # at once, so that nobody reads half an answer
+    with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+        partial = Path(folder) / "answer.tmp"
+        partial.write_text(json.dumps(saved | {"answer": answer, "report": report}))
+        partial.replace(path)  # at once, so that nobody reads half an answer
 
 
 def _run_names(runs: list[Path]) -> list[str]:
@@ -679,11 +681,11 @@ def _read(store: SqliteStore, row: dict[str, Any], side: _Side, photos: bool) ->
     shared = not (records and joint_reset and not reset)
     both = sorted(chain(clock, ticks) if shared else clock) or [math.nan]
     motion = _robot(states, ticks if shared else None, both, side.skipped)
-    side.gap, began, stopped, ended, side.moved = motion
+    side.gap, began, stopped, ended, window, side.moved = motion
     moved = math.nan if side.gap else began
     # Use the first quarter second as a fallback for cameras that start after the joints.
     if photos:
-        _look(store, max(both[0] + MOVE_WINDOW_S, moved), side.views)
+        _look(store, max(both[0] + MOVE_WINDOW_S, window), side.views)
     side.graded = row.get("graded_bodies", [])
     seen: dict[str, dict[int, Transform]] = {}
     # Index any isolated bad pose. Conflicting copies can never count as a gap.
@@ -711,6 +713,8 @@ def _read(store: SqliteStore, row: dict[str, Any], side: _Side, photos: bool) ->
     step = np.median(np.diff(clock)) if len(clock) > 1 else 0.0  # of the tracker
     lost = dict.fromkeys(side.graded, "no reading of {}")
     for body, poses in seen.items():
+        if row.get("attached") and body in row.get("missing_bodies", ()):
+            continue  # a later case supplied this reading
         lost[body] = ""
         if row.get("attached"):
             continue  # what happened to it in another case is no reason to doubt this one
@@ -752,10 +756,13 @@ def _read(store: SqliteStore, row: dict[str, Any], side: _Side, photos: bool) ->
         if far := _amount(_apart(poses[known], poses[last]), SAME_PLACE):
             settled = [index for index in poses if index >= known]
             path, times = [poses[index] for index in settled], clock[settled]
-            # In any second, as a hand may stop halfway to line it up, or hide it for longer.
-            ahead = times.searchsorted(times + SETTLE_S).clip(max=len(times) - 1)
-            swings = zip(path, ahead, strict=True)
-            if any(_amount(_apart(start, path[end]), TREMBLE) for start, end in swings):
+            # Any two readings within a second, or neighbours across a longer gap if hidden.
+            ends = times.searchsorted(times + SETTLE_S, "right")
+            if any(
+                _amount(_apart(path[i], other), TREMBLE)
+                for i, end in enumerate(ends)
+                for other in path[i + 1 : max(i + 2, end)]
+            ):
                 # It left when it got nearer to where it ended. Before, it may only have swung.
                 nearer = [sum(_apart(path[0], at)) >= sum(_apart(at, path[-1])) for at in path]
                 when = f", seen {times[nearer.index(True)] - stopped:.1f} s after the robot stopped"
@@ -767,7 +774,7 @@ def _read(store: SqliteStore, row: dict[str, Any], side: _Side, photos: bool) ->
         raise ValueError("no reliable start")
     for body in bad.keys() & set(side.graded):
         i, valid = bad[body], seen[body]
-        if i is None or not (i - 1 in valid and i + 1 in valid and clock[i] < moved - SETTLE_S):
+        if i is None or not (i - 1 in valid and i + 1 in valid and clock[i] < window - SETTLE_S):
             raise ValueError("invalid body pose")
     return problems
 
@@ -788,12 +795,12 @@ def _clock(records: list[Any]) -> tuple[Times, bool]:
 
 def _robot(
     states: list[Any], clock: Times | None, both: list[float], skipped: set[str]
-) -> tuple[str, float, float, float, bool]:
-    """Why there is no start, when motion began and stopped, the last step and whether it moved."""
+) -> tuple[str, float, float, float, float, bool]:
+    """Start problem, last still sample, stop, tracking deadline, camera cutoff and motion."""
     unknown = f"robot joints were not recorded for over a second ({JOINTS})"
     names = {name for state in states for name in state.data.name}
     if not names:
-        return unknown, math.nan, math.inf, -math.inf, False
+        return unknown, math.nan, math.inf, -math.inf, math.nan, False
     # From positions, because some drivers report no speeds.
     read = []
     short = []
@@ -817,7 +824,7 @@ def _robot(
     moved = bool((span > slow).any())
     if clock is None:
         why = "the computer's clock was set back during the recording"
-        return why, math.nan, math.inf, -math.inf, moved
+        return why, math.nan, math.inf, -math.inf, math.nan, moved
     gap = max(np.diff(clock[joint], prepend=both[0], append=both[-1]).max() for joint in known.T)
     ahead = np.searchsorted(clock, clock + MOVE_WINDOW_S).clip(max=len(clock) - 1)
     swing = np.array([np.ptp(at[now : then + 1], axis=0) for now, then in enumerate(ahead)])
@@ -833,7 +840,6 @@ def _robot(
 
     began, ended = math.nan, -math.inf
     if moving.size:
-        # From where the first window with motion begins. Even a small first step can lift a part.
         began, ended = clock[moving[0]], last_motion(moving[-1])
     if short:
         i = short[0]
@@ -842,12 +848,13 @@ def _robot(
             raise ValueError("incomplete joint positions")
         skipped.add(JOINTS)
     if gap > SETTLE_S:
-        return unknown, began, math.inf, ended, moved
+        return unknown, began, math.inf, ended, math.nan, moved
     if (span <= slow).all():
-        return STILL, began, both[0], ended, False  # by then, what spawned in the air has landed
+        # By then, what spawned in the air has landed.
+        return STILL, began, both[0], ended, math.nan, False
     why = "the recording does not show when the robot began to move"
     if not moving.size:  # it crept, too slowly for any window to show
-        return why, began, math.inf, ended, moved
+        return why, began, math.inf, ended, math.nan, moved
     moves = np.split(moving, np.flatnonzero(np.diff(clock[moving]) > SETTLE_S) + 1)
     # A gripper that snaps shut as the part slips out is not the robot still working. After a rest,
     # one joint alone goes less than a tenth of the way it went in the run.
@@ -869,7 +876,16 @@ def _robot(
     # move then say so, and do report speeds.
     says_still = (speeds[0] <= rest) & (speeds > rest).any(axis=0)
     still = moving[0] or says_still[swing[0] > slow].all()
-    return "" if still else why, began, stopped, ended, True
+    window = began if still else math.nan
+    if still:
+        # Keep photos at the window start. The last sample before the first step still shows
+        # the setup, even when the step is smaller than the motion threshold.
+        start = moving[0]
+        delta = np.diff(at[start : ahead[start] + 1], axis=0)
+        first_step = np.flatnonzero((np.abs(delta) > 0).any(axis=1))[0]
+        began = clock[start + first_step]
+    # Tracking must cover both the arm's creep and any later gripper step.
+    return "" if still else why, began, stopped, max(ended, stopped), window, True
 
 
 def _look(store: SqliteStore, until: float, views: dict[str, NDArray[Any]]) -> None:
@@ -896,7 +912,11 @@ def _look(store: SqliteStore, until: float, views: dict[str, NDArray[Any]]) -> N
 
 def _save_photo(path: Path, *sides: _Side) -> list[str]:
     """Show the start as the cameras saw it, one row for each."""
-    import cv2
+    unsaved = [f"{UNSAVED} {path.parent}"]
+    try:
+        import cv2  # Only needed to render the photo.
+    except ImportError:
+        return unsaved
 
     cameras = sorted(sides[0].views | sides[1].views)
     height, width = np.max([view.shape[:2] for side in sides for view in side.views.values()], 0)
@@ -913,9 +933,7 @@ def _save_photo(path: Path, *sides: _Side) -> list[str]:
         saved = cv2.imwrite(str(path), sheet.reshape(-1, 2 * width, 3))
     except OSError:
         saved = False
-    if not saved:
-        return [f"{UNSAVED} {path.parent}"]
-    return [SIDES, str(path)]
+    return [SIDES, str(path)] if saved else unsaved
 
 
 def _shifts(starts: dict[str, Transform], others: dict[str, Transform]) -> dict[str, str]:

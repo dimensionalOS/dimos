@@ -233,4 +233,5 @@ class EvalResult:
     recording: str | None = ""
     attached: bool = False  # to a robot that ran before, so its recording covers more than the case
     graded_bodies: tuple[str, ...] = ()  # body poses the grader asked for, found or not
+    missing_bodies: tuple[str, ...] = ()  # absent at grading in an attached recording
     lift: Lift | None = None
