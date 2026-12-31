@@ -16,6 +16,7 @@
 
 from collections.abc import Callable, Collection
 import ctypes
+from dataclasses import dataclass
 import gc
 import sys
 from typing import Any
@@ -68,6 +69,55 @@ Poses = tuple[NDArray[np.float64], ...]
 Triangles = tuple[NDArray[np.float32], NDArray[np.uint32]]
 
 
+@dataclass(frozen=True)
+class SceneGeoms:
+    """Which geoms a ray scene casts, grouped as RayScene.__init__ (and a native scene exporter) need them."""
+
+    fixed_vertices: NDArray[np.float32]
+    fixed_faces: NDArray[np.uint32]
+    # Mujoco body ids with moving triangles, sorted; body_meshes[i] is bodies[i]'s, in its own frame.
+    bodies: NDArray[np.int64]
+    body_meshes: list[Triangles]
+    planes: NDArray[np.int64]
+    rounded: NDArray[np.int64]
+
+
+def scene_geoms(
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    groups: Collection[int],
+    blind_to: Collection[int] = (),
+    world_triangles: Triangles | None = None,
+) -> SceneGeoms:
+    """Which of `model`'s geoms in `groups` a ray scene casts (plus `world_triangles`, never compiled into it), without the bodies in `blind_to`, posed from `data`."""
+    seen = [geom for geom in range(model.ngeom) if _seen(model, geom, groups, blind_to)]
+    unsupported = {int(model.geom_type[geom]) for geom in seen} - _CASTABLE
+    if unsupported:
+        names = sorted(mujoco.mjtGeom(kind).name for kind in unsupported)
+        raise UncastableSceneError(f"a ray scene cannot cast against {names} geoms")
+    moves = {geom: bool(model.body_weldid[model.geom_bodyid[geom]] != 0) for geom in seen}
+    kind = {geom: int(model.geom_type[geom]) for geom in seen}
+    static = [geom for geom in seen if kind[geom] in _TRIANGULATED and not moves[geom]]
+    fixed_vertices, fixed_faces = _joined(
+        [
+            *([world_triangles] if world_triangles else []),
+            _triangles(model, data, static, model.body("world").id),
+        ]
+    )
+    by_body: dict[int, list[int]] = {}
+    for geom in seen:
+        if kind[geom] in _TRIANGULATED and moves[geom]:
+            by_body.setdefault(int(model.geom_bodyid[geom]), []).append(geom)
+    bodies = np.array(sorted(by_body), dtype=np.int64)
+    meshes = [_triangles(model, data, by_body[body], body) for body in bodies]
+    planes = np.array([geom for geom in seen if kind[geom] == _PLANE], dtype=np.int64)
+    rounded = np.array(
+        [geom for geom in seen if kind[geom] not in _TRIANGULATED and kind[geom] != _PLANE],
+        dtype=np.int64,
+    )
+    return SceneGeoms(fixed_vertices, fixed_faces, bodies, meshes, planes, rounded)
+
+
 class RayScene:
     def __init__(
         self,
@@ -79,47 +129,22 @@ class RayScene:
         world_triangles: Triangles | None = None,
     ) -> None:
         """A cast of what `model`'s geoms in `groups` show (and `world_triangles`, static triangles in world coordinates that were never compiled into it), posed from `data`, without the bodies in `blind_to`, by `native_scene` (sim2_ray_scene.Scene's constructor, Embree's when None). It keeps no reference to `model` or `data`: set_poses poses what moves from body poses."""
-        seen = [geom for geom in range(model.ngeom) if _seen(model, geom, groups, blind_to)]
-        unsupported = {int(model.geom_type[geom]) for geom in seen} - _CASTABLE
-        if unsupported:
-            names = sorted(mujoco.mjtGeom(kind).name for kind in unsupported)
-            raise UncastableSceneError(f"a ray scene cannot cast against {names} geoms")
-        moves = {geom: bool(model.body_weldid[model.geom_bodyid[geom]] != 0) for geom in seen}
-        kind = {geom: int(model.geom_type[geom]) for geom in seen}
-        static = [geom for geom in seen if kind[geom] in _TRIANGULATED and not moves[geom]]
-        fixed_vertices, fixed_faces = _joined(
-            [
-                *([world_triangles] if world_triangles else []),
-                _triangles(model, data, static, model.body("world").id),
-            ]
-        )
-        world_triangles = None
-        by_body: dict[int, list[int]] = {}
-        for geom in seen:
-            if kind[geom] in _TRIANGULATED and moves[geom]:
-                by_body.setdefault(int(model.geom_bodyid[geom]), []).append(geom)
-        bodies = np.array(sorted(by_body), dtype=np.int64)
-        meshes = [_triangles(model, data, by_body[body], body) for body in bodies]
-        planes = np.array([geom for geom in seen if kind[geom] == _PLANE], dtype=np.int64)
-        rounded = np.array(
-            [geom for geom in seen if kind[geom] not in _TRIANGULATED and kind[geom] != _PLANE],
-            dtype=np.int64,
-        )
+        geoms = scene_geoms(model, data, groups, blind_to, world_triangles)
         self.native = (native_scene or ray_scene_native().Scene)(
-            (fixed_vertices, fixed_faces),
+            (geoms.fixed_vertices, geoms.fixed_faces),
             # Each body's triangles with the radius about its origin that holds them.
             [
                 (vertices, faces, float(np.linalg.norm(vertices, axis=1).max()))
-                for vertices, faces in meshes
+                for vertices, faces in geoms.body_meshes
             ],
-            model.geom_size[planes],
+            model.geom_size[geoms.planes],
             (
-                [int(model.geom_type[geom]) for geom in rounded],
-                model.geom_size[rounded],
-                [float(model.geom_rbound[geom]) for geom in rounded],
+                [int(model.geom_type[geom]) for geom in geoms.rounded],
+                model.geom_size[geoms.rounded],
+                [float(model.geom_rbound[geom]) for geom in geoms.rounded],
             ),
         )
-        del fixed_vertices, fixed_faces, meshes
+        bodies, planes, rounded = geoms.bodies, geoms.planes, geoms.rounded
         # Which bodies carry moving triangles, as rows of set_poses' bodies (every body but the world, in model order).
         self._body_rows = bodies - 1
         # Each plane and rounded geom on its body (its row, -1 on a body that does not move) at its offset there.
