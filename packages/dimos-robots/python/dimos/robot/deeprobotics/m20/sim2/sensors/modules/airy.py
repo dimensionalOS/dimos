@@ -57,7 +57,7 @@ class M20AirySimConfig(LidarDeviceConfig):
     """Its sensor is the Airy, from these fields when none is given."""
 
     # The M20LidarRenderModule that casts its sweeps (with the other Airy's, on one scene).
-    renderer_name: str = "M20LidarRenderModule"
+    renderer_name: str | None = "M20LidarRenderModule"
     # Every keep_every-th azimuth step is cast, decimated at the source (2 keeps CudaLaptop's sim at real time: each Airy's Embree cast takes ~25 ms of its 100 ms sweep); the kept steps move each sweep, so every azimuth is cast within keep_every sweeps.
     keep_every: int = Field(default=2, ge=1)
     # Links that cast no return (the robot's own body, which dimSLAM cuts from a real sweep).

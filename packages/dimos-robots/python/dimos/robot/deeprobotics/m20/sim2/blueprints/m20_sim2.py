@@ -85,6 +85,7 @@ from dimos.sim2.sensors.camera.renderers.usdcam import (
     worker_available as usdcam_worker_available,
 )
 from dimos.sim2.sensors.imu.modules.imu import ImuConfig
+from dimos.sim2.sensors.lidar.modules.native import Sim2LidarNative
 from dimos.utils.data import get_generated_data_dir
 from dimos.visualization.vis_module import vis_module
 
@@ -107,10 +108,11 @@ AIRY_MOTION_HZ = M20ControllerSimConfig.model_fields["rate_hz"].default
 CAMERA_MOUNTS = {"front_camera": M20_MOUNTS.front_camera, "rear_camera": M20_MOUNTS.rear_camera}
 
 # sim2's physics on MuJoCo on wall time, observed at its fastest sensors' rate, stepping each 1 ms motor command (timing.control_hz, as the vendor's MuJoCo sim).
+_SIM_WORLD_STEP_NS = round(NS_PER_SECOND / REAL_CONTROLLER["timing"]["control_hz"])
 _SIM_WORLD = SimModule.blueprint(
     backend=MujocoBackend,
     observation_hz=max(AIRY_IMU_HZ, YESENSE_HZ),
-    dt_ns=round(NS_PER_SECOND / REAL_CONTROLLER["timing"]["control_hz"]),
+    dt_ns=_SIM_WORLD_STEP_NS,
 )
 
 
@@ -286,36 +288,78 @@ def m20_twins(
     if walk_only:
         # solid (it has no choices), so on_mount() namespaces it now rather than leaving a deferred call a blueprint can't be saved with
         return on_mount(autoconnect(controller, yesense).solidify(), spawn, shared=WALK_STREAMS)
-    links = _m20_links(spawn)
-    airys = (
-        on_mount(
-            M20AirySim.blueprint(
-                attached_to=mount.name,
-                excluded_links=links,
-                motion_hz=AIRY_MOTION_HZ,
-            ).remappings(
-                [
-                    (M20AirySim, "imu", "lidar_imu"),
-                    # A cloud of world truth, which the real Airy has no stream for: left unwired.
-                    (M20AirySim, "pointcloud", f"_{mount.name}_truth"),
-                ]
-            ),
-            mount,
-            shared={"lidar", "lidar_imu"},
-        )
-        for mount in LIDAR_MOUNTS
-    )
     return autoconnect(
         # namespaced as on_mount() would, its shared streams named, as the SLAM choice leaves on_mount() a deferred call a blueprint can't be saved with
-        autoconnect(controller, yesense, *airys, _slam(spawn)).namespace(
+        autoconnect(controller, yesense, _slam(spawn)).namespace(
             # None of the M20's modules reads the simulator's epoch.
             spawn.name,
             shared=ROBOT_STREAMS | SIM_STREAMS - {"epoch"},
         ),
-        # One renderer casts both Airys' sweeps on one copy of the scene, publishing on each twin's own lidar stream.
-        M20LidarRenderModule.blueprint(
-            lidars=tuple(f"{spawn.name}/{mount.name}/{M20AirySim.name}" for mount in LIDAR_MOUNTS)
-        ),
+        _airys(spawn),
+    )
+
+
+def _airys(spawn: Mount) -> ChoiceAtom:
+    """Both Airy twins on ``spawn`` and what casts their sweeps: the Python M20LidarRenderModule (python, the default) or one sim2_lidar native module a twin (native, which has no reflectivity falloff yet)."""
+    links = _m20_links(spawn)
+    sensor = M20AirySimConfig.model_validate({}).sensor
+
+    def twin(mount: Mount, native: bool) -> Blueprint:
+        streams = [
+            (M20AirySim, "imu", "lidar_imu"),
+            # A cloud of world truth, which the real Airy has no stream for: left unwired.
+            (M20AirySim, "pointcloud", f"_{mount.name}_truth"),
+        ]
+        airy = M20AirySim.blueprint(
+            attached_to=mount.name,
+            excluded_links=links,
+            motion_hz=AIRY_MOTION_HZ,
+            **({"renderer_name": None} if native else {}),
+        )
+        if not native:
+            return on_mount(airy.remappings(streams), mount, shared={"lidar", "lidar_imu"})
+        # The twin keeps its body and IMU; its lidar stream is the native module's.
+        caster = Sim2LidarNative.blueprint(
+            lidar_frame=f"{spawn.name}/{mount.name}/{sensor.frame_id}",
+            scan_hz=sensor.scan_hz,
+            motion_hz=AIRY_MOTION_HZ,
+            min_range=sensor.min_range,
+            max_range=sensor.max_range,
+            keep_every=M20AirySimConfig.model_fields["keep_every"].default,
+            sim_step_ns=_SIM_WORLD_STEP_NS,
+            excluded_bodies=links,
+        ).remappings(
+            [
+                (Sim2LidarNative, "world", "observations"),
+                (Sim2LidarNative, "pointcloud", f"_{mount.name}_native_truth"),
+            ]
+        )
+        streams.append((M20AirySim, "lidar", f"_{mount.name}_python_lidar"))
+        return on_mount(
+            autoconnect(airy.remappings(streams), caster), mount, shared={"lidar", "lidar_imu"}
+        )
+
+    # The twins' streams the robot and the simulator share (namespace() refuses a name no twin has).
+    shared = {"lidar", "lidar_imu", "observations", "tf_static"}
+    return ChoiceAtom(
+        name="M20Lidar",
+        default="python",
+        choices={
+            "python": autoconnect(
+                autoconnect(*(twin(mount, False) for mount in LIDAR_MOUNTS)).namespace(
+                    spawn.name, shared=shared
+                ),
+                # One renderer casts both Airys' sweeps on one copy of the scene, publishing on each twin's own lidar stream.
+                M20LidarRenderModule.blueprint(
+                    lidars=tuple(
+                        f"{spawn.name}/{mount.name}/{M20AirySim.name}" for mount in LIDAR_MOUNTS
+                    )
+                ),
+            ),
+            "native": autoconnect(*(twin(mount, True) for mount in LIDAR_MOUNTS)).namespace(
+                spawn.name, shared=shared
+            ),
+        },
     )
 
 

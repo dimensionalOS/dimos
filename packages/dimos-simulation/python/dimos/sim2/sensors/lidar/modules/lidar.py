@@ -72,8 +72,8 @@ class LidarModuleConfig(RaycastConfig, _LidarDescription):
 
 
 class LidarDeviceConfig(_LidarDescription):
-    # The LidarRenderModule that casts its sweeps.
-    renderer_name: str = "LidarRenderModule"
+    # The LidarRenderModule that casts its sweeps; None when a Sim2LidarNative module casts them and publishes on this device's lidar stream instead.
+    renderer_name: str | None = "LidarRenderModule"
 
 
 class SimLidarDevice(SimHardwareModule):
@@ -87,7 +87,8 @@ class SimLidarDevice(SimHardwareModule):
     @rpc
     def lidar_config(self, renderer_name: str) -> LidarConfig:
         """The sensor, its frame its tf frame, for this device's renderer."""
-        if renderer_name not in renderer_names(self.namespace, self.config.renderer_name):
+        configured = self.config.renderer_name
+        if configured is None or renderer_name not in renderer_names(self.namespace, configured):
             raise ValueError(f"lidar belongs to renderer {self.config.renderer_name!r}")
         return replace(self.config.sensor, frame_id=self.tf_frames[self.config.sensor.frame_id])
 
@@ -96,7 +97,8 @@ class SimLidarDevice(SimHardwareModule):
     @rpc
     def start(self) -> None:
         super().start()
-        watch_renderer(self, self.config.renderer_name, "lidar", self._bind_renderer)
+        if self.config.renderer_name is not None:
+            watch_renderer(self, self.config.renderer_name, "lidar", self._bind_renderer)
 
     def _bind_renderer(self, renderer: RPCClient | None) -> None:
         self._renderer = renderer
@@ -105,6 +107,11 @@ class SimLidarDevice(SimHardwareModule):
     def statistics(self) -> dict[str, Any]:
         renderer = self._renderer
         if renderer is None:
+            if self.config.renderer_name is None:
+                return {
+                    "acquisitions": 0,
+                    "error": "cast by a native lidar module, which keeps no statistics here",
+                }
             return {"acquisitions": 0, "error": "lidar renderer unavailable"}
         return cast(
             "dict[str, Any]",
