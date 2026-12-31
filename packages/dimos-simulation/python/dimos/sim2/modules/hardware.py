@@ -19,11 +19,12 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from pydantic import Field
-from scipy.spatial.transform import Rotation
 
 from dimos.core.stream import In
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mount
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.constants import NS_PER_SECOND, WORLD_PATH
@@ -81,15 +82,14 @@ class SimHardwareModule(HardwareModule):
             if path in joint_positions
         }
         edges = self.static_transforms(stamp) + self.moving_transforms(positions, stamp)
-        poses = {WORLD_PATH: np.eye(4)}
+        poses = {WORLD_PATH: Transform().to_matrix()}
         needed = {frame for edge in edges for frame in (edge.frame_id, edge.child_frame_id)}
         for name, row in zip(body_names(sample), body_rows(sample), strict=True):
             if name not in needed:
                 continue
-            matrix = np.eye(4)
-            matrix[:3, :3] = Rotation.from_quat(row[ORIENTATION]).as_matrix()
-            matrix[:3, 3] = row[POSITION]
-            poses[name] = matrix
+            poses[name] = Transform(
+                translation=Vector3(row[POSITION]), rotation=Quaternion(row[ORIENTATION])
+            ).to_matrix()
         # Frames that are not physics bodies (scopes, joint anchors) get their pose by forward kinematics.
         pending = list(edges)
         while pending:

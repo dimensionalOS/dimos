@@ -23,11 +23,10 @@ import cbor2
 import mujoco
 
 from dimos.sim2.cbor import NamedCbor
-from dimos.sim2.constants import WORLD_PATH
+from dimos.sim2.constants import LAYOUT, WORLD_PATH
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.mujoco.names import resolve, resolved, short_names
 from dimos.sim2.physics.drives import UsdDrive, usd_drives
-from dimos.sim2.projection import LAYOUT
 from dimos.utils.usd_utils.pxr import frame_name
 
 SCALAR_JOINTS = (int(mujoco.mjtJoint.mjJNT_HINGE), int(mujoco.mjtJoint.mjJNT_SLIDE))
