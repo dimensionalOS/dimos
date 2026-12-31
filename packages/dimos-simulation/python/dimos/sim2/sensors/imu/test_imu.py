@@ -22,7 +22,7 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.conftest import STEP_NS
-from dimos.sim2.constants import PATH
+from dimos.sim2.constants import NS_PER_SECOND, PATH
 from dimos.sim2.description import scene_gravity, sensor_gravity
 from dimos.sim2.sensors.imu.modules.imu import ImuConfig, ImuModuleConfig, SimImuModule
 from dimos.sim2.state import (
@@ -39,8 +39,6 @@ from dimos.sim2.state import (
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 IMU = "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/imu"
-
-pytestmark = pytest.mark.self_hosted  # Motion truth is acquired from a real USD physics scene.
 
 
 @pytest.fixture
@@ -107,7 +105,8 @@ def test_one_reading_per_observation_whatever_the_wall_clock_spacing(poses, imu)
         truth.sequence = sequence
         readings.append(imu.measure(truth))
     assert [reading is not None for reading in readings] == [True] * len(sequences)
-    assert [reading.ts for reading in readings] == [stamp / 1e9 for stamp in wall_ns]
+    # Integer division: a float 1e9 would round the stamp to a double before dividing.
+    assert [reading.ts for reading in readings] == [stamp / NS_PER_SECOND for stamp in wall_ns]
 
 
 @pytest.fixture
