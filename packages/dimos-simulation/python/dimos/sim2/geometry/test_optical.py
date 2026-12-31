@@ -21,6 +21,46 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.geometry.optical import build_optical_scene
 from dimos.sim2.geometry.query import MujocoGeometry
 from dimos.sim2.scene import LOGISTICS
+from dimos.simulation.sim_world.body import COLLISION_GROUP, SCENE_VISUAL_GROUP
+
+_VISUAL_AND_COLLIDER_SCENE = UsdModel.from_layer("""#usda 1.0
+(defaultPrim = "world"; metersPerUnit = 1; upAxis = "Z")
+def Xform "world" {
+    def Cube "wall" {
+        double size = 1
+        double3 xformOp:translate = (0, 3, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Cube "collider_box" (prepend apiSchemas = ["PhysicsCollisionAPI", "MjcCollisionAPI"]) {
+        double size = 1
+        double3 xformOp:translate = (3, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        custom int mjc:group = 3
+    }
+}
+""")
+
+
+@pytest.mark.parametrize(
+    ("cast_group", "hits_wall", "hits_collider"),
+    [(SCENE_VISUAL_GROUP, True, False), (COLLISION_GROUP, False, True)],
+)
+def test_cast_group_selects_visuals_or_colliders(
+    mujoco_usd: None, cast_group: int, hits_wall: bool, hits_collider: bool
+) -> None:
+    model = build_optical_scene(_VISUAL_AND_COLLIDER_SCENE, cast_group=cast_group).compile()
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    shown = np.zeros(len(mujoco.MjvOption().geomgroup), dtype=np.uint8)
+    shown[cast_group] = 1
+    for direction, expect_hit in (
+        (np.array([0.0, 1.0, 0.0]), hits_wall),
+        (np.array([1.0, 0.0, 0.0]), hits_collider),
+    ):
+        distance = mujoco.mj_ray(
+            model, data, np.zeros(3), direction, shown, 1, -1, np.empty(1, dtype=np.int32)
+        )
+        assert (distance > 0) == expect_hit
 
 
 def test_the_optical_scene_omits_spawn_guides(mujoco_usd: None) -> None:

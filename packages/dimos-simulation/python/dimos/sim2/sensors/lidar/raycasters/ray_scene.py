@@ -260,8 +260,10 @@ def _joined(parts: list[Triangles]) -> Triangles:
     return vertices, faces
 
 
-def take_world_meshes(spec: mujoco.MjSpec) -> Triangles:
-    """The triangles a lidar sees of the world body's mesh geoms (each placed by its own offset and its mesh's scale, in no frame and with no reference pose, one geom per mesh), taken out of `spec` before MuJoCo compiles it: a compiled mesh's BVH, normals and polygons were most of a large scene's memory, and a ray scene casts none of them. A geom is seen as RayScene sees one: in the scene's visible group (SCENE_VISUAL_GROUP), and not fully transparent. Each taken mesh is left a hidden centimetre tetrahedron, since deleting from a spec copies the whole model."""
+def take_world_meshes(spec: mujoco.MjSpec, cast_group: int = SCENE_VISUAL_GROUP) -> Triangles:
+    """The triangles a lidar sees of the world body's mesh geoms (each placed by its own offset and its mesh's scale, in no frame and with no reference pose, one geom per mesh), taken out of `spec` before MuJoCo compiles it: a compiled mesh's BVH, normals and polygons were most of a large scene's memory, and a ray scene casts none of them. A geom is seen as RayScene sees one: in `cast_group` (the scene's visible group, SCENE_VISUAL_GROUP, by default), and not fully transparent. Each taken mesh is left a hidden centimetre tetrahedron, since deleting from a spec copies the whole model."""
+    # Where a taken mesh's leftover tetrahedron hides: any group but cast_group, so it is never cast again.
+    hidden_group = COLLISION_GROUP if cast_group != COLLISION_GROUP else SCENE_VISUAL_GROUP
     users: dict[str, int] = {}
     for geom in spec.geoms:
         if geom.type == mujoco.mjtGeom.mjGEOM_MESH:
@@ -281,7 +283,7 @@ def take_world_meshes(spec: mujoco.MjSpec) -> Triangles:
             continue
         material = spec.material(geom.material) if geom.material else None
         alpha = material.rgba[3] if material is not None else geom.rgba[3]
-        if geom.group == SCENE_VISUAL_GROUP and alpha > 0:
+        if geom.group == cast_group and alpha > 0:
             vertices = np.asarray(mesh.uservert, dtype=np.float32).reshape(-1, SPACE_DIMENSIONS)
             if (
                 np.any(geom.pos != 0)
@@ -301,7 +303,7 @@ def take_world_meshes(spec: mujoco.MjSpec) -> Triangles:
             [],
             [],
         )
-        geom.group, geom.contype, geom.conaffinity = COLLISION_GROUP, 0, 0
+        geom.group, geom.contype, geom.conaffinity = hidden_group, 0, 0
     return _joined(taken)
 
 
@@ -312,9 +314,15 @@ class RaySceneRaycaster:
         # The native scene's constructor (sim2_ray_scene.Scene's signature); None: Embree's.
         self.native_scene = native_scene
 
-    def load(self, scene: UsdModel, excluded_bodies: tuple[str, ...] = ()) -> None:
-        spec = build_optical_scene(scene)
-        world_triangles = take_world_meshes(spec)
+    def load(
+        self,
+        scene: UsdModel,
+        excluded_bodies: tuple[str, ...] = (),
+        *,
+        cast_group: int = SCENE_VISUAL_GROUP,
+    ) -> None:
+        spec = build_optical_scene(scene, cast_group=cast_group)
+        world_triangles = take_world_meshes(spec, cast_group)
         geometry = MujocoGeometry(spec.compile(), scene_revision(scene))
         del spec
         geometry.select_surfaces(excluded_bodies)
@@ -322,11 +330,11 @@ class RaySceneRaycaster:
         # The static triangles are taken where the data puts them: the scene's bodies at their authored poses.
         mujoco.mj_kinematics(model, geometry.data)
         blind = {model.body(name).id for name in excluded_bodies}
-        # The scene's visible group only, as MujocoRaycaster casts: the surfaces a camera sees, never the hidden colliders
+        # cast_group only, as MujocoRaycaster casts: the surfaces a camera sees by default, or the colliders a physics-cast asks for.
         self._scene = RayScene(
             model,
             geometry.data,
-            groups=(SCENE_VISUAL_GROUP,),
+            groups=(cast_group,),
             blind_to=blind,
             native_scene=self.native_scene,
             world_triangles=world_triangles,
@@ -336,7 +344,7 @@ class RaySceneRaycaster:
         self.seen_bodies = frozenset(
             model.body(int(model.geom_bodyid[geom])).name
             for geom in range(model.ngeom)
-            if _seen(model, geom, (SCENE_VISUAL_GROUP,), blind)
+            if _seen(model, geom, (cast_group,), blind)
         )
         self.body_ids, self._revision = geometry.body_ids, geometry.revision
         self._layout: tuple[str, ...] | None = None

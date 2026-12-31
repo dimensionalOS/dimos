@@ -101,7 +101,7 @@ def _texture_mean(resolved: str, linear: bool) -> tuple[float, float, float]:
         data = Path(resolved).read_bytes()
     image = Image.open(io.BytesIO(data)).convert("RGB")
     # Every pixel's mean, from the image's histogram, so a large texture needs no copy.
-    mean = np.asarray(ImageStat.Stat(image).mean, dtype=np.float64) / 255.0
+    mean = np.asarray(ImageStat.Stat(image).mean, dtype=np.float64) / np.iinfo(np.uint8).max
     rgb = mean if linear else _srgb_to_linear(mean)
     return float(rgb[0]), float(rgb[1]), float(rgb[2])
 

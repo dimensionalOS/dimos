@@ -18,12 +18,12 @@ from pathlib import Path
 from typing import Any
 
 import mujoco
-import numpy as np
 
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import materialize_scene
 from dimos.sim2.geometry.mujoco import add_named_sites, bind_names, register_usd_reader
 from dimos.sim2.scene import is_spawn_point
+from dimos.simulation.sim_world.body import SCENE_VISUAL_GROUP
 from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
@@ -31,8 +31,8 @@ from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 _DYNAMICS = ("actuators", "sensors", "tendons", "equalities", "excludes", "pairs", "keys", "joints")
 
 
-def build_optical_scene(scene: UsdModel) -> mujoco.MjSpec:
-    """The scene's visible geometry and named frames, each body a mocap body to be posed from observations."""
+def build_optical_scene(scene: UsdModel, *, cast_group: int = SCENE_VISUAL_GROUP) -> mujoco.MjSpec:
+    """``cast_group``'s geometry and named frames, each body a mocap body to be posed from observations: the scene's visible surfaces by default, or (e.g. COLLISION_GROUP) its colliders, for a raycaster that casts against those instead."""
     register_usd_reader()
     root = str(scene.source_path.absolute().parent) if scene.source_path else ""
     pxr = load_pxr()
@@ -40,8 +40,11 @@ def build_optical_scene(scene: UsdModel) -> mujoco.MjSpec:
         layer_from(pxr, resolve_usd_assets(scene.usd, root), "sensor geometry", root or None)
     )
     shown = mujoco.MjvOption().geomgroup
-    visible_groups = {group for group, visible in enumerate(shown) if visible}
-    hidden_group = int(np.flatnonzero(shown == 0)[0])
+    if cast_group == SCENE_VISUAL_GROUP:
+        visible_groups = {group for group, visible in enumerate(shown) if visible}
+    else:
+        visible_groups = {cast_group}
+    hidden_group = next(group for group in range(len(shown)) if group not in visible_groups)
     # Prim paths to deactivate, and rigid-body hulls to keep but hide.
     remove: list[Any] = []
     hide: list[Any] = []
@@ -60,9 +63,11 @@ def build_optical_scene(scene: UsdModel) -> mujoco.MjSpec:
                 remove.append(prim.GetPath())
                 continue
             group = prim.GetAttribute("mjc:group").Get()
-            # Hidden collision hulls (invisible, or in a group MuJoCo's viewer hides) need no render or raycast.
-            if imageable.ComputeVisibility() == pxr.UsdGeom.Tokens.invisible or (
-                group is not None and group not in visible_groups
+            # An untagged geom is MuJoCo's default group 0. Outside cast_group (invisible too, for the visible case): no render or raycast.
+            effective_group = SCENE_VISUAL_GROUP if group is None else group
+            if (
+                imageable.ComputeVisibility() == pxr.UsdGeom.Tokens.invisible
+                or effective_group not in visible_groups
             ):
                 # A hull that is itself a rigid body stays, hidden, since physics still sends its pose.
                 rigid = prim.HasAPI(pxr.UsdPhysics.RigidBodyAPI)

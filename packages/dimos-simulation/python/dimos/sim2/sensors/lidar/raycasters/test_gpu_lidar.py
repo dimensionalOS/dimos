@@ -54,6 +54,7 @@ from dimos.sim2.state import (
     world_state,
 )
 from dimos.simulation.sensors.airy import pattern as airy
+from dimos.simulation.sim_world.body import SCENE_VISUAL_GROUP
 
 LIDAR_FRAME = "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/lidar"
 
@@ -94,7 +95,7 @@ def test_only_auto_falls_back_to_mujoco_for_a_scene_a_ray_scene_cannot_cast(
         return
     caster = config.load_raycaster({"embree": lambda: native_caster}, scene, ("mount",), "embree")
     assert isinstance(caster, MujocoRaycaster)
-    mujoco_load.assert_called_once_with(scene, ("mount",))
+    mujoco_load.assert_called_once_with(scene, ("mount",), cast_group=SCENE_VISUAL_GROUP)
     native_caster.close.assert_called_once()
 
 

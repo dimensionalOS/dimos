@@ -84,7 +84,9 @@ _MODEL_CACHE = CACHE_DIR / "sim2-mjb"
 
 
 def _model_cache_paths(scene: UsdModel) -> tuple[Path, Path]:
-    key = f"{scene_revision(scene) & 0xFFFFFFFFFFFFFFFF:016x}"
+    # scene_revision is signed; a cache filename takes its bit pattern, unsigned, in hex.
+    bits = np.iinfo(np.uint64).bits
+    key = f"{scene_revision(scene) & ((1 << bits) - 1):0{bits // 4}x}"
     return _MODEL_CACHE / f"{key}.mjb", _MODEL_CACHE / f"{key}.json"
 
 
@@ -95,7 +97,7 @@ def _load_cached_model(
     if not (mjb.exists() and sidecar.exists()):
         return None
     try:
-        model = mujoco.MjModel.from_binary_path(str(mjb))
+        model = mujoco.MjModel.from_binary_path(str(mjb))  # type: ignore[attr-defined]
         named = json.loads(sidecar.read_text())
         return model, named["body_frames"], named["renamed"]
     except (ValueError, OSError, KeyError, json.JSONDecodeError) as error:

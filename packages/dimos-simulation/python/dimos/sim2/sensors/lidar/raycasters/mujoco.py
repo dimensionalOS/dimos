@@ -30,13 +30,21 @@ from dimos.simulation.sim_world.body import SCENE_VISUAL_GROUP
 
 
 class MujocoRaycaster:
-    def load(self, scene: UsdModel, excluded_bodies: tuple[str, ...] = ()) -> None:
-        self.geometry = MujocoGeometry(build_optical_scene(scene).compile(), scene_revision(scene))
+    def load(
+        self,
+        scene: UsdModel,
+        excluded_bodies: tuple[str, ...] = (),
+        *,
+        cast_group: int = SCENE_VISUAL_GROUP,
+    ) -> None:
+        self.geometry = MujocoGeometry(
+            build_optical_scene(scene, cast_group=cast_group).compile(), scene_revision(scene)
+        )
         self.geometry.select_surfaces(excluded_bodies)
         self.body_ids = self.geometry.body_ids
-        # mj_ray's group mask: the scene's visible surfaces only.
+        # mj_ray's group mask: cast_group's surfaces only.
         self._groups = np.zeros(len(mujoco.MjvOption().geomgroup), dtype=np.uint8)
-        self._groups[SCENE_VISUAL_GROUP] = 1
+        self._groups[cast_group] = 1
 
     def set_poses(self, sample: WorldState) -> None:
         self.geometry.set_poses(sample)
