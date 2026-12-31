@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A port of dimos.sim2.sensors.lidar.sweep.LidarSweep: pose history, when a sweep is due, and casting it with response.rs's falloff model always applied (its inert parameterization is "no falloff").
+//! One lidar's sweeps (once a port of the retired Python LidarSweep): pose history, when a sweep is due, and casting it with response.rs's falloff model always applied (its inert parameterization is "no falloff").
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -233,7 +233,7 @@ impl LidarSweep {
             let hits = scene
                 .scene
                 .cast(&poses, origin, &world_dirs, self.config.max_range);
-            // One RNG per bucket (seed, stamp), as the Python sweep reseeds per bucket.
+            // One RNG per bucket (seed, stamp), so a bucket's noise is reproducible.
             let mix = (seed as u64).wrapping_mul(0x9E3779B97F4A7C15) ^ (stamp as u64);
             let mut rng = ChaCha8Rng::seed_from_u64(mix);
             for (k, &idx) in indices.iter().enumerate() {
@@ -310,7 +310,7 @@ fn interp(x: f64, xp: &[i64], fp: &[i64]) -> f64 {
     fp[i] as f64 + t * (fp[i + 1] as f64 - fp[i] as f64)
 }
 
-/// A port of dimos.sim2.sensors.lidar.sweep._scan_timing.
+/// Each firing's wall-clock offset from the sweep's start, through the pose history bracketing it (start, end); None when that history cannot map them (a gap, a wall clock stepping back, an offset past a u32).
 fn scan_timing(
     history: &VecDeque<(i64, WorldState)>,
     start_ns: i64,
@@ -351,4 +351,108 @@ fn scan_timing(
         relative.push(value as u32);
     }
     Some((origin as f64 / 1e9, relative))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pattern::UniformScan;
+    use dimos_sim2_world::unix_time;
+
+    const MS: i64 = 1_000_000;
+    const ORIGIN: i64 = 1_700_000_000_000_000_000;
+
+    fn sample(sequence: i64, wall_ns: i64) -> WorldState {
+        WorldState {
+            sequence,
+            timestamp: unix_time(wall_ns),
+            ..Default::default()
+        }
+    }
+
+    /// Samples 10 ms of simulation apart, measured at `wall_ms`, as a sweep's pose history holds them.
+    fn scan_window(wall_ms: &[i64]) -> VecDeque<(i64, WorldState)> {
+        wall_ms
+            .iter()
+            .enumerate()
+            .map(|(tick, wall)| {
+                let tick = tick as i64;
+                (tick * 10 * MS, sample(tick * 5, ORIGIN + wall * MS))
+            })
+            .collect()
+    }
+
+    fn ms(values: &[i64]) -> Vec<i64> {
+        values.iter().map(|v| v * MS).collect()
+    }
+
+    #[test]
+    fn late_observations_do_not_shift_sweep_boundaries() {
+        let config = LidarSweepConfig {
+            frame_id: "lidar".into(),
+            world_frame_id: "world".into(),
+            scan_hz: 10.0,
+            motion_hz: 200.0,
+            min_range: 0.05,
+            max_range: 40.0,
+            seed: 0,
+            max_pose_gap_ns: 10 * MS,
+            publish_truth: false,
+            response: ResponseModel::inert(40.0),
+        };
+        let mut sweep = LidarSweep::new(config, Box::new(UniformScan::default()), 2 * MS).unwrap();
+        let mut starts = Vec::new();
+        for at in (0..313).step_by(6) {
+            if let Some(start) = sweep.due(&sample(at / 2, ORIGIN + at * MS)).unwrap() {
+                starts.push(start);
+                let (stamp, offsets) = sweep.timing(start, &[0, 99 * MS]).unwrap();
+                assert_eq!(stamp, (ORIGIN + start) as f64 / 1e9);
+                assert_eq!(offsets, [0, 99 * MS as u32]);
+            }
+        }
+        assert_eq!(starts, [0, 100 * MS, 200 * MS]);
+    }
+
+    #[test]
+    fn scan_start_and_offsets_follow_the_recorded_samples_at_variable_speed() {
+        let window = scan_window(&[0, 20, 190, 200]);
+        let (start, offsets) =
+            scan_timing(&window, 5 * MS, &ms(&[0, 5, 10, 15, 20]), 20 * MS).unwrap();
+        assert_eq!(start, (ORIGIN + 10 * MS) as f64 / 1e9);
+        let expected: Vec<u32> = ms(&[0, 10, 95, 180, 185])
+            .iter()
+            .map(|&v| v as u32)
+            .collect();
+        assert_eq!(offsets, expected);
+    }
+
+    #[test]
+    fn an_unrepresentable_scan_is_dropped_and_the_next_one_recovers() {
+        // A wall clock that steps back, or one whose sweep outlasts a u32 of nanoseconds.
+        for bad_stamp in [-256, 5000] {
+            let window = scan_window(&[0, bad_stamp, 5010, 5020]);
+            let offsets = ms(&[0, 5, 10]);
+            assert!(scan_timing(&window, 0, &offsets, 10 * MS).is_none());
+            let (start, relative) = scan_timing(&window, 20 * MS, &offsets, 10 * MS).unwrap();
+            assert_eq!(start, (ORIGIN + 5010 * MS) as f64 / 1e9);
+            let expected: Vec<u32> = offsets.iter().map(|&v| v as u32).collect();
+            assert_eq!(relative, expected);
+        }
+    }
+
+    #[test]
+    fn a_clock_correction_after_the_last_hit_but_inside_the_sweep_drops_the_scan() {
+        let window = scan_window(&[0, 10, 20, 5]);
+        for hits in [vec![], vec![0, 19 * MS]] {
+            assert!(scan_timing(&window, 0, &hits, 30 * MS).is_none());
+            assert!(scan_timing(&window, 0, &hits, 20 * MS).is_some());
+        }
+    }
+
+    #[test]
+    fn a_queued_later_clock_correction_does_not_invalidate_completed_firings() {
+        let window = scan_window(&[0, 10, 20, 5]);
+        let (_, offsets) = scan_timing(&window, 0, &[0, 19 * MS], 19 * MS).unwrap();
+        assert_eq!(offsets, [0, 19 * MS as u32]);
+    }
 }

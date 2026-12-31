@@ -67,6 +67,21 @@ class Mid360Pattern:
                 col += 1
         self._folded = folded
 
+    @property
+    def fast_orders(self) -> NDArray[np.int64]:
+        """Each harmonic's fast (azimuth) rotor order."""
+        return self._m_idx
+
+    @property
+    def slow_orders(self) -> NDArray[np.int64]:
+        """Each harmonic's slow (elevation) rotor order, which may be negative."""
+        return self._q_idx - self.order_slow
+
+    @property
+    def coefficients(self) -> NDArray[np.complex128]:
+        """Each harmonic's complex coefficients (one row), the four channels' x, y, z in turn: a direction is the real part of their sum, each weighted by its harmonic's phasor."""
+        return self._folded
+
     @classmethod
     def load(cls, path: str | Path) -> Mid360Pattern:
         archive = np.load(path)

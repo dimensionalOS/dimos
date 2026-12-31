@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The native sweep against the Python LidarSweep's cloud for the same static WorldState on pushers.usda (fixtures from tests/fixtures/make_parity.py).
+//! The native sweep against a reference cloud for a static WorldState on pushers.usda: the fixtures froze the retired Python LidarSweep's cloud, so a change to the cast shows up here.
 
 use std::path::PathBuf;
 

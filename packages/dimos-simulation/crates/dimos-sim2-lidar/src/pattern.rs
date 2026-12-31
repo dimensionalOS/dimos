@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Scan patterns ported from dimos.sim2.sensors.lidar.config.UniformScan and dimos.sim2.sensors.lidar.airy.AiryScan / dimos.simulation.sensors.airy.pattern.
+//! Scan patterns ported from dimos.sim2.sensors.lidar.config.UniformScan, dimos.sim2.sensors.lidar.airy.AiryScan / dimos.simulation.sensors.airy.pattern and dimos.sim2.sensors.lidar.mid360.Mid360Scan / dimos.simulation.sensors.mid360.pattern.
 
 const NS_PER_SECOND: i64 = 1_000_000_000;
 
@@ -168,6 +168,106 @@ impl ScanPattern for AiryScan {
     }
 }
 
+/// The Livox Mid-360's non-repeating sweep: each channel's direction is a 2D Fourier series in its fast (azimuth) and slow (elevation) rotor phases, every keep_every-th group of four firings kept.
+pub struct Mid360Scan {
+    /// Firings a second, the channels fired round-robin at that rate.
+    pub point_rate: f64,
+    pub channels: i64,
+    pub freq_fast: f64,
+    pub freq_slow: f64,
+    /// Each harmonic's (fast order, slow order): its phase is 2 pi (freq_fast * fast + freq_slow * slow) t.
+    pub harmonics: Vec<(i64, i64)>,
+    /// Each harmonic's complex coefficient for the four channels' x, y, z (12 a harmonic), real and imaginary parts.
+    pub coefs_re: Vec<f64>,
+    pub coefs_im: Vec<f64>,
+    pub keep_every: i64,
+}
+
+impl Mid360Scan {
+    pub fn new(
+        point_rate: f64,
+        channels: i64,
+        freq_fast: f64,
+        freq_slow: f64,
+        harmonics: Vec<(i64, i64)>,
+        coefs_re: Vec<f64>,
+        coefs_im: Vec<f64>,
+        keep_every: i64,
+    ) -> Result<Mid360Scan, String> {
+        if point_rate <= 0.0 || channels < 1 {
+            return Err("a Mid-360 pattern needs a positive point rate and channel count".into());
+        }
+        let width = (channels * 3) as usize;
+        if harmonics.is_empty()
+            || coefs_re.len() != harmonics.len() * width
+            || coefs_im.len() != coefs_re.len()
+        {
+            return Err(format!(
+                "a Mid-360 pattern needs {width} real and imaginary coefficients per harmonic"
+            ));
+        }
+        if keep_every < 1 {
+            return Err("a Mid-360 pattern keeps a positive every-nth group".into());
+        }
+        Ok(Mid360Scan {
+            point_rate,
+            channels,
+            freq_fast,
+            freq_slow,
+            harmonics,
+            coefs_re,
+            coefs_im,
+            keep_every,
+        })
+    }
+
+    /// The unit sensor-frame direction of global firing index `firing`.
+    pub fn direction(&self, firing: i64) -> [f64; 3] {
+        let group = firing.div_euclid(self.channels);
+        let channel = firing.rem_euclid(self.channels) as usize;
+        let t = group as f64 / (self.point_rate / self.channels as f64);
+        let width = (self.channels * 3) as usize;
+        let mut point = [0.0; 3];
+        for (h, &(fast, slow)) in self.harmonics.iter().enumerate() {
+            let hz = self.freq_fast * fast as f64 + self.freq_slow * slow as f64;
+            let (sin, cos) = (std::f64::consts::TAU * hz * t).sin_cos();
+            for (axis, value) in point.iter_mut().enumerate() {
+                let at = h * width + 3 * channel + axis;
+                // The real part of the harmonic's phasor times its complex coefficient.
+                let real = cos * self.coefs_re[at] - sin * self.coefs_im[at];
+                *value += real;
+            }
+        }
+        let norm = (point[0] * point[0] + point[1] * point[1] + point[2] * point[2]).sqrt();
+        [point[0] / norm, point[1] / norm, point[2] / norm]
+    }
+}
+
+impl ScanPattern for Mid360Scan {
+    fn rays(&self, start_ns: i64, duration_ns: i64) -> Rays {
+        let period_ns = (NS_PER_SECOND as f64 / self.point_rate).round() as i64;
+        // Both ends of the half-open span take the first firing at or after them, so consecutive sweeps tile every firing once.
+        let first = ceil_div(start_ns as i128, period_ns as i128) as i64;
+        let stop = ceil_div((start_ns + duration_ns) as i128, period_ns as i128) as i64;
+        let mut directions = Vec::new();
+        let mut offsets_ns = Vec::new();
+        let mut lines = Vec::new();
+        for firing in first..stop {
+            if firing.div_euclid(self.channels).rem_euclid(self.keep_every) != 0 {
+                continue;
+            }
+            directions.push(self.direction(firing));
+            offsets_ns.push(firing * period_ns - start_ns);
+            lines.push(firing.rem_euclid(self.channels) as u8);
+        }
+        Rays {
+            directions,
+            offsets_ns,
+            lines,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,20 +296,23 @@ mod tests {
     }
 
     #[test]
-    fn keep_every_thins_the_steps_but_still_covers_every_azimuth_eventually() {
-        let pattern = AiryScan { keep_every: 2 };
-        let (first_steps, _) = pattern.steps(0, 100_000_000);
-        let (second_steps, _) = pattern.steps(100_000_000, 100_000_000);
-        assert_eq!(first_steps.len(), 450);
-        assert_eq!(second_steps.len(), 450);
-        // Between the two sweeps every azimuth step within a turn is cast once.
-        let mut seen: Vec<i64> = first_steps
-            .iter()
-            .chain(&second_steps)
-            .map(|s| s.rem_euclid(AZIMUTH_STEPS))
-            .collect();
-        seen.sort_unstable();
-        seen.dedup();
-        assert_eq!(seen.len(), AZIMUTH_STEPS as usize);
+    fn decimated_sweeps_rotate_until_every_azimuth_is_cast() {
+        // Every 20th of 900 steps once cast the same rays each sweep; the kept steps now move each sweep, whatever divides 900.
+        for keep_every in [2, 4, 5, 19, 20, 30] {
+            let pattern = AiryScan { keep_every };
+            let sweeps: Vec<Vec<i64>> = (0..keep_every)
+                .map(|sweep| {
+                    let (steps, _) = pattern.steps(sweep * 100_000_000, 100_000_000);
+                    steps.iter().map(|s| s.rem_euclid(AZIMUTH_STEPS)).collect()
+                })
+                .collect();
+            assert_ne!(sweeps[0], sweeps[1]);
+            let most = (AZIMUTH_STEPS + keep_every - 1) / keep_every;
+            assert!(sweeps.iter().all(|s| s.len() as i64 <= most));
+            let mut seen: Vec<i64> = sweeps.concat();
+            seen.sort_unstable();
+            seen.dedup();
+            assert_eq!(seen.len(), AZIMUTH_STEPS as usize);
+        }
     }
 }

@@ -12,12 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! sim2's lidar as a NativeModule: a WorldMirror kept from the changes stream, the same sweep schedule and sampling as the Python lidar, cast with no PyO3.
+//! sim2's lidar as a NativeModule: a WorldMirror kept from the changes stream, a sweep schedule and sampling per its scan pattern, cast on Embree with no PyO3.
 
 use dimos_module::lcm_msgs::sensor_msgs::PointCloud2;
 use dimos_module::lcm_msgs::world_msgs::WorldState;
 use dimos_module::{native_config, run_with_transport, Input, Module, Output};
-use dimos_sim2_lidar::pattern::AiryScan;
+use dimos_sim2_lidar::pattern::{AiryScan, Mid360Scan, ScanPattern, UniformScan};
 use dimos_sim2_lidar::response::ResponseModel;
 use dimos_sim2_lidar::scene_cache::{self, LoadedScene};
 use dimos_sim2_lidar::sweep::{LidarSweep, LidarSweepConfig};
@@ -91,9 +91,28 @@ struct Config {
     max_pose_gap_ns: i64,
     /// Whether to also publish the privileged world-frame truth cloud: never wire this to a lidar-inertial estimator.
     publish_truth: bool,
-    /// Every keep_every-th azimuth step is cast; lower it for a denser sweep at more CPU, raise it to spare a slower machine.
+    /// Which scan pattern this lidar fires: "airy" (the RoboSense Airy's beam table), "mid360" (a Livox Mid-360's fitted Fourier pattern, the mid360_* fields) or "uniform" (a plain test pattern, the uniform_* fields).
+    pattern: String,
+    /// Every keep_every-th azimuth step (airy) or group of four firings (mid360) is cast; lower it for a denser sweep at more CPU, raise it to spare a slower machine.
     #[validate(range(min = 1))]
     keep_every: i64,
+    /// The uniform pattern's rays a sweep.
+    #[validate(range(min = 1))]
+    uniform_rays_per_scan: i64,
+    /// The elevations (radians) the uniform pattern's rays cycle through.
+    uniform_elevations: Vec<f64>,
+    /// The Mid-360 pattern's firings a second, and its channels, fired round-robin.
+    mid360_point_rate: f64,
+    mid360_channels: i64,
+    /// The Mid-360 pattern's fast (azimuth) and slow (elevation) rotor frequencies (Hz).
+    mid360_freq_fast: f64,
+    mid360_freq_slow: f64,
+    /// Each Mid-360 harmonic's fast and slow rotor order.
+    mid360_fast_orders: Vec<i64>,
+    mid360_slow_orders: Vec<i64>,
+    /// Each Mid-360 harmonic's complex coefficients for its four channels' x, y, z (12 a harmonic, row-major), real and imaginary parts.
+    mid360_coefs_re: Vec<f64>,
+    mid360_coefs_im: Vec<f64>,
     /// The simulator's step in nanoseconds: a sample's sequence counts its steps, so this must match the simulator's dt_ns.
     #[validate(range(min = 1))]
     sim_step_ns: i64,
@@ -161,12 +180,53 @@ impl Sim2Lidar {
                 default_reflectivity: self.config.default_reflectivity,
             },
         };
-        let pattern = Box::new(AiryScan {
-            keep_every: self.config.keep_every,
-        });
+        let pattern = match self.scan_pattern() {
+            Ok(pattern) => pattern,
+            Err(e) => {
+                tracing::error!(error = %e, "failed to set up the lidar's scan pattern");
+                return;
+            }
+        };
         match LidarSweep::new(sweep_config, pattern, self.config.sim_step_ns) {
             Ok(sweep) => self.sweep = Some(sweep),
             Err(e) => tracing::error!(error = %e, "failed to set up the lidar sweep"),
+        }
+    }
+
+    fn scan_pattern(&self) -> Result<Box<dyn ScanPattern + Send>, String> {
+        let config = &self.config;
+        match config.pattern.as_str() {
+            "airy" => Ok(Box::new(AiryScan {
+                keep_every: config.keep_every,
+            })),
+            "uniform" if config.uniform_elevations.is_empty() => {
+                Err("the uniform pattern needs at least one elevation".into())
+            }
+            "uniform" => Ok(Box::new(UniformScan {
+                rays_per_scan: config.uniform_rays_per_scan as usize,
+                elevations: config.uniform_elevations.clone(),
+            })),
+            "mid360" if config.mid360_fast_orders.len() != config.mid360_slow_orders.len() => {
+                Err("each Mid-360 harmonic needs a fast and a slow order".into())
+            }
+            "mid360" => Ok(Box::new(Mid360Scan::new(
+                config.mid360_point_rate,
+                config.mid360_channels,
+                config.mid360_freq_fast,
+                config.mid360_freq_slow,
+                config
+                    .mid360_fast_orders
+                    .iter()
+                    .copied()
+                    .zip(config.mid360_slow_orders.iter().copied())
+                    .collect(),
+                config.mid360_coefs_re.clone(),
+                config.mid360_coefs_im.clone(),
+                config.keep_every,
+            )?)),
+            other => Err(format!(
+                "unknown scan pattern {other:?}: expected airy, mid360 or uniform"
+            )),
         }
     }
 

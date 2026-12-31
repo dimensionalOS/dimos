@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The sim2_lidar binary as Sim2LidarNative launches it: WorldStates in over LCM, the Python LidarSweep's cloud out, on the parity case of dimos-sim2-lidar's tests/fixtures."""
+"""Sim2LidarNative's config from a LidarConfig, and the sim2_lidar binary as Sim2LidarNative launches it: WorldStates in over LCM, the parity case's reference cloud (dimos-sim2-lidar's tests/fixtures) out."""
 
 import json
 import os
@@ -27,10 +27,17 @@ import pytest
 from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.msgs.raw.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.world_msgs.WorldState import WorldState
-from dimos.sim2.sensors.lidar.modules.native import Sim2LidarNativeConfig
+from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
+from dimos.sim2.sensors.lidar.config import LidarConfig
+from dimos.sim2.sensors.lidar.mid360 import Mid360Returns, Mid360Scan
+from dimos.sim2.sensors.lidar.modules.native import (
+    Sim2LidarNativeConfig,
+    inert_response,
+    lidar_fields,
+)
 from dimos.sim2.state import unix_time
-
-pytestmark = pytest.mark.native_e2e
+from dimos.simulation.sensors.airy.lidar import RETURNS as AIRY_RETURNS
+from dimos.utils.data import LfsPath
 
 CRATE = DIMOS_PROJECT_ROOT / "packages/dimos-simulation/crates/dimos-sim2-lidar"
 FIXTURES = CRATE / "tests/fixtures"
@@ -47,10 +54,56 @@ def _binary() -> Path:
     return binary
 
 
-def test_the_native_module_publishes_the_python_sweep(tmp_path: Path) -> None:
+def _config(sensor: LidarConfig) -> Sim2LidarNativeConfig:
+    return Sim2LidarNativeConfig(lidar_frame=sensor.frame_id, **lidar_fields(sensor))
+
+
+def test_a_lidar_with_no_response_casts_the_uniform_pattern_with_only_its_range_noise() -> None:
+    config = _config(LidarConfig("lidar", range_std=0.01, max_range=12.0))
+    assert config.pattern == "uniform"
+    assert config.uniform_rays_per_scan == 720
+    assert (config.noise_floor_m, config.noise_per_m, config.incidence_exponent) == (0.01, 0.0, 0.0)
+    assert config.incidence_p_return == (1.0,)
+    # Reflectivity scaling is off: every target is seen out to max_range.
+    assert config.reference_range_m == config.max_range == 12.0
+    assert config.reference_reflectivity == config.default_reflectivity
+
+
+def test_the_airy_pattern_keeps_its_every_nth_step_and_its_return_model_bounds_the_ranges() -> None:
+    sensor = LidarConfig(
+        "airy",
+        pattern=lambda: AiryScan(3),
+        min_range=0.01,
+        max_range=500.0,
+        response=AiryReturns,
+        publish_truth=False,
+    )
+    config = _config(sensor)
+    assert (config.pattern, config.keep_every) == ("airy", 3)
+    assert config.min_range == AIRY_RETURNS.blind_range
+    assert config.max_range == AIRY_RETURNS.max_range
+    assert config.noise_per_m == AIRY_RETURNS.noise_per_m
+    assert config.publish_truth is False
+
+
+def test_the_mid360_pattern_sends_its_fitted_harmonics() -> None:
+    calibration = LfsPath("ffcf65673d32a4bdaa42db93e4de67bf/mid360_pattern/fourier.npz")
+    sensor = LidarConfig(
+        "mid360", pattern=lambda: Mid360Scan(calibration, downsample=10), response=Mid360Returns
+    )
+    config = _config(sensor)
+    assert (config.pattern, config.keep_every) == ("mid360", 10)
+    harmonics = len(config.mid360_fast_orders)
+    assert harmonics == len(config.mid360_slow_orders) > 0
+    # The four channels' x, y, z, a complex coefficient each.
+    assert len(config.mid360_coefs_re) == len(config.mid360_coefs_im) == 12 * harmonics
+
+
+@pytest.mark.native_e2e
+def test_the_native_module_publishes_the_reference_sweep(tmp_path: Path) -> None:
     case = json.loads((FIXTURES / "parity_case.json").read_text())
     template = WorldState.lcm_decode((FIXTURES / "parity_state.lcm").read_bytes())
-    python = PointCloud2.lcm_decode((FIXTURES / "parity_python_cloud.lcm").read_bytes())
+    reference = PointCloud2.lcm_decode((FIXTURES / "parity_python_cloud.lcm").read_bytes())
     exported = json.loads((FIXTURES / "parity_scene.json").read_text())["excluded_bodies"]
     config = Sim2LidarNativeConfig(
         lidar_frame=case["frame_id"],
@@ -62,6 +115,7 @@ def test_the_native_module_publishes_the_python_sweep(tmp_path: Path) -> None:
         sim_step_ns=case["step_ns"],
         scene_cache=str(FIXTURES / "parity_scene.json"),
         excluded_bodies=tuple(exported),
+        **inert_response(0.0, case["max_range"]),
     )
     world_topic, lidar_topic = f"/{tmp_path.name}_world", f"/{tmp_path.name}_lidar"
     blob = {
@@ -112,16 +166,16 @@ def test_the_native_module_publishes_the_python_sweep(tmp_path: Path) -> None:
         process.wait(timeout=10)
 
     native = PointCloud2.lcm_decode(clouds[0])
-    assert native.header.frame_id == python.header.frame_id
-    assert native.width == python.width and native.point_step == python.point_step
+    assert native.header.frame_id == reference.header.frame_id
+    assert native.width == reference.width and native.point_step == reference.point_step
     assert [(f.name, f.offset, f.datatype) for f in native.fields] == [
-        (f.name, f.offset, f.datatype) for f in python.fields
+        (f.name, f.offset, f.datatype) for f in reference.fields
     ]
     step = native.point_step
     native_rows = np.frombuffer(bytes(native.data), np.uint8).reshape(-1, step)
-    python_rows = np.frombuffer(bytes(python.data), np.uint8).reshape(-1, step)
+    reference_rows = np.frombuffer(bytes(reference.data), np.uint8).reshape(-1, step)
     np.testing.assert_allclose(
-        native_rows[:, :12].copy().view("<f4"), python_rows[:, :12].copy().view("<f4"), atol=1e-4
+        native_rows[:, :12].copy().view("<f4"), reference_rows[:, :12].copy().view("<f4"), atol=1e-4
     )
     # offset_time, tag and line are exact; the stamp is the sweep's, which may be a later one.
-    np.testing.assert_array_equal(native_rows[:, 16:], python_rows[:, 16:])
+    np.testing.assert_array_equal(native_rows[:, 16:], reference_rows[:, 16:])

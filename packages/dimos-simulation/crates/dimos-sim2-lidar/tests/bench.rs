@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Per-sweep time of the native sweep on the parity case (opt-in: cargo test --release --test bench -- --ignored --nocapture); tests/fixtures/make_parity.py's case, the Airy's keep_every from SIM2_LIDAR_BENCH_KEEP_EVERY (M20 default 2).
+//! Per-sweep time of the native sweep on the parity case (opt-in: cargo test --release --test bench -- --ignored --nocapture); tests/parity.rs's case, the Airy's keep_every from SIM2_LIDAR_BENCH_KEEP_EVERY (M20 default 2).
 
 use std::path::PathBuf;
 

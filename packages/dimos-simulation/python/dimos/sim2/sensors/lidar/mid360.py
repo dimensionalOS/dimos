@@ -16,46 +16,21 @@
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import ClassVar
 
-import numpy as np
-from numpy.typing import NDArray
-
-from dimos.sim2.constants import NS_PER_SECOND
-from dimos.sim2.sensors.lidar.config import NativeBackend
 from dimos.sim2.sensors.lidar.returns import LidarReturns
 from dimos.simulation.sensors.lidar import ReturnModel
 from dimos.simulation.sensors.mid360.lidar import RETURNS
-from dimos.simulation.sensors.mid360.pattern import CHANNELS, POINT_RATE, Mid360Pattern
-
-# Nanoseconds between two firings (one point of one channel).
-FIRING_PERIOD_NS = round(NS_PER_SECOND / POINT_RATE)
+from dimos.simulation.sensors.mid360.pattern import Mid360Pattern
 
 
 class Mid360Scan:
-    """The four-channel sweep of a fitted pattern (``calibration``, a Mid360Pattern .npz): every firing over a span of time, keeping every ``downsample``-th group of four; range noise and dropout are Mid360Returns'."""
-
-    # Its non-repeating pattern has no whole-sweep GPU form, and cast ray batch by ray batch on the GPU it was measured slower than on Embree.
-    auto_backend: ClassVar[NativeBackend] = "embree"
+    """The four-channel sweep of a fitted pattern (``calibration``, a Mid360Pattern .npz): every firing, keeping every ``downsample``-th group of four; range noise and dropout are Mid360Returns'."""
 
     def __init__(self, calibration: Path, downsample: int = 10) -> None:
         if downsample < 1:
             raise ValueError("a positive downsample is required")
         self.downsample = downsample
-        self._pattern = Mid360Pattern.load(calibration)
-
-    def rays(
-        self, start_ns: int, duration_ns: int
-    ) -> tuple[NDArray[np.float64], NDArray[np.int64], NDArray[np.uint8]]:
-        if start_ns < 0 or duration_ns <= 0:
-            raise ValueError("a positive duration and a nonnegative start are required")
-        # Both ends of the half-open span take the first firing at or after them, so consecutive sweeps tile every firing once, whatever their length.
-        first = -(-start_ns // FIRING_PERIOD_NS)
-        stop = -(-(start_ns + duration_ns) // FIRING_PERIOD_NS)
-        firings = np.arange(first, stop, dtype=np.int64)
-        kept = firings[(firings // CHANNELS) % self.downsample == 0]
-        directions = self._pattern.directions(first, len(firings))[kept - first]
-        return directions, kept * FIRING_PERIOD_NS - start_ns, (kept % CHANNELS).astype(np.uint8)
+        self.pattern = Mid360Pattern.load(calibration)
 
 
 @dataclass(frozen=True)

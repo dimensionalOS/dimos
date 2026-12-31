@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""export_scene_cache must write exactly the geoms RaySceneRaycaster.load casts: the native lidar's cast is only as faithful as this export."""
+"""export_scene_cache must write exactly the geoms scene_geoms picks: the native lidar's cast is only as faithful as this export."""
 
 import json
 from pathlib import Path
@@ -26,8 +26,7 @@ import dimos.sim2.description
 from dimos.sim2.description import scene_revision
 from dimos.sim2.geometry.optical import build_optical_scene
 from dimos.sim2.geometry.query import MujocoGeometry
-from dimos.sim2.sensors.lidar.raycasters.ray_scene import scene_geoms, take_world_meshes
-from dimos.sim2.sensors.lidar.raycasters.scene_export import export_scene_cache
+from dimos.sim2.sensors.lidar.scene_export import export_scene_cache, scene_geoms, take_world_meshes
 from dimos.simulation.sim_world.body import SCENE_VISUAL_GROUP
 
 pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.

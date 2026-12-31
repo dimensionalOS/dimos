@@ -49,9 +49,8 @@ from dimos.robot.deeprobotics.m20.sim2.scenes.modules.aic_loop import (
     AIC_WALK,
     AIRY_DIM_RANGE_M,
 )
+from dimos.robot.deeprobotics.m20.sim2.scenes.premap_rays import PremapRaycaster
 from dimos.robot.deeprobotics.m20.sim2.scenes.simplify import SCENE
-from dimos.sim2.sensors.lidar.config import Raycaster
-from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.simulation.m20_sim.world import STAND_HEIGHT as M20_STAND_HEIGHT
 from dimos.simulation.sensors.airy.pattern import AZIMUTH_STEPS, BEAMS, AiryPattern
 from dimos.simulation.sim_world.body import COLLISION_GROUP
@@ -97,7 +96,7 @@ class MappingConfig:
 
 
 def walk_viewpoints(
-    trajectory: Path, mapping: MappingConfig, caster: Raycaster
+    trajectory: Path, mapping: MappingConfig, caster: PremapRaycaster
 ) -> NDArray[np.float64]:
     """The recording's walk (the sim scene is kept along it), every ``spacing_m``, at the lidar's height over the floor under it in the scene."""
     poses = np.load(trajectory)["T_map_cam"][:, :3, 3]
@@ -118,7 +117,7 @@ def walk_viewpoints(
 
 
 def _cast_chunk_with(
-    caster: Raycaster,
+    caster: PremapRaycaster,
     viewpoints: NDArray[np.float64],
     directions: NDArray[np.float64],
     range_m: float,
@@ -134,13 +133,13 @@ def _cast_chunk_with(
     return voxels
 
 
-# One MujocoRaycaster per pool worker process, loaded once and reused for every chunk that process is given.
-_pool_caster: Raycaster | None = None
+# One PremapRaycaster per pool worker process, loaded once and reused for every chunk that process is given.
+_pool_caster: PremapRaycaster | None = None
 
 
 def _init_pool_worker(scene: Path, cast_group: int) -> None:
     global _pool_caster
-    caster = MujocoRaycaster()
+    caster = PremapRaycaster()
     caster.load(UsdModel.from_file(scene), cast_group=cast_group)
     _pool_caster = caster
 
@@ -156,7 +155,7 @@ def _cast_chunk(
 
 
 def map_scene(
-    caster: Raycaster,
+    caster: PremapRaycaster,
     viewpoints: NDArray[np.float64],
     mapping: MappingConfig,
     scene: Path | None = None,
@@ -247,7 +246,7 @@ def build_aic_premap(
     """Map ``scene`` from the walk in ``trajectory`` into a new premap at ``out``, with ``locations`` as its named locations. ``cast_group`` must match what the live lidar casts on, or relocalization sees a map of surfaces it cannot hit. ``workers`` > 1 casts over a process pool (see ``map_scene``)."""
     mapping = mapping or MappingConfig()
     # MuJoCo's own ray casts a heightfield (ColliderPolicy's ground); Embree's RayScene cannot.
-    caster = MujocoRaycaster()
+    caster = PremapRaycaster()
     caster.load(UsdModel.from_file(scene), cast_group=cast_group)
     viewpoints = walk_viewpoints(trajectory, mapping, caster)
     points = map_scene(

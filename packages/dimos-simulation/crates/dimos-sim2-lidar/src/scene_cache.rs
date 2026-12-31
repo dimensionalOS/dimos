@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Loads the JSON a Python scene_export.export_scene_cache call wrote: the same triangles, planes and rounded geoms RaySceneRaycaster.load extracts from a USD scene, so casting itself has no USD or MuJoCo dependency.
+//! Loads the JSON a Python scene_export.export_scene_cache call wrote: the triangles, planes and rounded geoms scene_geoms picks from a USD scene, so casting itself has no USD or MuJoCo dependency.
 
 use std::collections::BTreeMap;
 

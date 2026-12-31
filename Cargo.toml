@@ -33,7 +33,6 @@ members = [
     "packages/dimos-robots/crates/dimos-m20-ctrlmcu",
     "packages/dimos-robots/crates/dimos-r1pro-floor-prior",
     "packages/dimos-simulation/crates/dimos-sim2-camera",
-    "packages/dimos-simulation/crates/dimos-sim2-gpu-ray-scene",
     "packages/dimos-simulation/crates/dimos-sim2-lidar",
     "packages/dimos-simulation/crates/dimos-sim2-ray-scene",
     "packages/dimos-simulation/crates/dimos-sim2-usdcam",

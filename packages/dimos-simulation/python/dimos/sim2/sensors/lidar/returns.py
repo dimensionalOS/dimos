@@ -12,44 +12,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-
 """A lidar's returns from its ReturnModel (``dimos.simulation.sensors.lidar``): blind range, detection range by target reflectivity, grazing dropout, range noise."""
 
 from dataclasses import dataclass
 from typing import Any
-
-import numpy as np
-from numpy.typing import NDArray
 
 from dimos.simulation.sensors.lidar import ReturnModel
 
 
 @dataclass(frozen=True)
 class LidarReturns:
-    """sim2's RangeResponse for a ReturnModel; a GPU lidar reads the same ``model``."""
+    """A LidarConfig's response: the ReturnModel the native lidar casts with (response_fields)."""
 
     model: ReturnModel
-
-    def measure(
-        self,
-        ranges: NDArray[np.float64],
-        cos_incidence: NDArray[np.float64],
-        rng: np.random.Generator,
-    ) -> NDArray[np.float64]:
-        """Measured ranges (negative: no return) of hits on targets of the model's default_reflectivity."""
-        model = self.model
-        cosine = np.clip(np.abs(cos_incidence), 0.0, 1.0)
-        reach = model.detection_range(model.default_reflectivity)
-        keep = np.isfinite(ranges) & (ranges > model.blind_range) & (ranges <= reach)
-        incidence = np.degrees(np.arccos(cosine))
-        keep &= rng.random(len(ranges)) < np.interp(
-            incidence, model.incidence_deg, model.incidence_p_return
-        )
-        noise = (
-            np.hypot(model.noise_floor_m, model.noise_per_m * ranges)
-            / np.maximum(cosine, model.min_cos_incidence) ** model.incidence_exponent
-        )
-        return np.where(keep, ranges + rng.normal(0.0, 1.0, len(ranges)) * noise, -1.0)
 
 
 def response_fields(model: ReturnModel) -> dict[str, Any]:

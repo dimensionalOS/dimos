@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Builds a PointCloud2 byte-for-byte as dimos.msgs.sensor_msgs.PointCloud2.from_numpy lays it out, so a native and a Python cloud compare equal field by field.
+//! Builds a PointCloud2 byte-for-byte as dimos.msgs.sensor_msgs.PointCloud2.from_numpy lays it out, so Python readers decode it as any other cloud.
 
 use dimos_module::lcm_msgs::sensor_msgs::{PointCloud2, PointField};
 use dimos_module::lcm_msgs::std_msgs::{Header, Time};
@@ -51,7 +51,7 @@ pub fn raw_cloud(
         data[base..base + 4].copy_from_slice(&point[0].to_le_bytes());
         data[base + 4..base + 8].copy_from_slice(&point[1].to_le_bytes());
         data[base + 8..base + 12].copy_from_slice(&point[2].to_le_bytes());
-        // intensity (base+12..16) and tag (base+20) stay 0, as the Python sweep never sets them either.
+        // intensity (base+12..16) and tag (base+20) stay 0, as no simulated return has them.
         data[base + 16..base + 20].copy_from_slice(&offsets_ns[i].to_le_bytes());
         data[base + 21] = lines[i];
     }

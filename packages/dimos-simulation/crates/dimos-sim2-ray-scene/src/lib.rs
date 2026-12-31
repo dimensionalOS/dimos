@@ -18,6 +18,3 @@ pub mod constants;
 pub mod embree;
 pub mod scene;
 pub mod shapes;
-
-#[cfg(feature = "python")]
-mod python;

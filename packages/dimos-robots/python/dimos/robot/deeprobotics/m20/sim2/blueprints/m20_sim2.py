@@ -77,9 +77,7 @@ from dimos.sim2.sensors.camera.modules.native_camera import (
     dynamic_native_camera_blueprint,
 )
 from dimos.sim2.sensors.imu.modules.imu import ImuConfig
-from dimos.sim2.sensors.lidar.modules.native import Sim2LidarNative
-from dimos.sim2.sensors.lidar.returns import response_fields
-from dimos.simulation.sensors.airy.lidar import RETURNS as AIRY_RETURNS
+from dimos.sim2.sensors.lidar.modules.native import Sim2LidarNative, lidar_fields
 from dimos.utils.data import get_generated_data_dir
 from dimos.visualization.vis_module import vis_module
 
@@ -274,48 +272,42 @@ def m20_twins(
 
 
 def _airys(spawn: Mount) -> Blueprint:
-    """Both Airy twins on ``spawn``, each casting its own sweep with a sim2_lidar native module: no PyO3, Embree casts, the real Airy's reflectivity falloff model (its default_reflectivity is M20AirySimConfig.surface_reflectivity's default, as sensor.response's own factory sets it)."""
+    """Both Airy twins on ``spawn``, each casting its own sweep with a sim2_lidar native module: no PyO3, Embree casts, the real Airy's reflectivity falloff model (its default_reflectivity is M20AirySimConfig.surface_reflectivity's default, as its sensor's response sets it)."""
     links = _m20_links(spawn)
-    sensor = M20AirySimConfig.model_validate({}).sensor
-    surface_reflectivity = M20AirySimConfig.model_fields["surface_reflectivity"].default
-    falloff = response_fields(replace(AIRY_RETURNS, default_reflectivity=surface_reflectivity))
+    sensor = M20AirySimConfig.model_validate(
+        {"excluded_links": links, "motion_hz": AIRY_MOTION_HZ}
+    ).sensor
 
     def twin(mount: Mount) -> Blueprint:
-        streams = [
-            (M20AirySim, "imu", "lidar_imu"),
-            # A cloud of world truth, which the real Airy has no stream for: left unwired.
-            (M20AirySim, "pointcloud", f"_{mount.name}_truth"),
-        ]
         airy = M20AirySim.blueprint(
             attached_to=mount.name, excluded_links=links, motion_hz=AIRY_MOTION_HZ
         )
         # The twin keeps its body and IMU; its lidar stream is the native module's.
         caster = Sim2LidarNative.blueprint(
             lidar_frame=f"{spawn.name}/{mount.name}/{sensor.frame_id}",
-            scan_hz=sensor.scan_hz,
-            motion_hz=AIRY_MOTION_HZ,
-            min_range=sensor.min_range,
-            max_range=sensor.max_range,
-            keep_every=M20AirySimConfig.model_fields["keep_every"].default,
             sim_step_ns=_SIM_WORLD_STEP_NS,
-            excluded_bodies=links,
             # AicLoop's scene builds only colliders (its ground is a heightfield), as the real Airy's cast group matches.
             collider_cast=True,
-            **falloff,
+            **lidar_fields(sensor),
         ).remappings(
             [
                 (Sim2LidarNative, "world", "observations"),
+                # A cloud of world truth, which the real Airy has no stream for: left unwired.
                 (Sim2LidarNative, "pointcloud", f"_{mount.name}_native_truth"),
             ]
         )
         return on_mount(
-            autoconnect(airy.remappings(streams), caster), mount, shared={"lidar", "lidar_imu"}
+            autoconnect(airy.remappings([(M20AirySim, "imu", "lidar_imu")]), caster).solidify(),
+            mount,
+            shared={"lidar", "lidar_imu"},
         )
 
     # The twins' streams the robot and the simulator share (namespace() refuses a name no twin has).
     shared = {"lidar", "lidar_imu", "observations", "tf_static"}
-    return autoconnect(*(twin(mount) for mount in LIDAR_MOUNTS)).namespace(
-        spawn.name, shared=shared
+    return (
+        autoconnect(*(twin(mount) for mount in LIDAR_MOUNTS))
+        .solidify()
+        .namespace(spawn.name, shared=shared)
     )
 
 
