@@ -20,19 +20,36 @@ collision boxes. Passive +Z hinge, .4 kg panel, COM (.225,0,.15), +/-1.5 rad sto
 The self-contained USD fixture carries all joints, actuators and sensors.
 """
 
+from contextlib import ExitStack
 from pathlib import Path
+import uuid
 
 import pytest
+from reactivex.testing import TestScheduler
 
+from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
+from dimos.msgs.raw.world_msgs.JointCommand import JointCommand as WorldJointCommand
+from dimos.msgs.raw.world_msgs.SimActions import SimActions
+from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.description import scene_revision
+from dimos.sim2.modules.sim import SimConfig, SimModule
 from dimos.sim2.physics.interface import capture as capture_state
 from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.state import entity_paths, hashed_id, measured_ns, naming
 from dimos.utils.usd_utils.pxr import load_pxr
 
 # The physics step the backend fixture steps at (the simulator's default), which numbers its samples.
-STEP_NS: int = 2_000_000
+STEP_NS: int = SimConfig.model_fields["dt_ns"].default
+
+
+@pytest.fixture
+def publication_clock(mocker):
+    clock = TestScheduler()
+    mocker.patch("dimos.sim2.publication.monotonic", side_effect=lambda: clock.clock)
+    return clock
 
 
 @pytest.fixture
@@ -69,6 +86,52 @@ def poses(backend, world):
 
 
 @pytest.fixture
+def command_horizon_ns() -> int:
+    """A command horizon no test outlives: commands expire on the wall clock, which keeps running while a loaded machine stalls."""
+    return 24 * 60 * 60 * NS_PER_SECOND
+
+
+@pytest.fixture
+def make_sim(mujoco_usd, world, tmp_path, monkeypatch, command_horizon_ns):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    with ExitStack() as cleanup:
+
+        def deploy(
+            *,
+            on_observations=None,
+            on_changes=None,
+            backend_type=MujocoBackend,
+            with_actions=False,
+            **settings,
+        ):
+            settings.setdefault("max_command_horizon_ns", command_horizon_ns)
+            blueprint = SimModule.blueprint(
+                scene=world, backend=backend_type, **settings
+            ).global_config(
+                viewer="none",
+                transport="zenoh",
+                n_workers=1,
+                zenoh_domain="sim2-owner-test-" + uuid.uuid4().hex,
+            )
+            coordinator = ModuleCoordinator.build(blueprint)
+            cleanup.callback(coordinator.stop)
+            for port, callback in (("observations", on_observations), ("changes", on_changes)):
+                if callback is not None:
+                    transport = coordinator.transports[(port, WorldState)]
+                    cleanup.callback(transport.stop)
+                    cleanup.callback(transport.subscribe(callback))
+            sim = coordinator.get_instance(SimModule)
+            if with_actions:
+                actions = coordinator.transports[("actions", SimActions)]
+                cleanup.callback(actions.stop)
+                return sim, actions
+            return sim
+
+        yield deploy
+
+
+@pytest.fixture
 def motor_commands():
     def make(
         names=("world/world/left_mount/cartesian_pusher/joints/slide_x",),
@@ -94,5 +157,49 @@ def motor_commands():
                 ("effort", [effort] * len(names)),
             )
         ]
+
+    return make
+
+
+@pytest.fixture
+def command(world, command_horizon_ns):
+    """A SimActions stamped as ``sample``, addressing joints by path (NaN sets no target); a sample with no entity paths (no world yet) resolves them on the pushers world unmounted."""
+    unmounted: dict[str, int] = {}
+
+    def make(
+        sample,
+        names=("world/world/left_mount/cartesian_pusher/joints/slide_x",),
+        positions=(0.2,),
+        ttl=command_horizon_ns / NS_PER_SECOND,
+        kp=200.0,
+        kd=20.0,
+        effort=0.0,
+        velocities=None,
+    ):
+        ids = {path: entity for entity, path in entity_paths(sample).items()}
+        if not ids:
+            if not unmounted:
+                backend = MujocoBackend()
+                backend.load(world, STEP_NS)
+                unmounted.update(naming((*backend.body_ids, *backend.joint_ids))[0])
+                backend.close()
+            ids = unmounted
+        ids = [ids[name] for name in names]
+        rows = [
+            WorldJointCommand(
+                joint_id=joint, position=position, velocity=velocity, effort=effort, kp=kp, kd=kd
+            )
+            for joint, position, velocity in zip(
+                ids, positions, velocities or [0.0] * len(ids), strict=True
+            )
+        ]
+        return SimActions(
+            timestamp=sample.timestamp,
+            source_id=hashed_id("test"),
+            apply_at_ns=measured_ns(sample),
+            duration_ns=round(ttl * NS_PER_SECOND),
+            joint_commands_length=len(rows),
+            joint_commands=rows,
+        )
 
     return make
