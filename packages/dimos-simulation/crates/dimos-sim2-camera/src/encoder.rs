@@ -41,22 +41,6 @@ pub struct H264Settings {
     pub low_latency: bool,
 }
 
-#[cfg(test)]
-impl Default for H264Settings {
-    fn default() -> Self {
-        H264Settings {
-            encoder: String::new(),
-            bitrate_bps: 0,
-            peak_bitrate_ratio: 1.25,
-            gop: 0,
-            threads: 0,
-            preset: "veryfast".into(),
-            nvenc_preset: "p1".into(),
-            low_latency: true,
-        }
-    }
-}
-
 /// One RGB frame ready to encode: capture time (ns since the stream's own epoch) and frame_id.
 pub struct Frame<'a> {
     pub rgb: &'a [u8],
@@ -295,7 +279,13 @@ mod tests {
         let (width, height) = (64, 48);
         let settings = H264Settings {
             encoder: "libx264".into(),
-            ..Default::default()
+            bitrate_bps: 0,
+            peak_bitrate_ratio: 1.25,
+            gop: 0,
+            threads: 0,
+            preset: "veryfast".into(),
+            nvenc_preset: "p1".into(),
+            low_latency: true,
         };
         let mut stream = H264Stream::new(settings, 30.0);
         let mut packets = Vec::new();
@@ -334,7 +324,13 @@ mod tests {
         let (width, height) = (64, 48);
         let settings = H264Settings {
             encoder: "h264_videotoolbox".into(),
-            ..Default::default()
+            bitrate_bps: 0,
+            peak_bitrate_ratio: 1.25,
+            gop: 0,
+            threads: 0,
+            preset: "veryfast".into(),
+            nvenc_preset: "p1".into(),
+            low_latency: true,
         };
         let mut stream = H264Stream::new(settings, 30.0);
         let mut packets = Vec::new();
@@ -358,7 +354,13 @@ mod tests {
     fn an_unknown_forced_encoder_is_rejected_immediately() {
         let settings = H264Settings {
             encoder: "h264_nosuchcodec".into(),
-            ..Default::default()
+            bitrate_bps: 0,
+            peak_bitrate_ratio: 1.25,
+            gop: 0,
+            threads: 0,
+            preset: "veryfast".into(),
+            nvenc_preset: "p1".into(),
+            low_latency: true,
         };
         let mut stream = H264Stream::new(settings, 30.0);
         let rgb = gray_rgb(16, 16, 0);
