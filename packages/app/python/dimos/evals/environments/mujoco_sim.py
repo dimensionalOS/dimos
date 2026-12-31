@@ -16,7 +16,9 @@
 
 from __future__ import annotations
 
+from collections import deque
 import json
+import math
 import os
 from pathlib import Path
 import time
@@ -30,6 +32,9 @@ from dimos.evals.environments.sim import Sim, SimConfig
 if TYPE_CHECKING:
     from dimos.e2e_tests.dimos_cli_call import DimosCliCall
     from dimos.memory.store.base import Store
+    from dimos.memory.stream import Stream
+    from dimos.memory.type.observation import Observation
+    from dimos.msgs.sensor_msgs.JointState import JointState
 
 
 class MujocoEnvironmentConfig(SimConfig):
@@ -101,3 +106,118 @@ class MujocoEnvironment(Sim):
                 else ""
             )
         )
+
+    def _settle_joints(self, recording: Store, budget_s: float) -> None:
+        """Wait for quiet joints in both elapsed and recorded time."""
+        deadline = time.monotonic() + budget_s
+        dwell = self.config.at_rest_s
+        joints = recording.streams.coordinator_joint_state
+        first_ts = math.inf  # samples from before the first poll do not count
+        polls: deque[tuple[float, float]] = deque()  # (poll time, newest stamp) while quiet
+        previous: Observation[JointState] | None = None
+        while time.monotonic() < deadline:
+            try:
+                latest = joints.last()
+                if time.monotonic() >= deadline:
+                    return
+                state = latest.data
+            except LookupError:
+                return
+            now = time.monotonic()
+            if now >= deadline:
+                return
+            first_ts = min(first_ts, latest.ts)
+            if not self._joints_quiet(state) or not math.isfinite(latest.ts):
+                polls.clear()
+            elif not polls:
+                polls.append((now, latest.ts))
+            elif dwell <= 0:
+                return
+            elif previous is not None and latest.ts > previous.ts and state.ts > previous.data.ts:
+                polls.append((now, latest.ts))
+                # Joints must have been quiet since the newest poll at least one dwell old.
+                # Motion that arrives late then rules out only the polls before it.
+                while now - polls[1][0] >= dwell:
+                    polls.popleft()
+                since, start = polls[0]
+                if (
+                    now - since >= dwell
+                    and first_ts <= latest.ts - dwell
+                    and self._joint_window_at_rest(joints, start, latest, deadline)
+                ):
+                    return
+            previous = latest
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            time.sleep(min(self.config.settle_poll_s, remaining))
+
+    def _joints_quiet(self, state: JointState) -> bool:
+        limit = self.config.at_rest_rad_s
+        if self.config.at_rest_s <= 0:
+            # Zero dwell retains the original speed-only poll.
+            return not any(abs(speed) > limit for speed in state.velocity)
+        return (
+            bool(state.velocity)
+            and len(state.velocity) == len(state.name)
+            and math.isfinite(state.ts)
+            and all(math.isfinite(speed) and abs(speed) <= limit for speed in state.velocity)
+        )
+
+    def _joint_window_at_rest(
+        self,
+        joints: Stream[JointState],
+        start: float,
+        latest: Observation[JointState],
+        deadline: float,
+    ) -> bool:
+        if time.monotonic() >= deadline:
+            return False
+        dwell = self.config.at_rest_s
+        cutoff = latest.ts - dwell
+        names = set(latest.data.name)
+        last_ts = latest.ts
+        samples = iter(joints.time_range(cutoff, last_ts).order_by("ts", desc=True))
+        try:
+            # Both advancing an eager reader and loading a lazy payload can decode a row.
+            while time.monotonic() < deadline:
+                sample = next(samples, None)
+                if time.monotonic() >= deadline:
+                    return False
+                if sample is None:
+                    # A batch can cover the recorded dwell while motion in that same
+                    # batch still invalidates the poll that started the elapsed dwell.
+                    if last_ts <= min(start, cutoff):
+                        return True
+                    # Quiet so far. Go back at most one dwell at a time, because an eager
+                    # reader would also decode the irrelevant rows beyond a full gap.
+                    earlier = joints.after(last_ts - dwell)
+                    if time.monotonic() >= deadline:
+                        return False
+                    earlier = earlier.before(min(last_ts, cutoff))
+                    if time.monotonic() >= deadline:
+                        return False
+                    if not earlier.count() or time.monotonic() >= deadline:
+                        return False
+                    nearest = earlier.last().ts
+                    if time.monotonic() >= deadline:
+                        return False
+                    earlier = earlier.time_range(min(start, nearest), nearest)
+                    if time.monotonic() >= deadline:
+                        return False
+                    earlier = earlier.order_by("ts", desc=True)
+                    if time.monotonic() >= deadline:
+                        return False
+                    samples = iter(earlier)
+                    continue
+                if last_ts - sample.ts >= dwell:
+                    return False
+                last_ts = sample.ts
+                if not self._joints_quiet(sample.data) or set(sample.data.name) != names:
+                    return False
+            return False
+        finally:
+            close = getattr(samples, "close", None)
+            if callable(close):
+                close()
+            del samples, close

@@ -177,7 +177,8 @@ class Backend(CompositeResource, Generic[T]):
             yield from self._vector_search(query)
             return
 
-        it: Iterator[Observation[T]] = self._attach_loaders(self.metadata_store.query(query))
+        rows = self.metadata_store.query(query)
+        it = self._attach_loaders(rows)
 
         # Apply python post-filters after loaders are attached (so obs.data works)
         python_filters = getattr(self.metadata_store, "_pending_python_filters", None)
@@ -191,12 +192,24 @@ class Backend(CompositeResource, Generic[T]):
             if pending_query and pending_query.limit_val is not None:
                 it = _islice(it, pending_query.limit_val)
 
-        if self.eager_blobs and self.blob_store is not None:
-            for obs in it:
-                obs.data  # noqa: B018 -- eagerly trigger the lazy blob loader
-                yield obs
-        else:
-            yield from it
+        exhausted = False
+        try:
+            if self.eager_blobs and self.blob_store is not None:
+                for obs in it:
+                    obs.data  # noqa: B018 -- eagerly trigger the lazy blob loader
+                    yield obs
+            else:
+                yield from it
+            exhausted = True
+        finally:
+            # A filter or decode traceback can retain the source cursor.
+            close = getattr(rows, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    if exhausted:  # Otherwise preserve the error already unwinding.
+                        raise
 
     def _vector_search(self, query: StreamQuery) -> Iterator[Observation[T]]:
         vs = self.vector_store
