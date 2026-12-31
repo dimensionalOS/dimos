@@ -16,3 +16,12 @@
 
 /// Nanoseconds in a second, a unit.
 pub const NS_PER_SECOND: i64 = 1_000_000_000;
+
+/// A direction's coordinates: x, y and z.
+pub const AXES: usize = 3;
+
+/// 2^64 over the golden ratio, the Fibonacci-hashing multiplier: it spreads a noise seed's bits before the stamp is mixed in.
+pub const SEED_MIXER: u64 = 0x9E37_79B9_7F4A_7C15;
+
+/// Sweeps of body poses kept: deskewing a sweep reaches back across it, and the next one is being gathered.
+pub const POSE_HISTORY_SWEEPS: f64 = 2.0;

@@ -1467,7 +1467,6 @@ version = "0.1.0"
 dependencies = [
  "ciborium",
  "dimos-module",
- "sha2",
 ]
 
 [[package]]

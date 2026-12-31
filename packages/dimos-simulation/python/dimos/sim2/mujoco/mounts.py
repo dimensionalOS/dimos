@@ -21,11 +21,11 @@ from collections.abc import Sequence
 
 import mujoco
 
+from dimos.sim2.constants import WORLD_PATH
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.mujoco.names import resolve, resolved, short_names
 from dimos.sim2.physics.drives import UsdDrive, usd_drives
 from dimos.sim2.projection import LAYOUT, property_row
-from dimos.sim2.state import WORLD_PATH
 from dimos.utils.usd_utils.pxr import frame_name
 
 SCALAR_JOINTS = (int(mujoco.mjtJoint.mjJNT_HINGE), int(mujoco.mjtJoint.mjJNT_SLIDE))

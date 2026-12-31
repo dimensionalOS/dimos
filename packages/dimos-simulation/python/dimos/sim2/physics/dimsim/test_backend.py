@@ -18,6 +18,7 @@ from collections.abc import Iterator
 import math
 from pathlib import Path
 import threading
+import zlib
 
 import cbor2
 import numpy as np
@@ -35,7 +36,7 @@ from dimos.sim2.physics.dimsim.backend import DimSimBackend, DimSimControllerCon
 from dimos.sim2.physics.interface import PhysicsBackend, capture, named_action
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import LAYOUT, DeviceState
-from dimos.sim2.state import PATH, entity_paths, hashed_id, joint_names, measured_ns
+from dimos.sim2.state import PATH, entity_paths, joint_names, measured_ns
 from dimos.utils.usd_utils.layers import usd_under_namespace
 
 FIXTURES = Path(__file__).with_name("fixtures")
@@ -201,7 +202,7 @@ def test_one_mounted_velocity_command_works_through_both_engines(
 
         def sample(step: int):
             wall_ns = 1_000_000_000 + step * 2_000_000
-            packet = capture(engine, wall_ns, step, hashed_id("fixture"))
+            packet = capture(engine, wall_ns, step, zlib.crc32(b"fixture"))
             reader.apply(WorldState.lcm_decode(packet.lcm_encode()))
             assert reader.ts == measured_ns(packet) > 0
             assert [row.key for row in packet.cbor_observations if row.key != PATH] == [LAYOUT]
@@ -556,4 +557,10 @@ def test_a_turn_check_of_zero_is_refused() -> None:
 def test_a_stage_not_in_meters_is_refused() -> None:
     text = room_text().replace("metersPerUnit = 1", "metersPerUnit = 0.01")
     with pytest.raises(ValueError, match="meters"):
+        DimSimBackend().load(UsdModel.from_layer(text), 20_000_000)
+
+
+def test_a_stage_with_y_up_is_refused() -> None:
+    text = room_text().replace('upAxis = "Z"', 'upAxis = "Y"')
+    with pytest.raises(ValueError, match="z up"):
         DimSimBackend().load(UsdModel.from_layer(text), 20_000_000)

@@ -14,7 +14,7 @@
 
 //! Scan patterns ported from dimos.sim2.sensors.lidar.config.UniformScan, dimos.sim2.sensors.lidar.airy.AiryScan / dimos.simulation.sensors.airy.pattern and dimos.sim2.sensors.lidar.mid360.Mid360Scan / dimos.simulation.sensors.mid360.pattern.
 
-use crate::constants::NS_PER_SECOND;
+use crate::constants::{AXES, NS_PER_SECOND};
 
 /// A ray's unit sensor-axis direction, its firing offset (ns) within the sweep, and its laser channel.
 pub struct Rays {
@@ -187,7 +187,7 @@ impl Mid360Scan {
         if self.point_rate <= 0.0 || self.channels < 1 {
             return Err("a Mid-360 pattern needs a positive point rate and channel count".into());
         }
-        let width = (self.channels * 3) as usize;
+        let width = self.channels as usize * AXES;
         if self.harmonics.is_empty()
             || self.coefs_re.len() != self.harmonics.len() * width
             || self.coefs_im.len() != self.coefs_re.len()
@@ -207,13 +207,13 @@ impl Mid360Scan {
         let group = firing.div_euclid(self.channels);
         let channel = firing.rem_euclid(self.channels) as usize;
         let t = group as f64 / (self.point_rate / self.channels as f64);
-        let width = (self.channels * 3) as usize;
+        let width = self.channels as usize * AXES;
         let mut point = [0.0; 3];
         for (h, &(fast, slow)) in self.harmonics.iter().enumerate() {
             let hz = self.freq_fast * fast as f64 + self.freq_slow * slow as f64;
             let (sin, cos) = (std::f64::consts::TAU * hz * t).sin_cos();
             for (axis, value) in point.iter_mut().enumerate() {
-                let at = h * width + 3 * channel + axis;
+                let at = h * width + AXES * channel + axis;
                 // The real part of the harmonic's phasor times its complex coefficient.
                 let real = cos * self.coefs_re[at] - sin * self.coefs_im[at];
                 *value += real;

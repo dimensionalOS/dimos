@@ -29,7 +29,7 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.constants import NS_PER_SECOND
+from dimos.sim2.constants import NS_PER_SECOND, ORIENTATION_NOT_PROVIDED
 from dimos.sim2.description import sensor_gravity
 from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.sim2.modules.sim import SimModule
@@ -141,14 +141,15 @@ class SimImuModule(SimHardwareModule):
         rng = np.random.default_rng([sensor.seed, measured_ns(truth)])
         gyro += np.asarray(sensor.gyro_bias) + rng.normal(0, sensor.gyro_std, gyro.shape)
         accel += np.asarray(sensor.accel_bias) + rng.normal(0, sensor.accel_std, accel.shape)
+        orientation_covariance = np.zeros((len(gyro), len(gyro)))
+        if sensor.orientation == "none":
+            orientation_covariance[0, 0] = ORIENTATION_NOT_PROVIDED
         sample = Imu(
             angular_velocity=Vector3(*gyro),
             linear_acceleration=Vector3(*accel),
             orientation=Quaternion(*orientation),
             frame_id=frame,
-            orientation_covariance=([-1.0] + [0.0] * 8)
-            if sensor.orientation == "none"
-            else [0.0] * 9,
+            orientation_covariance=orientation_covariance.ravel().tolist(),
             angular_velocity_covariance=(np.eye(len(gyro)) * sensor.gyro_std**2).ravel().tolist(),
             linear_acceleration_covariance=(np.eye(len(accel)) * sensor.accel_std**2)
             .ravel()
