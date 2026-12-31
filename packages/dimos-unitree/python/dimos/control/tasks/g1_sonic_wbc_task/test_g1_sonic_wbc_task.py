@@ -290,9 +290,47 @@ def test_activate_requires_fresh_feedback_then_ramps_into_live_control(task):
     assert task.status()["dry_run"] is False
 
 
+def test_installed_motion_clip_preserves_joint_order_and_root_orientation(task, sonic_model):
+    _arm(task)
+    assert task.list_motion_clips() == []
+    clip = sonic_model.parent / "motions" / "reach"
+    clip.mkdir(parents=True)
+    # Each body has its own quaternion. Only the first is the root.
+    joints = np.arange(58, dtype=np.float32).reshape(2, 29) / 100
+    velocities = np.full_like(joints, -0.25)
+    bodies = np.array([[1, 0, 0, 0, 0, 1, 0, 0], [0, 0, 0, 1, 0, 0, 1, 0]])
+    for name, values in (("joint_pos", joints), ("joint_vel", velocities), ("body_quat", bodies)):
+        np.savetxt(clip / f"{name}.csv", values, delimiter=",", header=name)
+
+    assert task.list_motion_clips() == ["reach"]
+    assert task.play_motion_clip("reach") == {"clip": "reach", "frames": 2, "seconds": 0.04}
+    (motion,) = task._policy.play_clip.call_args.args
+    np.testing.assert_array_equal(motion.joint_pos, joints)
+    np.testing.assert_array_equal(motion.joint_vel, velocities)
+    np.testing.assert_array_equal(motion.root_quat, bodies[:, :4])
+    assert motion.timesteps == 2
+    task.stop_motion()
+    task._policy.stop_clip.assert_called_once()
+    assert _step(task, 3.02) == pytest.approx([0.1] * 29)
+
+
+def test_unknown_motion_does_not_start_a_clip(task):
+    _arm(task)
+    with pytest.raises(ValueError, match="unknown or uninstalled motion clip"):
+        task.play_motion_clip("uninstalled")
+    task._policy.play_clip.assert_not_called()
+
+
 def test_stop_motion_clears_references_but_keeps_balancing(task):
     _arm(task)
     task.set_velocity_command(0.5, 0.0, 0.0, t_now=3.0)
+    positions = [0.3, 0.2, 0.1, 0.3, -0.2, 0.1, 0.0, 0.0, 0.4]
+    orientations = [1.0, 0.0, 0.0, 0.0] * 3
+    task.set_vr_3point(positions, orientations, t_now=3.0)
+    call = task._policy.set_vr_3point.call_args
+    np.testing.assert_allclose(call.args[0], positions)
+    np.testing.assert_allclose(call.args[1], orientations)
+    assert call.kwargs["t_now"] == 3.0
     task.stop_motion()
     assert _step(task, 3.02) == pytest.approx([0.1] * 29)
     task._policy.stop_clip.assert_called_once()
