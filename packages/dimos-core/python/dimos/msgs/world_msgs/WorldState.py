@@ -101,14 +101,6 @@ class Records(Sequence[Row], Generic[Row]):
         return list(self) == other if isinstance(other, (list, Records)) else NotImplemented
 
 
-def records(dtype: np.dtype, ids: Sequence[int], values: np.ndarray) -> np.ndarray:
-    """Wire rows of ``dtype`` (BODY_DTYPE or JOINT_DTYPE): each id followed by its row of ``values``."""
-    rows = np.empty(len(ids), dtype)
-    rows.view(">f8").reshape(len(ids), dtype.itemsize // 8)[:, 1:] = values
-    rows["entity_id"] = ids
-    return rows
-
-
 class WorldState(LCMWorldState):  # type: ignore[misc]
     msg_name = "world_msgs.WorldState"
 

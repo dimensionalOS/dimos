@@ -35,6 +35,7 @@ from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
+from dimos.sim2.constants import LINEAR_THEN_ANGULAR, NS_PER_SECOND, XYZW_FROM_WXYZ
 from dimos.sim2.devices import SimulatedRobot, validate
 from dimos.sim2.mujoco.mounts import SCALAR_JOINTS, Mounts
 from dimos.sim2.mujoco.names import follow
@@ -75,11 +76,6 @@ def usd_without_static_looks(usd: str) -> str:
         prim.SetActive(False)
     return str(layer.ExportToString()) if looks else usd
 
-
-# MuJoCo's quaternions are wxyz; a WorldState row's are xyzw.
-XYZW_FROM_WXYZ = [1, 2, 3, 0]
-# mj_objectVelocity and mj_objectAcceleration give angular then linear; a WorldState row has linear then angular.
-LINEAR_THEN_ANGULAR = [3, 4, 5, 0, 1, 2]
 
 # A scene's compiled MjModel depends only on its content, so it is cached under the scene's own revision.
 _MODEL_CACHE = CACHE_DIR / "sim2-mjb"
@@ -209,7 +205,7 @@ class MujocoBackend:
                 )
                 self.model = build_scene(servos, dt_ns, gravity_world=gravity_world).compile()
         if mounted:
-            self.model.opt.timestep = dt_ns / 1e9
+            self.model.opt.timestep = dt_ns / NS_PER_SECOND
             self.model.opt.gravity[:] = gravity_world
         self.data = mujoco.MjData(self.model)
 
