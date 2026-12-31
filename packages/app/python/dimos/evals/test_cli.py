@@ -303,6 +303,12 @@ def test_only_a_run_without_help_is_a_pass(
     assert result.exit_code == 1, result.output  # one case was not measured
     run_dir = next(cli_out_dir.glob("run-*"))
     rows = [json.loads(line) for line in (run_dir / "results.jsonl").read_text().splitlines()]
+    assert [(row["case_id"], row["score"]) for row in rows] == [
+        ("alone", 1.0),
+        ("helped", 0.0),
+        ("missed", 0.0),
+        ("unsure", 0.0),
+    ]
     assert [(row["operator_answer"], row["passed"], bool(row["error"])) for row in rows] == [
         ("yes_without_help", True, False),
         ("yes_with_help", False, False),
@@ -310,6 +316,7 @@ def test_only_a_run_without_help_is_a_pass(
         ("couldnt_tell", False, True),
     ]
     summary = json.loads((run_dir / "summary.json").read_text())
+    assert summary["mean_score"] == 1 / 3
     assert (summary["pass_rate"], summary["helped"], summary["unknown"]) == (1 / 3, 1, 1)
     assert "helped 1 | couldn't tell 1" in result.output
 
@@ -322,7 +329,7 @@ def test_only_a_run_without_help_is_a_pass(
 def test_a_score_cannot_outvote_the_operator(
     combine: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr("builtins.input", lambda question: "n")
+    monkeypatch.setattr("builtins.input", lambda question="": "n")
     case = EvalCase(
         id="cup",
         inputs="?",

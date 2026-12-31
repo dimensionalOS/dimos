@@ -17,6 +17,8 @@ import pty
 import select
 import signal
 import subprocess
+import sys
+import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -32,35 +34,127 @@ def environment(**kwargs):
     return HardwareEnvironment(blueprint=["xarm-grasp"], task="pick the cup", **kwargs)
 
 
-@pytest.mark.parametrize("reply", ["n", "y n"])
-def test_robot_does_not_start_until_the_operator_confirms(mocker, reply):
-    prompts = []
-    mocker.patch("builtins.input", side_effect=lambda text: prompts.append(text) or reply)
-    launch = mocker.patch.object(LiveEnvironment, "start")
+@pytest.fixture
+def launch(mocker):
+    return mocker.patch.object(LiveEnvironment, "start")
+
+
+@pytest.mark.parametrize("reply", ["n", "y n", "y", "yes please", ""])
+def test_robot_does_not_start_until_the_operator_confirms(mocker, launch, reply):
+    ask = mocker.patch("dimos.evals.environments.hardware.ask", return_value=reply)
 
     with pytest.raises(RuntimeError, match="did not confirm"):
         environment().start(())
 
-    assert "pick the cup" in prompts[0]
+    assert "pick the cup" in ask.call_args.args[0]
     launch.assert_not_called()
 
 
-def test_a_key_typed_before_the_question_does_not_answer_it(mocker):
-    """The operator types a yes while the robot still moves, and a no once asked."""
-    launch = mocker.patch.object(LiveEnvironment, "start")
-    keyboard, terminal = pty.openpty()
-    with os.fdopen(keyboard, "wb", 0) as operator, os.fdopen(terminal) as stdin:
-        mocker.patch("sys.stdin", stdin)
-        mocker.patch("sys.stdout").write.side_effect = lambda question: operator.write(b"n\n")
+@pytest.fixture
+def terminal(monkeypatch):
+    """Delay delivery of the buffered question until the PTY echoes the early keys."""
+    keyboard, slave = pty.openpty()
+    with (
+        os.fdopen(keyboard, "r+b", 0) as operator,
+        os.fdopen(slave) as stdin,
+        os.fdopen(os.dup(slave), "w", buffering=4096) as stdout,
+    ):
+        os.set_blocking(keyboard, False)
+        os.set_blocking(slave, False)
+        write = stdout.buffer.raw.write
+        readline = stdin.readline
 
-        operator.write(b"a\n")
-        select.select([stdin], [], [])
-        assert human("pick the cup")(MagicMock()) == OperatorAnswer.NO
+        def respond(prompt, *, before=b"", during=b"", reply=b"n\n"):
+            deadline = time.monotonic() + 2
+            visible = b""
 
-        operator.write(b"y\n")
-        select.select([stdin], [], [])
-        with pytest.raises(RuntimeError, match="did not confirm"):
-            environment().start(())
+            def wait_for(stream):
+                remaining = deadline - time.monotonic()
+                assert remaining > 0 and select.select([stream], [], [], remaining)[0], (
+                    f"Timed out waiting for {stream} during {prompt!r}"
+                )
+
+            def expect(text):
+                seen = b""
+                while text not in seen:
+                    wait_for(operator)
+                    chunk = operator.read(4096)
+                    assert chunk
+                    seen += chunk.replace(b"\r", b"")
+
+            def type_keys(keys):
+                if keys:
+                    assert operator.write(keys) == len(keys)
+                    expect(keys)  # Even an incomplete line must have reached the terminal.
+                    if keys.endswith(b"\n"):
+                        wait_for(stdin)
+
+            def deliver_question(data):
+                nonlocal visible
+                type_keys(during)
+                size = write(data)
+                assert size == len(data)
+                expect(bytes(data))
+                visible += bytes(data)
+                return size
+
+            def read_reply():
+                assert prompt in visible
+                type_keys(reply)
+                return readline()
+
+            monkeypatch.setattr("sys.stdin", stdin)
+            monkeypatch.setattr("sys.stdout", stdout)
+            monkeypatch.setattr(stdout.buffer.raw, "write", deliver_question)
+            monkeypatch.setattr(stdin, "readline", read_reply)
+            type_keys(before)
+
+        yield respond
+
+
+@pytest.mark.parametrize(
+    ("before", "during", "reply"),
+    [
+        (b"y\n", b"", b"n\n"),
+        (b"yes\n", b"", b"n\n"),
+        (b"", b"yes\n", b"n\n"),
+        (b"ye", b"s\n", b"n\n"),
+        (b"not read", b"y\n", b"n\n"),
+        (b"not ", b"", b"yes\n"),
+        (b"", b"ye", b"s\n"),
+    ],
+)
+def test_a_key_typed_before_the_question_does_not_answer_it(
+    terminal, launch, before, during, reply
+):
+    terminal(b"area clear?", before=before, during=during, reply=reply)
+
+    with pytest.raises(RuntimeError, match="did not confirm"):
+        environment().start(())
+    launch.assert_not_called()
+
+
+def test_a_suffix_buffered_by_stdin_cannot_start_the_robot(terminal, launch):
+    terminal(b"area clear?", before=b"not yes\n")
+    assert sys.stdin.read(4) == "not "  # Leave the rest of this line in Python's buffer.
+
+    with pytest.raises(RuntimeError, match="did not confirm"):
+        environment().start(())
+    launch.assert_not_called()
+
+
+def test_a_fresh_yes_starts_the_robot_once(terminal, launch):
+    terminal(b"area clear?", before=b"n\n", reply=b"yes\n")
+
+    assert environment().start((), requires_mcp=True) is launch.return_value
+    launch.assert_called_once_with((), requires_mcp=True)
+
+
+@pytest.mark.parametrize(("before", "during"), [(b"a\n", b""), (b"n/", b"a\n")])
+def test_an_early_answer_cannot_pass_the_task(terminal, launch, before, during):
+    terminal(b"couldn't tell:", before=before, during=during)
+
+    assert human("pick the cup")(MagicMock()) == OperatorAnswer.NO
     launch.assert_not_called()
 
 

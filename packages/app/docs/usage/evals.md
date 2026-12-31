@@ -538,8 +538,9 @@ package for tasks, scene setup and usage; use `--tags <scene>` to select a case.
 run <blueprint> <modules>` without `--simulation`. It needs an operator at an interactive terminal; preflight refuses to start without one.
 
 - Before each case, it shows the task and asks whether the scene is reset and the
-  robot is ready. Anything but `y` or `yes` fails the case without starting the robot. The code
-  never moves the robot to reset it.
+  robot is ready. Wait for the question, then type `yes` to start. Any other reply,
+  including `y`, fails the case without starting the robot. The code never moves the
+  robot to reset it.
 - When the case ends, `stop_tool` (for example the arm's `cancel` skill) halts motion
   in place. There is no move back to home. dimos then stops the way `dimos stop` does
   (`graceful_stop`, on by default for hardware), so every module's `stop()` runs: the Go2
