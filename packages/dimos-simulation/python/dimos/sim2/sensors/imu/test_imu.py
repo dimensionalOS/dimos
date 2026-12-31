@@ -22,12 +22,12 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.conftest import STEP_NS
+from dimos.sim2.constants import PATH
 from dimos.sim2.description import scene_gravity, sensor_gravity
 from dimos.sim2.sensors.imu.modules.imu import ImuConfig, ImuModuleConfig, SimImuModule
 from dimos.sim2.state import (
     LINEAR_ACCELERATION,
     ORIENTATION,
-    PATH,
     body_ids,
     body_names,
     body_rows,

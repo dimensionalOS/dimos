@@ -27,6 +27,7 @@ import sys
 import tempfile
 
 from dimos.constants import CACHE_DIR
+from dimos.sim2.constants import DRIVER_SET_HASH_DIGITS
 
 # Where the Vulkan loader looks for ICD manifests, and glvnd for EGL vendor manifests: their specs' system locations, in their order.
 _ICD_DIRS = (
@@ -102,7 +103,9 @@ def _driver_files(host: dict[str, Path], icd: Path) -> list[Path]:
 
 def _link_dir(files: list[Path]) -> Path:
     """A directory of links to ``files`` under their sonames, made once per set (atomically, for cameras starting together)."""
-    digest = hashlib.sha256("\n".join(f"{f.name}={f}" for f in files).encode()).hexdigest()[:16]
+    digest = hashlib.sha256("\n".join(f"{f.name}={f}" for f in files).encode()).hexdigest()[
+        :DRIVER_SET_HASH_DIGITS
+    ]
     target = CACHE_DIR / "host_vulkan" / digest
     if target.exists():
         return target

@@ -36,6 +36,8 @@ REPORT_DECIMALS = 2
 ID_BYTES = np.dtype(np.int64).itemsize
 # Hex digits of a layer's sha256 that name its cache file: an id's 64 bits (two digits a byte), so two different layers never share one.
 LAYER_FILE_HASH_DIGITS = 2 * ID_BYTES
+# Hex digits of a host driver set's sha256 that name its link folder: the same 64 bits as a layer's cache file, so two different driver sets never share one.
+DRIVER_SET_HASH_DIGITS = LAYER_FILE_HASH_DIGITS
 # A WorldState body row, the wire layout every producer and reader shares: position, xyzw orientation, then linear and angular velocity and acceleration in world axes.
 POSITION = slice(0, 3)
 ORIENTATION = slice(3, 7)
@@ -47,6 +49,10 @@ ANGULAR_ACCELERATION = slice(16, 19)
 WORLD_ID = 0
 # The path a producer gives the world itself, also the root tf frame its bodies are placed in.
 WORLD_PATH = "world"
+# The CborObservation key that names an entity (a CBOR text string), in every complete packet.
+PATH = "path"
+# The world's CborObservation key for its hardware layout: a CBOR list with one [name, body row index, is robot] per body.
+LAYOUT = "hardware_layout"
 # ROS's mark for an IMU with no orientation estimate: the orientation covariance's first element.
 ORIENTATION_NOT_PROVIDED = -1.0
 # Earth's standard gravity in world axes (z up), m/s².
