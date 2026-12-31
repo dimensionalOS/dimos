@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Sequence
 import contextlib
 from pathlib import Path
 import uuid
@@ -39,7 +39,6 @@ from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2._sim2_test_helpers import TOY, device_entity
-from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.sim2.description import compose_usds, scene_revision
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.modules.sim import SimModule
@@ -121,14 +120,12 @@ class Stepped(MujocoBackend):
         self,
         scene: UsdModel,
         simulated: Iterable[SimulatedRobot] = (),
-        *,
-        object_contact_rates: Mapping[str, float] | None = None,
     ) -> None:
         super().__init__()
         self.wall_origin_ns: int | None = None
         self._revision = scene_revision(scene)
         self._sequence = 0
-        self.configure_mounts(list(simulated), object_contact_rates or {})
+        self.configure_mounts(list(simulated))
         self.load(scene, STEP_NS)
 
     def frame(self) -> WorldState:
@@ -456,86 +453,3 @@ def test_a_motor_command_drives_a_servo_with_its_own_gains(robot_model: UsdModel
     assert backend.model.actuator_gainprm[actuator, 0] == 0.05
     assert tuple(backend.model.actuator_biasprm[actuator, 1:3]) == (-0.05, -0.005)
     assert backend.read_joints(("dog/neck",)).position[0] == pytest.approx(0.5, abs=0.02)
-
-
-@pytest.mark.parametrize("selector", ["crate", "cr*", "*"])
-def test_scene_object_contacts_measure_support_independent_of_robot(
-    world: UsdModel, robot_model: UsdModel, selector: str
-) -> None:
-    robots = [SimulatedRobot("dog", robot_model)]
-    with (
-        contextlib.closing(Stepped(world, robots)) as plain,
-        contextlib.closing(Stepped(world, robots, object_contact_rates={selector: 25})) as watched,
-    ):
-        mirror = DeviceState()
-        stamps: set[float] = set()
-        for _ in range(500):
-            plain.advance(1)
-            watched.advance(1)
-            plain.frame()
-            mirror.apply(watched.frame())
-            np.testing.assert_array_equal(watched.data.qpos, plain.data.qpos)
-            np.testing.assert_array_equal(watched.data.qvel, plain.data.qvel)
-            # Sampling contacts works on a scratch copy, so it never disturbs the solver's warm start.
-            np.testing.assert_array_equal(watched.data.qacc_warmstart, plain.data.qacc_warmstart)
-            crate = device_entity(mirror, "crate")
-            assert crate is not None
-            snapshot = ContactSnapshot.model_validate(crate.cbor[CONTACT_STATE])
-            assert snapshot.entity == "crate"
-            stamps.add(snapshot.ts)
-        # 25 Hz over a second of steps, deadlines on the 40 ms grid from 0 s to 1 s inclusive.
-        assert len(stamps) == 26
-        assert all(prop.key != CONTACT_STATE for prop in plain.frame().cbor_observations)
-        # The 20 cm crate drops from its initial 50 cm centre height onto the floor.
-        assert snapshot.pose[2] == pytest.approx(0.1, abs=0.005)
-        assert (
-            sum(c.normal_force_n for c in snapshot.contacts if "world" in (c.body_a, c.body_b)) > 1
-        )
-        assert all("dog" not in c.body_a + c.body_b for c in snapshot.contacts)
-        # Contacts name bodies as the WorldState does, so a reader can match them to its rows.
-        assert {name for c in snapshot.contacts for name in (c.body_a, c.body_b)} <= {
-            *watched.body_ids,
-            "world",
-        }
-        crate_height = (
-            watched.model.jnt_qposadr[
-                watched.model.body_jntadr[watched.model.body("/scene/Geometry/crate").id]
-            ]
-            + 2
-        )
-        watched.data.qpos[crate_height] += 1
-        watched.advance(20)
-        mirror.apply(watched.frame())
-        crate = device_entity(mirror, "crate")
-        assert crate is not None
-        lifted = ContactSnapshot.model_validate(crate.cbor[CONTACT_STATE])
-        assert lifted.ts > snapshot.ts and lifted.contacts == ()
-
-
-@pytest.mark.parametrize(
-    "name,rate",
-    [
-        ("missing", 20),
-        ("dog", 20),
-        ("d*", 20),
-        ("crate", 0),
-        ("crate", 501),
-        ("crate", float("nan")),
-    ],
-)
-def test_scene_contacts_reject_unknown_entity_or_unsupported_rate(
-    world: UsdModel, robot_model: UsdModel, name: str, rate: float
-) -> None:
-    with pytest.raises(ValueError, match="contact"):
-        Stepped(world, [SimulatedRobot("dog", robot_model)], object_contact_rates={name: rate})
-
-
-def test_contact_groups_cannot_assign_the_same_object_twice(
-    world: UsdModel, robot_model: UsdModel
-) -> None:
-    with pytest.raises(ValueError, match="Overlapping contact rate selectors for 'crate'"):
-        Stepped(
-            world,
-            [SimulatedRobot("dog", robot_model)],
-            object_contact_rates={"crate": 10, "cr*": 20},
-        )

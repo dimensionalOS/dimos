@@ -37,6 +37,8 @@ from dimos.sim2.state import (
     PATH,
     WORLD_ID,
     WORLD_PATH,
+    StateCacheConfig,
+    StateCaches,
     WorldMirror,
     body_ids,
     body_rows,
@@ -65,12 +67,13 @@ class Entity:
 class DeviceState:
     """A read-only projection of body poses and properties for mounted sensors."""
 
-    def __init__(self) -> None:
+    def __init__(self, caches: StateCacheConfig | None = None) -> None:
         self.lock = RLock()
+        self._caches = StateCaches(caches)
         self.ts = 0
         self.entities: dict[int, Entity] = {}
         self.ids: dict[str, int] = {}
-        self._mirrored = WorldMirror()
+        self._mirrored = WorldMirror(caches=self._caches)
         self._listeners: list[Callable[[DeviceState], None]] = []
         self._body_indices: dict[int, int] = {}
         self._owners: dict[int, int] = {}
@@ -79,7 +82,7 @@ class DeviceState:
         self._last: dict[tuple[int, str], bytes] = {}
 
     def subscribe(self, stream: Any, snapshot: Callable[[], WorldState]) -> Callable[[], None]:
-        self._mirrored = WorldMirror(snapshot)
+        self._mirrored = WorldMirror(snapshot, self._caches)
         unsubscribe: Callable[[], None] = stream.subscribe(self.apply)
         return unsubscribe
 
@@ -113,7 +116,7 @@ class DeviceState:
             layout = props.pop((WORLD_ID, LAYOUT), None)
             if layout is None:
                 # A producer that sends no layout marks no robot, so each body is its own entity.
-                paths = entity_paths(packet)
+                paths = entity_paths(packet, self._caches)
                 layout = cbor2.dumps(
                     [[paths[body], row, False] for row, body in enumerate(body_ids(packet))]
                 )
