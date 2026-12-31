@@ -645,7 +645,7 @@ def _side(row: dict[str, Any], *, repeated: bool = False, saved_loss: bool = Fal
             problem = f"its recording {'is gone' if gone else 'cannot be read'}: {path}"
             # A saved grade can show a loss, never a gain. A tracking failure also scores zero.
             human = answer and (gone or isinstance(error, ModuleNotFoundError))
-            scored = gone and (row["passed"] or row["score"] > 0)
+            scored = gone and not zero
             if saved_loss and not side.fix and (human or scored):
                 return _Side(side.outcome, side.said, gap=problem)
             said = side.said if side.fix else "not measured"

@@ -639,12 +639,25 @@ def test_a_gone_recording_cannot_confirm_a_miss_or_a_fix(evaluate, record) -> No
         _edit(before, graded_bodies=["wrench"])
         assert f"{says} {problem}: {missed}" in told(before, after)
         _edit(before, graded_bodies=[])  # an unrelated scorer
-        assert told(after, before)[1] == "could not be measured: 1"
+        gone = problem == "is gone"  # that scorer needed no reading, so its miss counts
+        assert told(after, before)[1] == ("broke: 1" if gone else "could not be measured: 1")
 
     # The scorer saved a pass before that recording was deleted. The new miss has readings.
     broken = evaluate(wrench=(hung_tool, record(_wrench(0.018))))
     lines = told(after, broken)
     assert lines[1] == "broke: 1" and f"Earlier run: its recording is gone: {passed}" in lines
+
+
+def test_a_wrong_text_answer_counts_when_its_recording_is_gone(evaluate, record) -> None:
+    first, last = record(_cube(0.0)), record(_cube(0.0))
+    before = evaluate(True, text=(lambda o: float(o.trajectory.final_answer == "done"), first))
+    after = evaluate(True, text=(lambda o: float(o.trajectory.final_answer == "yes"), last))
+    row = json.loads((after / "results.jsonl").read_text())
+    assert (row["final_answer"], row["score"], row["graded_bodies"]) == ("done", 0.0, [])
+    last.rename(last.with_suffix(".moved"))
+    lines = told(before, after)
+    assert "Not yet: 1 broke, but the setup could not be checked." in lines[0]
+    assert f"Later run: its recording is gone: {last}" in lines
 
 
 @pytest.mark.parametrize("grade", [OperatorAnswer.NO, 0.4])
