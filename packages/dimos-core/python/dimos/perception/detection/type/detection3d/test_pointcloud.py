@@ -20,7 +20,7 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
-from dimos.perception.detection.type.detection2d.bbox import Detection2DBBox
+from dimos.perception.detection.type.detection2d.bbox import Bbox, Detection2DBBox
 from dimos.perception.detection.type.detection2d.imageDetections2D import ImageDetections2D
 from dimos.perception.detection.type.detection2d.seg import Detection2DSeg
 from dimos.perception.detection.type.detection3d.imageDetections3DPC import ImageDetections3DPC
@@ -112,6 +112,41 @@ def test_project_cloud_empty() -> None:
     world_points, pixels = Detection3DPC.project_cloud(cloud, CAMERA_INFO, Transform.identity())
 
     assert len(world_points) == len(pixels) == 0
+
+
+@pytest.mark.parametrize(
+    ("bbox", "crop"),
+    [
+        ((10, 10, 30, 30), (10, 10, 30, 30)),
+        ((636.75, 0.5, 640, 3.75), (636, 0, 640, 3)),
+        ((-2.5, 477.75, 3.75, 482.5), (0, 477, 3, 480)),
+        ((-5, 0, -2, 3), (0, 0, 0, 3)),
+    ],
+    ids=["interior", "fractional", "clipped", "outside"],
+)
+def test_from_depth_uses_only_the_cropped_pixels(
+    bbox: Bbox, crop: tuple[int, int, int, int]
+) -> None:
+    image = _image()
+    det = Detection2DBBox(bbox, 1, 0, 0.9, "cup", image.ts, image)
+    data = np.full(image.shape[:2], 2.05, dtype=np.float32)
+    depth = Image(data, format=ImageFormat.DEPTH, ts=image.ts)
+    left, top, right, bottom = crop
+    foreground = data[top:bottom, left:right]
+    foreground[:] = 2.0
+
+    lifted = Detection3DPC.from_depth(det, depth, CAMERA_INFO, Transform.identity(), filters=[])
+    if not foreground.size:
+        assert lifted is None
+        return
+    assert lifted is not None
+    points, _ = lifted.pointcloud.as_numpy()
+    assert len(points) == foreground.size
+    np.testing.assert_allclose(points[:, 2], 2.0)
+
+    # A neighbor's depth alone must not create a detection.
+    foreground[:] = 0
+    assert Detection3DPC.from_depth(det, depth, CAMERA_INFO, Transform.identity(), []) is None
 
 
 def test_from_2d_splat() -> None:
