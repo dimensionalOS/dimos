@@ -30,6 +30,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.geometry.optical import build_optical_scene
 from dimos.sim2.geometry.query import MujocoGeometry
+from dimos.sim2.physics.mujoco import XYZW_FROM_WXYZ
 from dimos.sim2.sensors.lidar.constants import SPACE_DIMENSIONS, TRIANGLE_CORNERS
 from dimos.simulation.sim_world.body import COLLISION_GROUP, SCENE_VISUAL_GROUP
 from dimos.utils.logging_config import setup_logger
@@ -320,7 +321,7 @@ def export_scene_cache(
     moving_body = np.where(model.body_weldid[shape_bodies] != 0, shape_bodies, 0)
     # A moving shape's offset is body-local (geom_pos/geom_quat); a static one's is the world pose mj_kinematics put it at.
     local_pos = model.geom_pos[shapes]
-    local_mat = _matrices(model.geom_quat[shapes][:, [1, 2, 3, 0]])
+    local_mat = _matrices(model.geom_quat[shapes][:, XYZW_FROM_WXYZ])
     world_pos = data.geom_xpos[shapes]
     world_mat = data.geom_xmat[shapes].reshape(-1, SPACE_DIMENSIONS, SPACE_DIMENSIONS)
 

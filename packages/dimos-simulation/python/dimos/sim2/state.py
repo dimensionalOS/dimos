@@ -186,6 +186,11 @@ def entity_paths(state: WorldState, caches: StateCaches | None = None) -> dict[i
     }
 
 
+def entity_ids(state: WorldState) -> dict[str, int]:
+    """Each named entity's path -> its id."""
+    return {path: entity for entity, path in entity_paths(state).items()}
+
+
 def _named(ids: Iterable[int], paths: dict[int, str]) -> list[str]:
     try:
         return [paths[entity] for entity in ids]

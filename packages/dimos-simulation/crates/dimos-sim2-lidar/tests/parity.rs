@@ -44,6 +44,30 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// The Airy's beam table, as sim2's lidar module sends it (airy_pattern_fields()).
+#[derive(Deserialize)]
+struct AiryBeams {
+    airy_elevation: Vec<f64>,
+    airy_azimuth_offset: Vec<f64>,
+    airy_azimuth_steps: i64,
+    airy_frame_rate: f64,
+}
+
+fn airy(keep_every: i64) -> AiryScan {
+    let beams: AiryBeams =
+        serde_json::from_str(&std::fs::read_to_string(fixture("airy_beams.json")).unwrap())
+            .unwrap();
+    AiryScan {
+        keep_every,
+        elevation: beams.airy_elevation,
+        azimuth_offset: beams.airy_azimuth_offset,
+        azimuth_steps: beams.airy_azimuth_steps,
+        frame_rate: beams.airy_frame_rate,
+    }
+    .validated()
+    .unwrap()
+}
+
 fn f32_at(data: &[u8], offset: usize) -> f32 {
     f32::from_le_bytes(data[offset..offset + 4].try_into().unwrap())
 }
@@ -71,9 +95,7 @@ fn the_native_sweep_matches_the_python_sweep_for_a_static_world_state() {
         max_pose_gap_ns: 10_000_000,
         publish_truth: false,
     };
-    let pattern = Box::new(AiryScan {
-        keep_every: case.keep_every,
-    });
+    let pattern = Box::new(airy(case.keep_every));
     let mut sweep = LidarSweep::new(config, pattern, case.step_ns).unwrap();
     let mut native = None;
     for sequence in 0..case.sequences {
