@@ -56,6 +56,7 @@ struct Config {
     /// usdcam's cache cap, GB; 0 keeps usdcam's own default: raise it for a cache that keeps getting evicted and rebuilt.
     cache_max_gb: f64,
     /// ROS's CameraInfo name for this lens's distortion ("plumb_bob" or "equidistant"/fisheye); unknown names draw a plain pinhole.
+    #[validate(length(min = 1))]
     distortion_model: String,
     /// This lens's distortion coefficients, in `distortion_model`'s order; empty draws a plain pinhole.
     distortion: Vec<f64>,
@@ -73,6 +74,7 @@ struct Config {
     h264_low_latency: bool,
     h264_peak_bitrate_ratio: f64,
     /// Frames that may wait between drawing and encoding; raise it if the encoder stalls.
+    #[validate(range(min = 1))]
     queued_frames: i64,
 }
 
@@ -315,11 +317,7 @@ fn render_worker(
             },
             height: config.height as i32,
             width: config.width as i32,
-            distortion_model: if config.distortion_model.is_empty() {
-                "plumb_bob".into()
-            } else {
-                config.distortion_model.clone()
-            },
+            distortion_model: config.distortion_model.clone(),
             D: config.distortion.clone(),
             K: [
                 config.fx, 0.0, config.cx, 0.0, config.fy, config.cy, 0.0, 0.0, 1.0,
