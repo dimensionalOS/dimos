@@ -67,7 +67,6 @@ from dimos.robot.deeprobotics.m20.sim2.sensors.modules.cameras import (
     camera_mount_frame,
     m20_camera,
 )
-from dimos.robot.deeprobotics.m20.sim2.sensors.modules.lidar_render import M20LidarRenderModule
 from dimos.robot.deeprobotics.m20.sim2.sensors.modules.yesense import M20YesenseImuSim
 from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.devices import SIM_STREAMS, on_mount
@@ -272,25 +271,20 @@ def m20_twins(
     )
 
 
-def _airys(spawn: Mount) -> ChoiceAtom:
-    """Both Airy twins on ``spawn`` and what casts their sweeps: the Python M20LidarRenderModule (python, the default) or one sim2_lidar native module a twin (native, which has no reflectivity falloff yet)."""
+def _airys(spawn: Mount) -> Blueprint:
+    """Both Airy twins on ``spawn``, each casting its own sweep with a sim2_lidar native module: no PyO3, Embree casts, the real Airy's reflectivity falloff not yet ported (a native cloud keeps a few more far/grazing hits than the real Airy would)."""
     links = _m20_links(spawn)
     sensor = M20AirySimConfig.model_validate({}).sensor
 
-    def twin(mount: Mount, native: bool) -> Blueprint:
+    def twin(mount: Mount) -> Blueprint:
         streams = [
             (M20AirySim, "imu", "lidar_imu"),
             # A cloud of world truth, which the real Airy has no stream for: left unwired.
             (M20AirySim, "pointcloud", f"_{mount.name}_truth"),
         ]
         airy = M20AirySim.blueprint(
-            attached_to=mount.name,
-            excluded_links=links,
-            motion_hz=AIRY_MOTION_HZ,
-            **({"renderer_name": None} if native else {}),
+            attached_to=mount.name, excluded_links=links, motion_hz=AIRY_MOTION_HZ
         )
-        if not native:
-            return on_mount(airy.remappings(streams), mount, shared={"lidar", "lidar_imu"})
         # The twin keeps its body and IMU; its lidar stream is the native module's.
         caster = Sim2LidarNative.blueprint(
             lidar_frame=f"{spawn.name}/{mount.name}/{sensor.frame_id}",
@@ -301,7 +295,7 @@ def _airys(spawn: Mount) -> ChoiceAtom:
             keep_every=M20AirySimConfig.model_fields["keep_every"].default,
             sim_step_ns=_SIM_WORLD_STEP_NS,
             excluded_bodies=links,
-            # AicLoop's scene builds only colliders (its ground is a heightfield), as M20LidarRenderConfig.collider_cast also sets.
+            # AicLoop's scene builds only colliders (its ground is a heightfield), as the real Airy's cast group matches.
             collider_cast=True,
         ).remappings(
             [
@@ -309,32 +303,14 @@ def _airys(spawn: Mount) -> ChoiceAtom:
                 (Sim2LidarNative, "pointcloud", f"_{mount.name}_native_truth"),
             ]
         )
-        streams.append((M20AirySim, "lidar", f"_{mount.name}_python_lidar"))
         return on_mount(
             autoconnect(airy.remappings(streams), caster), mount, shared={"lidar", "lidar_imu"}
         )
 
     # The twins' streams the robot and the simulator share (namespace() refuses a name no twin has).
     shared = {"lidar", "lidar_imu", "observations", "tf_static"}
-    return ChoiceAtom(
-        name="M20Lidar",
-        default="python",
-        choices={
-            "python": autoconnect(
-                autoconnect(*(twin(mount, False) for mount in LIDAR_MOUNTS)).namespace(
-                    spawn.name, shared=shared
-                ),
-                # One renderer casts both Airys' sweeps on one copy of the scene, publishing on each twin's own lidar stream.
-                M20LidarRenderModule.blueprint(
-                    lidars=tuple(
-                        f"{spawn.name}/{mount.name}/{M20AirySim.name}" for mount in LIDAR_MOUNTS
-                    )
-                ),
-            ),
-            "native": autoconnect(*(twin(mount, True) for mount in LIDAR_MOUNTS)).namespace(
-                spawn.name, shared=shared
-            ),
-        },
+    return autoconnect(*(twin(mount) for mount in LIDAR_MOUNTS)).namespace(
+        spawn.name, shared=shared
     )
 
 

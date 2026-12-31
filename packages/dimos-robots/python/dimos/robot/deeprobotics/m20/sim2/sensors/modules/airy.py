@@ -56,8 +56,8 @@ from dimos.simulation.sensors.airy.lidar import RETURNS
 class M20AirySimConfig(LidarDeviceConfig):
     """Its sensor is the Airy, from these fields when none is given."""
 
-    # The M20LidarRenderModule that casts its sweeps (with the other Airy's, on one scene).
-    renderer_name: str | None = "M20LidarRenderModule"
+    # No Python renderer: a sim2_lidar native module casts this twin's own sweep.
+    renderer_name: str | None = None
     # Every keep_every-th azimuth step is cast, decimated at the source (2 keeps CudaLaptop's sim at real time: each Airy's Embree cast takes ~25 ms of its 100 ms sweep); the kept steps move each sweep, so every azimuth is cast within keep_every sweeps.
     keep_every: int = Field(default=2, ge=1)
     # Links that cast no return (the robot's own body, which dimSLAM cuts from a real sweep).
@@ -96,7 +96,7 @@ class M20AirySimConfig(LidarDeviceConfig):
 
 
 class M20AirySim(SimLidarDevice):
-    """An Airy twin: ``lidar`` (its sweeps, which the M20LidarRenderModule casts) and ``imu`` (its IMU, in the lidar's frame), as ``Airy`` publishes them."""
+    """An Airy twin: ``lidar`` (its sweeps, cast by its own sim2_lidar native module) and ``imu`` (its IMU, in the lidar's frame), as ``Airy`` publishes them."""
 
     _simulation: SimModule
     config: M20AirySimConfig

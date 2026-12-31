@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""dimos-sim2-lidar as a NativeModule: a Rust WorldMirror kept from the changes stream, the same sweep schedule and sampling as SimLidarModule, cast with no PyO3. Behind a blueprint choice beside the Python lidar path (see m20_sim2.py's M20LidarBackend) until it is verified to match the production scene."""
+"""dimos-sim2-lidar as a NativeModule: a Rust WorldMirror kept from the changes stream, the same sweep schedule and sampling as SimLidarModule, cast with no PyO3."""
 
 from typing import Any
 

@@ -54,7 +54,6 @@ all_modules: dict[str, str] = {
     "m20-controller-sim": "dimos.robot.deeprobotics.m20.sim2.modules.controller.M20ControllerSim",
     "m20-ctrl-mcu": "dimos.robot.deeprobotics.m20.ctrlmcu.module.M20CtrlMcu",
     "m20-dock-detector": "dimos.robot.deeprobotics.m20.controller.dock_detector.M20DockDetector",
-    "m20-lidar-render-module": "dimos.robot.deeprobotics.m20.sim2.sensors.modules.lidar_render.M20LidarRenderModule",
     "m20-standing-joint-state": "dimos.robot.deeprobotics.m20.model.M20StandingJointState",
     "m20-yesense-imu-sim": "dimos.robot.deeprobotics.m20.sim2.sensors.modules.yesense.M20YesenseImuSim",
     "mid360-realsense-recorder": "dimos.robot.assembly.mid360_realsense_30.Mid360RealsenseRecorder",

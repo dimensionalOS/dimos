@@ -30,7 +30,6 @@ from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
 from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.mid360 import Mid360Scan
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
-from dimos.sim2.sensors.lidar.modules.render_module import LidarRenderModule
 from dimos.sim2.sensors.lidar.raycasters import lidar_render, native
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import (
     GpuLidarConfig,
@@ -256,14 +255,6 @@ class _DownwardAiry(AiryScan):
         return directions * [1.0, 1.0, -1.0], offsets, lines
 
 
-class _Recorder:
-    def __init__(self) -> None:
-        self.messages: list = []
-
-    def publish(self, message: PointCloud2) -> None:
-        self.messages.append(message)
-
-
 @pytest.mark.self_hosted  # MuJoCo's native USD importer and a GPU with ray queries.
 def test_the_gpu_renderer_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves(world, poses):
     sensor = LidarConfig(
@@ -274,9 +265,9 @@ def test_the_gpu_renderer_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves
         max_range=100.0,
         publish_truth=False,
     )
-    gpu = LidarRenderModule(lidars=("lidar",), lidar_backend="gpu", sim_step_ns=STEP_NS)
-    sent = _Recorder()
-    gpu.add_lidar(sensor, sent, _Recorder(), "lidar")
+    gpu = SimLidarModule(
+        scene=world, usd=world, sensor=sensor, lidar_backend="gpu", sim_step_ns=STEP_NS
+    )
     cpu = SimLidarModule(
         scene=world, usd=world, sensor=sensor, raycaster=RaySceneRaycaster, sim_step_ns=STEP_NS
     )
@@ -284,10 +275,9 @@ def test_the_gpu_renderer_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves
     for module in modules:
         module.build()
         module.open_sensor(world)
-    assert gpu.statistics()["gpu_lidars"] == 1
     try:
         # The sensor slides along x through the sweep, 2 ms a sample, as sim2's motion test moves it.
-        cpu_scan = None
+        gpu_scan = cpu_scan = None
         for tick in range(51):
             sample = poses(tick * 2_000_000)
             sample.timestamp = unix_time(4_000_000_000 + tick * 5_000_000)
@@ -297,17 +287,17 @@ def test_the_gpu_renderer_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves
             sample = world_state(
                 sample, body_ids(sample), rows, joint_ids(sample), joints, properties
             )
-            gpu.acquire(sample, latest=True)
-            scan = cpu.measure(sample)
-            if scan is not None:
-                cpu_scan = scan[0]
+            gscan = gpu.measure(sample)
+            if gscan is not None:
+                gpu_scan = gscan[0]
+            cscan = cpu.measure(sample)
+            if cscan is not None:
+                cpu_scan = cscan[0]
     finally:
         for module in modules:
             module.close_sensor()
             module.dispose()
-    (gpu_scan,) = sent.messages
-    assert cpu_scan is not None
-    assert isinstance(gpu_scan, PackedPointCloud2)
+    assert cpu_scan is not None and gpu_scan is not None
     assert gpu_scan.frame_id == cpu_scan.frame_id and gpu_scan.ts == cpu_scan.ts
     assert len(cpu_scan.points_f32()) // 3 > 1000
     keys = [
@@ -473,14 +463,10 @@ def test_arm_linux_has_no_embree_so_auto_moves_on(mocker):
 
 
 def test_auto_probes_once_in_module_build(mocker):
-    renderer = LidarRenderModule(lidars=("lidar",), lidar_backend="auto")
-    try:
-        probe = mocker.patch.object(
-            lidar_render, "gpu_ray_scene_native", side_effect=RuntimeError("workgroup too large")
-        )
-        load = mocker.patch.object(lidar_render, "ray_scene_native")
-        renderer.build()
-        probe.assert_called_once()
-        load.assert_called_once()
-    finally:
-        renderer.dispose()
+    probe = mocker.patch.object(
+        lidar_render, "gpu_ray_scene_native", side_effect=RuntimeError("workgroup too large")
+    )
+    load = mocker.patch.object(lidar_render, "ray_scene_native")
+    lidar_render.RaycastConfig(lidar_backend="auto").prepare_raycaster()
+    probe.assert_called_once()
+    load.assert_called_once()
