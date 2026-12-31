@@ -395,10 +395,10 @@ class Image(Timestamped):
         img_height, img_width = self.data.shape[:2]
 
         # Clamp the crop region to image bounds
-        x = max(0, min(x, img_width))
-        y = max(0, min(y, img_height))
-        x_end = min(x + width, img_width)
-        y_end = min(y + height, img_height)
+        x_end = max(0, min(x + width, img_width))
+        y_end = max(0, min(y + height, img_height))
+        x = max(0, x)
+        y = max(0, y)
 
         # Perform the crop using array slicing
         if self.data.ndim == 2:
@@ -410,14 +410,17 @@ class Image(Timestamped):
 
     @property
     def brightness(self) -> float:
-        """Return mean brightness in [0, 1].
+        """Return mean brightness in [0, 1], excluding the alpha channel.
 
         Strides to ~256px on the long edge first — ~O(N/step²) cheaper than
         reading every pixel, and the mean converges quickly (CLT).
         """
         max_val = 65535.0 if self.format in (ImageFormat.GRAY16, ImageFormat.DEPTH16) else 255.0
         step = max(1, max(self.data.shape[:2]) // 256)
-        return float(self.data[::step, ::step].mean() / max_val)
+        sample = self.data[::step, ::step]
+        if self.format in (ImageFormat.RGBA, ImageFormat.BGRA):
+            sample = sample[..., :3]
+        return float(sample.mean() / max_val)
 
     @property
     def sharpness(self) -> float:

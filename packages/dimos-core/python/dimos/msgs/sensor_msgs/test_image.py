@@ -57,6 +57,15 @@ def test_rgb_bgr_conversion(img: Image) -> None:
     assert rgb.to_bgr() == img
 
 
+@pytest.mark.parametrize("image_format", [ImageFormat.RGBA, ImageFormat.BGRA])
+def test_brightness_ignores_alpha(image_format: ImageFormat) -> None:
+    pixels = np.array([[[0, 0, 0, 255]]], dtype=np.uint8)
+    assert Image(pixels, format=image_format).brightness == 0.0
+
+    pixels[0, 0] = [30, 60, 90, 128]
+    assert Image(pixels, format=image_format).brightness == pytest.approx(60 / 255)
+
+
 def test_opencv_conversion(img: Image) -> None:
     ocv = img.to_opencv()
     decoded_img = Image.from_opencv(ocv)
@@ -105,3 +114,11 @@ def test_jpeg_bytes_do_not_depend_on_the_pixel_layout(img: Image) -> None:
     rgba = Image(data=np.zeros((4, 6, 4), dtype=np.uint8), format=ImageFormat.RGBA)
     with pytest.warns(UserWarning):
         assert rgba.to_jpeg_bytes()[:2] == b"\xff\xd8"  # converts through to_rgb()
+
+
+def test_crop_clips_the_requested_rectangle() -> None:
+    data = np.arange(48, dtype=np.uint8).reshape(6, 8)
+    image = Image(data=data, format=ImageFormat.GRAY)
+
+    np.testing.assert_array_equal(image.crop(-2, -1, 5, 3).data, data[:2, :3])
+    assert image.crop(-5, -4, 2, 2).data.size == 0
