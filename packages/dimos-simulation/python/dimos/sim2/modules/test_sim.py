@@ -281,17 +281,17 @@ def test_a_very_slow_world_answers_requests_without_waiting_for_a_step(make_sim)
     sim = make_sim(wall_time=True, speed=1e-9)
     start = sim.snapshot()
     placed = sim.place("world/world/box_mount/box/box", (0.2, 0.2, 0.4, 0, 0, 0, 1))
-    assert placed.header.sequence == start.header.sequence
-    assert sim.inspect().header.sequence == start.header.sequence
+    assert placed.sequence == start.sequence
+    assert sim.inspect().sequence == start.sequence
     # The fixture's teardown stops it, which a sleeping wall-time loop must also wake for.
 
 
 def test_a_request_never_makes_a_paced_world_step_early(make_sim):
     # A step every ~12 days on its own paced clock: a request may wake the loop but never takes a step.
     sim = make_sim(dt_ns=10**15, observation_hz=1e-7)
-    start = sim.inspect().header.sequence
+    start = sim.inspect().sequence
     for _ in range(5):
-        assert sim.inspect().header.sequence == start
+        assert sim.inspect().sequence == start
 
 
 def started_on_virtual_time(world, mocker, now_ns, read_wall_clock=None, **settings):
@@ -309,7 +309,7 @@ def started_on_virtual_time(world, mocker, now_ns, read_wall_clock=None, **setti
     mocker.patch.object(sim, "epoch")
     published: Queue[int] = Queue()
     observations = mocker.patch.object(sim, "observations")
-    observations.publish.side_effect = lambda state: published.put(state.header.time_ns)
+    observations.publish.side_effect = lambda state: published.put(measured_ns(state))
     return sim, published
 
 
