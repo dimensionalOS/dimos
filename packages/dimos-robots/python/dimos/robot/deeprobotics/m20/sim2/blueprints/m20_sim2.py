@@ -42,11 +42,7 @@ from dimos.navigation.local_planner.native import LocalPlannerNative
 from dimos.navigation.trajectory_follower.native import TrajectoryFollowerNative
 from dimos.orchestration.orchestrator import Orchestrator
 from dimos.robot.deeprobotics.m20 import constants
-from dimos.robot.deeprobotics.m20.blueprints.m20_shared import (
-    m20_dim_slam,
-    m20_nav_stack,
-    m20_relocalization,
-)
+from dimos.robot.deeprobotics.m20.blueprints import m20 as real
 from dimos.robot.deeprobotics.m20.sim2.battery import SimBatteryConfig
 from dimos.robot.deeprobotics.m20.sim2.blueprints.aic_patrol import PATROL_TOML, AicBatteryConfig
 from dimos.robot.deeprobotics.m20.sim2.constants import AIRY_IMU_HZ, YESENSE_HZ
@@ -209,7 +205,7 @@ def _slam(spawn: Mount) -> ChoiceAtom:
             ).remappings([(SimSlam, "odometry", "slam_odom")]),
             # the real blueprint's dimSLAM and its tuning (the rear Airy's IMU, as on the robot), on the sim's body frame, unpinned, with no body to cut (the Airy twins cast none on it)
             "dimslam": _configured(
-                m20_dim_slam(lidar_frames, lidar_frames[1:], cpus=()),
+                real.m20_dim_slam(lidar_frames, lidar_frames[1:], cpus=()),
                 {
                     DimSlam: {
                         "output_frame_id": f"{spawn.name}/{constants.BASE_FRAME}",
@@ -312,7 +308,7 @@ def m20_sim2_in(
         ),
         # the real blueprint's voxel map, planners and follower and their values, on the sim's body frame; the Airy twins cast only what the ray tracer keeps, so it thins no further
         _configured(
-            m20_nav_stack(
+            real.m20_nav_stack(
                 lidar="deskewed_cloud", pre_trace_subsample=1, odom_frame=constants.MAP_FRAME
             ),
             {
@@ -329,7 +325,7 @@ def m20_sim2_in(
         ),
         # the real blueprint's continuous relocalization and its values against the premap, mapped in the scene's own frame (its root), so the fix world -> premap is world -> scene root: one tf tree
         _configured(
-            m20_relocalization(
+            real.m20_relocalization(
                 "deskewed_cloud",
                 attempt_after_frames=list(_lidar_frames(spawn)),
                 attempt_every_sweeps=relocalization_every_sweeps,
