@@ -14,6 +14,7 @@
 
 """One lidar worker casts every lidar device's sweeps on one copy of the scene and publishes them on the devices' own outputs."""
 
+import sys
 from typing import Any, ClassVar
 
 from reactivex.disposable import Disposable
@@ -43,6 +44,8 @@ class LidarRenderModule(_PoseSensorModule):
     config: LidarRenderConfig
     # How each lidar's sweep is cast (a subclass may cast it another way).
     sweep_type: ClassVar[type[LidarSweep]] = GpuLidarSweep
+    # The GPU sweep compiles Metal shaders, which a forkserver worker can't on macOS.
+    spawn_worker: ClassVar[bool] = sys.platform == "darwin"
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)

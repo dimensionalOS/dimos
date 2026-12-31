@@ -15,6 +15,7 @@
 """Rolling lidar acquisition from pose history and generic ray queries."""
 
 from dataclasses import replace
+import sys
 from typing import Any, ClassVar, cast
 
 from pydantic import model_validator
@@ -109,6 +110,8 @@ class SimLidarModule(_PoseSensorModule, SimHardwareModule):
     config: LidarModuleConfig
     # The sweep this module casts (a subclass may cast it another way).
     sweep_type: ClassVar[type[LidarSweep]] = GpuLidarSweep
+    # The GPU sweep compiles Metal shaders, which a forkserver worker can't on macOS.
+    spawn_worker: ClassVar[bool] = sys.platform == "darwin"
     lidar: Out[PointCloud2]
     # Privileged, truth-registered hits for inspection/mapping without SLAM: never connect this stream to a lidar-inertial estimator.
     pointcloud: Out[PointCloud2]
