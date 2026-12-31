@@ -17,6 +17,9 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import os
+from pathlib import Path
+import sys
 from typing import Any
 
 import numpy as np
@@ -42,6 +45,24 @@ from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
+# Where a Linux host's own Vulkan ICDs and their libraries live, which a nix-built binary cannot see.
+_HOST_VULKAN = (
+    (Path("/usr/share/vulkan/icd.d"), Path("/usr/lib/x86_64-linux-gnu")),
+    (Path("/usr/share/vulkan/icd.d"), Path("/usr/lib/aarch64-linux-gnu")),
+)
+
+
+def host_vulkan_env() -> dict[str, str]:
+    """LD_LIBRARY_PATH for the nix-built sim2_camera to load the host's Vulkan driver: nix's glibc ignores ld.so.cache, and NVIDIA's ICD loads only with the host's own libc and libraries beside it (checked on Ubuntu 26.04). Empty on a Mac or NixOS."""
+    if sys.platform != "linux" or Path("/run/opengl-driver").exists():
+        return {}
+    for icds, libs in _HOST_VULKAN:
+        if any(icds.glob("*.json")) and (libs / "libvulkan.so.1").exists():
+            existing = os.environ.get("LD_LIBRARY_PATH")
+            return {"LD_LIBRARY_PATH": ":".join(filter(None, (str(libs), existing)))}
+    return {}
+
+
 # Identity 4x4, row-major, flattened: a world-mounted camera's mount_offset default.
 _IDENTITY_4X4 = tuple(float(x) for x in np.eye(4).flatten())
 
@@ -54,6 +75,8 @@ class NativeCameraConfig(NativeModuleConfig):
     executable: str = "result/bin/sim2_camera"
     build_command: str | None = "nix build -L -f ../../../../native/rust dimos-sim2-camera"
     stdin_config: bool = True
+    # The host's Vulkan driver, which the nix-built binary cannot find on its own.
+    extra_env: dict[str, str] = Field(default_factory=host_vulkan_env)
 
     # frame_id is a module base field, which a native config sends only when it opts in.
     base_fields: frozenset[str] = frozenset({"frame_id"})
