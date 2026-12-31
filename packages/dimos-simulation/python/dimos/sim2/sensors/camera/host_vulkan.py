@@ -1,0 +1,131 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The host's NVIDIA Vulkan driver for a nix-built binary, which cannot find it: nix's glibc ignores ld.so.cache.
+
+The host's linker cache (``ldconfig -p``) says where each driver library is. The binary gets a directory of links to
+only those libraries and what they link, minus the C runtime it brings itself, never the host's whole library directory
+(whose libraries would shadow the binary's own).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from dimos.constants import CACHE_DIR
+
+# The Vulkan loader's own search path for ICD manifests (the loader spec's system locations).
+_ICD_DIRS = (Path("/usr/share/vulkan/icd.d"), Path("/etc/vulkan/icd.d"))
+_NVIDIA_ICD = "nvidia_icd.json"
+# glvnd's vendor manifest for NVIDIA's EGL, through which NVIDIA's ICD creates its instance.
+_NVIDIA_EGL_VENDOR = Path("/usr/share/glvnd/egl_vendor.d/10_nvidia.json")
+# Beside the ICD library and the driver's own libnvidia-* parts: the Vulkan loader and the EGL NVIDIA's ICD goes through.
+_DRIVER_LIBS = ("libvulkan.so.1", "libEGL.so.1", "libGLdispatch.so.0", "libEGL_nvidia.so.0")
+# The C runtime every process already has (the binary's own); a second copy from the host would shadow it.
+_RUNTIME = re.compile(r"^(ld-linux.*|libc|libm|libdl|libpthread|librt|libgcc_s|libstdc\+\+)\.so")
+# One ``ldconfig -p`` entry: ``libvulkan.so.1 (libc6,x86-64) => /usr/lib/x86_64-linux-gnu/libvulkan.so.1``.
+_CACHED = re.compile(r"^\s*(\S+) \(([^)]*)\) => (/\S+)$")
+_LINKED = re.compile(r"^\s*(\S+) => (/\S+)")
+
+
+def _host_libraries() -> dict[str, Path]:
+    """Each soname in the host's linker cache -> its file, for this machine's architecture."""
+    listed = subprocess.run(["ldconfig", "-p"], capture_output=True, text=True, check=False)
+    arch = "x86-64" if os.uname().machine == "x86_64" else "AArch64"
+    found: dict[str, Path] = {}
+    for match in map(_CACHED.match, listed.stdout.splitlines()):
+        if match and arch in match.group(2):
+            found.setdefault(match.group(1), Path(match.group(3)))
+    return found
+
+
+def _nvidia_icd() -> Path | None:
+    return next((d / _NVIDIA_ICD for d in _ICD_DIRS if (d / _NVIDIA_ICD).exists()), None)
+
+
+def _driver_files(host: dict[str, Path], icd: Path) -> list[Path]:
+    icd_library = Path(json.loads(icd.read_text())["ICD"]["library_path"])
+    roots = [icd_library if icd_library.is_absolute() else host.get(icd_library.name)]
+    roots += [host.get(name) for name in _DRIVER_LIBS]
+    driver = roots[0]
+    if driver is None:
+        return []
+    # The driver's own parts, which it loads by name as it needs them: those of its version, minus PKCS#11 (it brings OpenSSL).
+    version = driver.resolve().name.rpartition(".so.")[2]
+    roots += [
+        path
+        for name, path in sorted(host.items())
+        if name.startswith("libnvidia-")
+        and path.resolve().name.endswith(f".so.{version}")
+        and "pkcs11" not in name
+    ]
+    files = {root.name: root for root in roots if root is not None and root.exists()}
+    for root in list(files.values()):
+        linked = subprocess.run(
+            ["ldd", str(root)], capture_output=True, text=True, check=False
+        ).stdout
+        for name, path in (m.groups() for m in map(_LINKED.match, linked.splitlines()) if m):
+            if not _RUNTIME.match(name):
+                files.setdefault(name, Path(path))
+    return sorted(files.values(), key=lambda path: path.name)
+
+
+def _link_dir(files: list[Path]) -> Path:
+    """A directory of links to ``files`` under their sonames, made once per set (atomically, for cameras starting together)."""
+    digest = hashlib.sha256("\n".join(f"{f.name}={f}" for f in files).encode()).hexdigest()[:16]
+    target = CACHE_DIR / "host_vulkan" / digest
+    if target.exists():
+        return target
+    target.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(dir=target.parent))
+    for f in files:
+        (staging / f.name).symlink_to(f)
+    try:
+        staging.rename(target)
+    except OSError:
+        # Another camera made the same directory first.
+        shutil.rmtree(staging)
+    return target
+
+
+def host_vulkan_env() -> dict[str, str]:
+    """The environment a nix-built binary needs to draw on the host's NVIDIA GPU; empty on a Mac, NixOS, or a host without NVIDIA's Vulkan driver."""
+    if sys.platform != "linux" or Path("/run/opengl-driver").exists():
+        return {}
+    icd = _nvidia_icd()
+    host = _host_libraries()
+    if icd is None or "libvulkan.so.1" not in host:
+        return {}
+    files = _driver_files(host, icd)
+    if not files:
+        return {}
+    env = {
+        "LD_LIBRARY_PATH": ":".join(
+            filter(None, (str(_link_dir(files)), os.environ.get("LD_LIBRARY_PATH")))
+        ),
+        "VK_ICD_FILENAMES": str(icd),
+        # The host's implicit layers (Mesa's device select) need libraries the directory leaves out.
+        "VK_LOADER_LAYERS_DISABLE": "~implicit~",
+    }
+    if _NVIDIA_EGL_VENDOR.exists():
+        env["__EGL_VENDOR_LIBRARY_FILENAMES"] = str(_NVIDIA_EGL_VENDOR)
+    return env
