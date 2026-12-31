@@ -46,7 +46,8 @@ from dimos.robot.deeprobotics.m20.sim2.scenes.modules.aic_loop import (
     AIRY_DIM_RANGE_M,
 )
 from dimos.robot.deeprobotics.m20.sim2.scenes.simplify import SCENE
-from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
+from dimos.sim2.sensors.lidar.config import Raycaster
+from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.simulation.m20_sim.world import STAND_HEIGHT as M20_STAND_HEIGHT
 from dimos.simulation.sensors.airy.pattern import AZIMUTH_STEPS, BEAMS, AiryPattern
 from dimos.simulation.sim_world.body import COLLISION_GROUP
@@ -91,7 +92,7 @@ class MappingConfig:
 
 
 def walk_viewpoints(
-    trajectory: Path, mapping: MappingConfig, caster: RaySceneRaycaster
+    trajectory: Path, mapping: MappingConfig, caster: Raycaster
 ) -> NDArray[np.float64]:
     """The recording's walk (the sim scene is kept along it), every ``spacing_m``, at the lidar's height over the floor under it in the scene."""
     poses = np.load(trajectory)["T_map_cam"][:, :3, 3]
@@ -112,7 +113,7 @@ def walk_viewpoints(
 
 
 def map_scene(
-    caster: RaySceneRaycaster, viewpoints: NDArray[np.float64], mapping: MappingConfig
+    caster: Raycaster, viewpoints: NDArray[np.float64], mapping: MappingConfig
 ) -> NDArray[np.float32]:
     """The points rays from ``viewpoints`` hit in the scene ``caster`` holds, one per voxel."""
     azimuth = np.radians(np.arange(0.0, 360.0, mapping.step_deg))
@@ -182,7 +183,8 @@ def build_aic_premap(
 ) -> dict[str, int]:
     """Map ``scene`` from the walk in ``trajectory`` into a new premap at ``out``, with ``locations`` as its named locations. ``cast_group`` must match what the live lidar casts on, or relocalization sees a map of surfaces it cannot hit."""
     mapping = mapping or MappingConfig()
-    caster = RaySceneRaycaster()
+    # MuJoCo's own ray casts a heightfield (ColliderPolicy's ground); Embree's RayScene cannot.
+    caster = MujocoRaycaster()
     caster.load(UsdModel.from_file(scene), cast_group=cast_group)
     viewpoints = walk_viewpoints(trajectory, mapping, caster)
     points = map_scene(caster, viewpoints, mapping)
