@@ -21,9 +21,11 @@ massless sensor frames.
 
 from collections import Counter
 from collections.abc import Mapping
+import hashlib
 import json
 from pathlib import Path
 import tempfile
+from typing import Any
 
 import mujoco
 import numpy as np
@@ -34,14 +36,10 @@ from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
-from dimos.sim2.description import scene_gravity, scene_revision
 from dimos.sim2.devices import SimulatedRobot, validate
-from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.mujoco.mounts import SCALAR_JOINTS, Mounts
 from dimos.sim2.mujoco.names import follow
-from dimos.sim2.mujoco.world import compile_world
-from dimos.sim2.physics.drives import UsdDrive, usd_drives, usd_with_mjc_servos
-from dimos.sim2.scene import usd_layer
+from dimos.sim2.physics.drives import UsdDrive
 from dimos.sim2.state import (
     ANGULAR_ACCELERATION,
     ANGULAR_VELOCITY,
@@ -53,14 +51,14 @@ from dimos.sim2.state import (
     Rows,
 )
 from dimos.utils.logging_config import setup_logger
-from dimos.utils.usd_utils.frames import world_frame_prims
-from dimos.utils.usd_utils.pxr import layer_from, load_pxr, open_stage
 
 logger = setup_logger()
 
 
 def usd_without_static_looks(usd: str) -> str:
     """The layer with the looks of what never moves turned off (surfaces that don't collide, outside every rigid body): physics never touches them, and a scene's visual meshes are most of its memory."""
+    from dimos.utils.usd_utils.pxr import layer_from, load_pxr
+
     pxr = load_pxr()
     layer = layer_from(pxr, usd, "a scene", None)
     stage = pxr.Usd.Stage.Open(layer)
@@ -83,23 +81,33 @@ def usd_without_static_looks(usd: str) -> str:
 _MODEL_CACHE = CACHE_DIR / "sim2-mjb"
 
 
-def _model_cache_paths(scene: UsdModel) -> tuple[Path, Path]:
-    # scene_revision is signed; a cache filename takes its bit pattern, unsigned, in hex.
+def _scene_cache_key(scene: UsdModel) -> str:
+    """A cheap key from the scene's own resolved text (no pxr, no walking referenced assets): a cache miss just rebuilds, so this only needs to change when the text does."""
+    digest = hashlib.sha256(scene.usd.encode()).digest()
     bits = np.iinfo(np.uint64).bits
-    key = f"{scene_revision(scene) & ((1 << bits) - 1):0{bits // 4}x}"
+    return f"{int.from_bytes(digest[: bits // 8], 'big'):0{bits // 4}x}"
+
+
+def _model_cache_paths(key: str) -> tuple[Path, Path]:
     return _MODEL_CACHE / f"{key}.mjb", _MODEL_CACHE / f"{key}.json"
 
 
-def _load_cached_model(
-    scene: UsdModel,
-) -> tuple[mujoco.MjModel, dict[str, str], dict[str, str]] | None:
-    mjb, sidecar = _model_cache_paths(scene)
+# What load() reads back instead of the USD (pxr) on a cache hit; an older cache (missing one) is a miss, not a crash.
+_CACHED_FIELDS = ("body_frames", "renamed", "frames", "gravity", "drives")
+
+
+def _load_cached_model(key: str) -> tuple[mujoco.MjModel, dict[str, Any]] | None:
+    """The compiled model and everything load() would otherwise read from the USD (pxr) to go with it, or None: a cache miss costs nothing extra."""
+    mjb, sidecar = _model_cache_paths(key)
     if not (mjb.exists() and sidecar.exists()):
         return None
     try:
-        model = mujoco.MjModel.from_binary_path(str(mjb))  # type: ignore[attr-defined]
+        model = mujoco.MjModel.from_binary_path(str(mjb))
         named = json.loads(sidecar.read_text())
-        return model, named["body_frames"], named["renamed"]
+        for field_name in _CACHED_FIELDS:
+            if field_name not in named:
+                raise KeyError(field_name)
+        return model, named
     except (ValueError, OSError, KeyError, json.JSONDecodeError) as error:
         logger.warning(
             "Cached compiled model unreadable, rebuilding", path=str(mjb), error=str(error)
@@ -107,17 +115,15 @@ def _load_cached_model(
         return None
 
 
-def _save_cached_model(
-    scene: UsdModel, model: mujoco.MjModel, body_frames: dict[str, str], renamed: dict[str, str]
-) -> None:
-    mjb, sidecar = _model_cache_paths(scene)
+def _save_cached_model(key: str, model: mujoco.MjModel, named: dict[str, Any]) -> None:
+    mjb, sidecar = _model_cache_paths(key)
     mjb.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=mjb.parent) as staging:
         partial_mjb = Path(staging) / mjb.name
         mujoco.mj_saveModel(model, str(partial_mjb), None)
         partial_mjb.replace(mjb)
         partial_json = Path(staging) / sidecar.name
-        partial_json.write_text(json.dumps({"body_frames": body_frames, "renamed": renamed}))
+        partial_json.write_text(json.dumps(named))
         partial_json.replace(sidecar)
 
 
@@ -141,21 +147,36 @@ class MujocoBackend:
         return float(self.model.opt.timestep)
 
     def load(self, scene: UsdModel, dt_ns: int) -> None:
-        gravity_world = scene_gravity(scene)
-        if scene.source_path is not None and not scene.source_path.is_absolute():
-            # Absolute, so a cached copy of the layer still finds the files beside the scene.
-            scene = UsdModel.from_layer(scene.usd, scene.source_path.absolute())
-        body_frames: dict[str, str] = {}
-        # Native names compile_world shortened, by the prim path MuJoCo's reader gave them.
-        renamed: dict[str, str] = {}
         mounted = bool(self._devices or self._object_rates)
-        prims = world_frame_prims(open_stage(scene.usd, root=scene.asset_root))
-        frames = {path.lstrip("/"): name for name, path in prims.items()}
-        if mounted:
-            cached = _load_cached_model(scene)
-            if cached is not None:
-                self.model, body_frames, renamed = cached
-            else:
+        # Native names compile_world shortened, by the prim path MuJoCo's reader gave them.
+        body_frames: dict[str, str] = {}
+        renamed: dict[str, str] = {}
+        cache_key = _scene_cache_key(scene) if mounted else None
+        cached = _load_cached_model(cache_key) if cache_key else None
+        if cached is not None:
+            self.model, named = cached
+            body_frames, renamed = named["body_frames"], named["renamed"]
+            frames: dict[str, str] = named["frames"]
+            gravity_world: tuple[float, ...] = tuple(named["gravity"])
+            drives = {path: UsdDrive(*values) for path, values in named["drives"].items()}
+        else:
+            # Not cached: everything below reads the USD itself (pxr), which a cache hit never needs.
+            from dimos.sim2.description import scene_gravity
+            from dimos.sim2.physics.drives import usd_drives, usd_with_mjc_servos
+            from dimos.utils.usd_utils.frames import world_frame_prims
+            from dimos.utils.usd_utils.pxr import open_stage
+
+            gravity_world = scene_gravity(scene)
+            if scene.source_path is not None and not scene.source_path.is_absolute():
+                # Absolute, so a cached copy of the layer still finds the files beside the scene.
+                scene = UsdModel.from_layer(scene.usd, scene.source_path.absolute())
+            prims = world_frame_prims(open_stage(scene.usd, root=scene.asset_root))
+            frames = {path.lstrip("/"): name for name, path in prims.items()}
+            drives = usd_drives(scene.usd, scene.asset_root)
+            if mounted:
+                from dimos.sim2.mujoco.world import compile_world
+                from dimos.sim2.scene import usd_layer
+
                 layer = usd_layer(
                     scene, transform=lambda usd: usd_without_static_looks(usd_with_mjc_servos(usd))
                 )
@@ -171,15 +192,29 @@ class MujocoBackend:
                 follow(spec, scene_joints)
                 renamed.update(scene_joints)
                 self.model = spec.compile()
-                _save_cached_model(scene, self.model, body_frames, renamed)
+                assert cache_key is not None
+                _save_cached_model(
+                    cache_key,
+                    self.model,
+                    {
+                        "body_frames": body_frames,
+                        "renamed": renamed,
+                        "frames": frames,
+                        "gravity": list(gravity_world),
+                        "drives": {path: list(drive) for path, drive in drives.items()},
+                    },
+                )
+            else:
+                from dimos.sim2.geometry.mujoco import build_scene
+
+                # MuJoCo's USD reader ignores UsdPhysics drives, so spell them as its own servos first.
+                servos = UsdModel.from_layer(
+                    usd_with_mjc_servos(scene.usd, scene.asset_root), scene.source_path
+                )
+                self.model = build_scene(servos, dt_ns, gravity_world=gravity_world).compile()
+        if mounted:
             self.model.opt.timestep = dt_ns / 1e9
             self.model.opt.gravity[:] = gravity_world
-        else:
-            # MuJoCo's USD reader ignores UsdPhysics drives, so spell them as its own servos first.
-            servos = UsdModel.from_layer(
-                usd_with_mjc_servos(scene.usd, scene.asset_root), scene.source_path
-            )
-            self.model = build_scene(servos, dt_ns, gravity_world=gravity_world).compile()
         self.data = mujoco.MjData(self.model)
 
         self.body_ids = tuple(
@@ -202,7 +237,7 @@ class MujocoBackend:
             self._layout = Mounts(self.model, [], {}, self.joint_ids, self.body_ids).layout
         # The scene's own drives (props, a hand-written arm), then each mounted robot's, by compiled joint name.
         self._initial: dict[str, UsdDrive] = {}
-        for path, drive in usd_drives(scene.usd, scene.asset_root).items():
+        for path, drive in drives.items():
             native = renamed.get(f"/{path}", frames.get(path, path))
             if native in self.joint_ids:
                 self._initial[native] = drive

@@ -303,6 +303,7 @@ def take_world_meshes(spec: mujoco.MjSpec, cast_group: int = SCENE_VISUAL_GROUP)
             [],
             [],
         )
+        # contype/conaffinity 0: physics must not collide the leftover tetrahedron with anything.
         geom.group, geom.contype, geom.conaffinity = hidden_group, 0, 0
     return _joined(taken)
 
