@@ -72,12 +72,14 @@ class HardwareEnvironment(LiveEnvironment):
         super().preflight(agent)
 
     def start(self, modules: Sequence[str], *, requires_mcp: bool = False) -> RunningEnvironment:
-        answer = input(
+        question = (
             f"\nNext eval task: {self.config.task}\n"
-            "Is the scene reset and the robot ready, with the area clear? Type start to begin: "
+            "Is the scene reset and the robot ready, with the area clear? "
+            "Type start to begin, or n to skip: "
         )
-        if answer.strip().lower() != "start":
-            raise RuntimeError("operator did not confirm the robot is ready")
+        while (answer := input(question).strip().lower()) != "start":
+            if answer == "n":
+                raise RuntimeError("operator did not confirm the robot is ready")
         return super().start(modules, requires_mcp=requires_mcp)
 
     def configure_launch(self, proc: DimosCliCall) -> None:
