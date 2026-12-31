@@ -2,7 +2,7 @@
 
 <a id="ray-tracing-mapping"></a>
 
-Use a Mid-360 PCAP file or a live sensor to build a map without ROS. Point-LIO estimates motion from LiDAR and IMU data to align successive scans.
+Use a Mid-360 PCAP file or a live sensor to build a map. Point-LIO estimates motion from LiDAR and IMU data to align successive scans.
 
 Tracing a ray from the sensor to each point can clear previously occupied voxels as objects move. The [mapping blueprint](/packages/dimos-robots/python/dimos/robot/assembly/blueprints/mid360_pointlio_map.py) keeps the map in memory in the `odom` frame. It does not close loops or save a map for the next run.
 
