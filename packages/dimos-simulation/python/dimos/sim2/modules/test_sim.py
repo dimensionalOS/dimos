@@ -31,12 +31,11 @@ from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.cbor import NamedCbor
-from dimos.sim2.constants import NS_PER_SECOND, WORLD_ID
+from dimos.sim2.constants import NS_PER_SECOND, PATH, WORLD_ID
 from dimos.sim2.modules.sim import SimConfig, SimModule
 from dimos.sim2.pacing import Waker, WallClock
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.state import (
-    PATH,
     POSITION,
     body_ids,
     body_names,

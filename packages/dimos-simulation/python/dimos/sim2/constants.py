@@ -47,6 +47,10 @@ ANGULAR_ACCELERATION = slice(16, 19)
 WORLD_ID = 0
 # The path a producer gives the world itself, also the root tf frame its bodies are placed in.
 WORLD_PATH = "world"
+# The CborObservation key that names an entity (a CBOR text string), in every complete packet.
+PATH = "path"
+# The world's CborObservation key for its hardware layout: a CBOR list with one [name, body row index, is robot] per body.
+LAYOUT = "hardware_layout"
 # Earth's standard gravity in world axes (z up), m/s².
 STANDARD_GRAVITY = (0.0, 0.0, -9.81)
 # The density UsdPhysics gives a rigid body that authors no mass, kg/m³.
