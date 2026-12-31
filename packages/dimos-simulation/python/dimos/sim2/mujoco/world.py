@@ -1,0 +1,115 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+import mujoco
+
+from dimos.sim2.devices import SimulatedRobot, validate
+from dimos.sim2.geometry.mujoco import add_named_sites, apply_sliding_friction, register_usd_reader
+from dimos.sim2.heightfield import add_heightfields
+from dimos.sim2.mujoco.names import resolved, shorten
+from dimos.sim2.scene import spawn_volume_paths
+from dimos.utils.usd_utils.frames import world_frame_prims
+from dimos.utils.usd_utils.pxr import load_pxr
+
+USD_SUFFIXES = frozenset({".usd", ".usda", ".usdc", ".usdz"})
+
+
+def _drop_spawn_volumes(spec: mujoco.MjSpec, layer: Path) -> None:
+    """Leave out the spawn points' volumes: guides for what fits a spot, which neither collide nor render."""
+    if layer.suffix.lower() not in USD_SUFFIXES:
+        return
+
+    volumes = spawn_volume_paths(layer)
+    for geom in [geom for geom in spec.geoms if geom.name in volumes]:
+        spec.delete(geom)
+
+
+def compile_world(
+    scene: Path,
+    simulated: Iterable[SimulatedRobot] = (),
+    ids: Iterable[str] | None = None,
+    *,
+    body_frames: dict[str, str] | None = None,
+    renamed: dict[str, str] | None = None,
+) -> mujoco.MjSpec:
+    """The world's MjSpec: what physics needs, so no lights or looks (a view adds those)."""
+    if Path(scene).suffix.lower() in USD_SUFFIXES:
+        register_usd_reader()
+    robots = list(simulated)
+    validate(robots)
+    owners = [robot.robot_id for robot in robots] if ids is None else list(ids)
+
+    world = mujoco.MjSpec.from_file(str(scene))
+    stage = load_pxr().Usd.Stage.Open(str(scene)) if scene.suffix.lower() in USD_SUFFIXES else None
+    if stage is not None:
+        # heightfield ground, which MuJoCo's USD reader leaves out (named by prim path, so its friction applies below)
+        add_heightfields(world, stage)
+        apply_sliding_friction(world, stage)
+    _drop_spawn_volumes(world, Path(scene))
+    placements: dict[str, str] = {}
+    frames: dict[str, str] = {}
+    if stage is not None:
+        add_named_sites(world, Path(scene))
+        frames = world_frame_prims(stage)
+        placements = {owner: frames[owner] for owner in owners if owner in frames}
+    renames = shorten(world, ids=owners, placements=placements)
+    if renamed is not None:
+        renamed.update(renames)
+    if body_frames is not None and frames:
+        # Native short names stay internal; sensors see the hardware USD's frame IDs (aliases such as base_link too).
+        paths = {new: old for old, new in renames.items()}
+        names = {path.lstrip("/"): name for name, path in frames.items()}
+        for link in list(world.bodies)[1:]:
+            path = paths.get(link.name, link.name).lstrip("/")
+            body_frames[link.name] = names.get(path, path)
+    for robot in robots:
+        standing = resolved(
+            [body.name for body in world.bodies], f"{robot.robot_id}/{robot.model.root_link}"
+        )
+        if standing is None:
+            raise ValueError(
+                f"{robot.robot_id}: no body {robot.model.root_link!r} in the world; a robot is in the "
+                f"world by being mounted, so mount it onto a frame of the scene"
+            )
+    for key in list(world.keys) if robots else ():
+        world.delete(key)
+    for robot_id in owners:
+        _free_if_unjointed(world, robot_id)
+    return world
+
+
+def _free_if_unjointed(spec: mujoco.MjSpec, robot_id: str) -> None:
+    prefix = f"{robot_id}/"
+    for body in list(spec.bodies):
+        name = body.name or ""
+        parent = body.parent
+        if not name.startswith(prefix) or (parent.name or "").startswith(prefix):
+            continue
+        holder = body
+        while holder.parent is not None and holder.parent.name != spec.worldbody.name:
+            holder = holder.parent
+        if not any(part.joints for part in _chain(body, holder)):
+            holder.add_freejoint()
+
+
+def _chain(body: Any, holder: Any) -> list[Any]:
+    parts = [body]
+    while parts[-1] is not holder and parts[-1].parent is not None:
+        parts.append(parts[-1].parent)
+    return parts
