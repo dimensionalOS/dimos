@@ -16,7 +16,6 @@
 import numpy as np
 import pytest
 
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
@@ -25,7 +24,6 @@ from dimos.sim2.physics.interface import capture
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster, take_world_meshes
-from dimos.sim2.state import source_id
 
 pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.
 
@@ -162,6 +160,6 @@ def _resting(world: UsdModel) -> WorldState:
     backend = MujocoBackend()
     backend.load(world, 2_000_000)
     try:
-        return capture(backend, SampleHeader(source_id=source_id("test")), scene_revision(world))
+        return capture(backend, 0, scene_revision(world))
     finally:
         backend.close()

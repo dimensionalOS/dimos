@@ -27,7 +27,6 @@ from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParse
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.hardware.hardware_module import Mounts
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
@@ -46,7 +45,7 @@ from dimos.sim2.sensors.camera.modules.camera import (
 from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
 from dimos.sim2.sensors.sampling import Acquisition
-from dimos.sim2.state import source_id, timestamp
+from dimos.sim2.state import timestamp
 from dimos.utils.testing.waiting import wait_until
 
 pytestmark = pytest.mark.self_hosted
@@ -145,21 +144,16 @@ def test_two_mounted_cameras_share_one_scene_and_keep_topics_rates_and_timestamp
                 cleanup.callback(transport.stop)
                 cleanup.callback(transport.subscribe(messages[name, port].put))
         samples = defaultdict(list)
+        # Quantized to both cameras' periods (100 ms and 200 ms), so step boundaries land
+        # exactly on acquisition ticks.
+        base = time.time_ns() // 200_000_000 * 200_000_000
         stamps = []
         for step in range(5):
-            acquired = time.time_ns()
+            # Evenly spaced wall-clock stamps, so acquisition rate is exact, not test-speed-dependent.
+            acquired = base + step * 100_000_000
             stamps.append(acquired / 1e9)
             observations.publish(
-                capture(
-                    backend,
-                    SampleHeader(
-                        source_id=source_id("camera-test"),
-                        sequence=step,
-                        time_ns=step * 100_000_000,
-                    ),
-                    scene_revision(scene),
-                    acquired_at_wall_ns=acquired,
-                )
+                capture(backend, step, scene_revision(scene), acquired_at_wall_ns=acquired)
             )
             names = ("left", "right") if step % 2 == 0 else ("left",)
             for name in names:
@@ -208,12 +202,7 @@ def test_compressed_camera_sends_jpeg_color_beside_a_raw_camera(cameras, tmp_pat
             cleanup.callback(transport.subscribe(messages[stream].put))
         acquired = time.time_ns()
         observations.publish(
-            capture(
-                backend,
-                SampleHeader(source_id=source_id("camera-test"), time_ns=300_000_000),
-                scene_revision(scene),
-                acquired_at_wall_ns=acquired,
-            )
+            capture(backend, 0, scene_revision(scene), acquired_at_wall_ns=acquired)
         )
         raw = messages["left/color_image"].get(timeout=10)
         jpeg = messages["right/color_image"].get(timeout=10)
@@ -259,12 +248,7 @@ def test_a_camera_with_one_image_has_only_that_stream(cameras, camera_blueprint,
             cleanup.callback(transport.subscribe(messages[stream].put))
         acquired = time.time_ns()
         observations.publish(
-            capture(
-                backend,
-                SampleHeader(source_id=source_id("camera-test"), time_ns=300_000_000),
-                scene_revision(scene),
-                acquired_at_wall_ns=acquired,
-            )
+            capture(backend, 0, scene_revision(scene), acquired_at_wall_ns=acquired)
         )
         image = messages[own[0]].get(timeout=10)
         assert messages["left/color_image"].get(timeout=10).shape == (240, 320, 3)
@@ -326,10 +310,7 @@ def test_age_limit_applies_before_and_after_a_render(mocker, request, times, ren
     clock = mocker.patch("dimos.sim2.sensors.camera.modules.render_module.time")
     clock.time.side_effect = times
     clock.monotonic.return_value = 10.0
-    sample = WorldState(
-        header=SampleHeader(source_id=source_id("test"), time_ns=0),
-        timestamp=timestamp(100_000_000_000),
-    )
+    sample = WorldState(timestamp=timestamp(100_000_000_000), sequence=0)
     camera.acquire(sample)
     assert camera.renderer.render.call_count == renders
     assert camera.statistics()["stale_images"] == 1

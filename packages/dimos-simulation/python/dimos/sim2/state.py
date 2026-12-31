@@ -38,7 +38,7 @@ from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.raw.world_msgs.BodyState import BodyState
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.JointState import JointState
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.cbor import validate_cbor_entries
 
@@ -95,7 +95,7 @@ def timestamp(ns: int) -> Time:
     return Time(sec=sec, nsec=nsec)
 
 
-def wall_time_ns(sample: WorldState) -> int:
+def wall_time_ns(sample: WorldState | SimActions) -> int:
     return int(sample.timestamp.sec) * 1_000_000_000 + int(sample.timestamp.nsec)
 
 
@@ -150,15 +150,15 @@ def body_rows(state: WorldState) -> Rows:
     return body_values(state.bodies)
 
 
-def _identity(state: WorldState) -> tuple[int, int]:
-    return state.header.source_id, state.model_revision
+def _identity(state: WorldState) -> int:
+    return state.model_revision
 
 
 class EntityIds:
     """The current producer's path table, shared by a reader's acquisitions."""
 
     def __init__(self) -> None:
-        self._identity: tuple[int, int] | None = None
+        self._identity: int | None = None
         self.by_id: dict[int, str] = {}
         self.by_path: dict[str, int] = {}
 
@@ -171,10 +171,9 @@ class EntityIds:
 
 
 def validate_state(state: WorldState) -> None:
-    h = state.header
-    if min(h.sequence, h.time_ns, wall_time_ns(state)) < 0:
+    if min(state.sequence, wall_time_ns(state)) < 0:
         raise ValueError("invalid acquisition time or sequence")
-    if state.incremental and not 0 <= state.base_sequence < h.sequence:
+    if state.incremental and not 0 <= state.base_sequence < state.sequence:
         raise ValueError("invalid base sequence")
     if len(state.bodies) != state.bodies_length or len(state.joints) != state.joints_length:
         raise ValueError("invalid row count")
@@ -203,7 +202,7 @@ def _packet(
 ) -> WorldState:
     return WorldState(
         timestamp=latest.timestamp,
-        header=latest.header,
+        sequence=latest.sequence,
         model_revision=latest.model_revision,
         incremental=base is not None,
         base_sequence=base if base is not None else 0,
@@ -227,8 +226,8 @@ def changes_from(previous: WorldState | None, current: WorldState) -> WorldState
     if (
         previous is None
         or _identity(previous) != _identity(current)
-        or previous.header.sequence >= current.header.sequence
-        or previous.header.time_ns > current.header.time_ns
+        or previous.sequence >= current.sequence
+        or wall_time_ns(previous) > wall_time_ns(current)
         or [b.entity_id for b in previous.bodies] != [b.entity_id for b in current.bodies]
         or [j.entity_id for j in previous.joints] != [j.entity_id for j in current.joints]
         or list(map(_property_id, previous.cbor_observations))
@@ -253,7 +252,7 @@ def changes_from(previous: WorldState | None, current: WorldState) -> WorldState
         current.cbor_observations_length,
     ):
         return current
-    return _packet(current, bodies, joints, properties, base=previous.header.sequence)
+    return _packet(current, bodies, joints, properties, base=previous.sequence)
 
 
 _Row = TypeVar("_Row", BodyState, JointState)
@@ -279,31 +278,25 @@ class WorldMirror:
         self._snapshot = snapshot
         self.current: WorldState | None = None
         self.recoveries = 0
-        self._latest: SampleHeader | None = None
+        self._latest: int | None = None
 
     def apply(self, packet: WorldState) -> WorldState | None:
         current = self.current
-        h = packet.header
         last = self._latest
-        # The producer's sequence advances even when simulation time resets.
-        # Across a handoff, only the simulation timestamps are comparable.
-        if last is not None:
-            if h.source_id != last.source_id:
-                if h.time_ns <= last.time_ns:
-                    return None
-            elif h.sequence < last.sequence or (
-                h.sequence == last.sequence and current is not None
-            ):
-                return None
+        # One producer per topic, so only its sequence can duplicate or reorder a packet.
+        if last is not None and (
+            packet.sequence < last or (packet.sequence == last and current is not None)
+        ):
+            return None
         validate_state(packet)
-        self._latest = h
+        self._latest = packet.sequence
         if not packet.incremental:
             self.current = packet
             return packet
         if (
             current is None
             or _identity(current) != _identity(packet)
-            or current.header.sequence != packet.base_sequence
+            or current.sequence != packet.base_sequence
         ):
             self.current = None
             if self._snapshot is None:
@@ -312,12 +305,12 @@ class WorldMirror:
             validate_state(current)
             if current.incremental or _identity(current) != _identity(packet):
                 return None
-            if current.header.sequence >= h.sequence:
+            if current.sequence >= packet.sequence:
                 self.current = current
-                self._latest = current.header
+                self._latest = current.sequence
                 self.recoveries += 1
                 return current
-            if current.header.sequence != packet.base_sequence:
+            if current.sequence != packet.base_sequence:
                 return None
             self.recoveries += 1
         self.current = None

@@ -19,14 +19,12 @@ import mujoco
 import numpy as np
 import pytest
 
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.physics.interface import capture
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer, normalize_legacy_lights
-from dimos.sim2.state import source_id
 from dimos.utils.usd_utils.frames import usd_with_frame_names
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
@@ -292,9 +290,7 @@ def test_depth_is_optical_axis_metres_and_matches_color_silhouette(mujoco_usd, d
     renderer = MujocoRenderer()
     try:
         backend.load(scene, 2_000_000)
-        sample = capture(
-            backend, SampleHeader(source_id=source_id("camera-test")), scene_revision(scene)
-        )
+        sample = capture(backend, 0, scene_revision(scene))
         camera = CameraConfig("world/camera", width=201, height=151, fx=150, fy=180, cx=110, cy=65)
         renderer.load(scene, (camera,))
         rgb, depth = renderer.render(sample, ("world/camera",))["world/camera"]
@@ -376,9 +372,7 @@ def test_optical_frame_offset_under_an_articulated_housing_is_preserved(mujoco_u
     backend, renderer = MujocoBackend(), MujocoRenderer()
     try:
         backend.load(scene, 2_000_000)
-        sample = capture(
-            backend, SampleHeader(source_id=source_id("camera-test")), scene_revision(scene)
-        )
+        sample = capture(backend, 0, scene_revision(scene))
         config = CameraConfig("optical", width=80, height=60, cx=40, cy=30, fx=60, fy=60)
         renderer.load(scene, (config,))
         original = renderer.render(sample, ("optical",))["optical"][1]

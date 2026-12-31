@@ -27,13 +27,13 @@ from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.modules.sim import MAX_QUEUED_COMMANDS, SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
-from dimos.sim2.state import entity_id, entity_paths, source_id, wall_time_ns
+from dimos.sim2.state import entity_id, entity_paths, source_id, timestamp, wall_time_ns
 from dimos.utils.testing.waiting import wait_until
 
 
 def test_physics_advances_without_any_controller(make_sim):
     sim = make_sim()
-    start = sim.inspect().header.time_ns
+    start = wall_time_ns(sim.inspect())
     wait_until(lambda: sim.status()["time_ns"] >= start + 100_000_000, timeout=3)
     assert sim.status()["status"] == "running"
     assert sim.status()["accepted_commands"] == 0
@@ -47,8 +47,8 @@ def test_independent_controllers_in_one_burst_reach_physics(make_sim, command):
     for joint in observation.joints:
         name = paths[joint.entity_id]
         if name.endswith("/slide_x"):
-            action = command(observation.header, names=(name,))
-            action.header.source_id = source_id(name)
+            action = command(observation, names=(name,))
+            action.source_id = source_id(name)
             commands.append(action)
     assert len(commands) == 2
     for action in commands:
@@ -60,8 +60,8 @@ def test_independent_controllers_in_one_burst_reach_physics(make_sim, command):
 def test_delayed_valid_action_applies_without_rewinding_or_waiting(make_sim, command):
     sim = make_sim(joint_ids=("world/world/left_mount/cartesian_pusher/joints/slide_x",))
     sample = sim.inspect()
-    wait_until(lambda: sim.status()["time_ns"] >= sample.header.time_ns + 100_000_000, timeout=3)
-    sim.submit(command(sample.header, positions=(0.3,)))
+    wait_until(lambda: sim.status()["time_ns"] >= wall_time_ns(sample) + 100_000_000, timeout=3)
+    sim.submit(command(sample, positions=(0.3,)))
     wait_until(lambda: sim.inspect().joints[0].position > 0.1, timeout=3)
     assert sim.status()["accepted_commands"] == 1
     assert sim.status()["late_commands"] == 1
@@ -70,7 +70,7 @@ def test_delayed_valid_action_applies_without_rewinding_or_waiting(make_sim, com
 
 def test_nondivisible_export_rate_has_no_rounding_drift(make_sim):
     stamps = Queue()
-    make_sim(on_observations=lambda sample: stamps.put(sample.header.time_ns), observation_hz=200)
+    make_sim(on_observations=lambda sample: stamps.put(wall_time_ns(sample)), observation_hz=200)
     values = [stamps.get(timeout=3) for _ in range(8)]
     assert all(t % 2_000_000 == 0 for t in values)
     assert [b - a for a, b in pairwise(values)] in (
@@ -81,26 +81,26 @@ def test_nondivisible_export_rate_has_no_rounding_drift(make_sim):
 
 def test_source_limit_preserves_existing_controllers_and_replay_protection(make_sim, command):
     sim = make_sim(max_command_sources=1)
-    first = command(sim.inspect().header)
+    first = command(sim.inspect())
     sim.submit(first)
     wait_until(lambda: sim.status()["accepted_commands"] == 1, timeout=3)
-    second = command(sim.inspect().header)
-    second.header.source_id = source_id("another-controller")
+    second = command(sim.inspect())
+    second.source_id = source_id("another-controller")
     sim.submit(second)
     sim.submit(first)
-    sim.submit(command(sim.inspect().header))
+    sim.submit(command(sim.inspect()))
     wait_until(lambda: sim.status()["rejected_commands"] == 2, timeout=3)
     wait_until(lambda: sim.status()["accepted_commands"] == 2, timeout=3)
 
 
 def test_expired_and_duplicate_commands_are_rejected(make_sim, command):
     sim = make_sim()
-    header = sim.inspect().header
-    expired = command(header, ttl=0.01)
+    sample = sim.inspect()
+    expired = command(sample, ttl=0.01)
     wait_until(
         lambda: sim.status()["time_ns"] >= expired.apply_at_ns + expired.duration_ns, timeout=3
     )
-    good = command(header)
+    good = command(sample)
     sim.submit(expired)
     sim.submit(good)
     sim.submit(good)
@@ -112,21 +112,21 @@ def test_expired_and_duplicate_commands_are_rejected(make_sim, command):
 def test_future_action_waits_for_its_time_without_stalling_physics(make_sim, command):
     sim = make_sim(joint_ids=("world/world/left_mount/cartesian_pusher/joints/slide_x",))
     initial = sim.inspect()
-    action = command(initial.header, positions=(0.3,))
+    action = command(initial, positions=(0.3,))
     action.apply_at_ns += 500_000_000
     sim.submit(action)
-    wait_until(lambda: sim.status()["time_ns"] >= initial.header.time_ns + 100_000_000, timeout=3)
+    wait_until(lambda: sim.status()["time_ns"] >= wall_time_ns(initial) + 100_000_000, timeout=3)
     before = sim.inspect()
-    assert before.header.time_ns < action.apply_at_ns
+    assert wall_time_ns(before) < action.apply_at_ns
     assert before.joints[0].position == pytest.approx(0)
     wait_until(lambda: sim.status()["accepted_commands"] == 1, timeout=3)
-    assert sim.inspect().header.time_ns >= action.apply_at_ns
+    assert wall_time_ns(sim.inspect()) >= action.apply_at_ns
     wait_until(lambda: sim.inspect().joints[0].position > 0.1, timeout=3)
 
 
 def test_command_expiry_holds_motor_while_physics_continues(make_sim, command):
     sim = make_sim(joint_ids=("world/world/left_mount/cartesian_pusher/joints/slide_x",))
-    action = command(sim.inspect().header, positions=(0.6,), ttl=0.1)
+    action = command(sim.inspect(), positions=(0.6,), ttl=0.1)
     # Give RPC delivery time without changing the 100 ms active command window.
     action.apply_at_ns += 500_000_000
     sim.submit(action)
@@ -140,7 +140,7 @@ def test_command_expiry_holds_motor_while_physics_continues(make_sim, command):
     state = sim.inspect()
     assert 0 < state.joints[0].position < 0.55
     assert abs(state.joints[0].velocity) < 0.05
-    wait_until(lambda: sim.status()["time_ns"] >= state.header.time_ns + 200_000_000, timeout=3)
+    wait_until(lambda: sim.status()["time_ns"] >= wall_time_ns(state) + 200_000_000, timeout=3)
     held = sim.inspect()
     assert held.joints[0].position == pytest.approx(state.joints[0].position, abs=0.005)
     assert abs(held.joints[0].velocity) < 0.05
@@ -164,23 +164,24 @@ def stepped_sim(mujoco_usd, world):
 
 def test_full_future_schedule_does_not_block_another_controller(stepped_sim, command):
     sim = stepped_sim
-    header = sim._inspect().header
+    sample = sim._inspect()
     for sequence in range(MAX_QUEUED_COMMANDS):
-        future = command(header)
-        future.header.sequence = sequence
+        future = command(sample)
+        # Each queued command needs its own send time; a repeat looks like a replay.
+        future.timestamp = timestamp(wall_time_ns(sample) + sequence)
         future.apply_at_ns += 2 * sim.config.dt_ns
         sim.submit(future)
     sim._apply_commands()
     sim._step()
 
-    now = sim._inspect().header
+    now = sim._inspect()
     overflow = command(now)
-    overflow.header.sequence = MAX_QUEUED_COMMANDS
+    overflow.timestamp = timestamp(wall_time_ns(now) + MAX_QUEUED_COMMANDS)
     overflow.apply_at_ns += 2 * sim.config.dt_ns
     sim.submit(overflow)
     immediate = command(now)
     immediate.duration_ns = sim.config.dt_ns
-    immediate.header.source_id = source_id("other")
+    immediate.source_id = source_id("other")
     sim.submit(immediate)
     sim._apply_commands()
     assert sim.status()["accepted_commands"] == 1
@@ -199,15 +200,16 @@ def test_effort_windows_use_scheduled_start_even_for_late_delivery(stepped_sim, 
 
     def effort_target(sequence, start, effort):
         packet = command(
-            sample.header,
+            sample,
             positions=(math.nan,),
             velocity=math.nan,
             kp=math.nan,
             kd=math.nan,
             effort=effort,
         )
-        packet.header.sequence = sequence
-        packet.apply_at_ns = start
+        # Each target needs its own send time; a repeat looks like a replay.
+        packet.timestamp = timestamp(wall_time_ns(sample) + sequence)
+        packet.apply_at_ns = wall_time_ns(sample) + start
         packet.duration_ns = 2 * step
         return SimActions.lcm_decode(packet.lcm_encode())
 
@@ -245,8 +247,7 @@ def test_place_is_atomic_and_does_not_restart_time(make_sim):
     placed = sim.place("world/world/box_mount/box/box", (0.2, 0.2, 0.4, 0, 0, 0, 1))
     position = poses_by_id(placed)["world/world/box_mount/box/box"].position
     assert (position.x, position.y, position.z) == pytest.approx((0.2, 0.2, 0.4))
-    assert placed.header.source_id == before.header.source_id
-    assert placed.header.time_ns >= before.header.time_ns
+    assert wall_time_ns(placed) >= wall_time_ns(before)
 
 
 def test_placement_reaches_observers_without_a_controller(make_sim) -> None:
@@ -261,12 +262,11 @@ def test_placement_reaches_observers_without_a_controller(make_sim) -> None:
     deadline = monotonic() + 3
     while (remaining := deadline - monotonic()) > 0:
         after = samples.get(timeout=remaining)
-        if after.header.sequence > placed.header.sequence:
+        if after.sequence > placed.sequence:
             break
     else:
         pytest.fail("No new observation after placement")
-    assert after.header.source_id == before.header.source_id
-    assert after.header.time_ns > placed.header.time_ns
+    assert wall_time_ns(after) > wall_time_ns(placed)
     position = poses_by_id(after)[box].position
     assert (position.x, position.y) == pytest.approx((0.2, 0.2))
     assert sim.status()["accepted_commands"] == 0
@@ -302,7 +302,7 @@ def test_complete_state_replaces_extensions_and_keeps_one_acquisition(make_sim, 
     assert isinstance(first, WorldState)
     thermal = next(row for row in first.cbor_observations if row.key == "thermal")
     assert cbor2.loads(thermal.value) == {"temperature_c": 21.5}
-    sim.submit(command(first.header))
+    sim.submit(command(first))
     wait_until(
         lambda: all(row.key != "thermal" for row in sim.inspect().cbor_observations), timeout=3
     )
@@ -344,8 +344,8 @@ class CommandMujocoBackend(MujocoBackend):
 
 @pytest.fixture
 def cbor_action(command):
-    def make(header, *, with_joints=False):
-        action = command(header)
+    def make(sample, *, with_joints=False):
+        action = command(sample)
         if not with_joints:
             action.joint_commands = []
             action.joint_commands_length = 0
@@ -362,13 +362,13 @@ def cbor_action(command):
 def test_cbor_stream_executes_once_while_physics_keeps_advancing(make_sim, cbor_action):
     sim, actions = make_sim(backend_type=CommandMujocoBackend, with_actions=True)
     first = sim.inspect()
-    action = cbor_action(first.header)
+    action = cbor_action(first)
     actions.publish(action)
     wait_until(lambda: sim.status()["accepted_commands"] == 1, timeout=3)
     actions.publish(action)
     wait_until(lambda: sim.status()["rejected_commands"] == 1, timeout=3)
     state = sim.inspect()
-    assert state.header.time_ns > first.header.time_ns
+    assert wall_time_ns(state) > wall_time_ns(first)
     assert (
         cbor2.loads(next(row.value for row in state.cbor_observations if row.key == "count")) == 1
     )
@@ -377,7 +377,7 @@ def test_cbor_stream_executes_once_while_physics_keeps_advancing(make_sim, cbor_
 @pytest.mark.parametrize("invalid", ["key", "payload", "joint", "bytes", "empty", "expired"])
 def test_invalid_action_has_no_partial_effect(make_sim, cbor_action, invalid):
     sim = make_sim(backend_type=CommandMujocoBackend)
-    action = cbor_action(sim.inspect().header, with_joints=True)
+    action = cbor_action(sim.inspect(), with_joints=True)
     if invalid == "key":
         action.cbor_commands[0].key = "unknown"
     elif invalid == "payload":
@@ -400,7 +400,7 @@ def test_invalid_action_has_no_partial_effect(make_sim, cbor_action, invalid):
         cbor2.loads(next(row.value for row in rejected.cbor_observations if row.key == "count"))
         == 0
     )
-    accepted = cbor_action(rejected.header, with_joints=True)
+    accepted = cbor_action(rejected, with_joints=True)
     accepted.joint_commands[0].position = 0
     sim.submit(accepted)
     wait_until(lambda: sim.status()["accepted_commands"] == 1, timeout=3)
@@ -427,25 +427,25 @@ def test_incremental_delivery_preserves_independent_full_samples(make_sim):
     assert sum(not p.incremental for p in packets) >= 2
     for previous, current in pairwise(packets):
         if current.incremental:
-            assert current.base_sequence == previous.header.sequence
+            assert current.base_sequence == previous.sequence
     for _ in range(10):
         current = full.get(timeout=3)
         assert not current.incremental
         assert "world/world/box_mount/box/box" in entity_paths(current).values()
     snapshot = sim.snapshot()
     assert not snapshot.incremental
-    assert snapshot.header.sequence >= packets[-1].header.sequence
+    assert snapshot.sequence >= packets[-1].sequence
 
 
 @pytest.mark.parametrize("damage", ["negative_time", "future_basis", "empty_window"])
 def test_invalid_action_is_rejected_before_it_can_reserve_a_future_slot(make_sim, command, damage):
     sim = make_sim()
-    action = command(sim.inspect().header)
+    action = command(sim.inspect())
     action.apply_at_ns += 5_000_000_000
     if damage == "negative_time":
-        action.header.time_ns = -1
+        action.timestamp = timestamp(-1)
     if damage == "future_basis":
-        action.header.time_ns = action.apply_at_ns + 1
+        action.timestamp = timestamp(action.apply_at_ns + 1)
     if damage == "empty_window":
         action.duration_ns = 0
     sim.submit(action)

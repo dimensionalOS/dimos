@@ -38,6 +38,7 @@ from dimos.sim2.sensors.lidar.config import Raycaster
 from dimos.sim2.sensors.lidar.raycasters.native import load_extension, nix_build
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import Poses, RaySceneRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
+from dimos.sim2.state import wall_time_ns
 from dimos.types.timestamped import split_timestamp
 from dimos.utils.data import get_generated_data_dir, get_project_root
 
@@ -215,17 +216,15 @@ class GpuLidarSweep(LidarSweep):
         positions, rotations, poses = [], [], []
         for interval in intervals:
             stamp = start + int(offsets[np.argmax(held == interval)])
-            state = next((s for s in reversed(self._history) if s.header.time_ns <= stamp), None)
-            if state is None or stamp - state.header.time_ns > sensor.max_pose_gap_ns:
+            state = next((s for s in reversed(self._history) if wall_time_ns(s) <= stamp), None)
+            if state is None or stamp - wall_time_ns(state) > sensor.max_pose_gap_ns:
                 self._count("gaps")
                 return None
             pose = self.sensor_pose(state)
             positions.append(pose[:3])
             rotations.append(Rotation.from_quat(pose[3:]).as_matrix().ravel())
             poses.append(self._gpu_raycaster.scene_poses(state))
-        sequence = next(
-            s.header.sequence for s in reversed(self._history) if s.header.time_ns <= start
-        )
+        sequence = next(s.sequence for s in reversed(self._history) if wall_time_ns(s) <= start)
         data = self.gpu.sweep(
             {
                 "steps": np.ascontiguousarray(steps, dtype=np.uint64),

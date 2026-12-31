@@ -31,7 +31,6 @@ from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.JointState import JointState
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
@@ -54,7 +53,6 @@ from dimos.sim2.state import (
     Rows,
     body_state,
     entity_id,
-    source_id,
 )
 
 
@@ -321,14 +319,10 @@ class MujocoBackend:
         if not self._offline:
             raise RuntimeError("live snapshots belong to SimModule")
         self._sequence += 1
-        header = SampleHeader(
-            time_ns=round(self.data.time * 1e9),
-            source_id=source_id("eval"),
-            sequence=self._sequence,
-        )
+        sim_ns = round(self.data.time * 1e9)
         # A stepped evaluation may supply a deterministic wall clock.
-        stamp = None if self.wall_origin_ns is None else self.wall_origin_ns + header.time_ns
-        self._last_frame = capture(self, header, self._revision, acquired_at_wall_ns=stamp)
+        stamp = None if self.wall_origin_ns is None else self.wall_origin_ns + sim_ns
+        self._last_frame = capture(self, self._sequence, self._revision, acquired_at_wall_ns=stamp)
         return self._last_frame
 
     def snapshot(self) -> WorldState:

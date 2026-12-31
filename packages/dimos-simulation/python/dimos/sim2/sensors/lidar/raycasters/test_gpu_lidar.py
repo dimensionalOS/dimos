@@ -38,7 +38,7 @@ from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import (
 )
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
-from dimos.sim2.state import entity_id, timestamp
+from dimos.sim2.state import entity_id
 from dimos.simulation.sensors.airy import pattern as airy
 
 LIDAR_FRAME = "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/lidar"
@@ -209,7 +209,6 @@ def test_the_gpu_renderer_sweeps_what_sim2s_module_sweeps_while_the_sensor_moves
         cpu_scan = None
         for tick in range(51):
             sample = poses(tick * 2_000_000)
-            sample.timestamp = timestamp(4_000_000_000 + tick * 5_000_000)
             body = next(b for b in sample.bodies if b.entity_id == entity_id(LIDAR_FRAME))
             body.pose.position.x += tick * 0.002
             gpu.acquire(sample, latest=True)
