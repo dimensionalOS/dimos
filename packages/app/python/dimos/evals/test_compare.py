@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
+from enum import Enum
 from functools import partial
 from io import StringIO
 import json
@@ -301,6 +302,16 @@ def test_run_reports_peak_and_final_rise_on_a_miss(
     assert "cube: peak 66.0 mm at 105.25 s, end 0.0 mm, full credit 50.0 mm" in result.stdout
     assert "score=0.9996 " in result.stdout and "end 49.98 mm, full credit 50.0 mm" in result.stdout
     assert result.stdout.count("end 0.0 mm") == 2
+
+
+def test_a_string_enum_names_the_recorded_body(evaluate, record, pick) -> None:
+    class Body(str, Enum):
+        CUBE = "cube"
+
+    run = evaluate(cube=(lifted(Body.CUBE, by_m=0.05), record(_cube(0.08))))
+    row = json.loads((run / "results.jsonl").read_text())
+    assert (row["graded_bodies"], row["lift"]["body"]) == (["cube"], "cube")
+    assert told(pick(0.0), run)[1] == "fixed: 1"
 
 
 def test_lift_needs_two_readings_and_a_single_grade(
@@ -818,6 +829,14 @@ def test_a_part_the_score_does_not_use_may_not_be_the_reason(evaluate, record) -
     assert told(before, after)[-1].endswith("Leave the motion alone for now.")
 
 
+def test_an_invalid_spare_pose_does_not_hide_a_measured_miss(evaluate, record, pick) -> None:
+    passed = pick(0.1)
+    path = record(_cube(0.0) | {"spare": _cube(math.nan)["cube"]})
+    assert told(passed, evaluate(cube=(lift, path)))[1] == "broke: 1"
+    damaged = pick(0.0, way=lambda now: math.nan if now == 5 else 0.0)
+    assert told(passed, damaged)[1] == "could not be measured: 1"
+
+
 def test_a_spare_part_seen_late_does_not_hide_a_measured_miss(evaluate, record) -> None:
     def bench(rise_m: float, first_seen: float) -> Path:
         still = _cube(0.0)["cube"][0]
@@ -1035,6 +1054,8 @@ def test_a_pass_that_came_after_the_robot_stopped_is_not_credited(evaluate, reco
     assert "SOMETHING MOVED AFTER THE ROBOT STOPPED" in lines
     assert "Earlier run: no object positions recorded (body_poses)" in lines
     _edit(pushed, graded_bodies=["stand_root"])  # what the score does not use may move
+    assert "different graded objects" in compare_runs(missed, pushed)
+    _edit(missed, graded_bodies=["stand_root"])
     assert told(missed, pushed)[1] == "fixed: 1"
 
 

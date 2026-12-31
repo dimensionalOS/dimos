@@ -79,7 +79,7 @@ def first_body_transform(recording: Store, body: str) -> Transform:
 
 def _body_transform(recording: Store, body: str, *, newest: bool) -> Transform:
     if isinstance(body, str):
-        bodies_asked_for.get([]).append(str(body))
+        bodies_asked_for.get([]).append(body)
     if "body_poses" not in recording.streams:
         raise LookupError("No body_poses recorded")
     # In the order they were saved. If the clock is set back during a run, the timestamps are not.
@@ -159,7 +159,7 @@ def _measure_lift(
     if not complete and peak <= start + REST_JITTER_M:
         return None
     return Lift(
-        body=str(body),
+        body=body,
         by_m=by_m,
         peak_m=peak - start,
         end_m=end,

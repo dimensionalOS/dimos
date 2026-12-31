@@ -44,12 +44,14 @@ from dimos.evals.compare import (
     compare_runs,
     save_answer,
 )
+from dimos.evals.scorers import hung_tool, lifted
 from dimos.evals.test_compare import (  # noqa: F401
     Recorded,
     _cube,
     _door,
     _edit,
     _save,
+    _wrench,
     evaluate,
     lift,
     photos,
@@ -144,6 +146,28 @@ def test_several_runs_tell_a_change_from_chance(runs) -> None:
     said = compare_repeats(before, after)
     assert f"After the change, {after[0].name} and {after[1].name} differ too: offset " in said
     assert "Before the change, " not in said
+
+
+@pytest.mark.parametrize("crash", [False, True], ids=["stopped", "crashed"])
+def test_a_third_run_needs_a_completed_trial(runs, evaluate, crash: bool) -> None:
+    misses, passes = runs("m " * 9), runs("p p")
+    third = evaluate(a=(lift, None)) if crash else runs(".")[0]
+    for group in ([third, *passes], [*passes, third]):
+        for before, after in ((misses, group), (group, misses)):
+            said = compare_repeats(before, after)
+            assert "at least three runs" in said and "by more than chance" not in said
+
+
+@pytest.mark.parametrize("third", ["p.", "p?", "error"])
+def test_each_case_needs_three_completed_trials(runs, evaluate, record, third: str) -> None:
+    before, after = runs("pm " * 9), runs("pp pp")
+    if third == "error":
+        after.append(evaluate(a=(lift, record(_cube(0.08))), b=(lift, None)))
+    else:
+        after.extend(runs(third))
+    for one, other in ((before, after), (after, before)):
+        said = compare_repeats(one, other)
+        assert "at least three runs" in said and "by more than chance" not in said
 
 
 def test_only_cases_that_every_run_has_are_compared(runs) -> None:
@@ -645,6 +669,38 @@ def test_twenty_runs_of_each_are_sorted_at_random(monkeypatch) -> None:
         other = [run for run in passed if run not in before]
         assert _judge([passed], other)[1] == why.replace("gain", "loss")
         assert _judge([dict(reversed(passed.items()))], before)[1] == why
+
+
+@pytest.mark.parametrize("count", [3, 5])
+def test_a_missing_stand_does_not_hide_a_regression(evaluate, record, count: int) -> None:
+    hung = record(_wrench())
+    blind = record(_wrench(), seen=lambda body, now: body != "stand_root")
+    up, down = record(_cube(0.08)), record(_cube(0.0))
+    before = [evaluate(hang=(hung_tool, hung), pick=(lift, up)) for _ in range(count)]
+    stands = [hung] * (count - 1) + [blind]
+    after = [evaluate(hang=(hung_tool, path), pick=(lift, down)) for path in stands]
+    said = compare_repeats(before, after)
+    assert "? Worse by more than chance." in said
+    assert f"Check pick first: {count} of {count} passed before, 0 of {count} after." in said
+    assert f"Left out: {after[-1].name}, not measured, no reading of stand_root (hang)." in said
+
+    after[0] = evaluate(hang=(lifted("stand_root", by_m=0.05), hung), pick=(lift, down))
+    assert "different graded objects for hang" in compare_repeats(before, after)
+
+
+@pytest.mark.parametrize("count", [1, 3], ids=["pair", "repeats"])
+@pytest.mark.parametrize(("body", "by_m"), [("cube", 0.02), ("cup", 0.05)])
+def test_a_different_lift_is_not_an_improvement(
+    evaluate, record, count: int, body: str, by_m: float
+) -> None:
+    path = record(_cube(0.03) | {"cup": _cube(0.08, 0.6)["cube"]})
+    before = [evaluate(a=(lift, path)) for _ in range(count)]
+    after = [evaluate(a=(lifted(body, by_m=by_m), path)) for _ in range(count)]
+    reason = "lift target" if body == "cube" else "graded object"
+    for one, other in ((before, after), (after, before)):
+        said = compare_runs(one[0], other[0]) if count == 1 else compare_repeats(one, other)
+        assert "Cannot tell" in said and reason in said
+        assert not any(word in said.lower() for word in ("fixed", "broke", "better", "worse"))
 
 
 def test_a_different_suite_preempts_results_and_settings(runs) -> None:

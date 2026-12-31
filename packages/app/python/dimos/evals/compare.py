@@ -121,6 +121,17 @@ class _Side:
         return {} if self.fix and self.outcome else self.start
 
 
+def _grade_mismatch(case_id: str, rows: list[dict[str, Any]]) -> str:
+    """Compare only what the runs saved, since older results can lack either detail."""
+    targets = {(row.get("lift") or {}).get("by_m") for row in rows}
+    bodies = {frozenset(row["graded_bodies"]) for row in rows if row.get("graded_bodies")}
+    if len(targets - {None}) > 1:
+        return f"Safe to keep the change? Cannot tell: different lift targets for {case_id}."
+    if len(bodies) > 1:
+        return f"Safe to keep the change? Cannot tell: different graded objects for {case_id}."
+    return ""
+
+
 def compare_runs(before: Path, after: Path) -> str:
     """What changed between two run folders, broken cases first."""
     before, after = before.resolve(), after.resolve()
@@ -145,7 +156,10 @@ def compare_runs(before: Path, after: Path) -> str:
     caveats: Counter[tuple[str, str]] = Counter()
     photos = STATE_DIR / "evals" / "compare" / _file_name([before], [after])
     for number, case_id in enumerate(runs[0] | runs[1], 1):
-        earlier, later = (_side(run.get(case_id, {})) for run in runs)
+        rows = [run.get(case_id, {}) for run in runs]
+        earlier, later = map(_side, rows)
+        if not (earlier.fix or later.fix) and (mismatch := _grade_mismatch(case_id, rows)):
+            return mismatch
         group, said = _compare(earlier, later)
         head = "".join(said[""][:1])
         look = earlier.outcome != later.outcome or head in (MOVED, UNSEEN)
@@ -199,6 +213,7 @@ def compare_repeats(before: list[Path], after: list[Path]) -> str:
     if not everywhere:
         return f"{NO_CASE}\n{changed}"
     counted: list[dict[Path, bool | None]] = []  # for each case, whether a run passed it, if known
+    enough: list[dict[Path, bool | None]] = []  # the cases that three runs completed on each side
     left: defaultdict[str, list[str]] = defaultdict(list)  # the cases that do not count, by reason
     first: list[bool] = []
     last: list[bool] = []
@@ -207,6 +222,9 @@ def compare_repeats(before: list[Path], after: list[Path]) -> str:
     drop, look = 0.0, ""
     for case_id in everywhere:
         sides = {run: _side(cases[case_id], repeated=True) for run, cases in loaded.items()}
+        completed = {run for run, side in sides.items() if not side.fix}
+        if mismatch := _grade_mismatch(case_id, [loaded[run][case_id] for run in completed]):
+            return mismatch
         usual, uncertain = _usual_start([*sides.values()])
         # Not the robot's pass, unless the task takes no motion at all, as a question does.
         may_move = any(side.moved is not False for side in sides.values())
@@ -226,6 +244,8 @@ def compare_repeats(before: list[Path], after: list[Path]) -> str:
             if why:
                 left[f"{names[run]}, {why}"].append(case_id)
         counted.append(passed)
+        if all(len(completed.intersection(group)) >= 3 for group in (before, after)):
+            enough.append(passed)
         earlier, later = (
             [sides[run] for run in group if passed[run] is not None] for group in (before, after)
         )
@@ -243,6 +263,8 @@ def compare_repeats(before: list[Path], after: list[Path]) -> str:
             drop, look = fell, f"Check {case_id} first: {_counts(was, now)}."
 
     verdict, reason = _judge(counted, before)
+    if len(enough) < len(counted) and (not enough or _judge(enough, before)[0] != verdict):
+        verdict, reason = "", "Each case must be completed in at least three runs on each side."
     doubt = ", but the setup could not be compared" * bool(blind)
     answer = "Cannot tell yet"
     if verdict:
@@ -280,8 +302,6 @@ def _judge(cases: list[dict[Path, bool | None]], before: list[Path]) -> tuple[st
     sorted, since a bumped camera spoils every case of a run.
     """
     size, total = len(before), len(cases[0])
-    if min(size, total - size) < 3:
-        return "", "It takes at least three runs on each side."
     # What does not count (None) is counted against a verdict, so that none can come from it.
     against = ", counting what was left out against it" * any(
         None in case.values() for case in cases
@@ -676,12 +696,14 @@ def _read(store: SqliteStore, row: dict[str, Any], side: _Side, photos: bool) ->
     # Use the first quarter second as a fallback for cameras that start after the joints.
     if photos:
         _look(store, max(both[0] + MOVE_WINDOW_S, moved), side.views)
+    side.graded = row.get("graded_bodies", [])
     seen: dict[str, dict[int, Transform]] = {}
     invalid = False
     for index, record in enumerate(records):
         for pose in record.data.transforms:
             if not is_finite_pose(pose.translation, pose.rotation):
-                invalid = True
+                if not side.graded or pose.child_frame_id in side.graded:
+                    invalid = True
                 continue
             samples = seen.setdefault(pose.child_frame_id, {})
             if index in samples:
@@ -689,7 +711,7 @@ def _read(store: SqliteStore, row: dict[str, Any], side: _Side, photos: bool) ->
             samples[index] = pose
     if not seen and side.gap != STILL:
         side.gap = "no object positions recorded (body_poses)"
-    side.seen, side.graded = set(seen), row.get("graded_bodies", [])
+    side.seen = set(seen)
     # The recording starts before the agent does and ends once the robot is at rest.
     lasted = max(row["agent_duration_s"], row.get("settled_s", 0.0))
     short = lasted - (both[-1] - both[0])

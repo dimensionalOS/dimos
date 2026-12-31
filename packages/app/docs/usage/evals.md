@@ -128,11 +128,14 @@ What it cannot see:
 
 ## Compare several runs
 
-One run of each cannot tell a change from luck. Make at least three before the change and three after
-it, and put `vs` between them:
+Run the suite at least three times before the change and three times after. A case with fewer than
+three completed runs on either side doesn’t count toward confirming a verdict. The report keeps
+“Better” or “Worse” only if the other cases support the same verdict on their own.
+
+Put `vs` between the groups. Substitute your six actual run folders for the names below.
 
 ```bash skip
-dimos evals compare run-<before>... vs run-<after>...
+dimos evals compare run-A1 run-A2 run-A3 vs run-B1 run-B2 run-B3
 ```
 
 Three made-up runs of three cases on each side:
