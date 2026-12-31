@@ -17,7 +17,6 @@
 from dataclasses import dataclass, field
 
 from dimos.sim2.sensors.lidar.returns import LidarReturns
-from dimos.simulation.sensors.airy import pattern as airy
 from dimos.simulation.sensors.airy.lidar import RETURNS
 from dimos.simulation.sensors.lidar import ReturnModel
 
@@ -27,7 +26,6 @@ class AiryScan:
     """The Airy's beams (``dimos.simulation.sensors.airy``'s 96-beam table): every beam at every ``keep_every``-th azimuth step, the kept steps shifted by one each sweep, so any keep_every covers every azimuth within keep_every sweeps."""
 
     keep_every: int
-    beams: int = airy.BEAMS
 
 
 @dataclass(frozen=True)
