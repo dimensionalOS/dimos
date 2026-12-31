@@ -792,7 +792,8 @@ def test_falling_behind_warns_again_after_the_publisher_caught_up(started, mocke
         "dimos.sim2.modules.sim.logger.warning",
         side_effect=lambda message, **_: dropping.put(message),
     )
-    module = started()
+    # Off wall time, so a loaded machine never also warns that physics fell behind the wall clock.
+    module = started(wall_time=False)
     module.observations.publish.side_effect = publish
     try:
         assert dropping.get() == "Simulation publication is falling behind; dropping observations"
