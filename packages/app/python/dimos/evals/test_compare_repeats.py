@@ -599,6 +599,16 @@ def test_a_verdict_needs_a_setup_that_can_be_compared(evaluate, record, runs) ->
             _edit(run, recording=recording)
         assert f"? {answer}" in compare_repeats(before, after)
 
+    # Each lift has a measured start, but the runs have no object in common.
+    cube = record(_cube(0.0))
+    tray = record({"tray": _cube(0.09, 0.65)["cube"]})
+    before = [evaluate(a=(lift, cube)) for _ in range(3)]
+    after = [evaluate(a=(lifted("tray", by_m=0.05), tray)) for _ in range(4)]
+    for one, other in ((before, after), (after, before)):
+        assert "could not be measured: 1" in compare_runs(one[0], other[0])
+    assert UNCERTAIN in compare_repeats(before, after)
+    assert UNCERTAIN.replace("better", "worse") in compare_repeats(after, before)
+
 
 def test_the_robot_need_not_move_to_answer_a_question(evaluate, record) -> None:
     still = record({"cube": _cube(0.0)["cube"][:1] * 2}, joints=lambda now: [0.5])
@@ -842,11 +852,21 @@ def test_only_different_targets_for_the_same_body_rule_out_a_case(
 def test_only_roundoff_in_a_lift_target_is_immaterial(evaluate, record) -> None:
     up, down = record(_cube(0.08)), record(_cube(0.0))
     before = [evaluate(a=(lift, up)) for _ in range(3)]
-    for target, same in ((0.97 - 0.92, True), (0.05 + 1e-11, False)):
+    rise = 0.97 - 0.92
+    for target, same in ((rise, True), (0.05 + 1e-11, False)):
         after = [evaluate(a=(lifted("cube", by_m=target), down)) for _ in range(3)]
         pair, repeats = compare_runs(before[0], after[0]), compare_repeats(before, after)
         assert ("broke: 1" in pair) == same and ("? Worse by more than chance." in repeats) == same
         assert ("Left out a" in repeats.splitlines()[0]) != same
+
+    # The same lift reaches the lower target exactly and misses the higher one.
+    path = record(_cube(rise))
+    before = [evaluate(a=(lift, path)) for _ in range(3)]
+    after = [evaluate(a=(lifted("cube", by_m=rise), path)) for _ in range(3)]
+    why = "Cannot tell. Left out a because lift targets differ for cube."
+    for one, other in ((before, after), (after, before)):
+        assert why in compare_runs(one[0], other[0])
+        assert why in compare_repeats(one, other)
 
 
 def test_a_different_suite_preempts_results_and_settings(runs) -> None:

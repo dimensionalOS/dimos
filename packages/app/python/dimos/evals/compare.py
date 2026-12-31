@@ -128,16 +128,23 @@ def _exclude(case_id: str, rows: Results, notes: list[str], omitted: list[str]) 
     """Report which objects each grader reached. Only conflicting lift targets rule out a case."""
     graded: defaultdict[str, list[str]] = defaultdict(list)
     targets: defaultdict[str, set[float]] = defaultdict(set)
+    ends: defaultdict[str, list[float]] = defaultdict(list)
     for name, row in rows.items():
         if (bodies := row.get("graded_bodies")) is not None:
             graded[" and ".join(sorted(set(bodies))) or "no objects"].append(name)
         if (lift := row.get("lift")) and lift.get("body") and lift.get("by_m") is not None:
             targets[lift["body"]].add(lift["by_m"])
+            if (end := lift.get("end_m")) is not None:
+                ends[lift["body"]].append(end)
     if len(graded) > 1:
         parts = [f"{', '.join(runs)} graded {what}" for what, runs in graded.items()]
         notes.append(f"For {case_id}, {', while '.join(parts)}.")
-    # A target may be a difference of two heights, with a few bits lost to subtraction.
-    different = [body for body, heights in targets.items() if max(heights) - min(heights) > 1e-15]
+    # Ignore subtraction roundoff only if it cannot change which lifts earn full credit.
+    different = []
+    for body, heights in targets.items():
+        low, high = min(heights), max(heights)
+        if high - low > 1e-15 or any(low <= end < high for end in ends[body]):
+            different.append(body)
     if different:
         omitted.append(f"Left out {case_id} because lift targets differ for {_names(different)}.")
     return bool(different)
@@ -369,6 +376,8 @@ def _setup_gap(before: list[_Side], after: list[_Side], spares: set[str]) -> str
                 return f"{what} were not measured {when} the change"
             spares.update(missing)
     for earlier, later in product(before, after):
+        if earlier.start.keys().isdisjoint(later.start):
+            return "some runs have no object in common at the start"
         if moved := _shifts(earlier.start, later.start):
             return f"{_names(sorted(moved))} started in different places"
     return ""
@@ -961,7 +970,8 @@ def _compare(earlier: _Side, later: _Side) -> tuple[Group, dict[str, list[str]]]
         return Group.UNMEASURED, said | {"Next:": fixes}
 
     used = {*earlier.graded, *later.graded}
-    notes, late, unread = [], [], False
+    notes, late = [], []
+    unread = was != now and not both and bool(earlier.start and later.start)
     uncertain = bool(earlier.gap or later.gap)
     for run, side in (("Earlier", earlier), ("Later", later)):
         lacks = (earlier.seen | later.seen) - side.start.keys()
