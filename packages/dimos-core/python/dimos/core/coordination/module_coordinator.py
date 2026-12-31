@@ -1241,11 +1241,11 @@ def _deploy_all_modules(
         deployed_atoms[bp.name] = dataclasses.replace(bp, kwargs=dict(kwargs))
 
     # Every config field's default, resolved concurrently: a default_factory can be slow (a scene's assets).
-    def _with_defaults(atom: BlueprintAtom) -> BlueprintAtom:
-        return dataclasses.replace(atom, kwargs={**config_defaults(atom.module), **atom.kwargs})
-
     atoms = safe_thread_map(
-        [*module_coordinator._deployed_atoms.values(), *deployed_atoms.values()], _with_defaults
+        [*module_coordinator._deployed_atoms.values(), *deployed_atoms.values()],
+        lambda atom: dataclasses.replace(
+            atom, kwargs={**config_defaults(atom.module), **atom.kwargs}
+        ),
     )
     # Every base's own check (so mixins each keep theirs), and each distinct function once.
     checkers = list(
