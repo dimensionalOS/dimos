@@ -147,6 +147,11 @@ def prebuilt_native_dir() -> Path | None:
     return Path(value).expanduser().resolve() if value else None
 
 
+def skip_build(artifact: Path, *, build_native: bool, auto_build: bool = False) -> bool:
+    """Whether ``artifact`` exists and neither ``auto_build`` nor ``build_native`` wants a fresh build: shared by NativeModule and the sim2 extension/worker loaders, which pass global_config.build_native directly since they are not Modules."""
+    return artifact.exists() and not auto_build and not build_native
+
+
 def _check_legacy_cwd(values: Any) -> Any:
     if isinstance(values, dict) and "cwd" in values:
         raise ValueError(
@@ -821,7 +826,9 @@ class NativeModule(Module):
                 )
             return
 
-        if exe.exists() and not self.config.auto_build and not self.config.g.build_native:
+        if skip_build(
+            exe, build_native=self.config.g.build_native, auto_build=self.config.auto_build
+        ):
             return
 
         self.config.require_nix()

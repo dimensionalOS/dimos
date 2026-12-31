@@ -28,6 +28,8 @@ from pydantic import BaseModel, Field, field_validator
 from scipy.spatial.transform import Rotation
 
 from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.core.global_config import global_config
+from dimos.core.native_module import skip_build
 from dimos.msgs.raw.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
 from dimos.msgs.raw.sensor_msgs.PointField import PointField
 from dimos.msgs.raw.std_msgs.Header import Header
@@ -59,6 +61,8 @@ def gpu_ray_scene_native() -> ModuleType:
 def _cargo_build() -> Path:
     target = get_generated_data_dir("sim2/gpu_ray_scene_target")
     library = target / "release" / f"lib{NAME}.so"
+    if skip_build(library, build_native=global_config.build_native):
+        return library
     build = ["cargo", "build", "--release", "-p", CRATE.name, "--features", "python"]
     subprocess.run([*build, "--target-dir", str(target)], check=True, cwd=get_project_root())
     return library
