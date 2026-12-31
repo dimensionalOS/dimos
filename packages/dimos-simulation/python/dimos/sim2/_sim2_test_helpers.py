@@ -23,9 +23,31 @@ from dimos.core.stream import Transport
 from dimos.sim2.projection import DeviceState, Entity
 
 if TYPE_CHECKING:
+    from dimos.robot.assets.model import UsdModel
+    from dimos.sim2.devices import SimulatedRobot
     from dimos.sim2.modules.scene import SimScene
 
 TOY = Path(__file__).parent / "assets" / "toy.usda"
+LOGISTICS = Path(__file__).parent / "assets" / "logistics.usda"
+# The logistics scene's spawn point, which the toy fits once it stands at its mount.
+LOGISTICS_SPOT = "logistics/spawns/go2"
+
+
+def toy_on_logistics_spot() -> tuple["UsdModel", "SimulatedRobot"]:
+    """The logistics scene with the toy mounted on its spawn point, and the toy as the robot the world moves."""
+    from dimos.robot.assets.model import UsdModel
+    from dimos.sim2.description import compose_usds
+    from dimos.sim2.devices import SimulatedRobot
+    from dimos.utils.usd_utils.layers import usd_under_namespace
+
+    toy = UsdModel.from_layer(UsdModel.from_file(TOY).usd.replace("(9, 9, 9)", "(0, 0, 0)"), TOY)
+    world = compose_usds(
+        [
+            (UsdModel.from_file(LOGISTICS).usd, None),
+            (usd_under_namespace(toy.usd, LOGISTICS_SPOT), LOGISTICS_SPOT),
+        ]
+    )
+    return world, SimulatedRobot(LOGISTICS_SPOT, toy)
 
 
 def device_entity(world: DeviceState, path: str) -> Entity | None:
