@@ -32,7 +32,7 @@ from dimos.core.core import rpc
 from dimos.core.native_module import NativeModule
 from dimos.core.stream import In, Out
 from dimos.core.tf_module import TfModule, TfModuleConfig, _DeclaredEdgesIO, mixed_in
-from dimos.hardware.hardware_files import HardwareFiles
+from dimos.hardware.hardware_files import HARDWARE_USD, HardwareFiles
 from dimos.msgs.files.File import File
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -529,15 +529,14 @@ class HardwareModule(TfModule):
     def _announce_hardware_files(self) -> None:
         """Build what this hardware provides, then answer requests and announce root.usda."""
         try:
-            files: HardwareFiles | None = self._hardware_files
+            root = self._hardware_files.announcement()
         except ImportError as error:
             logger.warning(f"{self.config.instance_name} provides no hardware files: {error}")
-            files = None
+            root = File(HARDWARE_USD, b"")
         if self._hardware_files_stopped.is_set():
             return
         self._hardware_files_ready.set()
-        if files is not None:
-            self.hardware_file_response.publish(files.announcement())
+        self.hardware_file_response.publish_latched(root)
 
     @rpc
     def get_usd(self) -> str:

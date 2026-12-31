@@ -86,6 +86,7 @@ type Publishes = mpsc::UnboundedSender<(String, Vec<u8>)>;
 #[derive(Default)]
 struct Recording {
     published: std::sync::Mutex<Option<Publishes>>,
+    latched: std::sync::Mutex<Vec<String>>,
     subscribed: std::sync::Mutex<HashMap<String, Dispatch>>,
 }
 
@@ -97,6 +98,12 @@ impl Transport for Recording {
                 .map_err(|_| io::Error::other("the test stopped listening"))?;
         }
         Ok(())
+    }
+
+    async fn publish_latched(&self, channel: &str, data: Vec<u8>) -> io::Result<()> {
+        let file = wire::decode_file(&data).unwrap();
+        self.latched.lock().unwrap().push(file.uri);
+        self.publish(channel, data).await
     }
 
     async fn subscribe(&self, channel: &str, on_msg: Dispatch) -> io::Result<()> {
@@ -162,6 +169,7 @@ async fn a_hardware_module_keeps_running_after_publishing_its_static_tf() {
         (reply.uri.as_str(), reply.data.len()),
         ("files/nothing.usda", 0)
     );
+    assert_eq!(*transport.latched.lock().unwrap(), ["root.usda"]);
     stop.send(true).unwrap();
     running.await.unwrap().expect("a clean stop");
 }

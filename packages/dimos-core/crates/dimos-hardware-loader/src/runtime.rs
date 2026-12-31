@@ -248,7 +248,7 @@ async fn provide_files(
                         uri,
                         data,
                     };
-                    if let Err(e) = response.publish(&file).await {
+                    if let Err(e) = response.publish_latched(&file).await {
                         warn!(error = %e, "could not announce root.usda");
                     }
                 }
