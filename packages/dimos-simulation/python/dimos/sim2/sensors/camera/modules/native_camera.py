@@ -130,7 +130,7 @@ class NativeCamera(NativeModule):
     @rpc
     def start(self) -> None:
         if self.config.usd:
-            # Staged already (native_camera_blueprint's scene was known upfront): launch directly.
+            # Staged already (by hand, through staged_camera_config()): launch directly.
             super().start()
             return
         # The simulator's world exists only once it has started, so the process launches from there.
@@ -204,7 +204,7 @@ def staged_camera_config(
     )
     mount: CameraMount = mounts[0]
     offset = tuple(float(x) for x in np.asarray(mount.offset, dtype=float).flatten())
-    if len(offset) != 16:
+    if len(offset) != len(_IDENTITY_4X4):
         raise ValueError("a camera's mount offset must be a 4x4 matrix")
     return {
         "usd": str(usd),
@@ -224,30 +224,6 @@ def staged_camera_config(
         "mount_offset": offset,
         "cache_max_gb": cache_max_gb or 0.0,
     }
-
-
-def native_camera_blueprint(
-    scene: UsdModel,
-    camera: CameraConfig,
-    *,
-    environment: str | None = None,
-    bake: bool = False,
-    cache_max_gb: float | None = None,
-    bake_lamps_per_texel: int | None = None,
-    bake_texels_per_meter: float | None = None,
-    **h264: Any,
-) -> Any:
-    """NativeCamera.blueprint(...) staged for one camera in scene; h264 overrides any NativeCameraConfig H.264 field. For a scene known only once a blueprint's simulator has started (the usual case), use dynamic_native_camera_blueprint instead."""
-    staged = staged_camera_config(
-        scene,
-        camera,
-        environment=environment,
-        bake=bake,
-        cache_max_gb=cache_max_gb,
-        bake_lamps_per_texel=bake_lamps_per_texel,
-        bake_texels_per_meter=bake_texels_per_meter,
-    )
-    return NativeCamera.blueprint(**staged, **h264)
 
 
 def dynamic_native_camera_blueprint(
