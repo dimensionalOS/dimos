@@ -245,7 +245,7 @@ def check_spawn_fits(scene: Stage, mounted: Sequence[tuple[str, str]]) -> None:
         if any(
             low[axis] < spot.low[axis] - SPAWN_FIT_SLACK
             or high[axis] > spot.high[axis] + SPAWN_FIT_SLACK
-            for axis in range(3)
+            for axis in range(len(low))
         ):
             too_big.append(
                 f"{frame}: takes {_box(spot.low, spot.high)}, what is mounted there spans {_box(low, high)}"
