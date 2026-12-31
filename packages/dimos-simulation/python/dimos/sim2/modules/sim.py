@@ -48,7 +48,6 @@ from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 WARNING_INTERVAL_S = 5.0
-MAX_ACTION_LOOKAHEAD_NS = 10_000_000_000
 MAX_QUEUED_COMMANDS = 256
 
 
@@ -57,6 +56,8 @@ class SimConfig(SceneConfig):
     backend: Callable[[], PhysicsBackend]
     dt_ns: int = 2_000_000
     pace_to_wall_time: bool = True
+    # How far ahead a command may be scheduled, and the longest it may stay valid.
+    max_command_horizon_ns: PositiveInt = 10_000_000_000
     observation_hz: float = 500
     # The local observations stream stays complete, even for LATEST mailboxes.
     # This additional stream is opt-in for remote subscribers with WorldMirror.
@@ -281,15 +282,19 @@ class SimModule(Module):
                 if sent_ns <= self._last_sent_ns.get(command.source_id, -1):
                     raise ValueError("duplicate or out-of-order command")
                 if command.apply_at_ns > self._time_ns:
-                    if command.apply_at_ns - self._time_ns > MAX_ACTION_LOOKAHEAD_NS:
+                    if command.apply_at_ns - self._time_ns > self.config.max_command_horizon_ns:
                         raise ValueError("command scheduled too far ahead")
                     if len(self._pending) >= MAX_QUEUED_COMMANDS:
                         raise ValueError("future command queue is full")
                     self._pending.append(command)
                     continue
                 expires_ns = command.apply_at_ns + command.duration_ns
-                if not self._time_ns < expires_ns <= self._time_ns + MAX_ACTION_LOOKAHEAD_NS:
-                    raise ValueError("command validity must be in (0, 10] simulation seconds")
+                if (
+                    not self._time_ns
+                    < expires_ns
+                    <= self._time_ns + self.config.max_command_horizon_ns
+                ):
+                    raise ValueError("command validity must be within the command horizon")
                 if command.joint_commands_length != len(command.joint_commands):
                     raise ValueError("invalid joint target count")
                 if command.cbor_commands_length != len(command.cbor_commands):
