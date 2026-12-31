@@ -164,13 +164,10 @@ def spawn_points(stage: Stage) -> list[SpawnPoint]:
         box = pxr.Gf.Range3d()
         for volume in volumes:
             box.UnionWith(cache.ComputeRelativeBound(volume, prim).ComputeAlignedRange())
-        low, high = box.GetMin(), box.GetMax()
+        low_x, low_y, low_z = map(float, box.GetMin())
+        high_x, high_y, high_z = map(float, box.GetMax())
         points.append(
-            SpawnPoint(
-                str(prim.GetPath())[1:],
-                (float(low[0]), float(low[1]), float(low[2])),
-                (float(high[0]), float(high[1]), float(high[2])),
-            )
+            SpawnPoint(str(prim.GetPath())[1:], (low_x, low_y, low_z), (high_x, high_y, high_z))
         )
     return points
 
