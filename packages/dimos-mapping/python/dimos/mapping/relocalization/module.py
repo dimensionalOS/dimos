@@ -245,9 +245,7 @@ class PremapModule(Module):
         self._relocalizer = CloudRelocalizer(self.premap.pointcloud, self.config.relocalize)
 
     def _start_matching(self) -> None:
-        """Wires the live-cloud subscription; builds the relocalizer now if the premap is already loaded, else ``_relocalize`` waits for it."""
-        if self.premap is not None and self._relocalizer is None:
-            self._build_relocalizer()
+        """Wires the live-cloud subscription; ``_relocalize`` waits for the premap to load."""
         interval = self.config.match_interval_s
         throttle = [ops.throttle_first(interval)] if interval > 0 else []
         self.register_disposable(
