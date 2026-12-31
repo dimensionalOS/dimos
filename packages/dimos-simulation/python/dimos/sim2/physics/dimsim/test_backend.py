@@ -30,13 +30,14 @@ from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.constants import LAYOUT, PATH
 from dimos.sim2.description import compose_usds
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.physics.dimsim.backend import DimSimBackend, DimSimControllerConfig
 from dimos.sim2.physics.interface import PhysicsBackend, capture, named_action
 from dimos.sim2.physics.mujoco import MujocoBackend
-from dimos.sim2.projection import LAYOUT, DeviceState
-from dimos.sim2.state import PATH, entity_paths, joint_names, measured_ns
+from dimos.sim2.projection import DeviceState
+from dimos.sim2.state import entity_paths, joint_names, measured_ns
 from dimos.utils.usd_utils.layers import usd_under_namespace
 
 FIXTURES = Path(__file__).with_name("fixtures")
