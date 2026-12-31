@@ -14,6 +14,7 @@
 
 from pathlib import Path
 
+import mujoco
 import numpy as np
 import pytest
 
@@ -24,7 +25,11 @@ from dimos.sim2.description import scene_revision
 from dimos.sim2.geometry.optical import build_optical_scene
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
-from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster, take_world_meshes
+from dimos.sim2.sensors.lidar.raycasters.ray_scene import (
+    RayScene,
+    RaySceneRaycaster,
+    take_world_meshes,
+)
 from dimos.sim2.state import named_world_state
 
 pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.
@@ -201,3 +206,44 @@ def _resting(world: UsdModel) -> WorldState:
         )
     finally:
         backend.close()
+
+
+def test_a_static_heightfield_is_triangulated_as_mujocos_own_ray_casts_it() -> None:
+    xml = """
+    <mujoco>
+      <asset><hfield name="terrain" nrow="5" ncol="7" size="3 2 1.5 0.1"/></asset>
+      <worldbody><geom name="ground" type="hfield" hfield="terrain" group="0"/></worldbody>
+    </mujoco>
+    """
+    model = mujoco.MjModel.from_xml_string(xml)
+    rng = np.random.default_rng(1)
+    hfield = model.geom_dataid[0]
+    # A gentle rolling floor: within one grid cell the two triangles and MuJoCo's own patch
+    # agree closely; a sharp, high-frequency terrain would not (each cell is flattened to 2 triangles).
+    model.hfield_data[model.hfield_adr[hfield] : model.hfield_adr[hfield] + 35] = 0.5 + rng.uniform(
+        -0.01, 0.01, 35
+    )
+    data = mujoco.MjData(model)
+    mujoco.mj_kinematics(model, data)
+    mujoco.mj_forward(model, data)
+
+    scene = RayScene(model, data, groups=(0,))
+    scene.set_poses(np.zeros((0, 7)))
+    rays = 400
+    directions = np.column_stack(
+        [
+            rng.uniform(-2.9, 2.9, rays),
+            rng.uniform(-1.9, 1.9, rays),
+            np.full(rays, -5.0),
+        ]
+    )
+    directions /= np.linalg.norm(directions, axis=1, keepdims=True)
+    origin = np.array([0.0, 0.0, 5.0])
+    embree_dist, _ = scene.cast(origin, directions, 1e9)
+    geomid = np.array([-1], dtype=np.int32)
+    mujoco_dist = np.array(
+        [mujoco.mj_ray(model, data, origin, d, None, 1, -1, geomid) for d in directions]
+    )
+    assert (embree_dist >= 0).all() and (mujoco_dist >= 0).all()
+    # Within one grid cell (0.5-1 m here) a flat 2-triangle split tracks a 1 cm bump to about its own size.
+    assert np.abs(embree_dist - mujoco_dist).max() < 2e-2

@@ -47,6 +47,7 @@ _BOX_FACES = np.array(
 # What a taken mesh is left: a centimetre tetrahedron (vertices, faces), which compiles in no time.
 _TETRAHEDRON = ([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0, 0, 0, 0.01], [0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3])
 _PLANE = int(mujoco.mjtGeom.mjGEOM_PLANE)
+_HFIELD = int(mujoco.mjtGeom.mjGEOM_HFIELD)
 _TRIANGULATED = (int(mujoco.mjtGeom.mjGEOM_BOX), int(mujoco.mjtGeom.mjGEOM_MESH))
 _CASTABLE = frozenset(
     {
@@ -61,7 +62,7 @@ _CASTABLE = frozenset(
 
 
 class UncastableSceneError(ValueError):
-    """A scene with geoms a ray scene cannot cast (a heightfield, say), which MuJoCo's mj_ray can."""
+    """A scene with geoms a ray scene cannot cast (a heightfield on a moving body, say), which MuJoCo's mj_ray can."""
 
 
 Poses = tuple[NDArray[np.float64], ...]
@@ -90,7 +91,13 @@ def scene_geoms(
     world_triangles: Triangles | None = None,
 ) -> SceneGeoms:
     """Which of `model`'s geoms in `groups` a ray scene casts (plus `world_triangles`, never compiled into it), without the bodies in `blind_to`, posed from `data`."""
-    seen = [geom for geom in range(model.ngeom) if _seen(model, geom, groups, blind_to)]
+    all_seen = [geom for geom in range(model.ngeom) if _seen(model, geom, groups, blind_to)]
+    hfields = [geom for geom in all_seen if int(model.geom_type[geom]) == _HFIELD]
+    moving_hfields = [geom for geom in hfields if model.body_weldid[model.geom_bodyid[geom]] != 0]
+    if moving_hfields:
+        raise UncastableSceneError("a ray scene cannot cast a heightfield on a moving body")
+    # A static heightfield is triangulated into the fixed mesh below; everything else dispatches by type as before.
+    seen = [geom for geom in all_seen if geom not in hfields]
     unsupported = {int(model.geom_type[geom]) for geom in seen} - _CASTABLE
     if unsupported:
         names = sorted(mujoco.mjtGeom(kind).name for kind in unsupported)
@@ -102,6 +109,7 @@ def scene_geoms(
         [
             *([world_triangles] if world_triangles else []),
             _triangles(model, data, static, model.body("world").id),
+            *(_hfield_triangles(model, data, geom) for geom in hfields),
         ]
     )
     by_body: dict[int, list[int]] = {}
@@ -116,6 +124,30 @@ def scene_geoms(
         dtype=np.int64,
     )
     return SceneGeoms(fixed_vertices, fixed_faces, bodies, meshes, planes, rounded)
+
+
+def _hfield_triangles(model: mujoco.MjModel, data: mujoco.MjData, geom: int) -> Triangles:
+    """A heightfield's top surface only (never its base or sides, which a ground-scanning lidar never reaches), triangulated in world coordinates."""
+    hfield = model.geom_dataid[geom]
+    nrow, ncol = int(model.hfield_nrow[hfield]), int(model.hfield_ncol[hfield])
+    x_radius, y_radius, elevation, _base_depth = model.hfield_size[hfield]
+    adr = model.hfield_adr[hfield]
+    heights = model.hfield_data[adr : adr + nrow * ncol].reshape(nrow, ncol) * elevation
+    grid_x, grid_y = np.meshgrid(
+        np.linspace(-x_radius, x_radius, ncol), np.linspace(-y_radius, y_radius, nrow)
+    )
+    local = np.stack([grid_x, grid_y, heights], axis=-1).reshape(-1, 3)
+    rotation = data.geom_xmat[geom].reshape(SPACE_DIMENSIONS, SPACE_DIMENSIONS)
+    vertices = (local @ rotation.T + data.geom_xpos[geom]).astype(np.float32)
+    cell_row, cell_col = np.meshgrid(np.arange(nrow - 1), np.arange(ncol - 1), indexing="ij")
+    top_left = cell_row * ncol + cell_col
+    faces = np.concatenate(
+        [
+            np.stack([top_left, top_left + ncol, top_left + 1], axis=-1),
+            np.stack([top_left + 1, top_left + ncol, top_left + ncol + 1], axis=-1),
+        ]
+    ).reshape(-1, TRIANGLE_CORNERS)
+    return vertices, faces.astype(np.uint32)
 
 
 class RayScene:

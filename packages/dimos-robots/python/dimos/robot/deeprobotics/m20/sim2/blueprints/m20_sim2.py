@@ -329,6 +329,8 @@ def _airys(spawn: Mount) -> ChoiceAtom:
             keep_every=M20AirySimConfig.model_fields["keep_every"].default,
             sim_step_ns=_SIM_WORLD_STEP_NS,
             excluded_bodies=links,
+            # AicLoop's scene builds only colliders (its ground is a heightfield), as M20LidarRenderConfig.collider_cast also sets.
+            collider_cast=True,
         ).remappings(
             [
                 (Sim2LidarNative, "world", "observations"),

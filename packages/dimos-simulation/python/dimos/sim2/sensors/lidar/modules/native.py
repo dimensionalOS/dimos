@@ -16,6 +16,8 @@
 
 from typing import Any
 
+from pydantic import Field
+
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.native_module import NativeModule, NativeModuleConfig
@@ -27,6 +29,7 @@ from dimos.sim2.description import when_scene_modules_started
 from dimos.sim2.devices import meeting
 from dimos.sim2.protocols.devices import SimulatedWorldSpec
 from dimos.sim2.sensors.lidar.raycasters.scene_export import export_scene_cache
+from dimos.simulation.sim_world.body import COLLISION_GROUP, SCENE_VISUAL_GROUP
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -66,6 +69,8 @@ class Sim2LidarNativeConfig(NativeModuleConfig):
     scene_cache: str = ""
     # The bodies the scene leaves out: the lidar's housing and its robot's links (a real Airy's cloud has the body cut out).
     excluded_bodies: tuple[str, ...] = ()
+    # Cast export_scene_cache's colliders instead of its optical surfaces, as RaycastConfig.collider_cast does; Python-only (excluded from the stdin JSON), since it only picks a cast_group before exporting.
+    collider_cast: bool = Field(default=False, exclude=True)
 
 
 class Sim2LidarNative(NativeModule):
@@ -95,7 +100,10 @@ class Sim2LidarNative(NativeModule):
             if self.config.lidar_frame not in excluded:
                 excluded = (*excluded, self.config.lidar_frame)
                 self.config.excluded_bodies = excluded
-            self.config.scene_cache = str(export_scene_cache(scene, excluded))
+            cast_group = COLLISION_GROUP if self.config.collider_cast else SCENE_VISUAL_GROUP
+            self.config.scene_cache = str(
+                export_scene_cache(scene, excluded, cast_group=cast_group)
+            )
             # NativeModule.start would start Module again, so its launch steps run here.
             self._prepare_native()
             topics = self._collect_topics()
