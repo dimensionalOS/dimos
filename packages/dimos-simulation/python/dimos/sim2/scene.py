@@ -25,7 +25,6 @@ from dimos.constants import CACHE_DIR
 from dimos.hardware.hardware_module import Mount, Mounts
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.constants import LAYER_FILE_HASH_DIGITS
-from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.frames import SPAWN_API, applies_api
 from dimos.utils.usd_utils.lfs import pull_lfs_files, pull_usd_assets
@@ -36,8 +35,6 @@ from dimos.utils.usd_utils.pxr import (
     layer_from,
     load_pxr,
 )
-
-logger = setup_logger()
 
 # Under this user's cache, not the shared temp dir: these files are loaded as scene content.
 _CACHE = CACHE_DIR / "sim2-usd"

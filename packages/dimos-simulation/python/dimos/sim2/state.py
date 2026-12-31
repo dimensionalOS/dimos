@@ -312,49 +312,6 @@ def named_world_state(
         raise ValueError(f"not one of the producer's entities: {exc.args[0]}") from exc
 
 
-def changes_from(previous: WorldState | None, current: WorldState) -> WorldState:
-    """Diff complete samples exactly, including acceleration-only and effort-only changes."""
-    if current.incremental or (previous is not None and previous.incremental):
-        raise ValueError("changes require complete inputs")
-    bodies_now, joints_now = body_ids(current), joint_ids(current)
-    if (
-        previous is None
-        # Sims are namespaced by topic, so two sims never share one model_revision.
-        or previous.model_revision != current.model_revision
-        or body_ids(previous) != bodies_now
-        or joint_ids(previous) != joints_now
-        or [(prop.entity_id, prop.key) for prop in previous.cbor_observations]
-        != [(prop.entity_id, prop.key) for prop in current.cbor_observations]
-        or previous.sequence >= current.sequence
-    ):
-        return current
-    bodies = body_rows(current)
-    joints = joint_rows(current)
-    changed_bodies = np.flatnonzero(np.any(body_rows(previous) != bodies, axis=1))
-    changed_joints = np.flatnonzero(np.any(joint_rows(previous) != joints, axis=1))
-    # By encoded bytes, as a contact reading repeats over physics steps: no decoding, no precision lost.
-    properties = [
-        new
-        for old, new in zip(previous.cbor_observations, current.cbor_observations, strict=True)
-        if old.value != new.value
-    ]
-    if (
-        changed_bodies.size == len(bodies)
-        and changed_joints.size == len(joints)
-        and len(properties) == len(current.cbor_observations)
-    ):
-        return current
-    return world_state(
-        current,
-        [bodies_now[row] for row in changed_bodies],
-        bodies[changed_bodies],
-        [joints_now[row] for row in changed_joints],
-        joints[changed_joints],
-        properties,
-        base=previous.sequence,
-    )
-
-
 def _replace(rows: Rows, ids: list[int], updates: Rows, changed: list[int]) -> Rows:
     result = rows.copy()
     indices = {entity: index for index, entity in enumerate(ids)}
