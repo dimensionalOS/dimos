@@ -21,6 +21,7 @@ import pytest
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.geometry.mujoco import build_scene
+from dimos.sim2.geometry.optical import build_optical_scene
 from dimos.sim2.physics.mujoco import MujocoBackend
 
 _ARM = """#usda 1.0
@@ -163,7 +164,8 @@ def test_an_offline_world_opened_by_a_relative_path_keeps_its_referenced_geometr
 
 
 @pytest.mark.self_hosted
-def test_referenced_and_inherited_spawn_guides_are_left_out(mujoco_usd, tmp_path):
+@pytest.mark.parametrize("kinematic", [False, True], ids=["physics", "sensors"])
+def test_referenced_and_inherited_spawn_guides_are_left_out(mujoco_usd, tmp_path, kinematic):
     # A spawn point from a referenced layer, and one whose volume takes guide purpose from its spawn point.
     (tmp_path / "spots.usda").write_text("""#usda 1.0
 (defaultPrim = "spots")
@@ -194,7 +196,7 @@ def Xform "world" {
 }
 """)
     model = UsdModel.from_file(source)
-    spec = build_scene(model, 2_000_000)
+    spec = build_optical_scene(model) if kinematic else build_scene(model, 2_000_000)
     names = [geom.name for geom in spec.geoms]
     assert len(names) == 1
     assert names[0].endswith("/floor")

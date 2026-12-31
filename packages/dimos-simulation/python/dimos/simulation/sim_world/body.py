@@ -31,6 +31,8 @@ from dimos.simulation.sensors.lidar import Raycaster, SimLidar
 Vec3 = tuple[float, float, float]
 CloudFrame = Literal["sensor", "base"]
 
+# The MuJoCo geom group of the scene's visible surfaces, the ones cameras and lidars see.
+SCENE_VISUAL_GROUP = 0
 ROBOT_VISUAL_GROUP = 2
 COLLISION_GROUP = 3
 
