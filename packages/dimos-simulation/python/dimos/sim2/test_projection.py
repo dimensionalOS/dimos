@@ -24,8 +24,8 @@ import numpy as np
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2._sim2_test_helpers import device_entity
 from dimos.sim2.cbor import NamedCbor
-from dimos.sim2.constants import ANGULAR_VELOCITY, NS_PER_SECOND, ORIENTATION, WORLD_PATH
-from dimos.sim2.projection import LAYOUT, DeviceState
+from dimos.sim2.constants import ANGULAR_VELOCITY, LAYOUT, NS_PER_SECOND, ORIENTATION, WORLD_PATH
+from dimos.sim2.projection import DeviceState
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import (
     BODY_WIDTH,
