@@ -40,7 +40,6 @@ from dimos.msgs.world_msgs.WorldState import (
     JOINT_DTYPE,
     Records,
     WorldState,
-    records,
 )
 from dimos.sim2.cbor import NamedCbor, RememberedObservations, validate_cbor_entries
 
@@ -76,6 +75,14 @@ def unix_time(ns: int) -> Time:
     """``ns`` Unix nanoseconds as a std_msgs.Time."""
     sec, nsec = divmod(ns, NS_PER_SECOND)
     return Time(sec=sec, nsec=nsec)
+
+
+def records(dtype: np.dtype, ids: Sequence[int], values: np.ndarray) -> np.ndarray:
+    """Wire rows of ``dtype`` (BODY_DTYPE or JOINT_DTYPE): each id followed by its row of ``values``."""
+    rows = np.empty(len(ids), dtype)
+    rows.view(">f8").reshape(len(ids), dtype.itemsize // 8)[:, 1:] = values
+    rows["entity_id"] = ids
+    return rows
 
 
 def _wire(rows: Sequence[Any], dtype: np.dtype) -> np.ndarray:
