@@ -21,10 +21,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-from threading import Lock
 from typing import Any
-
-_ask_lock = Lock()
 
 
 def confirm(message: str, *, default: bool = True) -> bool:
@@ -43,44 +40,6 @@ def confirm(message: str, *, default: bool = True) -> bool:
 
     # No default in interactive mode — require explicit y/n
     return typer.confirm(message)
-
-
-def _discard_typeahead() -> bool:
-    """Discard queued terminal input and report whether the last line was unfinished."""
-    partial = False
-    if sys.platform == "win32":
-        import msvcrt
-
-        while msvcrt.kbhit():
-            partial = msvcrt.getwch() not in ("\r", "\n")
-    else:
-        import termios
-
-        if sys.stdout.isatty():
-            termios.tcdrain(sys.stdout)
-        fd = sys.stdin.fileno()
-        saved = termios.tcgetattr(fd)
-        # Expose unfinished lines and let reads return immediately when the queue is empty.
-        drain = termios.tcgetattr(fd)
-        drain[3] &= ~termios.ICANON
-        drain[6][termios.VMIN] = drain[6][termios.VTIME] = 0
-        try:
-            termios.tcsetattr(fd, termios.TCSANOW, drain)
-            # Read through stdin so this also consumes any text it has buffered.
-            while queued := sys.stdin.read(4096):
-                partial = not queued.endswith("\n")
-        finally:
-            termios.tcsetattr(fd, termios.TCSANOW, saved)
-    return partial
-
-
-def ask(question: str) -> str:
-    """Read a fresh reply. Reject a line that began before the question was visible."""
-    with _ask_lock:
-        print(question, end="", flush=True)
-        partial = sys.stdin.isatty() and _discard_typeahead()
-        reply = input()
-        return "" if partial else reply
 
 
 def sudo_run(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:

@@ -12,15 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import os
-import pty
-from queue import Queue
-import select
 import signal
 import subprocess
-import sys
-from threading import Event, Thread
-import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -30,7 +23,6 @@ from dimos.evals.environments.hardware import HardwareEnvironment
 from dimos.evals.environments.live import LiveEnvironment
 from dimos.evals.scorers import human
 from dimos.evals.types import OperatorAnswer
-from dimos.utils import prompt
 
 
 def environment(**kwargs):
@@ -42,189 +34,23 @@ def launch(mocker):
     return mocker.patch.object(LiveEnvironment, "start")
 
 
-@pytest.mark.parametrize("reply", ["n", "y n", "y", "yes please", ""])
+@pytest.mark.parametrize("reply", ["n", "y n", "y", "yes please", "not ready", "not yes", ""])
 def test_robot_does_not_start_until_the_operator_confirms(mocker, launch, reply):
-    ask = mocker.patch("dimos.evals.environments.hardware.ask", return_value=reply)
+    read = mocker.patch("builtins.input", return_value=reply)
 
     with pytest.raises(RuntimeError, match="did not confirm"):
         environment().start(())
 
-    assert "pick the cup" in ask.call_args.args[0]
+    read.assert_called_once_with(mocker.ANY)
+    assert "pick the cup" in read.call_args.args[0]
     launch.assert_not_called()
 
 
-@pytest.fixture
-def terminal(monkeypatch):
-    """Delay delivery of the buffered question until the PTY echoes the early keys."""
-    keyboard, slave = pty.openpty()
-    with (
-        os.fdopen(keyboard, "r+b", 0) as operator,
-        os.fdopen(slave) as stdin,
-        os.fdopen(os.dup(slave), "w", buffering=4096) as stdout,
-    ):
-        os.set_blocking(keyboard, False)
-        os.set_blocking(slave, False)
-        write = stdout.buffer.raw.write
-        readline = stdin.readline
+def test_yes_starts_the_robot_once(mocker, launch):
+    mocker.patch("builtins.input", return_value="yes")
 
-        def respond(prompt, *, before=b"", during=b"", reply=b"n\n"):
-            deadline = time.monotonic() + 2
-            visible = b""
-
-            def wait_for(stream):
-                remaining = deadline - time.monotonic()
-                assert remaining > 0 and select.select([stream], [], [], remaining)[0], (
-                    f"Timed out waiting for {stream} during {prompt!r}"
-                )
-
-            def expect(text):
-                seen = b""
-                while text not in seen:
-                    wait_for(operator)
-                    chunk = operator.read(4096)
-                    assert chunk
-                    seen += chunk.replace(b"\r", b"")
-
-            def type_keys(keys):
-                if keys:
-                    assert operator.write(keys) == len(keys)
-                    expect(keys)  # Even an incomplete line must have reached the terminal.
-                    if keys.endswith(b"\n"):
-                        wait_for(stdin)
-
-            def deliver_question(data):
-                nonlocal visible
-                type_keys(during)
-                size = write(data)
-                assert size == len(data)
-                expect(bytes(data))
-                visible += bytes(data)
-                return size
-
-            def read_reply():
-                assert prompt in visible
-                type_keys(reply)
-                return readline()
-
-            monkeypatch.setattr("sys.stdin", stdin)
-            monkeypatch.setattr("sys.stdout", stdout)
-            monkeypatch.setattr(stdout.buffer.raw, "write", deliver_question)
-            monkeypatch.setattr(stdin, "readline", read_reply)
-            type_keys(before)
-
-        yield respond
-
-
-@pytest.mark.parametrize(
-    ("before", "during", "reply"),
-    [
-        (b"y\n", b"", b"n\n"),
-        (b"yes\n", b"", b"n\n"),
-        (b"", b"yes\n", b"n\n"),
-        (b"ye", b"s\n", b"n\n"),
-        (b"not read", b"y\n", b"n\n"),
-        (b"not ", b"", b"yes\n"),
-        (b"", b"ye", b"s\n"),
-    ],
-)
-def test_a_key_typed_before_the_question_does_not_answer_it(
-    terminal, launch, before, during, reply
-):
-    terminal(b"area clear?", before=before, during=during, reply=reply)
-
-    with pytest.raises(RuntimeError, match="did not confirm"):
-        environment().start(())
-    launch.assert_not_called()
-
-
-def test_a_suffix_buffered_by_stdin_cannot_start_the_robot(terminal, launch):
-    terminal(b"area clear?", before=b"not yes\n")
-    assert sys.stdin.read(4) == "not "  # Leave the rest of this line in Python's buffer.
-
-    with pytest.raises(RuntimeError, match="did not confirm"):
-        environment().start(())
-    launch.assert_not_called()
-
-
-def test_concurrent_readiness_prompts_keep_replies_with_their_tasks(mocker, launch):
-    timeout = 2
-    reading, second_progress, release = Event(), Event(), Event()
-    replies, outcomes = Queue(), Queue()
-    replies.put("n")
-    replies.put("yes")
-
-    def read_reply():
-        if not reading.is_set():
-            reading.set()
-            assert release.wait(timeout)
-            return replies.get_nowait()
-        reply = replies.get_nowait()
-        second_progress.set()
-        return reply
-
-    def start(robot, name):
-        try:
-            result = robot.start((name,))
-        except RuntimeError as exc:
-            result = str(exc)
-        outcomes.put((name, result))
-
-    mocker.patch("sys.stdin.isatty", return_value=True)
-    show = mocker.patch.object(prompt, "print", create=True)
-    drain = mocker.patch.object(prompt, "_discard_typeahead", return_value=False)
-    read = mocker.patch.object(prompt, "input", create=True, side_effect=read_reply)
-
-    # Observe contention on the real lock. Without it, the second read signals progress.
-    lock = getattr(prompt, "_ask_lock", None)
-
-    def enter():
-        if not lock.acquire(blocking=False):
-            second_progress.set()
-            assert lock.acquire(timeout=timeout)
-
-    go2 = HardwareEnvironment(blueprint=["unitree-go2"], task="walk forward")
-    first = Thread(target=start, args=(environment(), "arm"), daemon=True)
-    second = Thread(target=start, args=(go2, "go2"), daemon=True)
-    first.start()
-    try:
-        assert reading.wait(timeout)
-        observed = mocker.patch.object(prompt, "_ask_lock", create=True)
-        observed.__enter__.side_effect = enter
-        observed.__exit__.side_effect = lambda *_: lock.release()
-        second.start()
-        assert second_progress.wait(timeout)
-        before_release = (show.call_count, drain.call_count, read.call_count)
-    finally:
-        release.set()
-        first.join(timeout)
-        if second.ident is not None:
-            second.join(timeout)
-
-    assert not first.is_alive() and not second.is_alive()
-    assert before_release == (1, 1, 1)
-    assert show.call_count == drain.call_count == read.call_count == 2
-    assert "pick the cup" in show.call_args_list[0].args[0]
-    assert "walk forward" in show.call_args_list[1].args[0]
-    assert dict([outcomes.get_nowait(), outcomes.get_nowait()]) == {
-        "arm": "operator did not confirm the robot is ready",
-        "go2": launch.return_value,
-    }
-    launch.assert_called_once_with(("go2",), requires_mcp=False)
-
-
-def test_a_fresh_yes_starts_the_robot_once(terminal, launch):
-    terminal(b"area clear?", before=b"n\n", reply=b"yes\n")
-
-    assert environment().start((), requires_mcp=True) is launch.return_value
-    launch.assert_called_once_with((), requires_mcp=True)
-
-
-@pytest.mark.parametrize(("before", "during"), [(b"a\n", b""), (b"n/", b"a\n")])
-def test_an_early_answer_cannot_pass_the_task(terminal, launch, before, during):
-    terminal(b"couldn't tell:", before=before, during=during)
-
-    assert human("pick the cup")(MagicMock()) == OperatorAnswer.NO
-    launch.assert_not_called()
+    assert environment().start(("arm",), requires_mcp=True) is launch.return_value
+    launch.assert_called_once_with(("arm",), requires_mcp=True)
 
 
 def test_stop_halts_the_robot_before_releasing_it(mocker):
