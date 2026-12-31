@@ -16,9 +16,11 @@
 
 from __future__ import annotations
 
+from importlib.resources import files
 import os
 import socket
 import subprocess
+import sys
 import threading
 from typing import Any
 from urllib.parse import urlparse
@@ -37,37 +39,97 @@ logger = setup_logger()
 _VIEWER_RUST_LOG = "info,re_viewer::app=error,winit::platform_impl::linux::x11::window=warn"
 
 
+def _wayland_socket_fd(value: str) -> int:
+    """Return the borrowed descriptor if it is a connected Unix stream socket."""
+    fd = int(value)
+    display = socket.socket(fileno=fd)
+    try:
+        if display.family != socket.AF_UNIX or display.type != socket.SOCK_STREAM:
+            raise ValueError("expected a Unix stream socket")
+        display.getpeername()
+    finally:
+        display.detach()
+    return fd
+
+
+def _launch_native(command: list[str], wayland_fd: int | None, env: dict[str, str]) -> bool:
+    try:
+        process = subprocess.Popen(
+            command,
+            stdin=None if wayland_fd == 0 else subprocess.DEVNULL,
+            start_new_session=True,
+            env=env,
+            pass_fds=(wayland_fd,) if wayland_fd is not None else (),
+        )
+    except FileNotFoundError:
+        return False
+    except OSError:
+        logger.warning("Failed to launch %s", command[0], exc_info=True)
+        return False
+
+    # The viewer outlives the bridge; reap it if it closes before this process exits.
+    threading.Thread(target=process.wait, name="dimos-viewer-reaper", daemon=True).start()
+    return True
+
+
 def spawn_viewer(
     server_uri: str, memory_limit: str, websocket_url: str = RERUN_WEBSOCKET_URL
 ) -> bool:
     """Launch our custom viewer directly, falling back to stock Rerun if unavailable."""
-    try:
-        process = subprocess.Popen(
-            [
-                find_executable("dimos-viewer") or "dimos-viewer",
-                "--connect",
-                server_uri,
-                "--ws-url",
-                websocket_url,
-                "--memory-limit",
-                memory_limit,
-                "--expect-data-soon",
-            ],
-            stdin=subprocess.DEVNULL,
-            start_new_session=True,
-            env={**os.environ, "RUST_LOG": os.environ.get("RUST_LOG", _VIEWER_RUST_LOG)},
-        )
-    except FileNotFoundError:
-        pass
-    except OSError:
-        logger.warning(
-            "dimos-viewer failed to spawn, falling back to stock rerun",
-            exc_info=True,
-        )
+    env = os.environ.copy()
+    env.setdefault("RUST_LOG", _VIEWER_RUST_LOG)
+    cleaned_display = False
+    wayland_fd = None
+    if sys.platform == "linux":
+        # Select the same display the viewer will see. Keep nonblank socket paths verbatim.
+        for name in ("WAYLAND_SOCKET", "WAYLAND_DISPLAY", "DISPLAY"):
+            if name in env and not env[name].strip():
+                del env[name]
+                cleaned_display = True
+        if value := env.get("WAYLAND_SOCKET"):
+            try:
+                wayland_fd = _wayland_socket_fd(value)
+                env["WAYLAND_SOCKET"] = str(wayland_fd)
+            except (OSError, ValueError, OverflowError) as exc:
+                logger.info("Cannot use WAYLAND_SOCKET for the native Rerun viewer: %s", exc)
+                return False
+        elif display := env.get("WAYLAND_DISPLAY"):
+            path = os.path.join(env.get("XDG_RUNTIME_DIR", ""), display)
+            if not os.path.isabs(path):
+                logger.info("A relative WAYLAND_DISPLAY requires an absolute XDG_RUNTIME_DIR")
+                return False
+            try:
+                with socket.socket(socket.AF_UNIX) as probe:
+                    probe.setblocking(False)
+                    probe.connect(path)
+            except OSError as exc:
+                logger.info(
+                    "Cannot connect to WAYLAND_DISPLAY for the native Rerun viewer: %s", exc
+                )
+                return False
+        elif not env.get("DISPLAY"):
+            logger.info("No Linux display available for the native Rerun viewer")
+            return False
     else:
-        # The viewer outlives the bridge; reap it if it closes before this process exits.
-        threading.Thread(target=process.wait, name="dimos-viewer-reaper", daemon=True).start()
+        env.pop("WAYLAND_SOCKET", None)
+
+    options = ["--connect", server_uri, "--memory-limit", memory_limit, "--expect-data-soon"]
+    custom = find_executable("dimos-viewer") or "dimos-viewer"
+    if _launch_native([custom, *options, "--ws-url", websocket_url], wayland_fd, env):
         return True
+
+    if wayland_fd is not None or cleaned_display:
+        # rr.spawn inherits the parent's environment and can close the display descriptor.
+        stock = env.get("RERUN_CLI_PATH")
+        if stock is None and wayland_fd is None:
+            stock = find_executable("rerun")
+        if stock is None:
+            try:
+                stock = str(files("rerun_cli").joinpath("rerun"))
+            except ModuleNotFoundError:
+                logger.info("The stock Rerun viewer is unavailable")
+                return False
+        return _launch_native([stock, *options], wayland_fd, env)
 
     import rerun as rr
 
