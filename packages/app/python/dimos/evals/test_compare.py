@@ -41,11 +41,12 @@ from dimos.evals.agents.base import EvalSubject
 from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
 from dimos.evals.compare import (
     CHANCE,
+    JOINTS,
     compare_runs,
 )
 from dimos.evals.environments.base import Environment, EnvironmentConfig
 from dimos.evals.environments.lib.benchmark_scenes import GradeSpec, grade_from_spec
-from dimos.evals.environments.lib.recorded_poses import bodies_asked_for
+from dimos.evals.environments.lib.recorded_poses import bodies_asked_for, checked_records
 from dimos.evals.runner import EvalRunner
 from dimos.evals.scorers import human, hung_tool, lifted, opened_door
 from dimos.evals.types import EvalCase, Outcome, RunningEnvironment, Trajectory
@@ -170,6 +171,7 @@ def record(tmp_path: Path) -> Callable[..., Path]:
         moves_at: float = 5.0,
         seconds: int = 8,
         pose_codec: str | None = None,
+        eager_blobs: bool = False,
         joints: Callable[[float], list[float] | None] | None = None,
         speeds: Callable[[float], list[float]] = lambda now: [],  # a real xArm7 reports none
         way: Callable[[float], float] | None = None,
@@ -179,8 +181,8 @@ def record(tmp_path: Path) -> Callable[..., Path]:
     ) -> Path:
         path = tmp_path / "recordings" / str(len(list(tmp_path.glob("recordings/*")))) / "memory.db"
         with SqliteStore(path=path) as store:
-            states = store.stream("coordinator_joint_state", JointState)
-            poses = store.stream("body_poses", TFMessage, codec=pose_codec)
+            states = store.stream("coordinator_joint_state", JointState, eager_blobs=eager_blobs)
+            poses = store.stream("body_poses", TFMessage, codec=pose_codec, eager_blobs=eager_blobs)
             for tick in range(seconds * 10):
                 now = tick / 10
                 angle, speed = _turns(now), 0.5 if 4.0 < now < 6.0 else 0.0
@@ -322,6 +324,7 @@ def test_lift_needs_two_readings_and_a_single_grade(
     ("stamp", "body", "height", "peak_ts"),
     [
         pytest.param(1.0, "plate", 0.5, 2.0, id="ordered-plate"),
+        pytest.param(2.0, "cube", 0.12, None, id="duplicate"),
         pytest.param(np.float32(1), "cube", 0.12, None, id="sqlite-blob"),
         pytest.param(3.0, "plate", 0.5, None, id="reversed-plate"),
         pytest.param(3.0, "cube", math.nan, None, id="reversed-nan"),
@@ -352,6 +355,70 @@ def test_lift_peak_time_depends_on_the_whole_pose_stream(
     assert row["lift"]["peak_m"] == pytest.approx(0.12)
     assert row["lift"]["end_m"] == pytest.approx(0.07)
     assert row["lift"]["peak_ts"] == peak_ts
+
+
+@pytest.mark.parametrize("middle", [np.float32(0.25), None])
+def test_only_the_endpoints_grade_a_pickled_lift(tmp_path: Path, evaluate, middle) -> None:
+    path = tmp_path / "memory.db"
+    with SqliteStore(path=path) as store:
+        poses = store.stream("body_poses", TFMessage, codec="pickle")
+        for tick, height in enumerate((np.float32(0.1), middle, np.float32(0.16))):
+            pose = Transform(child_frame_id="cube")
+            pose.translation.z = height
+            poses.append(TFMessage(pose), ts=float(tick))
+
+    run = evaluate(direct=(lift, path), endpoints=(lambda outcome: lift(outcome), path))
+    direct, endpoints = map(json.loads, (run / "results.jsonl").read_text().splitlines())
+    for row in (direct, endpoints):
+        assert (row["score"], row["passed"], row["error"]) == (1.0, True, "")
+    assert endpoints.get("lift") is None
+    if middle is None:
+        assert direct.get("lift") is None
+    else:
+        assert direct["lift"]["peak_m"] == pytest.approx(0.15)
+        assert direct["lift"]["end_m"] == pytest.approx(0.06)
+
+
+def test_a_failed_diagnostic_keeps_the_endpoint_grade(evaluate, record, monkeypatch) -> None:
+    def fail(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("diagnostic failed")
+
+    monkeypatch.setattr("dimos.evals.environments.lib.recorded_poses._measure_lift", fail)
+    path = record(_cube(0.02))
+    row = json.loads((evaluate(cube=(lift, path)) / "results.jsonl").read_text())
+    assert row["score"] == pytest.approx(0.4) and not row["error"]
+    assert row.get("lift") is None
+
+
+@pytest.mark.parametrize("gap", ["lazy", "eager", "nonfinite", "hidden"])
+@pytest.mark.parametrize("jitter_mm", [0.0, 0.01, 1.0])
+def test_a_missing_peak_is_not_a_zero_peak(evaluate, record, gap: str, jitter_mm: float) -> None:
+    peak = math.nan if gap == "nonfinite" else 1.0
+    path = record(
+        _cube(0.1),
+        eager_blobs=gap == "eager",
+        way=lambda now: peak if now == 5 else (now == 2) * jitter_mm / 100,
+        seen=lambda body, now: gap != "hidden" or now != 5,
+    )
+    if gap in ("lazy", "eager"):
+        with closing(sqlite3.connect(path)) as db, db:
+            assert db.execute("DELETE FROM body_poses_blob WHERE id=51").rowcount == 1
+    row = json.loads((evaluate(cube=(lift, path)) / "results.jsonl").read_text())
+    assert (row["score"], row["passed"], row["error"]) == (0.0, False, "")
+    assert row.get("lift") is None
+
+
+@pytest.mark.parametrize("eager", [False, True], ids=["lazy", "eager"])
+def test_an_append_does_not_invalidate_the_readings_in_progress(record, eager: bool) -> None:
+    path = record(_cube(0.0), eager_blobs=eager)
+    with SqliteStore(path=path, read_only=True) as reader, SqliteStore(path=path) as writer:
+        stream = reader.streams[JOINTS]
+        initial = stream.count()
+        readings = checked_records(stream)
+        first = next(readings)
+        writer.streams[JOINTS].append(first.data, ts=8.0)
+        assert len(list(readings)) == initial - 1
+        assert stream.count() == initial + 1
 
 
 @pytest.mark.parametrize(
@@ -541,8 +608,8 @@ def test_a_gone_recording_cannot_confirm_a_miss_or_a_fix(evaluate, record) -> No
 
     passed.unlink()
     lines = told(before, after)
-    assert lines[1] == "passed, cause unknown: 1"
-    assert f"Later run: its recording is gone: {passed}" in lines
+    assert lines[1] == "could not be measured: 1"
+    assert f"After:  not measured, its recording is gone: {passed}" in lines
 
     def recorded_by_another_dimos() -> None:
         with closing(sqlite3.connect(missed)) as store, store:
@@ -558,11 +625,11 @@ def test_a_gone_recording_cannot_confirm_a_miss_or_a_fix(evaluate, record) -> No
         _edit(before, graded_bodies=["wrench"])
         assert f"{says} {problem}: {missed}" in told(before, after)
         _edit(before, graded_bodies=[])  # an unrelated scorer
-        assert told(after, before)[1] == "broke: 1"
+        assert told(after, before)[1] == "could not be measured: 1"
 
-    # The pass before the change is on record, so a real miss after it still broke something.
+    # A real miss does not establish a regression without a readable baseline.
     broken = evaluate(wrench=(hung_tool, record(_wrench(0.018))))
-    assert told(after, broken)[1] == "broke: 1"
+    assert told(after, broken)[1] == "could not be measured: 1"
 
 
 def test_errors_and_cases_that_ran_once_are_not_misses(evaluate, record) -> None:

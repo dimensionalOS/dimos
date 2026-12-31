@@ -33,14 +33,13 @@ import os
 from pathlib import Path
 import random
 import re
-import sqlite3
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
 from dimos.constants import STATE_DIR
-from dimos.evals.environments.lib.recorded_poses import check_recording_data, is_finite_pose
+from dimos.evals.environments.lib.recorded_poses import checked_records, is_finite_pose
 from dimos.evals.environments.live import LiveEnvironmentConfig
 from dimos.evals.types import OperatorAnswer
 from dimos.memory.store.sqlite import SqliteStore
@@ -50,6 +49,7 @@ from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 
 Shift = tuple[float, float]  # mm and degrees
 Times = NDArray[np.float64]
+Manifests = dict[Path, dict[str, Any]]
 SAME_PLACE = 1.0, 1.0  # two starts closer than this are the same, whatever the task
 SAME = "Every tracked object started within 1 mm and 1 degree of its place in the other run."
 TREMBLE = 4.0, 10.0  # in a second; a gripped part does up to 2.5 mm and 7.5 degrees in simulation
@@ -111,7 +111,7 @@ class _Side:
     seen: set[str] = field(default_factory=set)  # every object with a reading
     start: dict[str, Transform] = field(default_factory=dict)  # just before the robot moved
     gap: str = ""  # why there is no start
-    moved: bool = False  # joint motion can be seen even without a start
+    moved: bool | None = False  # None if damaged joint readings could be hiding motion
     late: list[str] = field(default_factory=list)  # what moved after the robot stopped
     views: dict[str, NDArray[Any]] = field(default_factory=dict)  # each camera at the start
 
@@ -120,21 +120,24 @@ class _Side:
         """An unknown operator answer can still show the start. A failed reading cannot."""
         return {} if self.fix and self.outcome else self.start
 
-    def matches_start(self, usual: dict[str, Transform]) -> bool:
-        start = self.usable_start
-        return usual.keys() <= start.keys() and not _shifts(usual, start)
-
 
 def compare_runs(before: Path, after: Path) -> str:
     """What changed between two run folders, broken cases first."""
     before, after = before.resolve(), after.resolve()
     if before == after:
         raise ValueError("BEFORE and AFTER are the same folder")
-    runs = _load(before), _load(after)
+    manifests, mismatch = _manifests([before, after])
+    if mismatch:
+        lines = [mismatch, "The same case ID can name different tasks."]
+        names = {_suite(manifest.get("source", {})) for manifest in manifests.values()}
+        if len(names) == 2:
+            lines.append(_changes(manifests, before, after))
+        return "\n".join(lines)
+    runs = _load(before, manifests), _load(after, manifests)
     for run, cases in zip((before, after), runs, strict=True):
         if not any(cases.values()):
             raise ValueError(f"{run} ran no cases")
-    changed = _changes(before, after)
+    changed = _changes(manifests, before, after)
     if not runs[0].keys() & runs[1].keys():
         return f"{NO_CASE}\n{changed}"
     # Cases that share a finding and what to do about it are told together.
@@ -186,10 +189,13 @@ def compare_repeats(before: list[Path], after: list[Path]) -> str:
     runs = before + after
     if len(set(runs)) < len(runs):
         raise ValueError("a run was named twice")
+    manifests, mismatch = _manifests(runs)
+    if mismatch:
+        return mismatch
     names = dict(zip(runs, _run_names(runs), strict=True))
-    loaded = {run: _load(run) for run in sorted(runs)}  # named in another order, the same answer
+    loaded = {run: _load(run, manifests) for run in sorted(runs)}
     everywhere = [id_ for id_ in loaded[runs[0]] if all(id_ in cases for cases in loaded.values())]
-    changed = _repeat_changes(before, after, names)
+    changed = _repeat_changes(before, after, names, manifests)
     if not everywhere:
         return f"{NO_CASE}\n{changed}"
     counted: list[dict[Path, bool | None]] = []  # for each case, whether a run passed it, if known
@@ -201,21 +207,15 @@ def compare_repeats(before: list[Path], after: list[Path]) -> str:
     drop, look = 0.0, ""
     for case_id in everywhere:
         sides = {run: _side(cases[case_id], repeated=True) for run, cases in loaded.items()}
-        usual, why = _usual_start([*sides.values()])
-        if usual and not why and not any(sides[run].matches_start(usual) for run in before):
-            why = "no matching start was measured before the change"
-            if all(sides[run].gap == STILL for run in before):
-                why = f"{STILL} before the change"
-        if why:
-            blind[why].append(case_id)
+        usual, uncertain = _usual_start([*sides.values()])
         # Not the robot's pass, unless the task takes no motion at all, as a question does.
-        moves = any(side.moved for side in sides.values())
+        may_move = any(side.moved is not False for side in sides.values())
         passed: dict[Path, bool | None] = {}
         for run, side in sides.items():
             good, still = side.outcome == "passed", side.gap == STILL
-            doubts = [STILL] * (still and moves) + side.late
+            doubts = [STILL] * (still and may_move) + side.late
             why = side.said if side.fix else _names(doubts) if good else ""
-            if still and moves and not why:  # a miss wherever the objects were
+            if still and may_move and not why:  # a miss wherever the objects were
                 idle.append(f"{names[run]} ({case_id})")
             elif not why and (lacks := usual.keys() - side.start.keys()):
                 why = side.gap or f"{_names(sorted(lacks))} not seen before the robot moved"
@@ -226,10 +226,14 @@ def compare_repeats(before: list[Path], after: list[Path]) -> str:
             if why:
                 left[f"{names[run]}, {why}"].append(case_id)
         counted.append(passed)
-        was, now = (
-            [known for run in side if (known := passed[run]) is not None]
-            for side in (before, after)
+        earlier, later = (
+            [sides[run] for run in group if passed[run] is not None] for group in (before, after)
         )
+        # Even an unanswered question records an explicit null. A missing result does not.
+        no_robot = all(cases[case_id].get("recording", "") is None for cases in loaded.values())
+        if not no_robot and (why := uncertain or _setup_gap(earlier, later)):
+            blind[why].append(case_id)
+        was, now = ([side.outcome == "passed" for side in group] for group in (earlier, later))
         if not was or not now:
             left["no results that count on both sides"].append(case_id)
             continue
@@ -246,6 +250,8 @@ def compare_repeats(before: list[Path], after: list[Path]) -> str:
         answer = f"{answer}: {found}{doubt}" if doubt else found.capitalize()
     elif last and all(last) and not left:
         answer = f"Nothing broke{doubt}"
+    elif blind:
+        answer += ": the setup could not be compared"
     counts = _counts(first, last) if first else "No case has results that count on both sides"
     report = [f"Safe to keep the change? {answer}. {counts}.", reason]
     older, newer = ([_began(run, loaded[run]) for run in side] for side in (before, after))
@@ -306,6 +312,29 @@ def _judge(cases: list[dict[Path, bool | None]], before: list[Path]) -> tuple[st
             return verdict, f"As large a {change} comes up in only {sorts}{against}."
     more = "To find out, make more new runs and compare only those."
     return "", f"This can be chance{against}. {more}"
+
+
+def _setup_gap(before: list[_Side], after: list[_Side]) -> str:
+    """The usual place can exclude outliers, but closeness to it is not transitive."""
+    sides = before + after
+    bodies = {body for side in sides for body in chain(side.seen, side.graded, side.start)}
+    for when, group in (("before", before), ("after", after)):
+        if not group:
+            return f"no matching start was measured {when} the change"
+        if all(side.gap == STILL for side in group):
+            return f"{STILL} {when} the change"
+        for side in group:
+            if missing := bodies - side.start.keys():
+                return (
+                    f"some starts of {_names(sorted(missing))} were not measured {when} the change"
+                )
+            if not side.start:
+                return f"no start was measured {when} the change"
+    for earlier in before:
+        for later in after:
+            if moved := _shifts(earlier.start, later.start):
+                return f"{_names(sorted(moved))} started in different places"
+    return ""
 
 
 def _usual_start(sides: list[_Side]) -> tuple[dict[str, Transform], str]:
@@ -402,37 +431,115 @@ def _block(cases: dict[str, dict[str, list[str]]]) -> list[str]:
     return lines
 
 
-def _repeat_changes(before: list[Path], after: list[Path], names: dict[Path, str]) -> str:
+def _suite(source: dict[str, Any]) -> str | None:
+    return source.get("path" if source.get("kind") == "vqa_dataset" else "value")
+
+
+def _valid_metadata(manifest: dict[str, Any]) -> bool:
+    """Check the settings and selection used by _changes and _load, including empty containers."""
+    agent = manifest.get("agent")
+    if agent is not None and (
+        not isinstance(agent, dict)
+        or not isinstance(agent.get("module", ""), str)
+        or not isinstance(agent.get("kwargs"), dict | None)
+    ):
+        return False
+    code = manifest.get("code", {})
+    if (
+        not isinstance(code, dict)
+        or not isinstance(code.get("git_sha"), str | None)
+        or not isinstance(code.get("dirty", False), bool)
+    ):
+        return False
+    selection = manifest.get("selection", {})
+    if not isinstance(selection, dict):
+        return False
+    ids = selection.get("case_ids", [])
+    return isinstance(ids, list) and all(isinstance(case, str) for case in ids)
+
+
+def _manifests(runs: list[Path]) -> tuple[Manifests, str]:
+    """Check all known suites before comparing settings or even matching case IDs."""
+    manifests: Manifests = {}
+    suites: set[str] = set()
+    kinds: set[str] = set()
+    fingerprints: list[dict[str, str]] = []
+    invalid = None
+    for run in runs:
+        path = run / "manifest.json"
+        try:
+            manifest = json.loads(path.read_text())
+        except FileNotFoundError:
+            continue
+        except ValueError as error:
+            raise ValueError(f"cannot read manifest.json in {run}: {error}") from error
+        if not isinstance(manifest, dict) or not isinstance(manifest.get("source", {}), dict):
+            raise ValueError(f"invalid manifest.json in {run}")
+        source = manifest.get("source", {})
+        files = source.get("fingerprints", {})
+        if (
+            not all(isinstance(source.get(key, ""), str) for key in ("kind", "value", "path"))
+            or not isinstance(files, dict)
+            or not all(isinstance(digest, str) for digest in files.values())
+        ):
+            raise ValueError(f"invalid suite in manifest.json in {run}")
+        # Legacy runs can lack any one of these facts. Compare the known values across all runs.
+        kind = source.get("kind")
+        if kind and kind != "unavailable":
+            kinds.add(kind)
+        if suite := _suite(source):
+            suites.add(suite)
+        if kind == "vqa_dataset" and files:
+            fingerprints.append(files)
+        if _valid_metadata(manifest):
+            manifests[run] = manifest
+        else:
+            invalid = run  # still report a known suite mismatch, without comparing bad settings
+    if len(suites) > 1 or len(kinds) > 1 or any(f != fingerprints[0] for f in fingerprints[1:]):
+        why = f"the runs are from different suites ({_names(sorted(suites or kinds))})"
+        return manifests, f"Safe to keep the change? Cannot tell: {why}."
+    if invalid is not None:
+        raise ValueError(f"invalid manifest.json in {invalid}")
+    return manifests, ""
+
+
+def _repeat_changes(
+    before: list[Path], after: list[Path], names: dict[Path, str], manifests: Manifests
+) -> str:
     """Compare neighboring saved settings, even across runs with no manifest."""
-    missing = [run for run in before + after if not (run / "manifest.json").exists()]
+    missing = [run for run in before + after if run not in manifests]
     earlier, later = ([run for run in side if run not in missing] for side in (before, after))
     lines = []
     if missing:
         lines.append(f"No manifest.json in {_names([names[run] for run in missing])}.")
     # A dirty run may come after the first difference, or have no neighbor at all.
-    manifests = (json.loads((run / "manifest.json").read_text()) for run in earlier + later)
-    if any((manifest.get("code") or {}).get("dirty") for manifest in manifests):
+    if any((manifest.get("code") or {}).get("dirty") for manifest in manifests.values()):
         lines.append(DIRTY)
     for when, repeats in (("Before", earlier), ("After", later)):
         for one, other in pairwise(repeats):
-            if text := _changes(one, other, diff_only=True):
+            if text := _changes(manifests, one, other, diff_only=True):
                 both, what = f"{names[one]} and {names[other]}", text.removeprefix("Changed: ")
                 lines.append(f"{when} the change, {both} differ too: {what}")
                 break
-    if earlier and later and (changed := _changes(earlier[-1], later[0], diff_only=bool(lines))):
+    if (
+        earlier
+        and later
+        and (changed := _changes(manifests, earlier[-1], later[0], diff_only=bool(lines)))
+    ):
         lines.insert(0, changed)
     return "\n".join(lines)
 
 
-def _changes(*runs: Path, diff_only: bool = False) -> str:
+def _changes(manifests: Manifests, *runs: Path, diff_only: bool = False) -> str:
     """What the two manifests say was changed."""
-    if missing := [run.name for run in runs if not (run / "manifest.json").exists()]:
+    if missing := [run.name for run in runs if run not in manifests]:
         return f"Changed: unknown, no manifest.json in {_names(missing)}."
     saved, dirty = [], False
-    for manifest in (json.loads((run / "manifest.json").read_text()) for run in runs):
+    for run in runs:
+        manifest = manifests[run]
         agent, code, suite = (manifest.get(key) or {} for key in ("agent", "code", "source"))
         # The suite first, since another one can mean other cases by the same names.
-        facts = {"suite": suite.get("value"), "agent": agent.get("module")}
+        facts = {"suite": _suite(suite), "agent": agent.get("module")}
         facts["code version"] = str(code.get("git_sha"))[:10]
         for key, value in (agent.get("kwargs") or {}).items():
             facts[f"agent.{key}" if key in facts else key] = value
@@ -458,7 +565,7 @@ def _changes(*runs: Path, diff_only: bool = False) -> str:
     return text if changed else text + why
 
 
-def _load(run_dir: Path) -> dict[str, dict[str, Any]]:
+def _load(run_dir: Path, manifests: Manifests) -> dict[str, dict[str, Any]]:
     """The results of a run by case, with the full path of each recording."""
     *lines, last = (run_dir / "results.jsonl").read_text().split("\n")
     done = [json.loads(line) for line in lines if line]
@@ -468,8 +575,7 @@ def _load(run_dir: Path) -> dict[str, dict[str, Any]]:
     for row in rows.values():
         if row.get("recording"):
             row["recording"] = (run_dir / row["recording"]).resolve()
-    manifest = run_dir / "manifest.json"
-    selection = json.loads(manifest.read_text()).get("selection") if manifest.exists() else None
+    selection = manifests.get(run_dir, {}).get("selection")
     # A run that was stopped did not get to every case, and the other may not have either.
     cases = {case_id: {} for case_id in (selection or {}).get("case_ids", ())} | rows
     if not cases:
@@ -500,7 +606,7 @@ def _side(row: dict[str, Any], *, repeated: bool = False) -> _Side:
     answer, path = row.get("operator_answer"), row.get("recording", "")
     if answer == OperatorAnswer.UNKNOWN:
         side = _Side("", "not measured, the operator couldn't tell", "run it again.")
-        if not repeated or not path:
+        if not path:
             return side
     elif row["error"]:
         said = f"not measured, an error stopped it: {' '.join(row['error'].split())}"
@@ -512,7 +618,7 @@ def _side(row: dict[str, Any], *, repeated: bool = False) -> _Side:
         part = f" (score {score:.2f})" if not row["passed"] and score >= 0.005 else ""
         side = _Side(outcome, outcome + (", the operator said" if answer else part))
     if path is None:
-        return side  # a question about an old recording, which has no robot and no setup
+        return side
     needed = bool(row.get("graded_bodies"))
     why, problem = [], "its results name no recording"
     try:
@@ -522,11 +628,19 @@ def _side(row: dict[str, Any], *, repeated: bool = False) -> _Side:
             more = "its recording covers more than this case (attach=True)"
             problem = more if row.get("attached") else ""
             needed = False
-    except FileNotFoundError:
-        problem = f"its recording is gone: {path}"
-    except (sqlite3.DatabaseError, ImportError, AttributeError, ValueError):
-        # Damaged, or recorded by a dimOS with message types that this one does not have.
-        problem = f"its recording cannot be read: {path}"
+    except Exception as error:
+        # A declared but unreadable recording cannot establish a start, even for an operator.
+        what = "is gone" if isinstance(error, FileNotFoundError) else "cannot be read"
+        problem = f"its recording {what}: {path}"
+        said = side.said if side.fix else "not measured"
+        zero = "it scored 0 and " if needed and not (row["passed"] or row["score"]) else ""
+        return _Side(
+            "",
+            f"{said}, {zero}{problem}",
+            "check the recording, then run it again.",
+            gap=problem,
+            moved=side.moved,
+        )
     # A pass or a part score had its readings; a 0 is also what a lost reading scores.
     if needed and not (row["passed"] or row["score"]):
         why = [f"it scored 0 and {problem}"]
@@ -538,17 +652,21 @@ def _side(row: dict[str, Any], *, repeated: bool = False) -> _Side:
 
 def _read(store: SqliteStore, row: dict[str, Any], side: _Side, photos: bool) -> list[str]:
     """Add what the recording shows, and return why the score may not rest on it."""
-    with check_recording_data():
-        records, states = (
-            list(store.streams[name]) if name in store.streams else []
-            for name in ("body_poses", JOINTS)
+    states = []
+    if JOINTS in store.streams:
+        # A failed decode or an invalid joint sample may precede all the motion.
+        side.moved = None
+        states = list(checked_records(store.streams[JOINTS]))
+    try:
+        records = (
+            list(checked_records(store.streams.body_poses)) if "body_poses" in store.streams else []
         )
-        for record in chain(records, states):
-            # SQLite may defer decoding the blob until first access.
-            if record.data is None:
-                raise ValueError("missing recording payload")
-    clock = _clock(records)
-    ticks: Times | None = _clock(states)
+        clock = _clock(records)
+        ticks: Times | None = _clock(states)
+    except Exception:
+        # Positions alone can disprove a stationary pass in another run.
+        side.moved = _robot(states, None, [])[-1]
+        raise
     if records and _set_back(states) and not _set_back(records):
         # The joints still show motion, but cannot tell where the objects were when it happened.
         ticks = None
@@ -559,10 +677,16 @@ def _read(store: SqliteStore, row: dict[str, Any], side: _Side, photos: bool) ->
     if photos:
         _look(store, max(both[0] + MOVE_WINDOW_S, moved), side.views)
     seen: dict[str, dict[int, Transform]] = {}
+    invalid = False
     for index, record in enumerate(records):
         for pose in record.data.transforms:
-            if is_finite_pose(pose.translation, pose.rotation):
-                seen.setdefault(pose.child_frame_id, {})[index] = pose
+            if not is_finite_pose(pose.translation, pose.rotation):
+                invalid = True
+                continue
+            samples = seen.setdefault(pose.child_frame_id, {})
+            if index in samples:
+                raise ValueError("ambiguous body pose")
+            samples[index] = pose
     if not seen and side.gap != STILL:
         side.gap = "no object positions recorded (body_poses)"
     side.seen, side.graded = set(seen), row.get("graded_bodies", [])
@@ -621,7 +745,10 @@ def _read(store: SqliteStore, row: dict[str, Any], side: _Side, photos: bool) ->
                 nearer = [sum(_apart(path[0], at)) >= sum(_apart(at, path[-1])) for at in path]
                 when = f", seen {times[nearer.index(True)] - stopped:.1f} s after the robot stopped"
                 side.late.append(f"{body} moved {far}" + when * (side.gap != STILL))
-    return list(dict.fromkeys(lost[body].format(body) for body in side.graded if lost[body]))
+    problems = list(dict.fromkeys(lost[body].format(body) for body in side.graded if lost[body]))
+    if invalid and not problems:  # prefer a specific tracking loss when it explains the result
+        raise ValueError("invalid body pose")
+    return problems
 
 
 def _set_back(records: list[Any]) -> bool:
@@ -635,9 +762,10 @@ def _clock(records: list[Any]) -> Times:
         return stamps
     if stamps.dtype.kind not in "iuf" or not np.isfinite(stamps).all():
         raise ValueError("invalid recording timestamp")
-    steady = np.diff(stamps, prepend=stamps[0]).clip(min=0.0).cumsum()
-    # Right at its latest, so that streams line up whether or not they saw the jump.
-    return np.asarray(steady + (stamps - steady)[stamps.argmax()])
+    with np.errstate(over="raise", invalid="raise"):
+        steady = np.diff(stamps, prepend=stamps[0]).clip(min=0.0).cumsum()
+        # Right at its latest, so that streams line up whether or not they saw the jump.
+        return np.asarray(steady + (stamps - steady)[stamps.argmax()])
 
 
 def _robot(
@@ -649,8 +777,15 @@ def _robot(
     if not names:
         return unknown, math.nan, math.inf, -math.inf, False
     # From positions, because some drivers report no speeds.
-    read = [dict(zip(state.data.name, state.data.position, strict=False)) for state in states]
+    read = []
+    for state in states:
+        labels, positions = state.data.name, state.data.position
+        if len(set(labels)) != len(labels):
+            raise ValueError("ambiguous joint names")
+        read.append(dict(zip(labels, positions, strict=True)) if len(positions) else {})
     at = np.array([[joints.get(name, math.nan) for name in names] for joints in read])
+    if np.isinf(at).any():  # only NaN means the driver omitted a reading
+        raise ValueError("invalid joint position")
     known = np.isfinite(at)
     # A joint that is missing from a reading is where it was before.
     rows = np.where(known, np.arange(len(at))[:, None], known.argmax(axis=0))

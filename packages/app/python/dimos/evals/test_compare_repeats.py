@@ -45,7 +45,9 @@ from dimos.evals.compare import (
     save_answer,
 )
 from dimos.evals.test_compare import (  # noqa: F401
+    Recorded,
     _cube,
+    _door,
     _edit,
     _save,
     evaluate,
@@ -54,9 +56,12 @@ from dimos.evals.test_compare import (  # noqa: F401
     record,
 )
 from dimos.evals.types import OperatorAnswer
+from dimos.evals.vqa.suite import source_record
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 
 UNCERTAIN = "? Cannot tell yet: better by more than chance, but the setup could not be compared."
 
@@ -249,7 +254,7 @@ def test_nobody_knows_the_setup_if_the_robot_never_moved_before(runs) -> None:
     assert "? Cannot tell yet: better by more than chance, but the setup could not be" in said
     why = "The setup could not be compared: no joint of the robot moved before the change (a)."
     assert said.endswith(f"\n{why}")
-    assert "? Better by more than chance." in compare_repeats(runs("i i m"), runs("p p p"))
+    assert UNCERTAIN in compare_repeats(runs("i i m"), runs("p p p"))
     # Stopping one run before the second case cannot supply its missing start.
     said = compare_repeats(runs("mi mi mi mi mi m."), runs("mp mp mp mp mp"))
     assert "? Cannot tell yet: better by more than chance, but" in said
@@ -290,14 +295,16 @@ def test_an_unknown_answer_only_supplies_a_readable_start(
     before, after = lifts
     path = record(_cube(0.0), pose_codec=codec)
     before.append(evaluate(a=(lambda outcome: OperatorAnswer.UNKNOWN, path)))
-    assert "? Better by more than chance." in _saved_report(before, after)
+    # The excluded run cannot supply the starts of the four counted misses.
+    intact = _saved_report(before, after)
+    assert UNCERTAIN in intact and "cannot be read" not in intact
     # Leave the index intact but truncate or displace one pose blob.
     with closing(sqlite3.connect(path)) as db, db:
         change = "data=substr(data,1,12)" if damage == "truncated" else "id=-id"
         assert db.execute(f"UPDATE body_poses_blob SET {change} WHERE id=35").rowcount == 1
     said = _saved_report(before, after)
     assert UNCERTAIN in said
-    assert "not measured, the operator couldn't tell" in said
+    assert "not measured, the operator couldn't tell, its recording cannot be read" in said
 
 
 @pytest.mark.parametrize("misses", ["m", "m m m"], ids=["pair", "group"])
@@ -314,13 +321,107 @@ def test_a_lift_with_an_unusable_clock_keeps_its_grade(evaluate, record, runs, m
     assert "? Cannot tell yet" in said and "recording cannot be read" in said
 
 
+@pytest.mark.parametrize("eager", [False, True], ids=["lazy", "eager"])
+@pytest.mark.parametrize("stream", ["body_poses", JOINTS])
+@pytest.mark.parametrize("grade", [0.0, 1.0, OperatorAnswer.NO, OperatorAnswer.WITHOUT_HELP])
+def test_a_missing_payload_never_counts(
+    evaluate, record, eager: bool, stream: str, grade: float | OperatorAnswer
+) -> None:
+    path = record(_cube(0.0), eager_blobs=eager)
+    bad = evaluate(a=(lambda outcome: grade, path))
+    with closing(sqlite3.connect(path)) as db, db:
+        assert db.execute(f"DELETE FROM {stream}_blob WHERE id=42").rowcount == 1
+    good = evaluate(a=(lift, record(_cube(0.08))))
+    for one, other in ((bad, good), (good, bad)):
+        assert "could not be measured: 1" in compare_runs(one, other)
+        report = compare_repeats([one], [other])
+        assert "No case has results that count on both sides" in report
+        assert f"Left out: {bad.name}," in report and "recording cannot be read" in report
+
+
+@pytest.mark.parametrize(
+    ("stream", "payload"),
+    [
+        ("body_poses", TFMessage(Transform(Vector3(0, 0, math.nan), child_frame_id="cube"))),
+        (
+            "body_poses",
+            TFMessage(Transform(child_frame_id="cube"), Transform(child_frame_id="cube")),
+        ),
+        (JOINTS, JointState(name=["arm/joint1", "arm/joint2"], position=[0.0])),
+        (JOINTS, JointState(name=["arm/joint1"], position=[math.inf])),
+        (JOINTS, JointState(name=["arm/joint1"], position=[-math.inf])),
+    ],
+)
+def test_a_decodable_but_invalid_sample_is_not_a_start(
+    evaluate, record, stream: str, payload: TFMessage | JointState
+) -> None:
+    path = record(_cube(0.0))
+    bad = evaluate(a=(lambda outcome: OperatorAnswer.NO, path))
+    with closing(sqlite3.connect(path)) as db, db:
+        update = f"UPDATE {stream}_blob SET data=? WHERE id=38"
+        assert db.execute(update, (payload.lcm_encode(),)).rowcount == 1
+    good = evaluate(a=(lift, record(_cube(0.08))))
+    assert "recording cannot be read" in compare_runs(bad, good)
+    assert f"Left out: {bad.name}," in compare_repeats([good], [bad])
+
+
+@pytest.mark.parametrize("eager", [False, True], ids=["lazy", "eager"])
+@pytest.mark.parametrize(
+    ("stream", "damage"),
+    [
+        ("body_poses", "timestamp"),
+        (JOINTS, "timestamp"),
+        ("body_poses", "overflow"),
+        (JOINTS, "overflow"),
+        (JOINTS, "missing"),
+        (JOINTS, "truncated"),
+        (JOINTS, "invalid"),
+    ],
+)
+def test_a_damaged_recording_does_not_erase_motion(
+    evaluate, record, runs, stream: str, damage: str, eager: bool
+) -> None:
+    path = record(_cube(0.0), eager_blobs=eager)
+    moving = evaluate(a=(lambda outcome: 0.0, path))
+    before = [*runs("i " * 4), moving]
+    still = record({"cube": _cube(0.0)["cube"][:1] * 2}, joints=lambda now: [0.5])
+    after = [evaluate(a=(lambda outcome: 1.0, still)) for _ in range(5)]
+    with closing(sqlite3.connect(path)) as db, db:
+        if damage == "timestamp":
+            db.execute(f"UPDATE {stream} SET ts=x'ff' WHERE id=34")
+        elif damage == "overflow":
+            db.execute(f"UPDATE {stream} SET ts=-1e308 WHERE id=34")
+            db.execute(f"UPDATE {stream} SET ts=1e308 WHERE id=35")
+        elif damage == "missing":
+            db.execute(f"DELETE FROM {stream}_blob WHERE id=34")
+        else:
+            invalid = JointState(name=["arm/joint1", "arm/joint2"], position=[0.0])
+            data = invalid.lcm_encode() if damage == "invalid" else b"broken"
+            db.execute(f"UPDATE {stream}_blob SET data=? WHERE id=34", (data,))
+    for one, other in ((before, after), (after, before)):
+        report = compare_repeats(one, other)
+        assert "No case has results that count on both sides" in report
+        assert f"Left out: {moving.name}," in report and "recording cannot be read" in report
+
+
+def test_lifts_without_joint_readings_keep_their_scores(evaluate, record) -> None:
+    miss, passed = (record(_cube(rise), joints=lambda now: None) for rise in (0.0, 0.08))
+    before, after = ([evaluate(a=(lift, path)) for _ in range(3)] for path in (miss, passed))
+    report = _saved_report(before, after)
+    assert f"{UNCERTAIN} 0 of 3 passed before, 3 of 3 after." in report
+    assert "Left out" not in report
+
+
 def test_a_robot_that_did_nothing_missed(runs) -> None:
     lines = compare_repeats(runs("p p p"), runs("i i i")).splitlines()
-    assert "? Worse by more than chance. 3 of 3 passed before, 0 of 3 after." in lines[0]
+    assert UNCERTAIN.replace("better", "worse") in lines[0]
+    assert lines[0].endswith("3 of 3 passed before, 0 of 3 after.")
     did_nothing = (
         "No joint of the robot moved in these misses: case-3 (a), case-4 (a) and case-5 (a)."
     )
-    assert lines[2] == did_nothing and len(lines) == 4
+    assert lines[2] == did_nothing and lines[4].endswith(
+        "no joint of the robot moved after the change (a)."
+    )
 
 
 def test_the_setup_moved_between_the_two_sides(runs) -> None:
@@ -330,6 +431,29 @@ def test_the_setup_moved_between_the_two_sides(runs) -> None:
     assert said.endswith("The setup could not be compared: cube started in different places (a).")
     said = compare_repeats(runs("p p p"), runs("e e e"))
     assert "? Nothing broke, but the setup could not be compared. 3 of 3 passed" in said
+
+
+@pytest.mark.parametrize("setup", ["bridge", "rotation", "two objects", "within tolerance"])
+def test_every_counted_pair_needs_the_same_start(evaluate, record, setup: str) -> None:
+    def run(score: float, x: float, y: float) -> Path:
+        bodies = _cube(0.0, x / 1000) | {"tray": _cube(0.0, y / 1000)["cube"]}
+        if setup == "rotation":
+            bodies = _door(x - 450, 5)
+        return evaluate(a=(lambda outcome: score, record(bodies)))
+
+    before = [run(0.0, 450, 800) for _ in range(4)]
+    if setup == "two objects":
+        offsets = [(450.9, 801.8), (451.8, 800.9), (451.8, 801.8)]
+        after = [run(1.0, x, y) for x, y in offsets]
+    else:
+        end = 450.95 if setup == "within tolerance" else 451.8
+        after = [run(1.0, end, 800) for _ in range(6)] + [run(0.0, 450.9, 800)]
+    shifted = setup != "within tolerance"
+    assert ("the setup changed" in compare_runs(before[0], after[0])) == shifted
+    for report in (_saved_report(before, after), compare_repeats(after, before)):
+        assert "by more than chance" in report
+        assert ("the setup could not be compared" in report) == shifted
+        assert ("? Cannot tell yet" in report) == shifted
 
 
 def test_a_verdict_needs_a_setup_that_can_be_compared(evaluate, record, runs) -> None:
@@ -363,6 +487,22 @@ def test_the_robot_need_not_move_to_answer_a_question(evaluate, record) -> None:
     said = compare_repeats(*([evaluate(a=answer) for _ in range(3)] for answer in (wrong, right)))
     assert "but the setup could not be compared. 0 of 3 passed before, 3 of 3 after." in said
     assert "Left out" not in said and "in these misses" not in said
+
+
+def test_an_unanswered_question_does_not_need_a_robot_start(evaluate, record, monkeypatch) -> None:
+    def unanswered(outcome: Any) -> float:
+        raise TimeoutError("unanswered")
+
+    monkeypatch.setattr(Recorded, "has_robot", False)
+    old = record({})
+    before = [evaluate(a=(lambda outcome: 0.0, old), b=(unanswered, old)) for _ in range(3)]
+    right = (lambda outcome: 1.0, old)
+    after = [evaluate(a=right, b=right) for _ in range(3)]
+    for one, other, verdict in ((before, after, "Better"), (after, before, "Worse")):
+        report = compare_repeats(one, other)
+        assert f"? {verdict} by more than chance." in report
+        assert "no results that count on both sides (b)" in report
+        assert "setup could not be compared" not in report
 
 
 @pytest.mark.parametrize("extra", ["stopped", "startup", "missing", "gap"])
@@ -456,7 +596,7 @@ def test_the_usual_place_is_that_of_most_runs(evaluate, record, runs) -> None:
 
     # One run has a tray too, which is no reason to leave out the others.
     said = compare_repeats([make(0.0, 0.45), *runs("m m")], runs("p p p"))
-    assert "? Better by more than chance." in said and "Left out" not in said
+    assert UNCERTAIN in said and "Left out" not in said and "tray" in said
     # One that only saw the tray at its start does not hide that the cube was moved.
     partly = make(0.0, 0.45, seen=lambda body, now: body == "tray" or now > 4.5)
     before = [partly, *(make(0.0, 0.45) for _ in range(3))]
@@ -488,7 +628,10 @@ def test_the_usual_place_is_that_of_most_runs(evaluate, record, runs) -> None:
     after = [make(0.1 * (where < 0.46), where) for where in (0.45, 0.47) for _ in range(3)]
     for order in (before, before[::-1]):
         said = compare_repeats(order, after)
-        assert "? Cannot tell yet. 3 of 6 passed before, 3 of 6 after.\nThis can be" in said
+        assert (
+            "? Cannot tell yet: the setup could not be compared. 3 of 6 passed before, 3 of 6 after.\nThis can be"
+            in said
+        )
 
 
 def test_twenty_runs_of_each_are_sorted_at_random(monkeypatch) -> None:
@@ -502,6 +645,88 @@ def test_twenty_runs_of_each_are_sorted_at_random(monkeypatch) -> None:
         other = [run for run in passed if run not in before]
         assert _judge([passed], other)[1] == why.replace("gain", "loss")
         assert _judge([dict(reversed(passed.items()))], before)[1] == why
+
+
+def test_a_different_suite_preempts_results_and_settings(runs) -> None:
+    before, after = runs("m m m ? m m"), runs("p " * 6)
+    for index, run in enumerate(before + after):
+        _save(run, suite="history" if index == 4 else "math", seed=int(index > 0))
+    (before[2] / "manifest.json").unlink()
+    _save(before[3])
+    for report in (
+        _saved_report(before, after),
+        compare_repeats(after, before[::-1]),
+        compare_runs(before[4], after[0]),
+        compare_runs(after[0], before[4]),
+    ):
+        assert "Cannot tell" in report and "different suites" in report
+        assert "math" in report and "history" in report
+        assert not any(
+            word in report.lower() for word in ("broke", "fixed", "better", "worse", "passed")
+        )
+
+
+def test_replacing_labels_changes_the_suite_even_at_the_same_path(runs, tmp_path: Path) -> None:
+    dataset = tmp_path / "questions"
+    dataset.mkdir()
+    (dataset / "cases.jsonl").write_text('{"id":"a","question":"Empty?"}\n')
+    labels = dataset / "labels.jsonl"
+    labels.write_text('{"id":"a","answer":"yes"}\n')
+    source = source_record(dataset)
+    before, after = runs("m m m"), runs("p p p")
+    for run in before + after:
+        (run / "manifest.json").write_text(json.dumps({"source": source, "agent": None}))
+    # An older run has no hashes. It cannot establish or disprove a match for its neighbors.
+    legacy = {"kind": "vqa_dataset", "path": str(dataset.resolve())}
+    older = {"source": legacy, "agent": {"kwargs": None}}
+    (before[0] / "manifest.json").write_text(json.dumps(older))
+    assert "? Better by more than chance." in compare_repeats(before, after)
+    assert "fixed: 1" in compare_runs(before[1], after[0])
+    labels.write_text('{"id":"a","answer":"no"}\n')
+    (before[1] / "manifest.json").write_text(json.dumps({"source": source_record(dataset)}))
+    for report in (_saved_report(before, after), compare_runs(before[1], after[0])):
+        assert "Cannot tell" in report and "different suites" in report
+        assert "fixed" not in report and "better" not in report.lower()
+
+
+@pytest.mark.parametrize("agent", [{"kwargs": None}, ["bad"]])
+def test_a_shared_name_cannot_hide_a_different_suite_kind(runs, agent: Any) -> None:
+    one, two, three = runs("m p p")
+    _save(one, suite="alpha")
+    source = {"kind": "vqa_dataset", "path": "alpha"}
+    (two / "manifest.json").write_text(json.dumps({"source": source, "agent": agent}))
+    for args in ((one, two), (one, "vs", two, three)):
+        result = invoke(*args)
+        assert result.exit_code == 0 and "different suites" in result.stdout
+        assert "Cannot tell" in result.stdout and "Changed: nothing" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        "{",
+        "null",
+        '{"source":[]}',
+        '{"source":{"kind":[]}}',
+        '{"source":{"kind":"vqa_dataset","path":"a","fingerprints":[]}}',
+        '{"code":[]}',
+        '{"code":["bad"]}',
+        '{"agent":[]}',
+        '{"agent":["bad"]}',
+        '{"agent":{"kwargs":[]}}',
+        '{"agent":{"kwargs":["bad"]}}',
+        '{"selection":[]}',
+        '{"selection":["bad"]}',
+        '{"selection":{"case_ids":"abc"}}',
+        '{"selection":{"case_ids":["a",1]}}',
+    ],
+)
+def test_a_corrupt_manifest_is_not_a_missing_manifest(runs, contents: str) -> None:
+    one, two, three = runs("m p p")
+    (two / "manifest.json").write_text(contents)
+    for args in ((one, two), (one, "vs", two, three)):
+        result = invoke(*args)
+        assert result.exit_code == 2 and "manifest.json" in result.stderr
 
 
 @pytest.mark.parametrize("missing", [1, 2, 3, 4])
