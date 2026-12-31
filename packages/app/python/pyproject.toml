@@ -98,7 +98,7 @@ cpu = [
     "onnxruntime>=1.21", # >=1.21 for onnxruntime.preload_dlls()
 ]
 cuda = [
-    "onnxruntime-gpu>=1.21; platform_machine == 'x86_64'",
+    "onnxruntime-gpu[cuda,cudnn]>=1.21,<1.27; platform_machine == 'x86_64'",
     "dimos-mapping[mesh]==0.1.0", # Warp, for the marching cubes of MeshModule
 ]
 

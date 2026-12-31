@@ -29,8 +29,10 @@ from pytest_mock import MockerFixture
 
 from dimos.control._control_test_helpers import LocalTransport
 from dimos.control.connection_source import ConnectionSource
+from dimos.control.contract.convert import motor_command_to_values
 from dimos.control.contract.keys import Interface
 from dimos.control.contract.limits import PD_INTERFACES
+from dimos.control.sonic.sonic_pipeline import DEFAULT_ANGLES_DDS, SONIC_KD, SONIC_KP
 from dimos.control.task import ControlMode
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
@@ -401,6 +403,27 @@ def test_pd_position_velocity_gains_and_torque_are_sent_atomically(
     with pytest.raises(ValueError):
         connection.write(command)
     assert publisher.frames[-1] == [(0.1, 0.2, 30.0, 1.5, 0.4)] * 29
+
+
+def test_sonic_explicit_gains_preserve_the_position_routes_dds_motor_values(
+    connection: G1WholeBodyConnection,
+) -> None:
+    connection.config.kp, connection.config.kd = tuple(SONIC_KP), tuple(SONIC_KD)
+    publisher = _wire(connection, soft_start_seconds=0.0)
+    positions = DEFAULT_ANGLES_DDS.tolist()
+    connection.write(
+        {f"{name}/position": q for name, q in zip(G1_JOINT_NAMES, positions, strict=True)}
+    )
+    legacy_frame = publisher.frames[-1]
+    connection.config.joint_commands = {name: PD_INTERFACES for name in G1_JOINT_NAMES}
+    command = MotorCommandArray(q=positions, kp=list(SONIC_KP), kd=list(SONIC_KD))
+
+    connection.write(motor_command_to_values(command, G1_JOINT_NAMES))
+
+    assert publisher.frames[-1] == legacy_frame
+    assert legacy_frame == list(
+        zip(positions, [0.0] * 29, SONIC_KP, SONIC_KD, [0.0] * 29, strict=True)
+    )
 
 
 def _stand_command() -> dict[str, float]:
