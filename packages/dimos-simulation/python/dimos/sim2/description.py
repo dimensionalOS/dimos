@@ -14,92 +14,14 @@
 
 """Compose the USD served by the blueprint's HardwareModules."""
 
-from collections.abc import Callable, Sequence
-from hashlib import sha256
-import math
-from pathlib import Path
-from typing import Any
+from collections.abc import Sequence
 
-import numpy as np
-from numpy.typing import NDArray
-from pydantic import Field
-
-from dimos.core.module import Module, ModuleConfig
-from dimos.core.module_events import ModuleEvent
-from dimos.core.rpc_client import RPCClient
-from dimos.hardware.hardware_file_client import fetch_hardware_files
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.constants import ID_BYTES, STANDARD_GRAVITY
-from dimos.sim2.devices import meeting
-from dimos.sim2.protocols.devices import HardwareSpec
-from dimos.sim2.scene import check_same_units, check_spawn_fits, layer_file, overlay_usds
-from dimos.utils.safe_thread_map import safe_thread_map
-from dimos.utils.usd_utils.assets import names_files, publish_usd_assets, resolve_usd_assets
+from dimos.sim2.scene import check_same_units, check_spawn_fits, overlay_usds
 from dimos.utils.usd_utils.frames import world_frame_prims
 from dimos.utils.usd_utils.layers import usd_moved_under
 from dimos.utils.usd_utils.lfs import pull_usd_assets
 from dimos.utils.usd_utils.pxr import frame_path, layer_from, load_pxr, open_stage
-
-
-class SceneConfig(ModuleConfig):
-    # A whole world USD (for a physics test); blueprints leave it empty and compose their HardwareModules.
-    scene: UsdModel | Path | None = None
-    # Seconds composing may wait on the hardware files: raise it for a scene of many large meshes on a slow link.
-    hardware_fetch_timeout: float = Field(default=30.0, gt=0)
-    # Seconds between asking again for files still owed, as a request or reply can be lost on the bus.
-    hardware_reask_interval: float = Field(default=1.0, gt=0)
-
-
-def when_scene_modules_started(
-    module: Module,
-    compose: Callable[[list[Any]], None],
-    fail: Callable[[Exception], None],
-) -> None:
-    """Call ``compose`` once every deployed provider has started (in deployment order), or ``fail`` if one crashes first."""
-    names = module.config.deployed_modules
-    if not names:
-        compose([])
-        return
-    clients: dict[str, RPCClient] = {}
-    complete = False
-
-    def receive(event: ModuleEvent) -> None:
-        nonlocal complete
-        if complete or event.name not in names:
-            return
-        if event.event == "module_crashed":
-            complete = True
-            fail(RuntimeError(f"scene provider {event.name} crashed: {event.error}"))
-        elif event.gone:
-            clients.pop(event.name, None)
-        elif event.event == "module_started":
-            clients[event.name] = module.module_client(event)
-            if len(clients) == len(names):
-                complete = True
-                compose([clients[name] for name in names])
-
-    module.watch_modules(receive)
-
-
-def fetched_usd(namespace: str, config: SceneConfig) -> str:
-    """Resolve the hardware file service's verified assets on this host."""
-    local = fetch_hardware_files(
-        namespace,
-        timeout=config.hardware_fetch_timeout,
-        reask_interval=config.hardware_reask_interval,
-    )
-    return resolve_usd_assets(local.read_text(), str(local.parent))
-
-
-def compose_scene(modules: Sequence[Any], config: SceneConfig | None = None) -> UsdModel:
-    fetching = config or SceneConfig()
-    hardware = meeting(HardwareSpec, modules)
-
-    def fetch(module: Any) -> tuple[str, str | None]:
-        namespace = module.instance_name.rpartition("/")[0]
-        return fetched_usd(namespace, fetching), module.attached_to()
-
-    return compose_usds(safe_thread_map(hardware, fetch))
 
 
 def compose_usds(described: Sequence[tuple[str, str | None]]) -> UsdModel:
@@ -133,109 +55,6 @@ def compose_usds(described: Sequence[tuple[str, str | None]]) -> UsdModel:
             waiting.remove((usd, frame))
     check_spawn_fits(scene, mounted)
     return UsdModel.from_layer(overlay_usds(roots[0], mounted))
-
-
-def scene_revision(scene: UsdModel) -> int:
-    """The scene's WorldState.model_revision: the first 8 bytes of a sha256 over its canonical USD and every file it reaches, as a big-endian signed int64."""
-    revision = sha256()
-    _hash_layer(revision, scene.usd, scene.source_path.parent if scene.source_path else None, set())
-    return int.from_bytes(revision.digest()[:ID_BYTES], "big", signed=True)
-
-
-def _hash_layer(revision: Any, usd: str, root: Path | None, seen: set[Path]) -> None:
-    """Hash the layer with public asset names, not paths (physics and a renderer may fetch the same files into different host caches), then each file under its name, as a file can change under the same name."""
-    canonical, public = publish_usd_assets(usd, root)
-    revision.update(canonical.encode())
-    for name, named_as in sorted(public.items()):
-        path = Path(root or "") / named_as
-        revision.update(name.encode())
-        if path in seen or not path.is_file():
-            continue
-        seen.add(path)
-        # A layer naming no file is hashed as stored, like any other file: exporting a big crate as text takes minutes.
-        if path.suffix in (".usd", ".usda", ".usdc") and names_files(load_pxr(), str(path)):
-            layer = load_pxr().Sdf.Layer.FindOrOpen(str(path))
-            _hash_layer(revision, layer.ExportToString(), path.parent, seen)
-        else:
-            revision.update(sha256(path.read_bytes()).digest())
-
-
-def materialize_scene(scene: UsdModel) -> UsdModel:
-    """The scene as a file in the cache, its relative files resolved from where the scene came from."""
-    root = str(scene.source_path.resolve().parent) if scene.source_path else ""
-    return UsdModel.from_file(layer_file(resolve_usd_assets(scene.usd, root), "scene"))
-
-
-def scene_gravity(scene: UsdModel) -> tuple[float, float, float]:
-    """The world's gravity in m/s², from the scene's UsdPhysics Scene prim (standard gravity, down, when it has none)."""
-    direction, meters = _scene_gravity(scene)
-    x, y, z = direction * meters
-    return float(x), float(y), float(z)
-
-
-def _scene_gravity(scene: UsdModel) -> tuple[NDArray[np.float64], float]:
-    """The scene's gravity as a unit direction and m/s², kept apart so a zero gravity keeps its direction."""
-    pxr = load_pxr()
-    root = scene.source_path.parent if scene.source_path else None
-    stage = pxr.Usd.Stage.Open(layer_from(pxr, scene.usd, "gravity", root), pxr.Usd.Stage.LoadNone)
-    physics_scene = next(
-        (prim for prim in stage.Traverse() if prim.IsA(pxr.UsdPhysics.Scene)), None
-    )
-    if physics_scene is None:
-        # A PhysicsScene may sit in a payload, which LoadNone left out: only then are payloads loaded.
-        stage.Load()
-        physics_scene = next(
-            (prim for prim in stage.Traverse() if prim.IsA(pxr.UsdPhysics.Scene)), None
-        )
-    if physics_scene is None:
-        standard = np.asarray(STANDARD_GRAVITY, dtype=float)
-        meters = float(np.linalg.norm(standard))
-        return standard / meters, meters
-    return _gravity(pxr, stage, *_authored_gravity(physics_scene))
-
-
-def _authored_gravity(prim: Any) -> tuple[tuple[float, ...] | None, float | None]:
-    """A prim's authored physics:gravityDirection (nonzero) and physics:gravityMagnitude (nonnegative), None where unset or a UsdPhysics default."""
-    direction_attr = prim.GetAttribute("physics:gravityDirection")
-    magnitude_attr = prim.GetAttribute("physics:gravityMagnitude")
-    direction = (
-        direction_attr.Get() if direction_attr and direction_attr.HasAuthoredValue() else None
-    )
-    magnitude = (
-        magnitude_attr.Get() if magnitude_attr and magnitude_attr.HasAuthoredValue() else None
-    )
-    if direction is not None and not any(direction):
-        direction = None
-    if magnitude is not None and not (math.isfinite(magnitude) and magnitude >= 0):
-        magnitude = None
-    return (tuple(direction) if direction is not None else None), magnitude
-
-
-def _meters(pxr: Any, stage: Any, magnitude: float) -> float:
-    """``magnitude`` in the stage's units per s², as m/s² (a stage without unit metadata is in meters, as sim2's world is)."""
-    authored = stage.HasAuthoredMetadata("metersPerUnit")
-    return float(magnitude) * (pxr.UsdGeom.GetStageMetersPerUnit(stage) if authored else 1.0)
-
-
-def _gravity(
-    pxr: Any, stage: Any, direction: tuple[float, ...] | None, magnitude: float | None
-) -> tuple[NDArray[np.float64], float]:
-    """Gravity's unit direction and m/s², with UsdPhysics' defaults: down the up axis (z unless the stage says y), at standard gravity."""
-    if direction is None:
-        y_up = stage.HasAuthoredMetadata("upAxis") and pxr.UsdGeom.GetStageUpAxis(stage) == "Y"
-        direction = (0.0, -1.0, 0.0) if y_up else (0.0, 0.0, -1.0)
-    meters = (
-        float(np.linalg.norm(STANDARD_GRAVITY))
-        if magnitude is None
-        else _meters(pxr, stage, magnitude)
-    )
-    return _unit(direction), meters
-
-
-def _unit(direction: tuple[float, ...]) -> NDArray[np.float64]:
-    vector = np.asarray(direction, dtype=float)
-    unit: NDArray[np.float64] = vector / np.linalg.norm(vector)
-    return unit
 
 
 def joint_paths(scene: UsdModel) -> dict[str, str]:
