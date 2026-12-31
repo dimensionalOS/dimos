@@ -17,7 +17,10 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field, replace
+from itertools import repeat
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -89,6 +92,8 @@ class MappingConfig:
     range_m: float = AIRY_DIM_RANGE_M
     # One point kept per voxel of the nav stack's map, on its grid: 0.1 m points binned into its 0.08 m cells left empty columns and doubled cells on slopes, which the MLS planner read as edges.
     voxel_m: float = constants.VOXEL_SIZE_M
+    # Every Nth azimuth and elevation step cast for the premap's own map (never the live lidar's, which keeps its full resolution); raise it only once a relocalization run confirms that coarser map still localizes.
+    ray_subsample: int = 1
 
 
 def walk_viewpoints(
@@ -112,20 +117,77 @@ def walk_viewpoints(
     return viewpoints
 
 
-def map_scene(
-    caster: Raycaster, viewpoints: NDArray[np.float64], mapping: MappingConfig
-) -> NDArray[np.float32]:
-    """The points rays from ``viewpoints`` hit in the scene ``caster`` holds, one per voxel."""
-    azimuth = np.arange(0.0, 2 * np.pi, np.radians(mapping.step_deg))
-    elevation = np.radians(np.arange(*mapping.elevation_deg, mapping.step_deg))
-    az, el = (grid.ravel() for grid in np.meshgrid(azimuth, elevation))
-    directions = np.column_stack((np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)))
+def _cast_chunk_with(
+    caster: Raycaster,
+    viewpoints: NDArray[np.float64],
+    directions: NDArray[np.float64],
+    range_m: float,
+    voxel_m: float,
+) -> set[tuple[int, int, int]]:
+    """Every voxel ``caster`` sees from each of ``viewpoints``, cast in ``directions``."""
     voxels: set[tuple[int, int, int]] = set()
     for origin in viewpoints:
         distance, _ = caster.cast(np.broadcast_to(origin, directions.shape).copy(), directions)
-        hit = (distance >= 0) & (distance <= mapping.range_m)
+        hit = (distance >= 0) & (distance <= range_m)
         points = origin + directions[hit] * distance[hit, None]
-        voxels.update(map(tuple, np.floor(points / mapping.voxel_m).astype(np.int64)))
+        voxels.update(map(tuple, np.floor(points / voxel_m).astype(np.int64)))
+    return voxels
+
+
+# One MujocoRaycaster per pool worker process, loaded once and reused for every chunk that process is given.
+_pool_caster: Raycaster | None = None
+
+
+def _init_pool_worker(scene: Path, cast_group: int) -> None:
+    global _pool_caster
+    caster = MujocoRaycaster()
+    caster.load(UsdModel.from_file(scene), cast_group=cast_group)
+    _pool_caster = caster
+
+
+def _cast_chunk(
+    viewpoints: NDArray[np.float64],
+    directions: NDArray[np.float64],
+    range_m: float,
+    voxel_m: float,
+) -> set[tuple[int, int, int]]:
+    assert _pool_caster is not None, "_init_pool_worker must run in this process first"
+    return _cast_chunk_with(_pool_caster, viewpoints, directions, range_m, voxel_m)
+
+
+def map_scene(
+    caster: Raycaster,
+    viewpoints: NDArray[np.float64],
+    mapping: MappingConfig,
+    scene: Path | None = None,
+    cast_group: int = COLLISION_GROUP,
+    workers: int = 1,
+) -> NDArray[np.float32]:
+    """The points rays from ``viewpoints`` hit in the scene ``caster`` holds, one per voxel; ``workers`` > 1 splits them over a process pool instead (each worker loads its own copy of ``scene`` and ``cast_group``), since every viewpoint's cast is independent of the rest."""
+    azimuth = np.arange(0.0, 2 * np.pi, np.radians(mapping.step_deg))[:: mapping.ray_subsample]
+    elevation = np.radians(np.arange(*mapping.elevation_deg, mapping.step_deg))[
+        :: mapping.ray_subsample
+    ]
+    az, el = (grid.ravel() for grid in np.meshgrid(azimuth, elevation))
+    directions = np.column_stack((np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)))
+    if workers <= 1 or len(viewpoints) <= 1:
+        voxels = _cast_chunk_with(caster, viewpoints, directions, mapping.range_m, mapping.voxel_m)
+    else:
+        if scene is None:
+            raise ValueError("workers > 1 needs scene, so each worker can load its own caster")
+        chunks = np.array_split(viewpoints, min(workers, len(viewpoints)))
+        voxels = set()
+        with ProcessPoolExecutor(
+            max_workers=len(chunks), initializer=_init_pool_worker, initargs=(scene, cast_group)
+        ) as pool:
+            for chunk_voxels in pool.map(
+                _cast_chunk,
+                chunks,
+                repeat(directions),
+                repeat(mapping.range_m),
+                repeat(mapping.voxel_m),
+            ):
+                voxels.update(chunk_voxels)
     return ((np.array(sorted(voxels), dtype=np.float64) + 0.5) * mapping.voxel_m).astype(np.float32)
 
 
@@ -180,14 +242,17 @@ def build_aic_premap(
     locations: dict[str, Location],
     mapping: MappingConfig | None = None,
     cast_group: int = COLLISION_GROUP,
+    workers: int = 1,
 ) -> dict[str, int]:
-    """Map ``scene`` from the walk in ``trajectory`` into a new premap at ``out``, with ``locations`` as its named locations. ``cast_group`` must match what the live lidar casts on, or relocalization sees a map of surfaces it cannot hit."""
+    """Map ``scene`` from the walk in ``trajectory`` into a new premap at ``out``, with ``locations`` as its named locations. ``cast_group`` must match what the live lidar casts on, or relocalization sees a map of surfaces it cannot hit. ``workers`` > 1 casts over a process pool (see ``map_scene``)."""
     mapping = mapping or MappingConfig()
     # MuJoCo's own ray casts a heightfield (ColliderPolicy's ground); Embree's RayScene cannot.
     caster = MujocoRaycaster()
     caster.load(UsdModel.from_file(scene), cast_group=cast_group)
     viewpoints = walk_viewpoints(trajectory, mapping, caster)
-    points = map_scene(caster, viewpoints, mapping)
+    points = map_scene(
+        caster, viewpoints, mapping, scene=scene, cast_group=cast_group, workers=workers
+    )
     write_premap(out, points, locations)
     return {"viewpoints": len(viewpoints), "points": len(points), "locations": len(locations)}
 
@@ -213,18 +278,36 @@ def main() -> None:
         default=MappingConfig().spacing_m,
         help="metres between mapped viewpoints along the walk: denser follows it more closely, at more casts",
     )
+    parser.add_argument(
+        "--ray-subsample",
+        type=int,
+        default=MappingConfig().ray_subsample,
+        help="cast only every Nth azimuth and elevation step for the premap's own map, never the live lidar's: "
+        "check a relocalization run still works before raising this past 1",
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=(os.cpu_count() or 2) // 2,
+        help="process pool workers for the ray casts (1 runs serially); each loads its own copy of the scene, "
+        "so leave cores free for whatever else shares the machine",
+    )
     args = parser.parse_args()
     out = args.out or get_generated_data_dir(AIC_PREMAP)
     scene = get_generated_data_dir(AIC_LOOP_COLLIDERS_ONLY_DIR) / SCENE
     logger.info(
         "AIC premap built",
         out=str(out),
+        workers=args.workers,
         **build_aic_premap(
             scene,
             args.trajectory.expanduser() if args.trajectory else get_data(AIC_WALK),
             out,
             load_aic_locations(args.locations).locations,
-            mapping=replace(MappingConfig(), spacing_m=args.spacing),
+            mapping=replace(
+                MappingConfig(), spacing_m=args.spacing, ray_subsample=args.ray_subsample
+            ),
+            workers=args.workers,
         ),
     )
 
