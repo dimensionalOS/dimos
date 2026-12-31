@@ -157,7 +157,7 @@ class M20CamerasConfig(BaseModel):
 
 
 def _m20_camera_twin(
-    topic: str, mount: Mount, environment: str | None, config: M20CamerasConfig
+    spawn: Mount, topic: str, mount: Mount, environment: str | None, config: M20CamerasConfig
 ) -> Blueprint:
     """``topic``'s camera (``front_camera`` or ``rear_camera``) on ``mount``, on the topics the real one uses: ``M20CameraSim`` mounts the camera's own USD (its Camera prim and tf), and a native ``NativeCamera`` draws it and publishes the real streams."""
     camera = m20_camera(
@@ -167,7 +167,8 @@ def _m20_camera_twin(
         config.hz,
         CAMERA_OPTICAL[topic],
     )
-    camera = replace(camera, usd_frame_id=camera_mount_frame(mount, camera))
+    # The USD Camera prim's tf frame once both on_mount() calls (its mount's, then the spawn point's) have named it.
+    camera = replace(camera, usd_frame_id=f"{spawn.name}/{camera_mount_frame(mount, camera)}")
     return on_mount(
         autoconnect(
             M20CameraSim.blueprint(attached_to=mount.name, sensor=camera, tf_hz=config.hz),
@@ -197,7 +198,7 @@ def m20_cameras(
     config = config or M20CamerasConfig()
     cameras = autoconnect(
         *(
-            _m20_camera_twin(topic, mount, environment, config)
+            _m20_camera_twin(spawn, topic, mount, environment, config)
             for topic, mount in CAMERA_MOUNTS.items()
         )
     )
