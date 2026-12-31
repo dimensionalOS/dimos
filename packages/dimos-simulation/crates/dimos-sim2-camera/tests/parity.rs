@@ -12,9 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The native camera's H.264 frame against a reference frame for a static WorldState on pushers.usda: decodes the
-//! native module's first published frame and compares it with the fixtures' pixels (PSNR). The fixtures froze the
-//! retired Python usdcam renderer's frame, so a change to the drawing shows up here.
+//! The native camera's first H.264 frame of a static pushers.usda world vs the retired Python renderer's frame (PSNR).
 
 use std::path::PathBuf;
 
@@ -102,15 +100,9 @@ fn the_native_frame_matches_the_python_renderers_frame_for_a_static_world_state(
     let mut renderer = render::load(&setup, &lens).expect("the staged scene loads");
     let mount = Mount {
         body: (case.mount_body >= 0).then_some(case.mount_body as usize),
-        offset: {
-            let mut m = [[0.0; 4]; 4];
-            for row in 0..4 {
-                for col in 0..4 {
-                    m[row][col] = case.mount_offset[row * 4 + col];
-                }
-            }
-            m
-        },
+        offset: std::array::from_fn(|row| {
+            std::array::from_fn(|col| case.mount_offset[row * 4 + col])
+        }),
     };
     let poses = render::body_poses(&state, &case.bodies).expect("the fixture names every body");
     let mut native = Vec::new();
@@ -151,8 +143,7 @@ fn the_native_frame_matches_the_python_renderers_frame_for_a_static_world_state(
     let diff = mean_abs_diff(first, &python);
     let ratio = psnr(first, &python);
     println!("camera parity: mean abs diff {diff:.3}, PSNR {ratio:.1} dB");
-    // H.264 is lossy and usdcam's own pixel math (tone mapping, antialiasing) need not bit-match the reference
-    // exactly; this threshold is the same one the M20 H.264 twin test uses for libx264 at its bitrate.
+    // H.264 is lossy and usdcam's tone mapping need not bit-match; 30 dB is the M20 H.264 twin test's libx264 threshold.
     assert!(
         ratio > 30.0,
         "PSNR {ratio:.1} dB is too far from the reference frame"
