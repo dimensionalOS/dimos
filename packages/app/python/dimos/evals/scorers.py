@@ -39,7 +39,6 @@ from dimos.evals.environments.lib.recorded_poses import (
     last_body_transform,
 )
 from dimos.evals.types import OperatorAnswer, Outcome, recording
-from dimos.utils.prompt import ask
 
 T = TypeVar("T")
 
@@ -316,7 +315,7 @@ def human(task: str) -> Callable[[Outcome], OperatorAnswer]:
             "help. If a touch may have caused a miss, answer u.\n"
             "[a] yes, alone  [h] yes, with help  [n] no  [u] couldn't tell: "
         )
-        while (key := ask(question).strip().lower()) not in answers:
+        while (key := input(question).strip().lower()) not in answers:
             question = "Please enter a, h, n or u: "
         return answers[key]
 
