@@ -14,17 +14,13 @@
 
 //! H.264 encoding, ported from the M20 sim2 twin's `H264Stream` in cameras.py: same encoder priority and codec options.
 
-use ffmpeg_next::codec::{self, Id};
+use ffmpeg_next::codec;
 use ffmpeg_next::format::Pixel;
 use ffmpeg_next::software::scaling;
-use ffmpeg_next::{decoder, encoder, frame, Dictionary, Packet, Rational};
+use ffmpeg_next::{encoder, frame, Dictionary, Packet, Rational};
 
 // Nanoseconds per second: the unit every frame and packet stamp in this crate uses.
 const NS_PER_SECOND: i32 = 1_000_000_000;
-// The real Rockchip hardware encoder's own fixed default: 4 Mb/s at its own default 1280x720x30.
-const REAL_BITRATE_BPS: u32 = 4_000_000;
-// The real encoder's pixel rate at its own default size and rate, for scaling its bitrate to other sizes.
-const REAL_PIXEL_RATE: f64 = 1280.0 * 720.0 * 30.0;
 
 /// H.264 encoders tried in order: the GPU's (NVIDIA, Apple) before libx264 on the CPU, as cameras.py's H264_ENCODERS does.
 pub const H264_ENCODERS: [&str; 3] = ["h264_nvenc", "h264_videotoolbox", "libx264"];
@@ -34,7 +30,7 @@ pub const H264_ENCODERS: [&str; 3] = ["h264_nvenc", "h264_videotoolbox", "libx26
 pub struct H264Settings {
     /// Force one encoder (by name in [`H264_ENCODERS`]); empty tries them in order.
     pub encoder: String,
-    /// 0 means "scale the real encoder's bitrate to this stream's size and rate" (`scaled_bitrate_bps`).
+    /// 0 leaves the bitrate to the encoder's own rate control; a robot's blueprint sets its real encoder's.
     pub bitrate_bps: u32,
     pub peak_bitrate_ratio: f64,
     /// 0 means "one keyframe a second" (`round(fps)`).
@@ -43,26 +39,6 @@ pub struct H264Settings {
     pub preset: String,
     pub nvenc_preset: String,
     pub low_latency: bool,
-}
-
-impl Default for H264Settings {
-    fn default() -> Self {
-        H264Settings {
-            encoder: String::new(),
-            bitrate_bps: 0,
-            peak_bitrate_ratio: 1.25,
-            gop: 0,
-            threads: 0,
-            preset: "veryfast".into(),
-            nvenc_preset: "p1".into(),
-            low_latency: true,
-        }
-    }
-}
-
-/// The real M20 encoder's bitrate scaled by pixels-a-second to `width` x `height` at `fps`.
-pub fn scaled_bitrate_bps(width: u32, height: u32, fps: f64) -> u32 {
-    (REAL_BITRATE_BPS as f64 * width as f64 * height as f64 * fps / REAL_PIXEL_RATE).round() as u32
 }
 
 /// One RGB frame ready to encode: capture time (ns since the stream's own epoch) and frame_id.
@@ -122,12 +98,9 @@ fn open_one(
     context.set_width(width);
     context.set_height(height);
     context.set_format(Pixel::YUV420P);
-    let bitrate = if settings.bitrate_bps > 0 {
-        settings.bitrate_bps
-    } else {
-        scaled_bitrate_bps(width, height, fps)
-    };
-    context.set_bit_rate(bitrate as usize);
+    if settings.bitrate_bps > 0 {
+        context.set_bit_rate(settings.bitrate_bps as usize);
+    }
     let gop = if settings.gop > 0 {
         settings.gop
     } else {
@@ -141,10 +114,12 @@ fn open_one(
     if settings.low_latency {
         context.set_max_b_frames(0);
     }
-    let peak = (bitrate as f64 * settings.peak_bitrate_ratio).round() as u32;
     let mut options = Dictionary::new();
-    options.set("maxrate", &peak.to_string());
-    options.set("bufsize", &peak.to_string());
+    if settings.bitrate_bps > 0 {
+        let peak = (settings.bitrate_bps as f64 * settings.peak_bitrate_ratio).round() as u32;
+        options.set("maxrate", &peak.to_string());
+        options.set("bufsize", &peak.to_string());
+    }
     if settings.threads > 0 {
         options.set("threads", &settings.threads.to_string());
     }
@@ -178,6 +153,7 @@ pub struct H264Stream {
     codec: Option<(u32, u32, encoder::Video)>,
     // Converts RGB24 (what usdcam draws) to YUV420P (what the encoder takes): FFmpeg does not reformat frames for you.
     scaler: Option<scaling::Context>,
+    #[cfg(test)]
     pub encoder_name: Option<&'static str>,
     pending: std::collections::HashMap<i64, (i64, String)>,
     start_stamp_ns: i64,
@@ -191,6 +167,7 @@ impl H264Stream {
             fps,
             codec: None,
             scaler: None,
+            #[cfg(test)]
             encoder_name: None,
             pending: std::collections::HashMap::new(),
             start_stamp_ns: 0,
@@ -238,8 +215,11 @@ impl H264Stream {
         };
         if needs_open {
             sent = self.flush();
-            let (name, video) = open(&self.settings, frame.width, frame.height, self.fps)?;
-            self.encoder_name = Some(name);
+            let (_name, video) = open(&self.settings, frame.width, frame.height, self.fps)?;
+            #[cfg(test)]
+            {
+                self.encoder_name = Some(_name);
+            }
             self.codec = Some((frame.width, frame.height, video));
             self.scaler = Some(
                 scaling::Context::get(
@@ -285,71 +265,6 @@ impl H264Stream {
     }
 }
 
-/// Which of [`H264_ENCODERS`] this FFmpeg build has, for a startup log line (not the hot path).
-pub fn available_encoders() -> Vec<&'static str> {
-    H264_ENCODERS
-        .iter()
-        .copied()
-        .filter(|&name| encoder::find_by_name(name).is_some())
-        .collect()
-}
-
-/// Whether this FFmpeg build has an H.264 encoder at all (`Id::H264`'s default).
-pub fn has_any_h264_encoder() -> bool {
-    encoder::find(Id::H264).is_some() || !available_encoders().is_empty()
-}
-
-/// Every `width` x `height` RGB24 frame decoded from `packets`, in order: the parity test's check of what a viewer sees.
-pub fn decode_to_rgb(packets: &[Vec<u8>], width: u32, height: u32) -> Result<Vec<Vec<u8>>, String> {
-    let codec = decoder::find(Id::H264).ok_or("no H.264 decoder in this FFmpeg build")?;
-    let context = codec::Context::new_with_codec(codec);
-    let mut video = context.decoder().video().map_err(|e| e.to_string())?;
-    let mut scaler: Option<scaling::Context> = None;
-    let mut frames = Vec::new();
-    let mut decoded = frame::Video::empty();
-    let mut drain = |video: &mut decoder::Video, frames: &mut Vec<Vec<u8>>| -> Result<(), String> {
-        while video.receive_frame(&mut decoded).is_ok() {
-            if scaler.is_none() {
-                scaler = Some(
-                    scaling::Context::get(
-                        decoded.format(),
-                        decoded.width(),
-                        decoded.height(),
-                        Pixel::RGB24,
-                        width,
-                        height,
-                        scaling::Flags::BILINEAR,
-                    )
-                    .map_err(|e| e.to_string())?,
-                );
-            }
-            let mut rgb = frame::Video::new(Pixel::RGB24, width, height);
-            scaler
-                .as_mut()
-                .expect("set just above")
-                .run(&decoded, &mut rgb)
-                .map_err(|e| e.to_string())?;
-            let stride = rgb.stride(0);
-            let row_bytes = width as usize * 3;
-            let mut packed = Vec::with_capacity(row_bytes * height as usize);
-            for row in rgb.data(0).chunks(stride).take(height as usize) {
-                packed.extend_from_slice(&row[..row_bytes]);
-            }
-            frames.push(packed);
-        }
-        Ok(())
-    };
-    for data in packets {
-        video
-            .send_packet(&Packet::copy(data))
-            .map_err(|e| e.to_string())?;
-        drain(&mut video, &mut frames)?;
-    }
-    video.send_eof().map_err(|e| e.to_string())?;
-    drain(&mut video, &mut frames)?;
-    Ok(frames)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -359,19 +274,18 @@ mod tests {
     }
 
     #[test]
-    fn scaled_bitrate_matches_the_real_encoders_rate_at_its_own_size() {
-        assert_eq!(scaled_bitrate_bps(1280, 720, 30.0), 4_000_000);
-        // Half the pixels a second gets half the bits.
-        assert_eq!(scaled_bitrate_bps(1280, 720, 15.0), 2_000_000);
-    }
-
-    #[test]
     fn libx264_encodes_a_sequence_of_frames_into_decodable_packets() {
         ffmpeg_next::init().unwrap();
         let (width, height) = (64, 48);
         let settings = H264Settings {
             encoder: "libx264".into(),
-            ..Default::default()
+            bitrate_bps: 0,
+            peak_bitrate_ratio: 1.25,
+            gop: 0,
+            threads: 0,
+            preset: "veryfast".into(),
+            nvenc_preset: "p1".into(),
+            low_latency: true,
         };
         let mut stream = H264Stream::new(settings, 30.0);
         let mut packets = Vec::new();
@@ -410,7 +324,13 @@ mod tests {
         let (width, height) = (64, 48);
         let settings = H264Settings {
             encoder: "h264_videotoolbox".into(),
-            ..Default::default()
+            bitrate_bps: 0,
+            peak_bitrate_ratio: 1.25,
+            gop: 0,
+            threads: 0,
+            preset: "veryfast".into(),
+            nvenc_preset: "p1".into(),
+            low_latency: true,
         };
         let mut stream = H264Stream::new(settings, 30.0);
         let mut packets = Vec::new();
@@ -434,7 +354,13 @@ mod tests {
     fn an_unknown_forced_encoder_is_rejected_immediately() {
         let settings = H264Settings {
             encoder: "h264_nosuchcodec".into(),
-            ..Default::default()
+            bitrate_bps: 0,
+            peak_bitrate_ratio: 1.25,
+            gop: 0,
+            threads: 0,
+            preset: "veryfast".into(),
+            nvenc_preset: "p1".into(),
+            low_latency: true,
         };
         let mut stream = H264Stream::new(settings, 30.0);
         let rgb = gray_rgb(16, 16, 0);

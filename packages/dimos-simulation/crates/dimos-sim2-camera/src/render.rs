@@ -21,7 +21,7 @@ use usdcam::glam::{Mat3, Mat4 as GlamMat4, Quat, Vec3};
 use usdcam::render::Renderer;
 use usdcam::{Agx, Lens, Look, Style};
 
-use crate::pose::{eye_and_optical_axes, homogeneous, quaternion_to_matrix, Mat4, Mount};
+use crate::pose::{body_pose, eye_and_optical_axes, Mat4, Mount};
 
 /// Everything usdcam needs to load one camera's scene: its USD, every moving body and this camera's own housing to hide.
 pub struct CameraSetup {
@@ -73,12 +73,7 @@ pub fn body_poses(state: &WorldState, bodies: &[String]) -> Option<Vec<Mat4>> {
             dimos_sim2_world::body_pose(state, path)
                 .ok()
                 .flatten()
-                .map(|row| {
-                    homogeneous(
-                        quaternion_to_matrix([row[3], row[4], row[5], row[6]]),
-                        [row[0], row[1], row[2]],
-                    )
-                })
+                .map(|row| body_pose([row[0], row[1], row[2]], [row[3], row[4], row[5], row[6]]))
         })
         .collect()
 }

@@ -101,6 +101,11 @@ struct Config {
     uniform_rays_per_scan: i64,
     /// The elevations (radians) the uniform pattern's rays cycle through.
     uniform_elevations: Vec<f64>,
+    /// The Airy's beam table: each beam's elevation and azimuth offset (radians), its azimuth steps a turn and turns a second.
+    airy_elevation: Vec<f64>,
+    airy_azimuth_offset: Vec<f64>,
+    airy_azimuth_steps: i64,
+    airy_frame_rate: f64,
     /// The Mid-360 pattern's firings a second, and its channels, fired round-robin.
     mid360_point_rate: f64,
     mid360_channels: i64,
@@ -196,9 +201,16 @@ impl Sim2Lidar {
     fn scan_pattern(&self) -> Result<Box<dyn ScanPattern + Send>, String> {
         let config = &self.config;
         match config.pattern.as_str() {
-            "airy" => Ok(Box::new(AiryScan {
-                keep_every: config.keep_every,
-            })),
+            "airy" => Ok(Box::new(
+                AiryScan {
+                    keep_every: config.keep_every,
+                    elevation: config.airy_elevation.clone(),
+                    azimuth_offset: config.airy_azimuth_offset.clone(),
+                    azimuth_steps: config.airy_azimuth_steps,
+                    frame_rate: config.airy_frame_rate,
+                }
+                .validated()?,
+            )),
             "uniform" if config.uniform_elevations.is_empty() => {
                 Err("the uniform pattern needs at least one elevation".into())
             }

@@ -16,6 +16,7 @@
 
 from typing import Any
 
+import numpy as np
 from pydantic import Field
 
 from dimos.core.coordination.blueprints import Blueprint, autoconnect
@@ -37,11 +38,28 @@ from dimos.sim2.sensors.lidar.modules.lidar import LidarDeviceConfig, SimLidarDe
 from dimos.sim2.sensors.lidar.returns import response_fields
 from dimos.sim2.sensors.lidar.scene_export import export_scene_cache
 from dimos.sim2.sensors.sampling import simulator_step
+from dimos.simulation.sensors.airy.pattern import AZIMUTH_STEPS, BEAMS, FRAME_RATE, AiryPattern
 from dimos.simulation.sensors.mid360.pattern import CHANNELS, POINT_RATE, Mid360Pattern
 from dimos.simulation.sim_world.body import COLLISION_GROUP, SCENE_VISUAL_GROUP
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
+
+
+def airy_pattern_fields() -> dict[str, Any]:
+    """Sim2LidarNativeConfig's airy_* fields: each beam's elevation and azimuth offset (radians), read off AiryPattern's first azimuth step."""
+    first = AiryPattern().directions(0, BEAMS)
+    return {
+        "airy_elevation": tuple(
+            float(e) for e in np.arctan2(first[:, 2], np.hypot(first[:, 0], first[:, 1]))
+        ),
+        "airy_azimuth_offset": tuple(float(a) for a in np.arctan2(-first[:, 1], first[:, 0])),
+        "airy_azimuth_steps": AZIMUTH_STEPS,
+        "airy_frame_rate": FRAME_RATE,
+    }
+
+
+_AIRY = airy_pattern_fields()
 
 
 class Sim2LidarNativeConfig(NativeModuleConfig):
@@ -93,6 +111,11 @@ class Sim2LidarNativeConfig(NativeModuleConfig):
     # The uniform pattern's rays a sweep and the elevations (radians) they cycle through.
     uniform_rays_per_scan: int = 720
     uniform_elevations: tuple[float, ...] = (-0.65, -0.3, 0.0, 0.15)
+    # The Airy's beam table (airy_pattern_fields() reads it from dimos.simulation.sensors.airy): each beam's elevation and azimuth offset (radians), azimuth steps a turn, turns a second.
+    airy_elevation: tuple[float, ...] = _AIRY["airy_elevation"]
+    airy_azimuth_offset: tuple[float, ...] = _AIRY["airy_azimuth_offset"]
+    airy_azimuth_steps: int = _AIRY["airy_azimuth_steps"]
+    airy_frame_rate: float = _AIRY["airy_frame_rate"]
     # The Mid-360 pattern's firings a second and channels fired round-robin, its rotor frequencies (Hz), each harmonic's rotor orders and its four channels' complex x, y, z coefficients (mid360_pattern_fields() reads them from a calibration).
     mid360_point_rate: float = POINT_RATE
     mid360_channels: int = CHANNELS

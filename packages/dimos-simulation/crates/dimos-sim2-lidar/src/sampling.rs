@@ -14,7 +14,7 @@
 
 //! A port of dimos.sim2.sensors.sampling.Acquisition: acquisition cadence in the source clock; duplicates never resample noise.
 
-const NS_PER_SECOND: i64 = 1_000_000_000;
+use crate::constants::NS_PER_SECOND;
 
 pub struct Acquisition {
     pub period_ns: i64,

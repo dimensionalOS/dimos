@@ -41,6 +41,30 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// The Airy's beam table, as sim2's lidar module sends it (airy_pattern_fields()).
+#[derive(Deserialize)]
+struct AiryBeams {
+    airy_elevation: Vec<f64>,
+    airy_azimuth_offset: Vec<f64>,
+    airy_azimuth_steps: i64,
+    airy_frame_rate: f64,
+}
+
+fn airy(keep_every: i64) -> AiryScan {
+    let beams: AiryBeams =
+        serde_json::from_str(&std::fs::read_to_string(fixture("airy_beams.json")).unwrap())
+            .unwrap();
+    AiryScan {
+        keep_every,
+        elevation: beams.airy_elevation,
+        azimuth_offset: beams.airy_azimuth_offset,
+        azimuth_steps: beams.airy_azimuth_steps,
+        frame_rate: beams.airy_frame_rate,
+    }
+    .validated()
+    .unwrap()
+}
+
 #[test]
 #[ignore]
 fn native_sweep_time() {
@@ -65,8 +89,7 @@ fn native_sweep_time() {
         max_pose_gap_ns: 10_000_000,
         publish_truth: false,
     };
-    let mut sweep =
-        LidarSweep::new(config, Box::new(AiryScan { keep_every }), case.step_ns).unwrap();
+    let mut sweep = LidarSweep::new(config, Box::new(airy(keep_every)), case.step_ns).unwrap();
     let mut times = Vec::new();
     let mut points = 0;
     let mut sequence = 0;
