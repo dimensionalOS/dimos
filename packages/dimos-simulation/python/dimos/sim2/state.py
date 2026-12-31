@@ -200,11 +200,6 @@ def _path_row(entity: int, path: str) -> CborObservation:
     return CborObservation(entity_id=entity, key=PATH, value=raw, value_length=len(raw))
 
 
-def _identity(state: WorldState) -> int:
-    # Sims are namespaced by topic, so two sims never share one model_revision.
-    return int(state.model_revision)
-
-
 def validate_state(state: WorldState) -> None:
     """Validate detached numeric data before it can become a reader's baseline."""
     if not state.model_revision or min(state.sequence, measured_ns(state)) < 0:
@@ -293,10 +288,6 @@ def named_world_state(
         raise ValueError(f"not one of the producer's entities: {exc.args[0]}") from exc
 
 
-def _property_id(prop: CborObservation) -> tuple[int, str]:
-    return prop.entity_id, prop.key
-
-
 def changes_from(previous: WorldState | None, current: WorldState) -> WorldState:
     """Diff complete samples exactly, including acceleration-only and effort-only changes."""
     if current.incremental or (previous is not None and previous.incremental):
@@ -304,11 +295,12 @@ def changes_from(previous: WorldState | None, current: WorldState) -> WorldState
     bodies_now, joints_now = body_ids(current), joint_ids(current)
     if (
         previous is None
-        or _identity(previous) != _identity(current)
+        # Sims are namespaced by topic, so two sims never share one model_revision.
+        or previous.model_revision != current.model_revision
         or body_ids(previous) != bodies_now
         or joint_ids(previous) != joints_now
-        or list(map(_property_id, previous.cbor_observations))
-        != list(map(_property_id, current.cbor_observations))
+        or [(prop.entity_id, prop.key) for prop in previous.cbor_observations]
+        != [(prop.entity_id, prop.key) for prop in current.cbor_observations]
         or previous.sequence >= current.sequence
     ):
         return current
@@ -383,7 +375,7 @@ class WorldMirror:
             return packet
         if (
             current is None
-            or _identity(current) != _identity(packet)
+            or current.model_revision != packet.model_revision
             or current.sequence != packet.base_sequence
         ):
             self.current = None
@@ -391,7 +383,7 @@ class WorldMirror:
                 return None
             current = self._snapshot()
             validate_state(current)
-            if current.incremental or _identity(current) != _identity(packet):
+            if current.incremental or current.model_revision != packet.model_revision:
                 return None
             if current.sequence >= packet.sequence:
                 self.current = current
@@ -405,10 +397,12 @@ class WorldMirror:
         joints = _replace(
             joint_rows(current), current_joints, joint_rows(packet), joint_ids(packet)
         )
-        updates = {_property_id(prop): prop for prop in packet.cbor_observations}
+        updates = {(prop.entity_id, prop.key): prop for prop in packet.cbor_observations}
         if len(updates) != len(packet.cbor_observations):
             raise ValueError("duplicate property update")
-        properties = [updates.pop(_property_id(old), old) for old in current.cbor_observations]
+        properties = [
+            updates.pop((old.entity_id, old.key), old) for old in current.cbor_observations
+        ]
         if updates:
             raise ValueError("unknown property update")
         result = world_state(packet, current_bodies, bodies, current_joints, joints, properties)
