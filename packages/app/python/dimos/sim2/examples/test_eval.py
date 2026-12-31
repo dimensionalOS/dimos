@@ -44,6 +44,10 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.self_hosted
 
+# A push target lasts a full day, so no host stall can expire it before its physics steps run; the
+# simulator's own command horizon is raised to match, since a command's duration may not exceed it.
+_TARGET_LIFETIME_NS = 24 * 60 * 60 * 1_000_000_000
+
 
 # The two fixtures of the sim2 conftest.py, which a test of another package does not see.
 @pytest.fixture(scope="session")
@@ -84,6 +88,7 @@ class PushEnvironment(Environment):
         blueprint = SimModule.blueprint(
             scene=self._world,
             backend=MujocoBackend,
+            max_command_horizon_ns=_TARGET_LIFETIME_NS,
         ).global_config(
             viewer="none",
             transport="zenoh",
@@ -112,7 +117,7 @@ class PushEnvironment(Environment):
                 timestamp=world.timestamp,
                 source_id=source_id("eval"),
                 apply_at_ns=wall_time_ns(world),
-                duration_ns=200_000_000,
+                duration_ns=_TARGET_LIFETIME_NS,
                 joint_commands_length=1,
                 joint_commands=[
                     JointCommand(
@@ -152,7 +157,7 @@ class PushEnvironment(Environment):
             return
         if self._sim is None:
             raise RuntimeError("environment not started")
-        # Observe only. The subject's last target must expire on its own schedule.
+        # Observe only: the subject's last target is never renewed.
         sim = self._sim
         # One wall deadline bounds the whole wait, even if physics stops advancing.
         deadline = monotonic() + budget_s
