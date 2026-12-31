@@ -14,10 +14,12 @@
 
 import os
 import pty
+from queue import Queue
 import select
 import signal
 import subprocess
 import sys
+from threading import Event, Thread
 import time
 from unittest.mock import MagicMock
 
@@ -28,6 +30,7 @@ from dimos.evals.environments.hardware import HardwareEnvironment
 from dimos.evals.environments.live import LiveEnvironment
 from dimos.evals.scorers import human
 from dimos.evals.types import OperatorAnswer
+from dimos.utils import prompt
 
 
 def environment(**kwargs):
@@ -141,6 +144,72 @@ def test_a_suffix_buffered_by_stdin_cannot_start_the_robot(terminal, launch):
     with pytest.raises(RuntimeError, match="did not confirm"):
         environment().start(())
     launch.assert_not_called()
+
+
+def test_concurrent_readiness_prompts_keep_replies_with_their_tasks(mocker, launch):
+    timeout = 2
+    reading, second_progress, release = Event(), Event(), Event()
+    replies, outcomes = Queue(), Queue()
+    replies.put("n")
+    replies.put("yes")
+
+    def read_reply():
+        if not reading.is_set():
+            reading.set()
+            assert release.wait(timeout)
+            return replies.get_nowait()
+        reply = replies.get_nowait()
+        second_progress.set()
+        return reply
+
+    def start(robot, name):
+        try:
+            result = robot.start((name,))
+        except RuntimeError as exc:
+            result = str(exc)
+        outcomes.put((name, result))
+
+    mocker.patch("sys.stdin.isatty", return_value=True)
+    show = mocker.patch.object(prompt, "print", create=True)
+    drain = mocker.patch.object(prompt, "_discard_typeahead", return_value=False)
+    read = mocker.patch.object(prompt, "input", create=True, side_effect=read_reply)
+
+    # Observe contention on the real lock. Without it, the second read signals progress.
+    lock = getattr(prompt, "_ask_lock", None)
+
+    def enter():
+        if not lock.acquire(blocking=False):
+            second_progress.set()
+            assert lock.acquire(timeout=timeout)
+
+    go2 = HardwareEnvironment(blueprint=["unitree-go2"], task="walk forward")
+    first = Thread(target=start, args=(environment(), "arm"), daemon=True)
+    second = Thread(target=start, args=(go2, "go2"), daemon=True)
+    first.start()
+    try:
+        assert reading.wait(timeout)
+        observed = mocker.patch.object(prompt, "_ask_lock", create=True)
+        observed.__enter__.side_effect = enter
+        observed.__exit__.side_effect = lambda *_: lock.release()
+        second.start()
+        assert second_progress.wait(timeout)
+        before_release = (show.call_count, drain.call_count, read.call_count)
+    finally:
+        release.set()
+        first.join(timeout)
+        if second.ident is not None:
+            second.join(timeout)
+
+    assert not first.is_alive() and not second.is_alive()
+    assert before_release == (1, 1, 1)
+    assert show.call_count == drain.call_count == read.call_count == 2
+    assert "pick the cup" in show.call_args_list[0].args[0]
+    assert "walk forward" in show.call_args_list[1].args[0]
+    assert dict([outcomes.get_nowait(), outcomes.get_nowait()]) == {
+        "arm": "operator did not confirm the robot is ready",
+        "go2": launch.return_value,
+    }
+    launch.assert_called_once_with(("go2",), requires_mcp=False)
 
 
 def test_a_fresh_yes_starts_the_robot_once(terminal, launch):
