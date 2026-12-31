@@ -351,6 +351,8 @@ mod tests {
     use dimos_sim2_world::unix_time;
 
     const MS: i64 = 1_000_000;
+    // Any ray count: these tests check when sweeps start and how their rays are timed.
+    const RAYS_PER_SCAN: usize = 720;
     const ORIGIN: i64 = 1_700_000_000_000_000_000;
 
     fn sample(sequence: i64, wall_ns: i64) -> WorldState {
@@ -391,7 +393,11 @@ mod tests {
             publish_truth: false,
             response: ResponseModel::inert(40.0),
         };
-        let mut sweep = LidarSweep::new(config, Box::new(UniformScan::default()), 2 * MS).unwrap();
+        let pattern = UniformScan {
+            rays_per_scan: RAYS_PER_SCAN,
+            elevations: vec![-0.65, -0.3, 0.0, 0.15],
+        };
+        let mut sweep = LidarSweep::new(config, Box::new(pattern), 2 * MS).unwrap();
         let mut starts = Vec::new();
         for at in (0..313).step_by(6) {
             if let Some(start) = sweep.due(&sample(at / 2, ORIGIN + at * MS)).unwrap() {
