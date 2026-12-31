@@ -18,8 +18,6 @@ import numpy as np
 
 # How far an orientation quaternion's length may be from 1: 16 float32 rounding steps, a margin for poses from float32 code (sim2's own float64 poses are ~1e-15 off).
 UNIT_QUATERNION_TOLERANCE = 16 * float(np.finfo(np.float32).eps)
-# A part's volume may overshoot its spawn point's by one float32 rounding step, as volumes are float scales.
-SPAWN_FIT_SLACK = float(np.finfo(np.float32).eps)
 # Nanoseconds in a second, a unit.
 NS_PER_SECOND = 1_000_000_000
 # Bytes of a header or entity id: an int64.

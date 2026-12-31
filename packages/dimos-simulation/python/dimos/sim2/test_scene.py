@@ -16,7 +16,6 @@ from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import threading
-from typing import Any
 from unittest.mock import Mock
 
 from pydantic import Field
@@ -28,20 +27,15 @@ pytest.importorskip("pxr")
 
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2 import scene
-from dimos.sim2._sim2_test_helpers import TOY, start_scene
-from dimos.sim2.description import compose_usds
+from dimos.sim2._sim2_test_helpers import start_scene
 from dimos.sim2.modules.scene import SimScene, SimSceneConfig
 from dimos.sim2.scene import (
     LOGISTICS,
     SpawnMounts,
-    overlay_usds,
     scene_usd,
-    spawn_volume_paths,
 )
 from dimos.sim2.test_projection import acquisition
 from dimos.utils.usd_utils import lfs
-from dimos.utils.usd_utils.frames import usd_frame_names
-from dimos.utils.usd_utils.layers import usd_under_namespace
 from dimos.utils.usd_utils.lfs import _is_lfs_pointer_file
 from dimos.utils.usd_utils.pxr import load_pxr
 
@@ -180,228 +174,6 @@ def test_a_mesh_the_layer_names_that_is_a_git_lfs_pointer_is_fetched_before_it_i
     assert (meshes / "arm.usdc").read_bytes() == b"PXR-USDC fetched"
 
 
-_TOY = """#usda 1.0
-(defaultPrim = "{name}")
-def Xform "{name}" {{
-    def Xform "base_link" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {{
-        def Cube "box" {{
-            double3 xformOp:scale = (0.4, 0.3, 0.1)
-            uniform token[] xformOpOrder = ["xformOp:scale"]
-        }}
-        def Xform "mount" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {{
-            double3 xformOp:translate = (0.1, 0, 0.1)
-            float3 xformOp:rotateXYZ = (0, 0, 17.188734)
-            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
-        }}
-    }}
-    def PhysicsFixedJoint "base_to_mount" {{
-        rel physics:body0 = </{name}/base_link>
-        rel physics:body1 = </{name}/base_link/mount>
-        point3f physics:localPos0 = (0.1, 0, 0.1)
-        quatf physics:localRot0 = (0.98877108, 0, 0, 0.14943813)
-    }}
-}}
-"""
-
-# The toy's frame an arm mounts on in these tests, and so the arm's namespace.
-_MOUNT = "toy/base_link/mount"
-
-
-def _stage(usd: str) -> Any:
-    layer = pxr.Sdf.Layer.CreateAnonymous(".usda")
-    assert layer.ImportFromString(usd)
-    return pxr.Usd.Stage.Open(layer)
-
-
-def _toy_usd(name: str = "toy", physics_scene: bool = False) -> str:
-    """The toy as USD, under another robot name so its top prim is another prim."""
-    toy = _TOY.format(name=name)
-    return toy + 'def PhysicsScene "PhysicsScene" {}\n' if physics_scene else toy
-
-
-def _welds(stage: Any) -> list[Any]:
-    return [prim for prim in stage.Traverse() if prim.GetName() == "weld"]
-
-
-@pytest.mark.parametrize("mount", [False, True])
-def test_overlay_keeps_existing_sublayers(tmp_path: Path, mount: bool) -> None:
-    environment = tmp_path / "environment.usda"
-    environment.write_text('#usda 1.0\ndef Cube "wall" {}\n')
-    root = _toy_usd().replace("(defaultPrim", f"(subLayers = [@{environment}@]\ndefaultPrim")
-    arm = usd_under_namespace(_toy_usd("arm_sub"), _MOUNT)
-    stage = _stage(overlay_usds(root, [(arm, _MOUNT)] if mount else []))
-    assert stage.GetPrimAtPath("/wall")
-    assert bool(stage.GetPrimAtPath(f"/{_MOUNT}/arm_sub")) == mount
-
-
-def test_a_mounted_part_overlays_under_its_mount_welded_where_it_stands() -> None:
-    root = _toy_usd(physics_scene=True)
-    arm = usd_under_namespace(_toy_usd("arm_sub", physics_scene=True), _MOUNT)
-    composed = overlay_usds(root, [(arm, _MOUNT)])
-    stage = _stage(composed)
-
-    assert stage.GetPrimAtPath(f"/{_MOUNT}/arm_sub/base_link")
-    assert stage.GetDefaultPrim().GetName() == "toy"
-    # Its joints still point at its own links.
-    joint = stage.GetPrimAtPath(f"/{_MOUNT}/arm_sub/base_to_mount")
-    assert str(joint.GetRelationship("physics:body0").GetTargets()[0]) == (
-        f"/{_MOUNT}/arm_sub/base_link"
-    )
-    (weld,) = _welds(stage)
-    assert weld.IsA(pxr.UsdPhysics.FixedJoint)
-    assert str(weld.GetRelationship("physics:body0").GetTargets()[0]) == f"/{_MOUNT}"
-    assert str(weld.GetRelationship("physics:body1").GetTargets()[0]) == (
-        f"/{_MOUNT}/arm_sub/base_link"
-    )
-    for side in ("0", "1"):
-        assert weld.GetAttribute(f"physics:localPos{side}").Get() == pxr.Gf.Vec3f(0.0, 0.0, 0.0)
-        assert weld.GetAttribute(f"physics:localRot{side}").Get() == pxr.Gf.Quatf(
-            1.0, 0.0, 0.0, 0.0
-        )
-    # Only the root's physics scene survives.
-    scenes = [str(prim.GetPath()) for prim in stage.Traverse() if prim.IsA(pxr.UsdPhysics.Scene)]
-    assert scenes == ["/PhysicsScene"]
-    assert usd_frame_names(composed) == usd_frame_names(root) | usd_frame_names(arm)
-
-    # A part on a plain prim (a site) is welded to the body above it, where the prim puts it.
-    spot = "toy/base_link/spot"
-    sited = _toy_usd().replace(
-        'def Cube "box" {',
-        'def Xform "spot" {\ndouble3 xformOp:translate = (1, 2, 0)\n'
-        'uniform token[] xformOpOrder = ["xformOp:translate"]\n}\ndef Cube "box" {',
-    )
-    arm = usd_under_namespace(_toy_usd("arm_sub"), spot)
-    stage = _stage(overlay_usds(sited, [(arm, spot)]))
-    (weld,) = _welds(stage)
-    assert str(weld.GetRelationship("physics:body0").GetTargets()[0]) == "/toy/base_link"
-    assert weld.GetAttribute("physics:localPos0").Get() == pxr.Gf.Vec3f(1.0, 2.0, 0.0)
-
-    marker = '#usda 1.0\n(defaultPrim = "marker")\ndef Xform "marker" {}\n'
-    stage = _stage(overlay_usds(_toy_usd(), [(usd_under_namespace(marker, _MOUNT), _MOUNT)]))
-    assert stage.GetPrimAtPath(f"/{_MOUNT}/marker")
-    assert not _welds(stage)
-
-
-_SCENE = """#usda 1.0
-(defaultPrim = "room")
-def Xform "room" {}
-def Material "Materials" {
-    def Material "paint" {
-        custom string dimos_owner = "room"
-    }
-}
-"""
-
-_PAINTED_ARM = """#usda 1.0
-(defaultPrim = "arm")
-def Xform "arm" {
-    def Mesh "shell" (prepend apiSchemas = ["MaterialBindingAPI"]) {
-        rel material:binding = </Materials/paint>
-        rel material:binding:physics = </Materials/rubber>
-    }
-    def Mesh "coat" (prepend apiSchemas = ["MaterialBindingAPI"]) {
-        rel material:binding = </Materials/paint>
-        rel material:binding:physics = </Materials/paint>
-    }
-    def Mesh "shadowed" (prepend apiSchemas = ["MaterialBindingAPI"]) {
-        rel material:binding = </Looks/paint>
-        rel material:binding:physics = </paint>
-    }
-    def Xform "looks" (prepend apiSchemas = ["MaterialBindingAPI", "CollectionAPI:trim"]) {
-        prepend rel collection:trim:includes = </Parts/trim>
-        rel material:binding:collection:trim = [<.collection:trim>, </Materials/chrome>]
-    }
-}
-def Scope "Materials" {
-    def Material "paint" {
-        custom string dimos_owner = "arm"
-    }
-    def Material "rubber" {}
-    def Material "chrome" {}
-}
-def Xform "Parts" {
-    def Xform "trim" {}
-}
-def Scope "Looks" {
-    def Material "paint" {
-        custom string dimos_owner = "looks"
-    }
-}
-def Material "paint" {
-    custom string dimos_owner = "root"
-}
-"""
-
-
-def _mounted_in_the_room(usd: str) -> Any:
-    return _stage(overlay_usds(_SCENE, [(usd_under_namespace(usd, "room"), "room")]))
-
-
-def _targets(stage: Any, prim_path: str, relationship: str) -> list[Any]:
-    return list(stage.GetPrimAtPath(prim_path).GetRelationship(relationship).GetTargets())
-
-
-def _owner(stage: Any, path: Any) -> str:
-    return str(stage.GetPrimAtPath(path).GetAttribute("dimos_owner").Get())
-
-
-def test_a_mounted_part_keeps_every_material_and_member_it_binds_beside_its_default_prim() -> None:
-    stage = _mounted_in_the_room(_PAINTED_ARM)
-
-    (paint,) = _targets(stage, "/room/arm/shell", "material:binding")
-    assert str(paint) != "/Materials/paint", "the arm is wearing the room's paint"
-    assert _owner(stage, paint) == "arm"
-    assert _owner(stage, "/Materials/paint") == "room"
-    (rubber,) = _targets(stage, "/room/arm/shell", "material:binding:physics")
-    assert stage.GetPrimAtPath(rubber), f"the physics material at {rubber} was left behind"
-    collection, chrome = _targets(stage, "/room/arm/looks", "material:binding:collection:trim")
-    assert str(collection) == "/room/arm/looks.collection:trim"
-    assert stage.GetPrimAtPath(chrome), f"the chrome material at {chrome} was left behind"
-    (trim,) = _targets(stage, "/room/arm/looks", "collection:trim:includes")
-    assert stage.GetPrimAtPath(trim), f"the collection member at {trim} was left behind"
-    # Two bindings to one material stay one, and /Looks/paint and /paint never land on each other.
-    for mesh, owners in (("coat", ["arm", "arm"]), ("shadowed", ["looks", "root"])):
-        bound = [
-            target
-            for relationship in ("material:binding", "material:binding:physics")
-            for target in _targets(stage, f"/room/arm/{mesh}", relationship)
-        ]
-        assert [_owner(stage, path) for path in bound] == owners
-        assert (bound[0] == bound[1]) == (mesh == "coat")
-
-
-_SPOT = "logistics/spawns/go2"
-
-
-@pytest.mark.parametrize(
-    "volume_scale, toy_at, refusal",
-    [
-        ("1.2, 1.2, 1", "(0, 0, 0)", None),
-        # The toy's own USD puts its base 9 m off its mount, outside the spot.
-        ("1.2, 1.2, 1", "(9, 9, 9)", "too big for the spawn points"),
-        ("0.05, 0.05, 0.05", "(0, 0, 0)", rf"(?s)too big for the spawn points.*{_SPOT}"),
-    ],
-    ids=["fits", "measured_where_it_stands", "too_big"],
-)
-def test_a_robot_is_placed_only_where_it_fits_its_spawn_point(
-    tmp_path: Path, volume_scale: str, toy_at: str, refusal: str | None
-) -> None:
-    logistics = tmp_path / "logistics.usda"
-    logistics.write_text(
-        LOGISTICS.read_text().replace(
-            "float3 xformOp:scale = (1.2, 1.2, 1)", f"float3 xformOp:scale = ({volume_scale})"
-        )
-    )
-    assert spawn_volume_paths(logistics) == {f"/{_SPOT}/volume"}
-    toy = usd_under_namespace(UsdModel.from_file(TOY).usd.replace("(9, 9, 9)", toy_at), _SPOT)
-    usds = [(scene_usd(logistics).usd, None), (toy, _SPOT)]
-    if refusal is None:
-        assert f"{_SPOT}/{UsdModel.from_file(TOY).root_link}" in compose_usds(usds).frame_names()
-    else:
-        with pytest.raises(ValueError, match=refusal):
-            compose_usds(usds)
-
-
 # Office 555's scene is LFS, over the hosted runner's pull cap.
 def test_viewer_pose_samples_only_declared_scene_objects_and_repeats_still_ones(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
@@ -435,22 +207,6 @@ def test_a_failed_scene_install_leaves_no_partial_file(
     with pytest.raises(OSError, match="full disk"):
         scene._write_whole(tmp_path / "layer.usda", b"layer")
     assert not list(tmp_path.iterdir())
-
-
-@pytest.mark.parametrize(
-    ("metadata", "refusal"),
-    [("", None), ("metersPerUnit = 0.01", "metersPerUnit 0.01"), ('upAxis = "Y"', "upAxis 'Y'")],
-)
-def test_a_part_in_other_units_or_up_axis_is_refused(metadata: str, refusal: str | None) -> None:
-    part = usd_under_namespace(
-        f'#usda 1.0\n(\n    defaultPrim = "box"\n    {metadata}\n)\ndef Xform "box" {{}}\n', _SPOT
-    )
-    usds = [(scene_usd(LOGISTICS).usd, None), (part, _SPOT)]
-    if refusal is None:
-        compose_usds(usds)
-    else:
-        with pytest.raises(ValueError, match=refusal):
-            compose_usds(usds)
 
 
 def test_the_logistics_sun_shines_straight_down() -> None:

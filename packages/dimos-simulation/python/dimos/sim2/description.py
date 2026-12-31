@@ -14,7 +14,6 @@
 
 """Compose the USD served by the blueprint's HardwareModules."""
 
-from collections.abc import Sequence
 import math
 from typing import Any
 
@@ -23,45 +22,9 @@ from numpy.typing import NDArray
 
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.constants import STANDARD_GRAVITY
-from dimos.sim2.scene import check_same_units, check_spawn_fits, layer_file, overlay_usds
+from dimos.sim2.scene import layer_file
 from dimos.utils.usd_utils.assets import resolve_usd_assets
-from dimos.utils.usd_utils.frames import world_frame_prims
-from dimos.utils.usd_utils.layers import usd_moved_under
-from dimos.utils.usd_utils.lfs import pull_usd_assets
-from dimos.utils.usd_utils.pxr import frame_path, layer_from, load_pxr, open_stage
-
-
-def compose_usds(described: Sequence[tuple[str, str | None]]) -> UsdModel:
-    """Overlay each (namespaced USD, its mount's tf frame) onto the one USD that is mounted on nothing, each moved under its mount's prim, refusing one too big for the spawn point it is on."""
-    roots = [usd for usd, attached_to in described if attached_to is None]
-    if len(roots) != 1:
-        raise ValueError(
-            f"a simulated world needs exactly one unmounted HardwareModule (the scene "
-            f"everything else mounts onto), and this blueprint has {len(roots)}"
-        )
-    # Before any stage is opened on them: a stage opens every layer they reference, such as a scene's hulls.
-    pull_usd_assets(usd for usd, _ in described)
-    scene = open_stage(roots[0], "a scene")
-    check_same_units(scene, [usd for usd, frame in described if frame is not None])
-    # A part's namespace is its mount's tf frame, which some part already placed has, so parents go first.
-    prims = world_frame_prims(scene)
-    waiting = [(usd, frame) for usd, frame in described if frame is not None]
-    mounted: list[tuple[str, str]] = []
-    while waiting:
-        ready = [(usd, frame) for usd, frame in waiting if frame in prims]
-        if not ready:
-            unplaced = sorted(frame for _, frame in waiting)
-            raise ValueError(
-                f"no hardware in the world has the mount frames {unplaced}; is each namespaced "
-                f"under the hardware it mounts on (.attach(Robot.mounts.<name>))?"
-            )
-        for usd, frame in ready:
-            moved = usd_moved_under(usd, frame, prims[frame])
-            prims.update(world_frame_prims(open_stage(moved)))
-            mounted.append((moved, prims[frame]))
-            waiting.remove((usd, frame))
-    check_spawn_fits(scene, mounted)
-    return UsdModel.from_layer(overlay_usds(roots[0], mounted))
+from dimos.utils.usd_utils.pxr import frame_path, layer_from, load_pxr
 
 
 def materialize_scene(scene: UsdModel) -> UsdModel:
