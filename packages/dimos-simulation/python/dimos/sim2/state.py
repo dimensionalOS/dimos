@@ -29,6 +29,7 @@ from typing import Any, TypeAlias
 import cbor2
 import numpy as np
 from numpy.typing import NDArray
+from pydantic import BaseModel, Field
 
 from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.raw.world_msgs.BodyState import BodyState
@@ -42,17 +43,15 @@ from dimos.msgs.world_msgs.WorldState import (
     WorldState,
     records,
 )
-from dimos.sim2.cbor import NamedCbor, validate_cbor_entries
+from dimos.sim2.cbor import NamedCbor, RememberedObservations, validate_cbor_entries
 
 # The row slices are re-exported here, beside the rows they index.
 from dimos.sim2.constants import (
     ANGULAR_ACCELERATION as ANGULAR_ACCELERATION,
     ANGULAR_VELOCITY as ANGULAR_VELOCITY,
-    ENTITY_PATH_CACHE,
     ID_BYTES,
     LINEAR_ACCELERATION as LINEAR_ACCELERATION,
     LINEAR_VELOCITY as LINEAR_VELOCITY,
-    NAMING_CACHE,
     NS_PER_SECOND,
     ORIENTATION as ORIENTATION,
     POSITION as POSITION,
@@ -147,7 +146,29 @@ def joint_rows(state: WorldState) -> Rows:
     return _values(state.joints, JOINT_DTYPE, state.joints_length)
 
 
-@lru_cache(maxsize=ENTITY_PATH_CACHE)
+class StateCacheConfig(BaseModel):
+    """How much a WorldState producer or reader remembers between packets, so a steady stream decodes and checks each thing once."""
+
+    # Entity paths remembered decoded: raise it above the entity count of the largest scene read, or paths are decoded again every packet.
+    entity_paths: int = Field(default=65536, ge=0)
+    # Producers whose path naming is remembered: a world has one physics producer, plus a few on a handoff; raise it if more share a topic.
+    namings: int = Field(default=8, ge=0)
+    # Valid CBOR observations remembered: raise it if a world sends more distinct small observations a packet than this.
+    observations: int = Field(default=32, ge=0)
+    # CBOR observations larger than this many bytes are checked every time; with observations, it bounds the memory (2 MiB by default).
+    observation_bytes: int = Field(default=64 * 1024, ge=0)
+
+
+class StateCaches:
+    """The memo of one producer or reader, sized by its StateCacheConfig."""
+
+    def __init__(self, config: StateCacheConfig | None = None) -> None:
+        sizes = config or StateCacheConfig()
+        self.path = lru_cache(maxsize=sizes.entity_paths)(_path)
+        self.naming = lru_cache(maxsize=sizes.namings)(_naming)
+        self.observations = RememberedObservations(sizes.observations, sizes.observation_bytes)
+
+
 def _path(raw: bytes) -> str:
     path = cbor2.loads(raw)
     if not isinstance(path, str) or not path:
@@ -155,18 +176,14 @@ def _path(raw: bytes) -> str:
     return path
 
 
-def entity_paths(state: WorldState) -> dict[int, str]:
+def entity_paths(state: WorldState, caches: StateCaches | None = None) -> dict[int, str]:
     """Each named entity's id -> its path, from the packet's "path" observations."""
+    decode = _path if caches is None else caches.path
     return {
-        prop.entity_id: _path(bytes(prop.value))
+        prop.entity_id: decode(bytes(prop.value))
         for prop in state.cbor_observations
         if prop.key == PATH
     }
-
-
-def entity_ids(state: WorldState) -> dict[str, int]:
-    """Each named entity's path -> its id."""
-    return {path: entity for entity, path in entity_paths(state).items()}
 
 
 def _named(ids: Iterable[int], paths: dict[int, str]) -> list[str]:
@@ -186,9 +203,14 @@ def joint_names(state: WorldState) -> list[str]:
     return _named(joint_ids(state), entity_paths(state))
 
 
-@lru_cache(maxsize=NAMING_CACHE)
-def naming(paths: tuple[str, ...]) -> tuple[dict[str, int], tuple[CborObservation, ...]]:
+def naming(
+    paths: tuple[str, ...], caches: StateCaches | None = None
+) -> tuple[dict[str, int], tuple[CborObservation, ...]]:
     """A producer's ids for ``paths`` (1, 2, ... in order) and the "path" observations naming them."""
+    return _naming(paths) if caches is None else caches.naming(paths)
+
+
+def _naming(paths: tuple[str, ...]) -> tuple[dict[str, int], tuple[CborObservation, ...]]:
     ids = {path: entity for entity, path in enumerate(paths, start=WORLD_ID + 1)}
     if len(ids) != len(paths):
         raise ValueError("duplicate entity path")
@@ -200,7 +222,7 @@ def _path_row(entity: int, path: str) -> CborObservation:
     return CborObservation(entity_id=entity, key=PATH, value=raw, value_length=len(raw))
 
 
-def validate_state(state: WorldState) -> None:
+def validate_state(state: WorldState, caches: StateCaches | None = None) -> None:
     """Validate detached numeric data before it can become a reader's baseline."""
     if not state.model_revision or min(state.sequence, measured_ns(state)) < 0:
         raise ValueError("invalid acquisition identity")
@@ -212,12 +234,16 @@ def validate_state(state: WorldState) -> None:
     if state.cbor_observations_length != len(state.cbor_observations):
         raise ValueError("invalid property count")
     if not state.incremental:
-        paths = entity_paths(state)
+        paths = entity_paths(state, caches)
         if len(set(paths.values())) != len(paths):
             raise ValueError("duplicate entity path")
         if not set(rows) <= paths.keys():
             raise ValueError("every body and joint of a complete packet needs its path")
-        validate_cbor_entries(state.cbor_observations, {WORLD_ID, *rows, *paths})
+        validate_cbor_entries(
+            state.cbor_observations,
+            {WORLD_ID, *rows, *paths},
+            None if caches is None else caches.observations,
+        )
     bodies, joints = body_rows(state), joint_rows(state)
     if not np.isfinite(bodies).all() or not np.isfinite(joints).all():
         raise ValueError("nonfinite world state")
@@ -262,9 +288,10 @@ def named_world_state(
     properties: Iterable[NamedCbor] = (),
     *,
     entities: Sequence[str] | None = None,
+    caches: StateCaches | None = None,
 ) -> WorldState:
     """A complete packet stamped as ``latest``, its rows and properties given by path ("world" for the world); the ids are a producer's for ``entities`` (default: the bodies, then the joints)."""
-    ids, paths = naming(tuple((*bodies, *joints) if entities is None else entities))
+    ids, paths = naming(tuple((*bodies, *joints) if entities is None else entities), caches)
     ids = {WORLD_PATH: WORLD_ID, **ids}
     try:
         rows = [
@@ -350,8 +377,11 @@ class WorldMirror:
     A restarted simulator numbers its packets again: call restart() when its run starts.
     """
 
-    def __init__(self, snapshot: Callable[[], WorldState] | None = None) -> None:
+    def __init__(
+        self, snapshot: Callable[[], WorldState] | None = None, caches: StateCaches | None = None
+    ) -> None:
         self._snapshot = snapshot
+        self._caches = caches or StateCaches()
         self.current: WorldState | None = None
         self._latest: int | None = None
 
@@ -368,7 +398,7 @@ class WorldMirror:
             or (packet.sequence == self._latest and current is not None)
         ):
             return None
-        validate_state(packet)
+        validate_state(packet, self._caches)
         self._latest = packet.sequence
         if not packet.incremental:
             self.current = packet
@@ -382,7 +412,7 @@ class WorldMirror:
             if self._snapshot is None:
                 return None
             current = self._snapshot()
-            validate_state(current)
+            validate_state(current, self._caches)
             if current.incremental or current.model_revision != packet.model_revision:
                 return None
             if current.sequence >= packet.sequence:
@@ -406,6 +436,6 @@ class WorldMirror:
         if updates:
             raise ValueError("unknown property update")
         result = world_state(packet, current_bodies, bodies, current_joints, joints, properties)
-        validate_state(result)
+        validate_state(result, self._caches)
         self.current = result
         return result
