@@ -28,10 +28,10 @@ fn cfg() -> HintedParams {
     hinted_params(&Emb::fixture())
 }
 
-/// The ground speed a command is worth, inverting `walk_command` above the ramp.
+/// The ground speed a command is worth: the gait plant `walk_command` inverts above the ramp.
 fn ground(cmd: f64) -> f64 {
     let c = cfg();
-    (cmd - c.walk_slip) / c.walk_gain
+    c.walk_gain * cmd - c.walk_slip
 }
 
 /// A straight path along +x.
@@ -117,6 +117,55 @@ fn walk_command_is_identity_at_rest_and_continuous() {
         );
         prev = cmd;
     }
+}
+
+/// Short of the end, a speed under the floor is raised to it; inside the precision it stops.
+#[test]
+fn a_crawl_walks_at_the_floor_or_stops() {
+    let params = cfg();
+    let path = straight();
+    let (vx, vy, _) = update((3.83, 0.0, 0.0), &path, None, None, &params);
+    let ground_speed = ground(vx.hypot(vy));
+    assert!(
+        (ground_speed - params.min_walk_speed).abs() < 1e-9,
+        "ground={ground_speed}"
+    );
+    let (vx, vy, _) = update((3.87, 0.0, 0.0), &path, None, None, &params);
+    assert_eq!((vx, vy), (0.0, 0.0));
+}
+
+/// Governed down to its floor mid-path, the carrot lands inside `stop_radius` and the body walks on.
+#[test]
+fn a_governed_crawl_walks_on_mid_path() {
+    let mut params = cfg();
+    params.stop_radius = 0.1;
+    let path = straight();
+    let tight = vec![0.06; path.len()];
+    let (vx, vy, _) = update((1.05, 0.0, 0.0), &path, Some(&tight), None, &params);
+    let ground_speed = ground(vx.hypot(vy));
+    assert!(
+        (ground_speed - params.min_walk_speed).abs() < 1e-9,
+        "ground={ground_speed}"
+    );
+}
+
+/// Within `stop_radius` of a turn's spot the body turns where it stands instead of walking on.
+#[test]
+fn a_turn_starts_within_the_stop_radius() {
+    let mut params = cfg();
+    let path = terminal_fan();
+    // Farther than turn_reach (min_speed / k_pos = 0.1 m): walk on, still facing the way in.
+    let (vx, _, wz) = update((0.79, 0.0, 0.0), &path, None, None, &params);
+    assert!(
+        vx > 0.0 && wz.abs() < 1e-9,
+        "walks on to the spot: vx={vx} wz={wz}"
+    );
+    params.stop_radius = 0.15;
+    let (vx, vy, wz) = update((0.82, 0.0, 0.0), &path, None, None, &params);
+    assert!(
+        vx.hypot(vy) < 1e-9 && wz > 0.0,
+        "turns here: vx={vx} vy={vy} wz={wz}"
+    );
 }
 
 #[test]

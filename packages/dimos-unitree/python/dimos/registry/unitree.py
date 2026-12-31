@@ -17,6 +17,7 @@
 
 all_blueprints: dict[str, str] = {
     "demo-error-on-name-conflicts": "dimos.robot.unitree.demo_error_on_name_conflicts:demo_error_on_name_conflicts",
+    "g1": "dimos.robot.unitree.g1.blueprints.g1:g1",
     "go2-dds": "dimos.robot.unitree.go2.dds.blueprints:go2_dds",
     "go2-dds-mid360": "dimos.robot.unitree.go2.dds.blueprints:go2_dds_mid360",
     "go2-localize": "dimos.robot.unitree.go2.blueprints.smart.go2_localize:go2_localize",

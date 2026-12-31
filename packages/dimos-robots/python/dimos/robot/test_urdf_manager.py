@@ -326,6 +326,28 @@ def test_the_joint_state_is_published_as_one_tf_edge_per_joint(make_filter):
     )
 
 
+def test_root_frame_hangs_the_tree_from_that_link_and_moves_no_link(
+    make_filter: Callable[..., UrdfManagerPointClearing],
+) -> None:
+    urdf = _joint_robot("prismatic").replace(
+        "</robot>",
+        '<link name="tool"/><joint name="wrist" type="fixed"><origin xyz="0 0 0.1"/>'
+        '<parent link="arm"/><child link="tool"/></joint></robot>',
+    )
+    module = make_filter(urdf_xml=urdf, root_frame="arm")
+    state = JointState(ts=1.0, name=["shoulder"], position=[0.3])
+    module.add_joint_state(state)
+
+    edges = {(edge.frame_id, edge.child_frame_id) for edge in module.joint_transforms(state)}
+    tool = module.tfbuffer.get("base", "tool", time_point=1.0, time_tolerance=0.001)
+
+    assert edges == {("arm", "base"), ("arm", "tool")}
+    assert tool is not None
+    np.testing.assert_allclose(
+        [tool.translation.x, tool.translation.y, tool.translation.z], [0.3, 0, 0.1], atol=1e-9
+    )
+
+
 @pytest.mark.parametrize(
     "overrides",
     [

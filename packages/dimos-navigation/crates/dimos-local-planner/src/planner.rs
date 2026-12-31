@@ -112,6 +112,8 @@ pub struct Emb {
     pub max_yaw_rate: f64,
     /// Gait plant, measured; read by the follower, not the planner.
     pub command_slew: [f64; 3],
+    pub walk_dead_time: [f64; 3],
+    pub walk_time_constant: [f64; 3],
     pub gait_band: [f64; 2],
     pub walk_gain: f64,
     pub walk_slip: f64,
@@ -147,6 +149,8 @@ impl Emb {
             speed_clearance: 0.35,
             max_yaw_rate: 1.4,
             command_slew: [2.5, 2.0, 5.0],
+            walk_dead_time: [0.0; 3],
+            walk_time_constant: [0.0; 3],
             gait_band: [0.45, 0.95],
             walk_gain: 0.964,
             walk_slip: 0.132,
