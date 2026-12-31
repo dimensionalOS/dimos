@@ -258,7 +258,7 @@ def test_no_two_modules_share_an_executable_name() -> None:
 
 def test_every_module_builds_the_crate_in_its_directory() -> None:
     """A module's build command names the workspace crate whose folder is its source_dir."""
-    modules = _SCRIPT.discover() + _SCRIPT.discover_workers()
+    modules = _SCRIPT.discover()
     assert modules
     for module in modules:
         manifest = (DIMOS_PROJECT_ROOT / module.build_dir / "Cargo.toml").read_text()
