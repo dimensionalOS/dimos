@@ -603,6 +603,10 @@ robots:
               options:
                 'on': {label: Patrol}
                 'off': {label: No patrol}
+        m20-video-memory-agent:
+          title: 'M20: navigation and videos-only memory agent'
+          description: 'One run of the vendor M20 stack plus a videos-only memory agent over the front camera. Builds a color-frame library and answers retrieve-and-look questions from those frames. Needs --robot-ip so the run dials NOS. Does not start the live graph. Sim and rust M20 modes are not offered because they lack the vendor camera stream.'
+          choices: *choices_M20Orchestrator
     alfred:
       name: Alfred
       description: A DIY mobile base with a Mid-360 and a RealSense mast.
@@ -1303,6 +1307,15 @@ robots:
         demo-agent-camera:
           title: Agent with a camera
           description: An AI agent that can look through this computer's camera.
+        video-only-memory-agent:
+          title: Videos-only memory agent
+          description: 'An AI agent that builds a memory library from an existing color_image stream and answers questions from retrieved frames. Needs a blueprint or module that already publishes color_image.'
+        video-memory-from-recording:
+          title: Videos-only memory from a recording
+          description: 'Builds a videos-only memory library from a JPEG directory or a video file, then answers questions from retrieved frames. Set frames_dir or video_path before the run.'
+          recommended_config:
+          - {module: videorecordingsource, field: frames_dir, label: Frames directory, placeholder: path/to/frames}
+          - {module: videorecordingsource, field: video_path, label: Video file, placeholder: path/to/video.mp4}
         demo-capabilities:
           title: Capabilities demo
           description: A pretend robot's sensors, actions and monitoring, behind an agent.
