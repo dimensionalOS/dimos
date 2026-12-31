@@ -35,7 +35,6 @@ from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mounts
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
@@ -60,7 +59,6 @@ from dimos.sim2.state import (
     LINEAR_VELOCITY,
     body_rows,
     entity_paths,
-    hashed_id,
     joint_names,
     measured_ns,
 )
@@ -136,12 +134,8 @@ class Stepped(MujocoBackend):
     def frame(self) -> WorldState:
         """One complete acquisition, stamped at its sim time past the given wall origin (0 without one)."""
         self._sequence += 1
-        header = SampleHeader(
-            time_ns=(self.wall_origin_ns or 0) + round(self.data.time * 1e9),
-            source_id=hashed_id("eval"),
-            sequence=self._sequence,
-        )
-        return capture(self, header, self._revision)
+        wall_ns = (self.wall_origin_ns or 0) + round(self.data.time * 1e9)
+        return capture(self, wall_ns, self._sequence, self._revision)
 
     def advance(
         self,
@@ -371,12 +365,12 @@ def test_a_reader_takes_each_samples_stamp_and_old_packets_never_renew_it(world,
         reader = DeviceState()
         before = backend.frame()
         reader.apply(before)
-        assert reader.ts == measured_ns(before) == before.header.time_ns
+        assert reader.ts == measured_ns(before)
         backend.advance(1)
         after = backend.frame()
         reader.apply(after)
-        assert reader.ts == measured_ns(after) == after.header.time_ns
-        assert after.header.time_ns - before.header.time_ns == round(backend.timestep * 1e9)
+        assert reader.ts == measured_ns(after)
+        assert measured_ns(after) - measured_ns(before) == round(backend.timestep * 1e9)
         # An old packet arriving late never renews the reader's stamp.
         reader.apply(before)
         assert reader.ts == measured_ns(after)

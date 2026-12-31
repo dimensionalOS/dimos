@@ -31,7 +31,6 @@ from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.module_events import ModuleEvent, ModuleEventWatcher
 from dimos.hardware.hardware_module import Mounts
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image
@@ -164,12 +163,11 @@ def test_two_mounted_cameras_share_one_scene_and_keep_topics_rates_and_timestamp
         stamps = []
         for step in range(5):
             bodies = backend.read_bodies()
-            acquired = time.time_ns()
+            acquired = step * 100_000_000
             stamps.append(acquired / NS_PER_SECOND)
             observations.publish(
                 named_world_state(
                     WorldState(
-                        header=SampleHeader(time_ns=step * 100_000_000),
                         timestamp=unix_time(acquired),
                         model_revision=scene_revision(scene),
                     ),
@@ -227,7 +225,6 @@ def test_compressed_camera_sends_jpeg_color_beside_a_raw_camera(cameras, tmp_pat
         observations.publish(
             named_world_state(
                 WorldState(
-                    header=SampleHeader(time_ns=300_000_000),
                     timestamp=unix_time(acquired),
                     model_revision=scene_revision(scene),
                 ),
@@ -283,7 +280,6 @@ def test_a_camera_with_one_image_has_only_that_stream(cameras, camera_blueprint,
         observations.publish(
             named_world_state(
                 WorldState(
-                    header=SampleHeader(time_ns=300_000_000),
                     timestamp=unix_time(acquired),
                     model_revision=scene_revision(scene),
                 ),
@@ -440,7 +436,7 @@ def served(mocker, deploy):
 
 
 def sample_at(time_ns):
-    return WorldState(header=SampleHeader(time_ns=time_ns), timestamp=unix_time(time.time_ns()))
+    return WorldState(timestamp=unix_time(time_ns))
 
 
 @pytest.mark.parametrize(("times", "renders"), [([100.2], 0), ([100.0, 100.2], 1)])
@@ -452,10 +448,7 @@ def test_age_limit_applies_before_and_after_a_render(mocker, deploy, times, rend
     clock = mocker.patch("dimos.sim2.sensors.camera.modules.render_module.time")
     clock.time.side_effect = times
     clock.monotonic.return_value = 10.0
-    sample = WorldState(
-        header=SampleHeader(time_ns=0),
-        timestamp=unix_time(100_000_000_000),
-    )
+    sample = WorldState(timestamp=unix_time(100_000_000_000))
     module.acquire(sample)
     assert module.renderer.render.call_count == renders
     assert module.statistics()["stale_images"] == 1
@@ -735,11 +728,11 @@ def busy(mocker, served, request):
     consuming, release, drained = threading.Event(), threading.Event(), threading.Event()
 
     def acquire(sample, *, latest):
-        received.append(sample.header.time_ns)
+        received.append(sample.sequence)
         if len(received) == 1:
             consuming.set()
             assert release.wait()
-        if latest and sample.header.time_ns > 0:
+        if latest and sample.sequence > 0:
             drained.set()
 
     mocker.patch.object(module, "acquire", side_effect=acquire)
@@ -759,10 +752,10 @@ def busy(mocker, served, request):
 
 def test_sensor_retains_ordered_samples_while_dispatch_and_acquisition_are_busy(busy):
     module, source, received, consuming, release, drained = busy
-    source.on_next(WorldState(header=SampleHeader(time_ns=0)))
+    source.on_next(WorldState(sequence=0))
     assert consuming.wait()
     for tick in range(1, 51):
-        source.on_next(WorldState(header=SampleHeader(time_ns=tick * STEP_NS)))
+        source.on_next(WorldState(sequence=tick * STEP_NS))
     release.set()
     assert drained.wait()
     assert received == [tick * STEP_NS for tick in range(51)]
@@ -772,11 +765,11 @@ def test_sensor_retains_ordered_samples_while_dispatch_and_acquisition_are_busy(
 def test_sensor_bounds_backlog_and_reports_each_overflow(busy):
     module, source, received, consuming, release, drained = busy
     backlog = module.config.observation_backlog
-    source.on_next(WorldState(header=SampleHeader(time_ns=0)))
+    source.on_next(WorldState(sequence=0))
     assert consuming.wait()
     # Two more than the backlog holds: the two oldest waiting are dropped.
     for tick in range(1, backlog + 3):
-        source.on_next(WorldState(header=SampleHeader(time_ns=tick * STEP_NS)))
+        source.on_next(WorldState(sequence=tick * STEP_NS))
     release.set()
     assert drained.wait()
     assert received == [0, *[tick * STEP_NS for tick in range(3, backlog + 3)]]

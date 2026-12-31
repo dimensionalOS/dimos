@@ -21,7 +21,6 @@ from itertools import pairwise
 import numpy as np
 import pytest
 
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.protocol.tf.tf import TF
 from dimos.sim2.constants import NS_PER_SECOND
@@ -53,7 +52,7 @@ def run_with_pause(sim, command, mocker):
         state = sim._observations.get_nowait()
         frames.append(WorldState.lcm_decode(state.lcm_encode()))
         if sim.status()["expired_targets"]:
-            expirations.append(state.header.time_ns)
+            expirations.append(measured_ns(state))
         if len(frames) >= 51:
             sim._done.set()
         # The wakeup after the 40 ms observation arrives 160 ms late.
@@ -64,20 +63,19 @@ def run_with_pause(sim, command, mocker):
     # Every pacing wait advances the virtual clock instead of sleeping.
     mocker.patch.object(Waker, "wait", lambda waker, seconds: wait(max(0.0, seconds)))
     sim._waker = Waker()
-    # A header at the run's start: the command applies at once.
-    sim.submit(command(SampleHeader(time_ns=ORIGIN), ttl=0.1))
+    # A sample with no entity paths yet (no world loaded): the command applies at once.
+    sim.submit(command(WorldState(timestamp=unix_time(ORIGIN)), ttl=0.1))
     sim._run()
     status = sim.status()
     assert status["error"] == ""
     assert status["late_steps"] == 1
     assert status["accepted_commands"] == status["expired_targets"] == 1
     # Physics takes every step, but the pause is in every stamp: the target's 100 ms of wall time ran out during it.
-    assert [frame.header.sequence for frame in frames] == list(range(51))
-    assert all(measured_ns(frame) == frame.header.time_ns for frame in frames)
-    gaps = [later.header.time_ns - earlier.header.time_ns for earlier, later in pairwise(frames)]
+    assert [frame.sequence for frame in frames] == list(range(51))
+    gaps = [measured_ns(later) - measured_ns(earlier) for earlier, later in pairwise(frames)]
     assert gaps[20] == pytest.approx(162 * MS, abs=MS)
     assert max(gaps[:20] + gaps[21:]) < 3 * MS
-    assert expirations[0] == frames[21].header.time_ns
+    assert expirations[0] == measured_ns(frames[21])
     return frames
 
 
@@ -143,9 +141,9 @@ async def test_a_host_pause_is_in_every_stamp_and_expires_a_target_on_wall_time(
         # The IMU reads every 20 ms of simulation, whatever the pause did to the wall clock.
         imu_period_ns = round(NS_PER_SECOND / imu.config.sensor.hz)
         imu_expected = [
-            frame.header.time_ns / NS_PER_SECOND
+            measured_ns(frame) / NS_PER_SECOND
             for frame in frames
-            if frame.header.sequence * sim.config.dt_ns % imu_period_ns == 0
+            if frame.sequence * sim.config.dt_ns % imu_period_ns == 0
         ]
         for readings in (imus, control_imus):
             assert [reading.ts for reading in readings] == pytest.approx(imu_expected, abs=1e-6)
@@ -160,10 +158,7 @@ def scan_window(*wall_ms):
     """Samples 10 ms of simulation apart, measured at ``wall_ms``, as a sweep's pose history holds them."""
     states = deque()
     for tick, wall in enumerate(wall_ms):
-        sample = WorldState(
-            header=SampleHeader(time_ns=ORIGIN + wall * MS, sequence=tick * 5),
-            timestamp=unix_time(ORIGIN + wall * MS),
-        )
+        sample = WorldState(sequence=tick * 5, timestamp=unix_time(ORIGIN + wall * MS))
         states.append((tick * 10 * MS, sample))
     return states
 
@@ -173,10 +168,7 @@ def test_late_observations_do_not_shift_sweep_boundaries(mocker):
     sweep.open(mocker.Mock(), 2 * MS)
     starts = []
     for ms in range(0, 313, 6):
-        sample = WorldState(
-            header=SampleHeader(time_ns=ORIGIN + ms * MS, sequence=ms // 2),
-            timestamp=unix_time(ORIGIN + ms * MS),
-        )
+        sample = WorldState(sequence=ms // 2, timestamp=unix_time(ORIGIN + ms * MS))
         start = sweep.due(sample)
         if start is not None:
             starts.append(start)
@@ -229,7 +221,7 @@ class PoseRecorder:
         self.cast_from = []
 
     def set_poses(self, sample):
-        self.cast_from.append(sample.header.sequence)
+        self.cast_from.append(sample.sequence)
 
     def cast(self, origins, directions, exclude_body=None):
         return np.ones(len(origins)), -directions
@@ -244,9 +236,8 @@ def lidar_sweeps(wall_ns):
     sweep.open(recorder, 2 * MS)
     starts, stamps = [], []
     for step in range(151):
-        header = SampleHeader(time_ns=wall_ns(step), sequence=step)
         sample = named_world_state(
-            WorldState(header=header, timestamp=unix_time(wall_ns(step))), ["lidar"], rows
+            WorldState(sequence=step, timestamp=unix_time(wall_ns(step))), ["lidar"], rows
         )
         start = sweep.due(sample)
         if start is not None:

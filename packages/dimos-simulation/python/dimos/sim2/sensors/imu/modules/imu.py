@@ -26,7 +26,6 @@ from scipy.spatial.transform import Rotation
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
@@ -43,6 +42,8 @@ from dimos.sim2.state import (
     ORIENTATION,
     body_names,
     body_rows,
+    measured_ns,
+    unix_time,
 )
 
 
@@ -123,19 +124,20 @@ class SimImuModule(SimHardwareModule):
         names = body_names(truth)
         if frame not in names:
             raise ValueError(f"WorldState lacks configured IMU body: {frame}")
-        acquisition = (truth.header.source_id, truth.header.time_ns)
+        acquisition = (truth.sequence, measured_ns(truth))
         if self._last is not None and acquisition == self._last_acquisition:
             return self._last
         if self._step_ns is None:
             self._step_ns = simulator_step(self.config.sim_step_ns, [self._simulation])
-        if not self._sampling.due(SampleHeader(time_ns=truth.header.sequence * self._step_ns)):
+        sim_clock = WorldState(timestamp=unix_time(truth.sequence * self._step_ns))
+        if not self._sampling.due(sim_clock):
             return None
         row = body_rows(truth)[names.index(frame)]
         orientation = row[ORIENTATION]
         rotation = Rotation.from_quat(orientation).as_matrix()
         gyro = rotation.T @ row[ANGULAR_VELOCITY]
         accel = rotation.T @ (row[LINEAR_ACCELERATION] - self.gravity_world(truth))
-        rng = np.random.default_rng([sensor.seed, truth.header.time_ns])
+        rng = np.random.default_rng([sensor.seed, measured_ns(truth)])
         gyro += np.asarray(sensor.gyro_bias) + rng.normal(0, sensor.gyro_std, gyro.shape)
         accel += np.asarray(sensor.accel_bias) + rng.normal(0, sensor.accel_std, accel.shape)
         sample = Imu(
@@ -150,7 +152,7 @@ class SimImuModule(SimHardwareModule):
             linear_acceleration_covariance=(np.eye(len(accel)) * sensor.accel_std**2)
             .ravel()
             .tolist(),
-            ts=truth.header.time_ns / 1e9,
+            ts=measured_ns(truth) / 1e9,
         )
         self._last = sample
         self._last_acquisition = acquisition

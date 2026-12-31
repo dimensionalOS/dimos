@@ -32,7 +32,6 @@ from dimos.evals.environments.base import Environment, EnvironmentConfig
 from dimos.evals.runner import EvalRunner
 from dimos.evals.types import EvalCase, Outcome, RunningEnvironment, Trajectory
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
@@ -43,14 +42,14 @@ from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.modules.sim import SimConfig, SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.lidar.body_poses import poses_by_id
-from dimos.sim2.state import entity_ids, hashed_id
+from dimos.sim2.state import entity_ids, hashed_id, measured_ns
 
 if TYPE_CHECKING:
     from dimos.core.rpc_client import ModuleProxy
 
 pytestmark = pytest.mark.self_hosted
 
-# The physics step; an observation's header sequence counts these, so it is the observation's sim time.
+# The physics step; an observation's sequence counts these, so it is the observation's sim time.
 _PHYSICS_STEP_NS = SimConfig.model_fields["dt_ns"].default
 # Every action and every settling observation advances simulated time by this much.
 _STEP_NS = 100_000_000
@@ -116,19 +115,15 @@ class PushEnvironment(Environment):
             raise RuntimeError("environment not started")
         sim = self._sim
         state = sim.inspect.call_with_timeout(_remaining(deadline))
-        sample = state.header
         slide = entity_ids(state)["world/world/left_mount/cartesian_pusher/joints/slide_x"]
         # Commands are stamped on the wall clock; how far physics got is counted in steps.
-        end_step = sample.sequence + _STEP_NS // _PHYSICS_STEP_NS
+        end_step = state.sequence + _STEP_NS // _PHYSICS_STEP_NS
         sim.submit.call_with_timeout(
             _remaining(deadline),
             SimActions(
-                header=SampleHeader(
-                    time_ns=sample.time_ns,
-                    source_id=hashed_id("eval"),
-                    sequence=sample.sequence,
-                ),
-                apply_at_ns=sample.time_ns,
+                timestamp=state.timestamp,
+                source_id=hashed_id("eval"),
+                apply_at_ns=measured_ns(state),
                 duration_ns=_TARGET_LIFETIME_NS,
                 joint_commands_length=1,
                 joint_commands=[
@@ -153,15 +148,13 @@ class PushEnvironment(Environment):
             raise RuntimeError(f"simulation failed during evaluation: {reason}")
         with self._observed:
             if not self._observed.wait_for(
-                lambda: (
-                    self._observation is not None and self._observation.header.sequence >= end_step
-                ),
+                lambda: (self._observation is not None and self._observation.sequence >= end_step),
                 timeout=_remaining(deadline),
             ):
                 raise TimeoutError("simulation observation budget exhausted")
             observation = cast("WorldState", self._observation)
         pose = poses_by_id(observation)["world/world/box_mount/box/box"].position
-        sim_time = observation.header.sequence * _PHYSICS_STEP_NS / NS_PER_SECOND
+        sim_time = observation.sequence * _PHYSICS_STEP_NS / NS_PER_SECOND
         self._rows.append([sim_time, pose.x, pose.y, pose.z])
 
     def settle(self, budget_s: float) -> None:
@@ -176,7 +169,7 @@ class PushEnvironment(Environment):
         duration = round(min(budget_s, 1.0) * NS_PER_SECOND)
         observed = len(self._rows)
         try:
-            start = sim.inspect.call_with_timeout(_remaining(deadline)).header.sequence
+            start = sim.inspect.call_with_timeout(_remaining(deadline)).sequence
             for elapsed in range(0, duration, _STEP_NS):
                 end = start + min(elapsed + _STEP_NS, duration) // _PHYSICS_STEP_NS
                 self._observe_until(sim, end, deadline=deadline)
