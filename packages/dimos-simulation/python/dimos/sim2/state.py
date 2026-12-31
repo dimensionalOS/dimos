@@ -23,6 +23,7 @@ each one with a "path" CborObservation, which a mirror keeps across change packe
 
 from collections.abc import Callable, Iterable, Sequence
 from functools import lru_cache
+from hashlib import sha256
 from typing import Any, TypeAlias
 
 import cbor2
@@ -48,6 +49,7 @@ from dimos.sim2.cbor import NamedCbor, RememberedObservations, validate_cbor_ent
 from dimos.sim2.constants import (
     ANGULAR_ACCELERATION as ANGULAR_ACCELERATION,
     ANGULAR_VELOCITY as ANGULAR_VELOCITY,
+    ID_BYTES,
     LINEAR_ACCELERATION as LINEAR_ACCELERATION,
     LINEAR_VELOCITY as LINEAR_VELOCITY,
     NS_PER_SECOND,
@@ -65,6 +67,11 @@ JOINT_FIELDS = ("position", "velocity", "effort")
 JOINT_WIDTH = len(JOINT_FIELDS)
 # The CborObservation key that names an entity (a CBOR text string), in every complete packet.
 PATH = "path"
+
+
+def hashed_id(text: str) -> int:
+    """A name as a numeric id: the first 8 bytes of its UTF-8 sha256, as a big-endian signed int64."""
+    return int.from_bytes(sha256(text.encode()).digest()[:ID_BYTES], "big", signed=True)
 
 
 def measured_ns(state: WorldState | SimActions) -> int:
