@@ -17,6 +17,7 @@ crate-hashes.json -diff linguist-generated
 *.ico binary
 *.pdf binary
 *.onnx filter=lfs diff=lfs merge=lfs -text binary
+*.usdc filter=lfs diff=lfs merge=lfs -text binary
 *.mp4 filter=lfs diff=lfs merge=lfs -text binary
 *.mov filter=lfs diff=lfs merge=lfs -text binary
 *.gif filter=lfs diff=lfs merge=lfs -text binary

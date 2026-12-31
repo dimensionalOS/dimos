@@ -1,0 +1,12 @@
+{
+  "repository": "https://github.com/unitreerobotics/unitree_ros",
+  "revision": "de7f712acbe0b9dde77ca4e1c35183396c2a9b82",
+  "description": "robots/g1_description/g1_29dof_mode_15_with_dex1_1.urdf",
+  "mount_translation_m": [
+    0.0415,
+    0.0,
+    0.0
+  ],
+  "finger_mapping": "linear interpolation of vendor endpoints; physical aperture calibration unmeasured",
+  "simulation_drives": "1000 N/m, 10 N s/m, force limited to vendor 20 N; not identified from hardware"
+}

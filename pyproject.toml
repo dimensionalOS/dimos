@@ -69,6 +69,7 @@ tests = [
 
     # The CPU build of ONNX Runtime, for the tests of the policies and the simulated worlds.
     "app[cpu]",
+    "app[scene]",  # Exercise hardware USD mounts and joint transforms in the test matrix.
     # Linux arm64 needs a CycloneDDS source build. See packages/dimos-core/docs/usage/transports/dds.md.
     "app[dds]; sys_platform != 'linux' or platform_machine != 'aarch64'",
 

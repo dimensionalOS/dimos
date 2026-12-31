@@ -73,6 +73,8 @@ all_blueprints: dict[str, str] = {
 
 
 all_modules: dict[str, str] = {
+    "dex1": "dimos.hardware.end_effectors.unitree.dex1.modules.module.Dex1",
+    "dex1-base": "dimos.hardware.end_effectors.unitree.dex1.modules.base.Dex1Base",
     "g1-collection-recorder": "dimos.robot.unitree.g1.blueprints.basic.unitree_g1_teleop.G1CollectionRecorder",
     "g1-connection": "dimos.robot.unitree.g1.modules.connection.G1Connection",
     "g1-manipulation-module": "dimos.robot.unitree.g1.blueprints.basic.unitree_g1_teleop.G1ManipulationModule",
