@@ -20,7 +20,6 @@ import mujoco
 import numpy as np
 import pytest
 
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.constants import POSITION
@@ -307,7 +306,7 @@ def test_depth_is_optical_axis_metres_and_matches_color_silhouette(mujoco_usd, d
         backend.load(scene, STEP_NS)
         bodies = backend.read_bodies()
         sample = named_world_state(
-            WorldState(header=SampleHeader(), model_revision=scene_revision(scene)),
+            WorldState(model_revision=scene_revision(scene)),
             list(backend.body_ids),
             bodies,
         )
@@ -370,7 +369,7 @@ def test_a_camera_on_a_usd_camera_prim_looks_down_its_minus_z(mujoco_usd):
         backend.load(scene, STEP_NS)
         rows = backend.read_bodies()
         sample = named_world_state(
-            WorldState(header=SampleHeader(), model_revision=scene_revision(scene)),
+            WorldState(model_revision=scene_revision(scene)),
             list(backend.body_ids),
             rows,
         )
@@ -457,7 +456,7 @@ def test_optical_frame_offset_under_an_articulated_housing_is_preserved(mujoco_u
         backend.load(scene, STEP_NS)
         rows = backend.read_bodies()
         sample = named_world_state(
-            WorldState(header=SampleHeader(), model_revision=scene_revision(scene)),
+            WorldState(model_revision=scene_revision(scene)),
             list(backend.body_ids),
             rows,
         )
@@ -477,7 +476,7 @@ def test_optical_frame_offset_under_an_articulated_housing_is_preserved(mujoco_u
         # The camera body 0.2 m higher, so 0.2 m nearer the cube above it.
         rows[0, POSITION] += (0.0, 0.0, 0.2)
         sample = named_world_state(
-            WorldState(header=SampleHeader(), model_revision=scene_revision(scene)),
+            WorldState(model_revision=scene_revision(scene)),
             list(backend.body_ids),
             rows,
         )
@@ -588,7 +587,7 @@ def test_a_scene_with_its_own_dark_light_gets_no_camera_headlight(mujoco_usd):
         try:
             backend.load(scene, STEP_NS)
             sample = named_world_state(
-                WorldState(header=SampleHeader(), model_revision=scene_revision(scene)),
+                WorldState(model_revision=scene_revision(scene)),
                 list(backend.body_ids),
                 backend.read_bodies(),
             )
