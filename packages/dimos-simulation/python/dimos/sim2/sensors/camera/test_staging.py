@@ -180,3 +180,62 @@ def test_a_camera_s_declared_look_is_set_on_the_render_settings():
 
     assert contact_shadow(()) is None
     assert contact_shadow((("contactShadow", 0.0),)) == 0
+
+
+def test_an_environment_folder_draws_its_scene_file(world, tmp_path):
+    pxr = load_pxr()
+    original = tmp_path / "original.usda"
+    original.write_text(world.usd)
+    (tmp_path / "textured").mkdir()
+    (tmp_path / "textured" / "scene.usda").write_text(world.usd)
+    usd, _, _ = stage_usdcam_scene(
+        _referencing(original), (COLOR,), environment=str(tmp_path / "textured")
+    )
+    stage = pxr.Usd.Stage.Open(str(usd))
+    assets = {
+        str(reference.assetPath)
+        for spec in stage.GetPrimAtPath("/world").GetPrimStack()
+        for reference in spec.referenceList.GetAddedOrExplicitItems()
+    }
+    assert assets == {str(tmp_path / "textured" / "scene.usda")}
+
+
+def test_an_environment_needs_a_file_and_a_root_reference_to_replace(world, tmp_path):
+    original = tmp_path / "original.usda"
+    original.write_text(world.usd)
+    with pytest.raises(FileNotFoundError, match="does not exist"):
+        stage_usdcam_scene(_referencing(original), (COLOR,), environment=str(tmp_path / "none"))
+    with pytest.raises(ValueError, match="references no environment"):
+        stage_usdcam_scene(world, (COLOR,), environment=str(original))
+
+
+def test_a_camera_on_no_moving_body_rides_the_world():
+    scene = UsdModel.from_layer(
+        _STAGE.replace('"post" (prepend apiSchemas = ["PhysicsRigidBodyAPI"])', '"post"')
+    )
+    _, bodies, mounts = stage_usdcam_scene(scene, (POST,))
+    assert bodies == ("world/box",) and mounts[0].body is None
+    np.testing.assert_allclose(mounts[0].offset[:3, 3], (-3, 0, 0.25))
+
+
+def test_a_name_that_is_no_usd_camera_is_refused():
+    with pytest.raises(ValueError, match="not a USD Camera prim"):
+        stage_usdcam_scene(
+            UsdModel.from_layer(_STAGE),
+            (CameraConfig("world/post/camera", usd_frame_id="world/box"),),
+        )
+
+
+def test_two_cameras_declaring_different_looks_are_refused():
+    pxr = load_pxr()
+    stage = pxr.Usd.Stage.Open(pxr.Sdf.Layer.CreateAnonymous())
+    stage.GetRootLayer().ImportFromString(_STAGE)
+    second = pxr.UsdGeom.Camera.Define(stage, "/world/post/camera/second").GetPrim()
+    for prim, value in ((stage.GetPrimAtPath("/world/post/camera/view"), 0.0), (second, 1.0)):
+        prim.CreateAttribute(
+            f"{LOOK_NAMESPACE}contactShadow", pxr.Sdf.ValueTypeNames.Float, custom=True
+        ).Set(value)
+    scene = UsdModel.from_layer(str(stage.GetRootLayer().ExportToString()))
+    other = CameraConfig("world/post/camera/second", usd_frame_id="world/post/camera/second")
+    with pytest.raises(ValueError, match="one look for all of its cameras"):
+        stage_usdcam_scene(scene, (POST, other))

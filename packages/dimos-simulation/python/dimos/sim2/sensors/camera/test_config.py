@@ -113,3 +113,17 @@ def test_a_camera_s_look_settings_are_on_its_usd_camera_prim():
     stage = pxr.Usd.Stage.Open(layer_from(pxr, camera_usd(camera), "camera", None))
     (prim,) = (prim for prim in stage.Traverse() if prim.IsA(pxr.UsdGeom.Camera))
     assert prim.GetAttribute(f"{LOOK_NAMESPACE}contactShadow").Get() == 0
+
+
+@pytest.mark.parametrize(
+    "fields,reason",
+    [
+        ({"hz": 0}, "intrinsics/rate"),
+        ({"fx": float("nan")}, "intrinsics/rate"),
+        ({"mount_axes": "sideways"}, "mount_axes"),
+        ({"frame_id": USD_CAMERA}, "names the USD Camera prim"),
+    ],
+)
+def test_a_camera_that_cannot_be_drawn_is_refused(fields, reason):
+    with pytest.raises(ValueError, match=reason):
+        CameraConfig(**{"frame_id": "camera_optical", **fields})
