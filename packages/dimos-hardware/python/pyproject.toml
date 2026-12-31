@@ -22,6 +22,7 @@ classifiers = [
 # dimos-core sets the range of a library that it imports too. Such a library is named here
 # without one.
 dependencies = [
+    "bleak>=3.0.2", # ESP32 BLE gesture controller (controllers/esp32_gesture/)
     "dimos-contracts==0.1.0",
     "dimos-core==0.1.0",
     "numpy",
