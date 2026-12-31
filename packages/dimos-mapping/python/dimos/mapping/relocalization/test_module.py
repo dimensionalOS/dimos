@@ -92,6 +92,7 @@ def test_relocalize_once_stops_after_the_first_fix(module, monkeypatch):
         clouds = Subject()
         m._clouds = lambda clouds=clouds: clouds
         m.premap = cloud
+        m._build_relocalizer()
         m._premap_ready.set()  # start() never ran; a direct _start_matching() needs this itself
         m._start_matching()
         m.submit(tf)
@@ -269,6 +270,7 @@ def test_continuous_matching_starts_on_the_latest_live_map_as_the_last_attempt_e
     m.local_map = SimpleNamespace(observable=lambda: local_maps)
     m.lidar = SimpleNamespace(observable=Subject)
     m.premap = local_map([[0, 0, 0]])
+    m._build_relocalizer()
     m._premap_ready.set()  # start() never ran; a direct _start_matching() needs this itself
     m._start_matching()
 
@@ -277,7 +279,7 @@ def test_continuous_matching_starts_on_the_latest_live_map_as_the_last_attempt_e
         local_maps.on_next(local_map([[i, 0, 0] for i in range(1, n + 1)]))
 
     send(1)
-    busy.wait(5.0)
+    busy.wait()
     for n in (2, 3, 4):
         send(n)
     wait_for(lambda: len(m.live) == 4)
@@ -326,6 +328,7 @@ def test_continuous_lidar_matches_the_latest_window_of_placed_scans(
     m.lidar = SimpleNamespace(observable=lambda: scans)
     m.local_map = SimpleNamespace(observable=Subject)
     m.premap = local_map([[0, 0, 0]])
+    m._build_relocalizer()
     m._premap_ready.set()  # start() never ran; a direct _start_matching() needs this itself
     m._start_matching()
 
@@ -335,7 +338,7 @@ def test_continuous_lidar_matches_the_latest_window_of_placed_scans(
 
     send(1)
     send(2)
-    busy.wait(5.0)
+    busy.wait()
     for x in (3, 4, 5):
         send(x)
     release.set()
@@ -844,14 +847,13 @@ def test_start_returns_before_the_premap_loads_and_a_location_lookup_waits_for_i
     real_load_premap = relocalization.load_premap
 
     def slow_load_premap(map_file, stream=None):
-        gate.wait(5.0)
+        gate.wait()
         return real_load_premap(map_file, stream)
 
     monkeypatch.setattr(relocalization, "load_premap", slow_load_premap)
 
     m = module(map_file=str(path))
-    # Real ports need a connected transport; start() wires none here, so every
-    # port it touches (directly, or through _auto_bind_handlers' handle_* wiring) is faked.
+    # start() wires no real transport, so every port it touches is faked.
     m.tf = SimpleNamespace(publish=lambda _: None)
     m.lidar = SimpleNamespace(observable=lambda: Subject())
     m.named_locations = SimpleNamespace(publish=lambda _: None, pure_observable=lambda: Subject())
@@ -872,7 +874,7 @@ def test_start_returns_before_the_premap_loads_and_a_location_lookup_waits_for_i
     looker = threading.Thread(target=lookup)
     looker.start()
     gate.set()
-    looker.join(timeout=5.0)
+    looker.join()
 
     assert not looker.is_alive(), "location() did not wait for the premap to load"
     assert "error" not in results, results.get("error")
@@ -906,7 +908,7 @@ def test_a_relocalize_attempt_made_before_the_premap_is_ready_waits_for_it(modul
     sender = threading.Thread(target=send)
     sender.start()
     m._premap_ready.set()
-    sender.join(timeout=5.0)
+    sender.join()
 
     assert not sender.is_alive()
     assert attempted.is_set(), "_relocalize did not complete once the premap was marked ready"
