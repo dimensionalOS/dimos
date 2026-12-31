@@ -12,15 +12,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import uuid
+
 import numpy as np
 import pytest
 
+from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2._sim2_test_helpers import device_entity, toy_on_logistics_spot
+from dimos.sim2._sim2_test_helpers import device_entity, toy_on_logistics_spot, toy_robot, toy_world
 from dimos.sim2.cbor import NamedCbor
+from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.physics.mujoco import MujocoBackend, usd_without_static_looks
 from dimos.sim2.projection import DeviceState
-from dimos.sim2.state import POSITION, body_names, body_rows
+from dimos.sim2.state import LINEAR_ACCELERATION, POSITION, body_names, body_rows
 from dimos.utils.usd_utils.frames import usd_with_frame_names
 from dimos.utils.usd_utils.pxr import frame_path, layer_from, load_pxr
 
@@ -371,3 +375,184 @@ def test_gravity_is_the_scenes(mujoco_usd, world):
         assert moon.model.opt.gravity == pytest.approx((0, 0, -1.62))
     finally:
         moon.close()
+
+
+NECK = "toy/Geometry/base/head/neck"
+
+
+def _targets(joint: str = "dog/neck", **targets: float) -> list[JointCommand]:
+    """One command per interface given, for ``joint`` (the mounted toy's neck by default)."""
+    return [
+        JointCommand(
+            interface_name=interface,
+            joint_names_length=1,
+            joint_names=[joint],
+            values_length=1,
+            values=[value],
+        )
+        for interface, value in targets.items()
+    ]
+
+
+def _mounted(robot: UsdModel, height: float = 1.0, held: bool = False) -> MujocoBackend:
+    """A backend running the test room with ``robot`` mounted as "dog" at ``height`` over the floor."""
+    world, _ = toy_world(robot, dog=(0.0, 0.0, height))
+    backend = MujocoBackend()
+    backend.configure_mounts([SimulatedRobot("dog", robot, held_until_commanded=held)])
+    backend.load(world, 2_000_000)
+    return backend
+
+
+def test_a_mounted_world_runs_the_same_from_its_cache_as_from_its_usd(mujoco_usd):
+    world, robots = toy_world(toy_robot(), dog=(0.0, 0.0, 1.0))
+    # A scene no earlier run has cached, so the first load compiles it and the second reads it back.
+    unseen = world.usd.replace('doc = """', f'doc = """{uuid.uuid4().hex} ', 1)
+    world = UsdModel.from_layer(unseen, world.source_path)
+    runs = []
+    for _ in range(2):
+        backend = MujocoBackend()
+        backend.configure_mounts(robots)
+        backend.load(world, 4_000_000)
+        assert backend.timestep == pytest.approx(0.004)
+        assert backend.model.opt.gravity == pytest.approx((0, 0, -9.81))
+        backend.apply_action(_targets(effort=0.5), [])
+        for _ in range(10):
+            backend.step()
+        runs.append(
+            (
+                backend.body_ids,
+                backend.joint_ids,
+                backend.root_ids,
+                backend.read_bodies(),
+                backend.read_joints(("dog/neck",)).position,
+            )
+        )
+    compiled, cached = runs
+    assert compiled[:3] == cached[:3]
+    np.testing.assert_array_equal(compiled[3], cached[3])
+    assert compiled[4] == cached[4]
+
+
+def test_a_mounted_motor_takes_only_its_own_kind_of_target_within_its_range(
+    mujoco_usd, motor_commands
+):
+    toy = toy_robot()
+    limited = toy.usd.replace(
+        "rel mjc:target = </toy/Geometry/base/head/neck>",
+        "rel mjc:target = </toy/Geometry/base/head/neck>\n"
+        'uniform token mjc:ctrlLimited = "true"\n'
+        "uniform double mjc:ctrlRange:min = -1\n"
+        "uniform double mjc:ctrlRange:max = 1",
+    )
+    backend = _mounted(UsdModel.from_layer(limited, toy.source_path))
+    neck = backend.model.actuator("dog/neck").id
+    backend.apply_action(_targets(effort=0.5), [])
+    assert backend.data.ctrl[neck] == 0.5
+    for _ in range(10):
+        backend.step()
+    assert backend.read_joints(("dog/neck",)).velocity[0] > 0
+    for command, refusal in (
+        (_targets(effort=0.1, velocity=0.2), "one interface"),
+        (_targets(velocity=0.2), "requires a finite effort target"),
+        (_targets(effort=float("nan")), "requires a finite effort target"),
+        (_targets(effort=1.5), "outside actuator limits"),
+        (_targets("dog/base", effort=0.1), "not a driven joint"),
+        (_targets(kp=2, kd=0), "requires position, velocity, kp, kd and effort"),
+        (motor_commands(names=("dog/neck",), kp=2, kd=0), "no position servo"),
+    ):
+        with pytest.raises(ValueError, match=refusal):
+            backend.apply_action(command, [])
+    assert backend.data.ctrl[neck] == 0.5
+
+
+def test_a_held_robot_keeps_the_whole_world_still_until_its_first_command(mujoco_usd):
+    backend = _mounted(toy_robot(), held=True)
+    initial = backend.data.qpos.copy()
+    for _ in range(50):
+        backend.step()
+    np.testing.assert_array_equal(initial, backend.data.qpos)
+    assert backend.data.time == pytest.approx(50 * backend.timestep)
+    # Held up, it reads as at rest rather than in free fall.
+    np.testing.assert_allclose(backend.read_bodies()[:, LINEAR_ACCELERATION], 0, atol=1e-9)
+    with pytest.raises(ValueError, match="one interface"):
+        backend.apply_action(_targets(velocity=0.2, effort=0.5), [])
+    backend.step()
+    np.testing.assert_array_equal(initial, backend.data.qpos)
+    backend.apply_action(_targets(effort=0.5), [])
+    for _ in range(50):
+        backend.step()
+    assert not np.array_equal(initial, backend.data.qpos)
+    # A reset holds it again until it is commanded again.
+    backend.reset()
+    for _ in range(50):
+        backend.step()
+    np.testing.assert_array_equal(initial, backend.data.qpos)
+
+
+def test_a_mounted_servo_starts_at_its_authored_target_and_zero_gains_let_it_go(
+    mujoco_usd, motor_commands
+):
+    toy = toy_robot()
+    # Gains that critically damp the head's small inertia at this step.
+    kp, kd = 0.01, 0.002
+    driven = UsdModel.from_layer(usd_with_drive(toy.usd, NECK, kp, kd, 0.25), toy.source_path)
+    backend = _mounted(driven, height=0.1)
+    assert backend.read_joints(("dog/neck",)).position == pytest.approx([0.25])
+    backend.apply_action(motor_commands(names=("dog/neck",), positions=(0.5,), kp=kp, kd=kd), [])
+    for _ in range(1000):
+        backend.step()
+    assert backend.read_joints(("dog/neck",)).position == pytest.approx([0.5], abs=0.001)
+    # Zero gains and no target leave the servo pushing with no force at all.
+    backend.apply_action(_targets(kp=0, kd=0), [])
+    backend.step()
+    assert backend.read_joints(("dog/neck",)).effort == pytest.approx([0])
+
+
+@pytest.mark.parametrize(("kp", "kd"), [(2.0, 0.0), (0.0, 0.3)])
+def test_a_standalone_torque_motor_rejects_pd_gains_but_takes_effort(
+    mujoco_usd, motor_commands, kp, kd
+):
+    backend = MujocoBackend()
+    backend.load(toy_robot(), 2_000_000)
+    motor = (backend.joint_ids[0],)
+    with pytest.raises(ValueError, match="no position servo"):
+        backend.apply_action(motor_commands(motor, kp=kp, kd=kd), [])
+    assert not backend.data.ctrl.any()
+    backend.apply_action(motor_commands(motor, kp=0, kd=0, effort=0.05), [])
+    assert backend.data.ctrl[0] == pytest.approx(0.05)
+
+
+def test_effort_beyond_a_force_limited_drive_is_refused(mujoco_usd, world, motor_commands):
+    slide = "world/world/left_mount/cartesian_pusher/joints/slide_x"
+    backend = MujocoBackend()
+    backend.load(
+        UsdModel.from_layer(usd_with_drive(world.usd, slide, 40, 2, 0, max_force=5)), 2_000_000
+    )
+    aid = backend.model.actuator(slide).id
+    with pytest.raises(ValueError, match="effort outside limits"):
+        backend.apply_action(motor_commands(kp=0, kd=0, effort=6), [])
+    backend.apply_action(motor_commands(kp=0, kd=0, effort=4), [])
+    assert backend.data.ctrl[aid] == pytest.approx(4)
+
+
+def test_an_empty_action_changes_nothing(backend):
+    before = backend.data.ctrl.copy()
+    backend.apply_action([], [])
+    np.testing.assert_array_equal(backend.data.ctrl, before)
+
+
+def test_only_scalar_joints_can_be_read(backend):
+    with pytest.raises(ValueError, match="only scalar joint coordinates"):
+        backend.read_joints(("box",))
+
+
+def test_only_a_free_root_can_be_placed_and_only_at_a_finite_pose(backend):
+    root = backend.root_ids[0]
+    fixed = next(body for body in backend.body_ids if body not in backend.root_ids)
+    for body, pose in (
+        (fixed, (0, 0, 1, 0, 0, 0, 1)),
+        (root, (0, 0, float("nan"), 0, 0, 0, 1)),
+        (root, (0, 0, 1)),
+    ):
+        with pytest.raises(ValueError, match="free root and finite"):
+            backend.place(body, pose)
