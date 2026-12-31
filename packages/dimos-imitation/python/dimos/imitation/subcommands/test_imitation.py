@@ -321,8 +321,10 @@ def test_train_forwards_arguments_and_exit_code(mocker, monkeypatch, tmp_path):
     assert command[command.index("--project") + 1] == str(
         get_project_root() / "native/python/lerobot"
     )
-    assert run.call_args.args[0][-3:] == [
-        "lerobot-train",
+    assert run.call_args.args[0][-5:] == [
+        "python",
+        "-m",
+        "dimos_lerobot.train",
         "--policy.type=act",
         "--dataset.repo_id=local/test",
     ]

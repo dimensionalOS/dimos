@@ -69,9 +69,8 @@ tests = [
 
     # The CPU build of ONNX Runtime, for the tests of the policies and the simulated worlds.
     "app[cpu]",
-    # DDS tests. Not on Linux arm64 or Python 3.14: no wheels there, so it needs CycloneDDS
-    # built from source (packages/dimos-core/docs/usage/transports/dds.md).
-    "cyclonedds>=11.1.0; python_version < '3.14' and (sys_platform != 'linux' or platform_machine != 'aarch64')",
+    # Linux arm64 needs a CycloneDDS source build. See packages/dimos-core/docs/usage/transports/dds.md.
+    "app[dds]; sys_platform != 'linux' or platform_machine != 'aarch64'",
 
     {include-group = "project-deps"},
 ]

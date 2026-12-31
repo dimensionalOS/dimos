@@ -69,7 +69,6 @@ def test_module_publishes_recorded_messages(recording: str) -> None:
     module.outputs["odom"].subscribe(lambda m: got["odom"].append(m.ts))
     module.outputs["goal"].subscribe(lambda m: got["goal"].append(m.ts))
     module.start()
-    module.on_system_modules_ready([])
     deadline = time.time() + 5
     while time.time() < deadline and len(got["odom"]) < 3:
         time.sleep(0.01)
@@ -198,7 +197,6 @@ def test_single_timestamp_stream_is_republished_and_not_the_anchor(tmp_path: Pat
     for name in got:
         module.outputs[name].subscribe(count(name))
     module.start()
-    module.on_system_modules_ready([])
     deadline = time.time() + 5
     while time.time() < deadline and (got["camera_info"] < 2 or got["odom"] < 1):
         time.sleep(0.05)
@@ -223,7 +221,6 @@ def test_slow_decode_delays_later_frames_but_drops_none(
     module.outputs["odom"].subscribe(lambda m: got["odom"].append(m.ts))
     module.outputs["goal"].subscribe(lambda m: got["goal"].append(m.ts))
     module.start()
-    module.on_system_modules_ready([])
     deadline = time.time() + 5
     while time.time() < deadline and (len(got["odom"]) < 3 or not got["goal"]):
         time.sleep(0.01)
@@ -245,7 +242,6 @@ def test_slow_stream_setup_does_not_skip_the_first_frames(recording: str) -> Non
         module.outputs["odom"].subscribe(lambda m: got["odom"].append(m.ts))
         module.outputs["goal"].subscribe(lambda m: got["goal"].append(m.ts))
         module.start()
-        module.on_system_modules_ready([])
     deadline = time.time() + 5
     while time.time() < deadline and (len(got["odom"]) < 3 or not got["goal"]):
         time.sleep(0.01)
@@ -324,7 +320,6 @@ def test_exit_on_end_shuts_the_run_down_after_the_last_frame(recording, mocker, 
     )
     try:
         module.start()
-        module.on_system_modules_ready([])
         assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
         if exit_on_end:
             assert shutdown.wait(HUNG_TEST_TIMEOUT)
@@ -350,18 +345,19 @@ def test_replay_logs_source_and_finishes_after_all_timed_streams(recording, mock
     module.outputs["odom"].subscribe(lambda m: odom.append(m.ts))
     try:
         module.start()
-        log.info.assert_called_once_with(
-            "Replay started",
-            source=recording,
-            path=recording,
-            duration_s=pytest.approx(0.2),
-            speed=1.0,
-            loop=False,
-        )
-        module.on_system_modules_ready([])
         assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
         assert len(odom) == 3  # goal ended first, with odom frames still to come
-        assert log.info.call_args_list[1:] == [mocker.call("Replay finished", source=recording)]
+        assert log.info.call_args_list == [
+            mocker.call(
+                "Replay started",
+                source=recording,
+                path=recording,
+                duration_s=pytest.approx(0.2),
+                speed=1.0,
+                loop=False,
+            ),
+            mocker.call("Replay finished", source=recording),
+        ]
     finally:
         module.stop()
 
@@ -379,7 +375,6 @@ def test_replay_with_only_static_metadata_reports_completion(recording, mocker):
     module = replay_module(recording, topics="camera_info")(dataset=recording, topics="camera_info")
     received = []
     with Disposable(module.outputs["camera_info"].subscribe(received.append)), module:
-        module.on_system_modules_ready([])
         scheduler.advance_by(2)
     assert [message.ts for message in received] == [0.0, 0.0]
     assert log.info.call_args_list == [

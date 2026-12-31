@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from contextlib import nullcontext
+import multiprocessing
 import threading
 import time
 from typing import TYPE_CHECKING
@@ -29,7 +30,7 @@ from dimos.core.coordination.python_worker import (
     _WorkerState,
 )
 from dimos.core.coordination.worker_manager_python import WorkerManagerPython
-from dimos.core.coordination.worker_messages import UndeployModuleRequest
+from dimos.core.coordination.worker_messages import UndeployModuleRequest, WorkerResponse
 from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig, global_config
 from dimos.core.module import Module
@@ -50,6 +51,10 @@ class SimpleModule(Module):
     @rpc
     def start(self) -> None:
         pass
+
+    @rpc
+    def start_method(self) -> str:
+        return multiprocessing.get_start_method()
 
     @rpc
     def increment(self) -> int:
@@ -138,6 +143,40 @@ def create_worker_manager():
 
     if manager is not None:
         manager.stop()
+
+
+@pytest.mark.parametrize("fresh", [False, True])
+def test_worker_spawned_during_shutdown_is_reaped_before_deployment(
+    mocker: MockerFixture, fresh: bool
+) -> None:
+    manager = WorkerManagerPython(g=GlobalConfig(n_workers=0))
+    manager.start()
+    worker = mocker.patch("dimos.core.coordination.worker_manager_python.PythonWorker").return_value
+    worker.start_process.side_effect = lambda **kwargs: manager.stop()
+    try:
+        with pytest.raises(RuntimeError, match="WorkerManager is closed"):
+            if fresh:
+                manager.deploy_fresh(SimpleModule, global_config, {})
+            else:
+                manager.add_workers(1)
+        worker.shutdown.assert_called_once()
+        worker.deploy_module.assert_not_called()
+        assert manager.workers == []
+    finally:
+        manager.stop()
+
+
+class SpawnedModule(SimpleModule):
+    spawn_worker = True
+
+
+def test_worker_start_method(create_worker_manager):
+    manager = create_worker_manager(n_workers=1)
+    pooled = manager.deploy(SimpleModule, global_config, {})
+    spawned = manager.deploy(SpawnedModule, global_config, {})
+    assert pooled.start_method() == "forkserver"
+    assert spawned.start_method() == "spawn"
+    assert len(manager.workers) == 2
 
 
 def test_worker_manager_basic(create_worker_manager):
@@ -246,12 +285,26 @@ def test_worker_shutdown_kills_and_reaps_a_process_that_ignores_terminate(mocker
     assert worker.pid is None
 
 
-def test_worker_shutdown_allows_slow_cleanup(mocker, monkeypatch):
+@pytest.mark.parametrize("pipe", ["acknowledged", "closed", "busy"])
+def test_worker_shutdown_allows_slow_cleanup(
+    mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, pipe: str
+) -> None:
     worker = PythonWorker()
     process = mocker.Mock()
-    remaining = 6.5
+    conn = mocker.Mock()
+    if pipe == "busy":
+        lock = mocker.MagicMock()
+        lock.acquire.return_value = False
+        monkeypatch.setattr(worker, "_lock", lock)
+    elif pipe == "closed":
+        conn.recv_bytes.side_effect = EOFError
+    else:
+        conn.recv_bytes.return_value = encode(WorkerResponse(result=True))
+    monkeypatch.setattr(worker, "_conn", conn)
+    # A power-on still in progress at shutdown can take 20 s, then power-off takes another 20 s.
+    remaining = 40.0
 
-    def join(timeout):
+    def join(timeout: float) -> None:
         nonlocal remaining
         remaining = max(0.0, remaining - timeout)
 
@@ -265,6 +318,41 @@ def test_worker_shutdown_allows_slow_cleanup(mocker, monkeypatch):
     process.kill.assert_not_called()
     process.close.assert_called_once_with()
     assert worker.pid is None
+
+
+def test_shutdown_waits_for_the_reader_before_closing_a_busy_pipe(mocker: MockerFixture) -> None:
+    worker = PythonWorker()
+    conn = mocker.Mock()
+    worker._conn = conn
+    process = mocker.Mock()
+    worker._process = process
+    process.is_alive.return_value = False
+    closed = threading.Event()
+    conn.close.side_effect = closed.set
+    mocker.patch("dimos.core.coordination.python_worker.DEFAULT_THREAD_JOIN_TIMEOUT", 0)
+    with worker._lock:
+        worker.shutdown()
+        conn.close.assert_not_called()
+    assert closed.wait(5)
+    conn.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("error", [BrokenPipeError, EOFError, ConnectionResetError])
+def test_console_detach_continues_after_worker_exit(
+    mocker: MockerFixture, error: type[Exception]
+) -> None:
+    manager = WorkerManagerPython(global_config)
+    first, second = PythonWorker(), PythonWorker()
+    manager._workers = [first, second]
+    conn = mocker.Mock()
+    first._conn = conn
+    conn.recv_bytes.side_effect = error
+    redirect = mocker.patch.object(second, "suppress_console")
+    try:
+        manager.suppress_console()
+        redirect.assert_called_once_with()
+    finally:
+        manager.stop()
 
 
 def test_unencodable_rpc_result_raises_without_killing_the_worker(create_worker_manager):
