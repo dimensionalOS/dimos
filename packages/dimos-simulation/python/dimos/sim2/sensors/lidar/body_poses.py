@@ -15,7 +15,6 @@
 """Validation and lookup for complete named rigid-body pose samples."""
 
 import numpy as np
-from numpy.typing import NDArray
 
 from dimos.msgs.raw.geometry_msgs.Point import Point
 from dimos.msgs.raw.geometry_msgs.Pose import Pose
@@ -23,22 +22,6 @@ from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.constants import UNIT_QUATERNION_TOLERANCE
 from dimos.sim2.state import ORIENTATION, POSITION, body_ids, body_names, body_rows
-
-
-def pose_array(pose: Pose) -> NDArray[np.float64]:
-    """A pose as [x, y, z, qx, qy, qz, qw], the layout the lidar raycasters take."""
-    position, orientation = pose.position, pose.orientation
-    return np.asarray(
-        [
-            position.x,
-            position.y,
-            position.z,
-            orientation.x,
-            orientation.y,
-            orientation.z,
-            orientation.w,
-        ]
-    )
 
 
 def poses_by_id(sample: WorldState) -> dict[str, Pose]:

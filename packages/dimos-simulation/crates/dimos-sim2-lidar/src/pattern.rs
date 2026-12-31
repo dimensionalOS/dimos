@@ -49,7 +49,7 @@ impl ScanPattern for UniformScan {
         let mut offsets_ns = Vec::with_capacity(n);
         let mut lines = Vec::with_capacity(n);
         for i in 0..n {
-            let az = -std::f64::consts::PI + 2.0 * std::f64::consts::PI * (i as f64) / n as f64;
+            let az = -std::f64::consts::PI + std::f64::consts::TAU * (i as f64) / n as f64;
             let el = self.elevations[i % self.elevations.len()];
             directions.push([el.cos() * az.cos(), el.cos() * az.sin(), el.sin()]);
             offsets_ns.push((i as i64) * duration_ns / n as i64);
@@ -106,7 +106,7 @@ fn ceil_div(a: i128, b: i128) -> i128 {
 fn airy_direction(global_index: i64) -> [f64; 3] {
     let beam = global_index.rem_euclid(BEAMS as i64) as usize;
     let step = global_index.div_euclid(BEAMS as i64);
-    let azimuth = 2.0 * std::f64::consts::PI * (step as f64) / AZIMUTH_STEPS as f64
+    let azimuth = std::f64::consts::TAU * (step as f64) / AZIMUTH_STEPS as f64
         + AZIMUTH_OFFSET_DEG[beam].to_radians();
     let elevation = ELEVATION_DEG[beam].to_radians();
     [
@@ -184,41 +184,24 @@ pub struct Mid360Scan {
 }
 
 impl Mid360Scan {
-    pub fn new(
-        point_rate: f64,
-        channels: i64,
-        freq_fast: f64,
-        freq_slow: f64,
-        harmonics: Vec<(i64, i64)>,
-        coefs_re: Vec<f64>,
-        coefs_im: Vec<f64>,
-        keep_every: i64,
-    ) -> Result<Mid360Scan, String> {
-        if point_rate <= 0.0 || channels < 1 {
+    /// The scan itself when its fields describe a pattern that can fire.
+    pub fn validated(self) -> Result<Mid360Scan, String> {
+        if self.point_rate <= 0.0 || self.channels < 1 {
             return Err("a Mid-360 pattern needs a positive point rate and channel count".into());
         }
-        let width = (channels * 3) as usize;
-        if harmonics.is_empty()
-            || coefs_re.len() != harmonics.len() * width
-            || coefs_im.len() != coefs_re.len()
+        let width = (self.channels * 3) as usize;
+        if self.harmonics.is_empty()
+            || self.coefs_re.len() != self.harmonics.len() * width
+            || self.coefs_im.len() != self.coefs_re.len()
         {
             return Err(format!(
                 "a Mid-360 pattern needs {width} real and imaginary coefficients per harmonic"
             ));
         }
-        if keep_every < 1 {
+        if self.keep_every < 1 {
             return Err("a Mid-360 pattern keeps a positive every-nth group".into());
         }
-        Ok(Mid360Scan {
-            point_rate,
-            channels,
-            freq_fast,
-            freq_slow,
-            harmonics,
-            coefs_re,
-            coefs_im,
-            keep_every,
-        })
+        Ok(self)
     }
 
     /// The unit sensor-frame direction of global firing index `firing`.
