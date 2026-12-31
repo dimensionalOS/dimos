@@ -38,6 +38,7 @@ all_blueprints: dict[str, str] = {
     "unitree-g1-groot": "dimos.robot.unitree.g1.blueprints.basic.unitree_g1_groot:unitree_g1_groot",
     "unitree-g1-groot-wbc": "dimos.robot.unitree.g1.blueprints.primitive.unitree_g1_groot_wbc:unitree_g1_groot_wbc",
     "unitree-g1-replay-mesh": "dimos.robot.unitree.g1.blueprints.basic.unitree_g1_replay_mesh:unitree_g1_replay_mesh",
+    "unitree-g1-sim2": "dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sim2:unitree_g1_sim2",
     "unitree-g1-teleop": "dimos.robot.unitree.g1.blueprints.basic.unitree_g1_teleop:unitree_g1_teleop",
     "unitree-go2": "dimos.robot.unitree.go2.blueprints.smart.unitree_go2:unitree_go2",
     "unitree-go2-agentic": "dimos.robot.unitree.go2.blueprints.agentic.unitree_go2_agentic:unitree_go2_agentic",
@@ -75,7 +76,9 @@ all_blueprints: dict[str, str] = {
 all_modules: dict[str, str] = {
     "g1-collection-recorder": "dimos.robot.unitree.g1.blueprints.basic.unitree_g1_teleop.G1CollectionRecorder",
     "g1-connection": "dimos.robot.unitree.g1.modules.connection.G1Connection",
+    "g1-desk": "dimos.robot.unitree.g1.modules.sim2_scene.G1Desk",
     "g1-manipulation-module": "dimos.robot.unitree.g1.blueprints.basic.unitree_g1_teleop.G1ManipulationModule",
+    "g1-policy-module": "dimos.robot.unitree.g1.modules.sim2_policy.G1PolicyModule",
     "g1-replay": "dimos.robot.unitree.g1.g1_replay.G1Replay",
     "g1-whole-body-connection": "dimos.robot.unitree.g1.effectors.low_level.groot_wholebody.G1WholeBodyConnection",
     "go2-audio-bridge-module": "dimos.robot.unitree.go2.modules.go2_audio_bridge.Go2AudioBridgeModule",
