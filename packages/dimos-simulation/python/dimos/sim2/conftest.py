@@ -38,7 +38,7 @@ from dimos.sim2.description import scene_revision
 from dimos.sim2.modules.sim import SimConfig, SimModule
 from dimos.sim2.physics.interface import capture as capture_state
 from dimos.sim2.physics.mujoco import MujocoBackend
-from dimos.sim2.state import entity_paths, hashed_id, measured_ns
+from dimos.sim2.state import entity_paths, hashed_id, measured_ns, naming
 from dimos.utils.usd_utils.pxr import load_pxr
 
 # The physics step the backend fixture steps at (the simulator's default), which numbers its samples.
@@ -162,8 +162,9 @@ def motor_commands():
 
 
 @pytest.fixture
-def command(command_horizon_ns):
-    """A SimActions stamped as ``sample``, addressing joints by path (NaN sets no target)."""
+def command(world, command_horizon_ns):
+    """A SimActions stamped as ``sample``, addressing joints by path (NaN sets no target); a sample with no entity paths (no world yet) resolves them on the pushers world unmounted."""
+    unmounted: dict[str, int] = {}
 
     def make(
         sample,
@@ -176,6 +177,13 @@ def command(command_horizon_ns):
         velocities=None,
     ):
         ids = {path: entity for entity, path in entity_paths(sample).items()}
+        if not ids:
+            if not unmounted:
+                backend = MujocoBackend()
+                backend.load(world, STEP_NS)
+                unmounted.update(naming((*backend.body_ids, *backend.joint_ids))[0])
+                backend.close()
+            ids = unmounted
         ids = [ids[name] for name in names]
         rows = [
             WorldJointCommand(

@@ -18,7 +18,6 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
@@ -34,6 +33,7 @@ from dimos.sim2.state import (
     body_rows,
     joint_ids,
     joint_rows,
+    unix_time,
     world_state,
 )
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
@@ -75,9 +75,8 @@ def test_noise_is_acquired_once_and_timestamp_survives_codec(poses, imu):
     )
     assert restored.linear_acceleration.z == first.linear_acceleration.z
     assert restored.orientation_covariance[0] == -1
-    truth.header = SampleHeader(
-        time_ns=6_000_000, source_id=truth.header.source_id, sequence=6_000_000 // STEP_NS
-    )
+    truth.timestamp = unix_time(6_000_000)
+    truth.sequence = 6_000_000 // STEP_NS
     later = imu.measure(truth)
     assert later.ts == pytest.approx(0.006)
     assert later.linear_acceleration.z != first.linear_acceleration.z
@@ -104,9 +103,8 @@ def test_one_reading_per_observation_whatever_the_wall_clock_spacing(poses, imu)
     wall_ns = [1_700_000_000_000_000_000 + ms * 1_000_000 for ms in (0, 4, 10, 14, 20, 24, 30, 34)]
     readings = []
     for sequence, stamp in zip(sequences, wall_ns, strict=True):
-        truth.header = SampleHeader(
-            time_ns=stamp, source_id=truth.header.source_id, sequence=sequence
-        )
+        truth.timestamp = unix_time(stamp)
+        truth.sequence = sequence
         readings.append(imu.measure(truth))
     assert [reading is not None for reading in readings] == [True] * len(sequences)
     assert [reading.ts for reading in readings] == [stamp / 1e9 for stamp in wall_ns]
