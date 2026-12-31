@@ -25,8 +25,8 @@ from dimos.evals.scorers import human
 from dimos.evals.types import OperatorAnswer
 
 
-def environment(**kwargs):
-    return HardwareEnvironment(blueprint=["xarm-grasp"], task="pick the cup", **kwargs)
+def environment(*, task="pick the cup", **kwargs):
+    return HardwareEnvironment(blueprint=["xarm-grasp"], task=task, **kwargs)
 
 
 @pytest.fixture
@@ -34,7 +34,10 @@ def launch(mocker):
     return mocker.patch.object(LiveEnvironment, "start")
 
 
-@pytest.mark.parametrize("reply", ["n", "y n", "y", "yes please", "not ready", "not yes", ""])
+@pytest.mark.parametrize(
+    "reply",
+    ["n", "y n", "y", "yes", "yes please", "not ready", "not yes", "", "star", "restart", "start!"],
+)
 def test_robot_does_not_start_until_the_operator_confirms(mocker, launch, reply):
     read = mocker.patch("builtins.input", return_value=reply)
 
@@ -42,12 +45,27 @@ def test_robot_does_not_start_until_the_operator_confirms(mocker, launch, reply)
         environment().start(())
 
     read.assert_called_once_with(mocker.ANY)
-    assert "pick the cup" in read.call_args.args[0]
+    prompt = read.call_args.args[0]
+    assert "pick the cup" in prompt
+    assert prompt.endswith("Type start to begin: ")
     launch.assert_not_called()
 
 
-def test_yes_starts_the_robot_once(mocker, launch):
-    mocker.patch("builtins.input", return_value="yes")
+def test_y_then_yes_does_not_start_either_task(mocker, launch):
+    read = mocker.patch("builtins.input", side_effect=["y", "yes"])
+
+    for task in ("pick the cup", "place the cup"):
+        with pytest.raises(RuntimeError, match="did not confirm"):
+            environment(task=task).start(())
+        assert task in read.call_args.args[0]
+
+    assert read.call_count == 2
+    launch.assert_not_called()
+
+
+@pytest.mark.parametrize("reply", ["start", " StArT "])
+def test_start_launches_the_robot_once(mocker, launch, reply):
+    mocker.patch("builtins.input", return_value=reply)
 
     assert environment().start(("arm",), requires_mcp=True) is launch.return_value
     launch.assert_called_once_with(("arm",), requires_mcp=True)
