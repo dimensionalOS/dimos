@@ -2,7 +2,7 @@
 
 <a id="sensor-storage-and-replay"></a>
 
-Write timestamped sensor readings to SQLite with `SqliteStore` and replay them at their original intervals with `timed_playback`. You don't need ROS or a robot.
+Write timestamped sensor readings to SQLite with `SqliteStore` and replay them at their original intervals with `timed_playback`. You don't need a robot.
 
 ## Quick Start
 
