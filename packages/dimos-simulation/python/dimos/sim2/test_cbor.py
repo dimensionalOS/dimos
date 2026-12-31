@@ -22,7 +22,6 @@ from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.sim2.cbor import RememberedObservations, validate_cbor_entries
-from dimos.sim2.state import hashed_id
 
 BOX, OTHER, ELBOW, TOOL = 4, 5, 6, 7
 
@@ -85,7 +84,7 @@ def test_repeated_observations_still_check_ownership_lengths_and_contents(prop):
 def test_scheduled_action_round_trips_with_joint_ids_and_cbor() -> None:
     payload = cbor2.dumps({"enabled": True})
     action = SimActions(
-        source_id=hashed_id("controller"),
+        source_id=7,
         apply_at_ns=4_100_000_000,
         duration_ns=100_000_000,
         joint_commands_length=1,
@@ -105,7 +104,7 @@ def test_scheduled_action_round_trips_with_joint_ids_and_cbor() -> None:
         ],
     )
     decoded = SimActions.lcm_decode(action.lcm_encode())
-    assert decoded.source_id == hashed_id("controller")
+    assert decoded.source_id == 7
     assert (decoded.apply_at_ns, decoded.duration_ns) == (action.apply_at_ns, action.duration_ns)
     (joint,) = decoded.joint_commands
     assert (joint.joint_id, joint.position) == (ELBOW, 0.5) and math.isnan(joint.kp)
