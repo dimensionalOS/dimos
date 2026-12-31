@@ -46,8 +46,9 @@ class NativeCameraConfig(NativeModuleConfig):
     """The streamed fields are set by staged_camera_config() (by hand, or by NativeCamera.start() once its blueprint's simulator has started); the staging fields below that (``Field(exclude=True)``) drive that staging and never reach the Rust process."""
 
     source_dir: str | None = "packages/dimos-simulation/crates/dimos-sim2-camera"
-    executable: str = "target/debug/sim2_camera"
-    build_command: str | None = "cargo build -p dimos-sim2-camera"
+    # nix (not plain cargo): ffmpeg-sys-next needs FFmpeg's dev libs, which crate.nix supplies on every machine, not just one with them installed system-wide.
+    executable: str = "result/bin/sim2_camera"
+    build_command: str | None = "nix build -L -f ../../../../native/rust dimos-sim2-camera"
     stdin_config: bool = True
 
     usd: str = ""
