@@ -39,9 +39,11 @@ from dimos.control.contract.convert import (
     imu_to_values,
     joint_state_from_values,
     joint_state_to_values,
+    motor_command_from_values,
 )
 from dimos.control.contract.keys import SEPARATOR, Interface, Key
-from dimos.control.contract.limits import Limits, limits as limits_of
+from dimos.control.contract.limits import PD_INTERFACES, Limits, limits as limits_of
+from dimos.control.contract.validate import Rejected, validate_command
 from dimos.control.task import ControlMode, JointStateSnapshot, MotorCommand
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -140,7 +142,7 @@ class ConnectionSource:
 
     Raises:
         ValueError: If the coordinator cannot drive it: no reading port, a
-            motor port, joints that can neither take a velocity nor be held
+            motor port without complete PD interfaces, joints that can neither take a velocity nor be held
             at a position they report, or joint ports without a model.
     """
 
@@ -156,10 +158,10 @@ class ConnectionSource:
         robot = config.source
         if commands and not readings:
             raise ValueError(f"{robot!r} reports nothing; it needs a reading port")
-        if MOTOR_COMMAND in commands:
+        self._motor_port = MOTOR_COMMAND in commands
+        if self._motor_port and len(commands) != 1:
             raise ValueError(
-                f"{robot!r}: {robot}_{MOTOR_COMMAND} needs stiffness and damping, "
-                "which the coordinator cannot send"
+                "motor_command cannot share a source with separate joint command ports"
             )
         table = limits_of(config)
         self._robot = robot
@@ -175,12 +177,17 @@ class ConnectionSource:
             if port in commands
         }
 
+        if self._motor_port:
+            self._joint_ports = {interface: MOTOR_COMMAND for interface in PD_INTERFACES}
+
         keys: dict[str, dict[str, str]] = {}
         for raw_key in table:
             key = Key(raw_key)
             keys.setdefault(key.joint, {})[key.interface] = key
         self._joints = []
         for name, command_keys in keys.items():
+            if self._motor_port and set(command_keys) != set(PD_INTERFACES):
+                raise ValueError(f"{name}: motor_command requires all five PD interfaces")
             for interface in command_keys:
                 if interface not in self._joint_ports:
                     raise ValueError(f"{name}: declared {interface} has no command transport")
@@ -274,15 +281,23 @@ class ConnectionSource:
         Raises ValueError if the joint does not accept position commands.
         The returned limit is immutable and independent of feedback freshness.
         """
-        key = f"{joint_name}/{Interface.POSITION}"
+        return self.command_limit(joint_name, Interface.POSITION)
+
+    def command_limit(self, joint_name: str, interface: Interface) -> Limits:
+        """The immutable bounds enforced for one declared joint command field.
+
+        Raises ValueError for undeclared joints or interfaces. Reading limits
+        neither requires feedback nor changes the connection's command state.
+        """
+        key = f"{joint_name}/{interface}"
         if key not in self._limits:
-            raise ValueError(f"{joint_name!r} has no declared position command")
+            raise ValueError(f"{joint_name!r} has no declared {interface} command")
         return self._limits[key]
 
     @property
     def command_ports(self) -> list[str]:
         """The kinds of port commands go out on, e.g. ["position_command"]."""
-        return list(self._joint_ports.values())
+        return list(dict.fromkeys(self._joint_ports.values()))
 
     @property
     def reading_ports(self) -> list[str]:
@@ -363,6 +378,12 @@ class ConnectionSource:
                 now - self._port_receipts[port] <= self._timeout for port in self._needed
             )
 
+    def reading_ages(self) -> dict[str, float]:
+        """Seconds since each port's latest accepted reading, on the receiver clock."""
+        now = time.monotonic()
+        with self._lock:
+            return {port: now - received for port, received in self._port_receipts.items()}
+
     def unreported(self) -> list[str]:
         """The reading ports nothing has ever arrived on, e.g. ["joint_state"]. A
         joint port counts until every joint has reported."""
@@ -400,6 +421,41 @@ class ConnectionSource:
                 readings.setdefault(each.sensor, {})[each.reading] = latest[each.key]
         return readings
 
+    def _motor_values(
+        self, winners: Mapping[str, tuple[float | MotorCommand, ControlMode]]
+    ) -> Values:
+        """Publish the winning command as a unit. A partial set cannot inherit a previous policy's gains."""
+        if not winners:
+            return {}
+        if set(winners) != set(self.joint_names):
+            raise ValueError(
+                f"{self._robot!r} needs a complete motor command for every declared joint"
+            )
+        with self._lock:
+            latest = self._latest
+        values: Values = {}
+        for joint in self._joints:
+            target, mode = winners[joint.name]
+            if mode is not ControlMode.MOTOR_COMMAND or not isinstance(target, MotorCommand):
+                raise ValueError(f"{joint.name}: motor port requires MOTOR_COMMAND")
+            if target.stiffness is None or target.damping is None:
+                raise ValueError(f"{joint.name}: motor port has no configured default gains")
+            position = target.position
+            if position is None:
+                position = latest.get(joint.state_keys[Interface.POSITION])
+                if position is None:
+                    raise ValueError(f"{joint.name}: no measured position to hold")
+            fields = (
+                position,
+                target.velocity if target.velocity is not None else 0.0,
+                target.effort if target.effort is not None else 0.0,
+                target.stiffness,
+                target.damping,
+            )
+            for key, number in zip(PD_INTERFACES, fields, strict=True):
+                values[joint.command_keys[key]] = number
+        return values
+
     def command(
         self,
         winners: Mapping[str, tuple[float | MotorCommand, ControlMode]],
@@ -413,11 +469,13 @@ class ConnectionSource:
 
         Raises:
             ValueError: If a task drives a joint in a way it does not accept,
-                e.g. by velocity when it only takes a position, or by MOTOR_COMMAND;
+                e.g. by velocity when it only takes a position, or a motor target on a position port;
                 tells it a position outside its limit; or tells a joint a
                 non-finite speed. The robot then gets no command this tick and
                 its holds are left as they were.
         """
+        if self._motor_port:
+            return self._motor_values(winners)
         interfaces = {name: _INTERFACE_BY_MODE.get(mode) for name, (_, mode) in winners.items()}
         # Check every task value first: the connection module refuses the
         # whole message if one is out of range, so no hold may change unless
@@ -477,6 +535,18 @@ class ConnectionSource:
             values: A command from ``command``.
             ts: When it was made, in Unix seconds.
         """
+        if self._motor_port:
+            if not values:
+                return []
+            checked = validate_command(values, self._limits)
+            if isinstance(checked, Rejected):
+                raise ValueError(checked.detail)
+            # Missing gains must fail rather than reuse a previous policy's gains.
+            return [
+                PortMessage(
+                    MOTOR_COMMAND, motor_command_from_values(checked.values, self.joint_names, ts)
+                )
+            ]
         messages: list[PortMessage] = []
         for interface, port in self._joint_ports.items():
             joints = [
