@@ -30,7 +30,10 @@ import time
 from types import SimpleNamespace
 from typing import Any
 
-from langchain_core.language_models.fake_chat_models import FakeListChatModel
+from langchain_core.language_models.fake_chat_models import (
+    FakeListChatModel,
+    FakeMessagesListChatModel,
+)
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 import numpy as np
 from pydantic import ValidationError
@@ -63,15 +66,28 @@ from dimos.evals.scorers import (
     final,
     first_number,
     floor,
+    hung_tool,
     inside,
     lifted,
     mean,
+    opened_door,
+    placed_can,
     ramp,
+    seated_nut,
     stacked_on,
     within,
     yes_no,
 )
-from dimos.evals.suites import dimsim_house, dimsim_pointcloud_mapping, examples, go2_smoke, go2_vqa
+from dimos.evals.suites import (
+    dimsim_apartment_qa,
+    dimsim_house,
+    dimsim_pointcloud_mapping,
+    examples,
+    go2_smoke,
+    go2_vqa,
+    mujoco_xarm,
+    robosuite,
+)
 from dimos.evals.suites.dimsim_pointcloud_mapping import N_ROOMS, ROOMS, grade_rooms
 from dimos.evals.types import (
     EvalCase,
@@ -525,6 +541,33 @@ def test_blind_never_reads_the_recording(
     assert trajectory.final_answer == "7"
 
 
+@pytest.mark.parametrize(
+    ("provider", "thought"),
+    [
+        ("openai", {"type": "reasoning", "summary": [{"text": "no"}]}),
+        ("anthropic", {"type": "thinking", "thinking": "no"}),
+    ],
+    ids=["openai", "anthropic"],
+)
+def test_blind_preserves_provider_text(
+    tmp_path: Path, provider: str, thought: dict[str, Any]
+) -> None:
+    case = next(c for c in dimsim_apartment_qa.SUITE if c.id == "dimsim_apartment_bathtub_exists")
+    meta = {"model_provider": provider}
+    plain = AIMessage(content=["yes"], response_metadata=meta)
+    mixed = AIMessage(
+        content=["yes", thought, {"type": "text", "text": "it"}, "does"], response_metadata=meta
+    )
+    agent = Blind(chat_model=FakeMessagesListChatModel(responses=[plain, mixed]))
+    env = RunningEnvironment(mcp_url="", streams=(), artifacts={})
+
+    reply = agent.run(case.inputs, env, tmp_path / "plain", timeout_s=60.0)
+    assert (reply.final_answer, case.grade(Outcome(trajectory=reply, artifacts={}))) == ("yes", 1.0)
+    reply = agent.run(case.inputs, env, tmp_path / "mixed", timeout_s=60.0)
+    assert reply.final_answer == "yes it does"
+    assert reply.steps[-1].reasoning_content == "no"
+
+
 def test_runner_uses_unique_directory_when_timestamps_match(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -616,6 +659,39 @@ def test_runner_end_to_end_offline(dataset: str, tmp_path: Path) -> None:
     assert (
         trajectory["steps"][1]["message"] == "4.0" and trajectory["extra"]["ended_by"] == "answer"
     )
+
+
+def test_runner_compares_numpy_grades_without_rounding(tmp_path: Path) -> None:
+    case = EvalCase(
+        id="near",
+        inputs="?",
+        environment=FakeEnvironment(tmp_path, []),
+        grade=lambda _: np.float64(0.49999999),
+        threshold=np.float32(0.5),
+    )
+    runner = EvalRunner(out_dir=tmp_path)
+    runner.run([case], FakeAgent())
+
+    row = json.loads((runner.run_dir / "results.jsonl").read_text())
+    assert (row["score"], row["passed"], row["error"]) == (0.49999999, False, "")
+    assert json.loads((runner.run_dir / "summary.json").read_text())["pass_rate"] == 0.0
+
+
+@pytest.mark.parametrize("grade", [math.inf, -math.inf])
+def test_runner_saves_infinite_grade_as_error_and_continues(tmp_path: Path, grade: float) -> None:
+    env = FakeEnvironment(tmp_path, [])
+    cases = [
+        EvalCase(id="bad", inputs="?", environment=env, grade=lambda _: grade),
+        EvalCase(id="next", inputs="?", environment=env, grade=lambda _: 1.0),
+    ]
+    runner = EvalRunner(out_dir=tmp_path)
+    runner.run(cases, FakeAgent())
+
+    bad, good = map(json.loads, (runner.run_dir / "results.jsonl").read_text().splitlines())
+    assert (bad["case_id"], bad["score"], bad["passed"]) == ("bad", 0.0, False)
+    assert bad["error"] == f"ValueError('the grade is {grade}')"
+    assert (good["case_id"], good["score"], good["passed"]) == ("next", 1.0, True)
+    assert not good["error"]
 
 
 def test_a_run_that_is_stopped_keeps_the_cases_it_finished(dataset: str, tmp_path: Path) -> None:
@@ -881,12 +957,13 @@ def test_inside_scores_anywhere_on_the_container_floor(
     assert inside("ball", "bowl", half_extents_m=(1.0, 1.0), rise_m=(-1.0, 1.0))(outcome) == 0.0
 
 
-def _recorded(tmp_path: Path, *rows: tuple[float, Transform]) -> Outcome:
+def _recorded(tmp_path: Path, *rows: tuple[float, TFMessage]) -> Outcome:
     """An outcome whose recording holds these timestamps and poses, saved in this order."""
     path = tmp_path / "poses.db"
     with SqliteStore(path=str(path)) as store:
-        for stamp, body in rows:
-            store.stream("body_poses", TFMessage).append(TFMessage(body), ts=stamp)
+        poses = store.stream("body_poses", TFMessage)
+        for stamp, frame in rows:
+            poses.append(frame, ts=stamp)
     return Outcome(trajectory=_trajectory("", tmp_path), artifacts={"recording": path})
 
 
@@ -897,7 +974,7 @@ def test_a_bowl_that_tipped_over_holds_nothing(tmp_path: Path, roll: float) -> N
     # In the bowl's own frame, the cube is where it would lie on the floor.
     cube = Transform(turned.rotate_vector(Vector3(0.0, 0.0, 0.028)), child_frame_id="cube")
     grade = inside("cube", "bowl", half_extents_m=(0.052, 0.072), rise_m=(0.02, 0.04))
-    assert grade(_recorded(tmp_path, (1.0, cube), (1.0, bowl))) == 0.0
+    assert grade(_recorded(tmp_path, (1.0, TFMessage(cube, bowl)))) == 0.0
 
 
 @pytest.mark.parametrize(
@@ -908,20 +985,85 @@ def test_a_bowl_that_tipped_over_holds_nothing(tmp_path: Path, roll: float) -> N
 def test_a_stack_needs_two_level_cubes(
     tmp_path: Path, top_roll: float, base_roll: float, score: float
 ) -> None:
-    def cube(name: str, height: float, roll: float) -> tuple[float, Transform]:
+    def cube(name: str, height: float, roll: float) -> Transform:
         turned = Quaternion.from_euler(Vector3(roll, 0.0, 0.4))
-        return 1.0, Transform(Vector3(0.0, 0.0, height), turned, child_frame_id=name)
+        return Transform(Vector3(0.0, 0.0, height), turned, child_frame_id=name)
 
-    outcome = _recorded(tmp_path, cube("top", 0.87, top_roll), cube("base", 0.825, base_roll))
+    frame = TFMessage(cube("top", 0.87, top_roll), cube("base", 0.825, base_roll))
+    outcome = _recorded(tmp_path, (1.0, frame))
     assert stacked_on("top", "base", rise_m=(0.041, 0.049), band_m=0.03)(outcome) == score
+
+
+@pytest.mark.parametrize(
+    ("case_id", "top", "base", "rise"),
+    [
+        ("xarm_cube_in_bowl", "red_cube", "blue_bowl", 0.028),
+        ("robosuite_stack_cubes", "cubeA_main", "cubeB_main", 0.045),
+    ],
+)
+def test_swapping_objects_never_places_one_on_the_other(
+    tmp_path: Path, case_id: str, top: str, base: str, rise: float
+) -> None:
+    case = next(c for c in (*mujoco_xarm.SUITE, *robosuite.SUITE) if c.id == case_id)
+    first = TFMessage(
+        Transform(Vector3(0.0, 0.0, rise), child_frame_id=top),
+        Transform(Vector3(0.2, 0.0, 0.0), child_frame_id=base),
+    )
+    last = TFMessage(
+        Transform(Vector3(0.2, 0.0, rise), child_frame_id=top),
+        Transform(rotation=Quaternion(w=math.nan), child_frame_id=base),
+    )
+    assert case.grade(_recorded(tmp_path, (1.0, first), (2.0, last))) == 0.0
+
+
+def test_stack_uses_the_last_complete_frame_saved(tmp_path: Path) -> None:
+    base = Transform(child_frame_id="base")
+    top = Transform(Vector3(0.0, 0.0, 0.045), child_frame_id="top")
+    beside = Transform(Vector3(0.2, 0.0, 0.045), child_frame_id="top")
+    spare = Transform(rotation=Quaternion(x=math.nan), child_frame_id="spare")
+    corrupt = Transform(beside.translation, Quaternion(x=math.nan), child_frame_id="top")
+    outcome = _recorded(
+        tmp_path,
+        (3.0, TFMessage(beside, base)),
+        (1.0, TFMessage(base, spare, top)),
+        (2.0, TFMessage(corrupt, base)),
+    )
+    assert stacked_on("top", "base", rise_m=(0.041, 0.049), band_m=0.03)(outcome) == 1.0
+
+
+@pytest.mark.parametrize("grade", [opened_door, placed_can, seated_nut, hung_tool])
+def test_equal_timestamps_do_not_join_separate_messages(
+    tmp_path: Path, grade: Callable[[Outcome], float]
+) -> None:
+    # Each pair (or triple) would pass if the two messages were combined.
+    first = TFMessage(
+        Transform(child_frame_id="Door_frame"),
+        Transform(child_frame_id="VisualCan_main"),
+        Transform(child_frame_id="peg1"),
+        Transform(Vector3(0.04375, -0.045, -0.06445), child_frame_id="stand_root"),
+        Transform(child_frame_id="frame_root"),
+    )
+    second = TFMessage(
+        Transform(rotation=Quaternion.from_euler(Vector3(0, 0, 0.5)), child_frame_id="Door_door"),
+        Transform(child_frame_id="Can_main"),
+        Transform(Vector3(0, 0, -0.02), child_frame_id="SquareNut_main"),
+        Transform(
+            Vector3(0, 0, 0.08625),
+            Quaternion.from_euler(Vector3(0, math.pi / 2, 0)),
+            child_frame_id="tool_hole1_root",
+        ),
+    )
+    assert grade(_recorded(tmp_path, (1.0, first), (1.0, second))) == 0.0
+    together = TFMessage(*first.transforms, *second.transforms)
+    assert grade(_recorded(tmp_path, (2.0, together))) == 1.0
 
 
 @pytest.mark.parametrize(("end", "score"), [(0.1, 1.0), (0.0, 0.0)], ids=["lifted", "dropped"])
 def test_the_pose_saved_last_is_graded(tmp_path: Path, end: float, score: float) -> None:
     """The clock was set back before the end, and the very last pose is not a number."""
-    heights = ((100.0, 0.0), (101.0, 0.1 - end), (100.5, end), (100.6, math.nan))
+    heights = ((100.0, 0.0), (101.0, 0.1 - end), (99.0, end), (100.6, math.nan))
     rows = [
-        (stamp, Transform(Vector3(0.0, 0.0, height), child_frame_id="cup"))
+        (stamp, TFMessage(Transform(Vector3(0.0, 0.0, height), child_frame_id="cup")))
         for stamp, height in heights
     ]
     assert lifted("cup", by_m=0.1)(_recorded(tmp_path, *rows)) == score
@@ -936,6 +1078,17 @@ def test_navigation_grades_the_pose_saved_last(tmp_path: Path, height: float) ->
             pose = _pose(east, 0.0)
             pose.position.z = height
             store.stream("odom", PoseStamped).append(pose, ts=stamp)
+    outcome = Outcome(trajectory=_trajectory("", tmp_path), artifacts={"recording": path})
+    assert dimsim_house._ended_near(Vector3(5.0, 0.0, 0.0))(outcome) == 0.0
+
+
+@pytest.mark.parametrize(("x", "y"), [(math.nan, 0.0), (5.0, math.nan)], ids=["bad-x", "bad-y"])
+def test_navigation_ignores_invalid_final_position(tmp_path: Path, x: float, y: float) -> None:
+    path = tmp_path / "memory.db"
+    with SqliteStore(path=str(path)) as store:
+        odom = store.stream("odom", PoseStamped)
+        odom.append(_pose(0.0, 0.0), ts=1.0)
+        odom.append(_pose(x, y), ts=2.0)
     outcome = Outcome(trajectory=_trajectory("", tmp_path), artifacts={"recording": path})
     assert dimsim_house._ended_near(Vector3(5.0, 0.0, 0.0))(outcome) == 0.0
 
