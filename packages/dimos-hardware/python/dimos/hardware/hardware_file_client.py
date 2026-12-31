@@ -136,7 +136,9 @@ def _fetch_tree(
     }
     manifest[HARDWARE_USD] = asset_hash((staging / HARDWARE_USD).read_bytes())
     tree = (
-        fetching.cache / "trees" / _hex(asset_hash(json.dumps(manifest, sort_keys=True).encode()))
+        fetching.cache
+        / "trees"
+        / asset_hash(json.dumps(manifest, sort_keys=True).encode()).partition(":")[2]
     )
     tree.parent.mkdir(exist_ok=True)
     try:
@@ -205,7 +207,7 @@ class _Fetching:
                 f"{uri!r} from the HardwareModule in {self.namespace!r} does not hash to the {declared} its USD declares"
             )
         else:
-            _write(self.cache / _hex(declared) / posixpath.basename(uri), data)
+            _write(self.cache / declared.partition(":")[2] / posixpath.basename(uri), data)
 
     def advance(self) -> None:
         """Link in what is kept, ask for what is not, and finish once nothing is outstanding."""
@@ -267,7 +269,7 @@ class _Fetching:
         if declared is None:
             received = self.tree / uri
             return received if received in self._received else None
-        stored = self.cache / _hex(declared) / posixpath.basename(uri)
+        stored = self.cache / declared.partition(":")[2] / posixpath.basename(uri)
         if stored not in self._on_disk and stored.is_file():
             self._on_disk.add(stored)
         return stored if stored in self._on_disk else None
@@ -279,10 +281,6 @@ class _Fetching:
         if key not in self._named:
             self._named[key] = _named_by(uri, stored)
         return self._named[key]
-
-
-def _hex(sha256: str) -> str:
-    return sha256.partition(":")[2]
 
 
 def _write(path: Path, data: bytes) -> Path:
