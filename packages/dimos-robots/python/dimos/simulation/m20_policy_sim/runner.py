@@ -255,8 +255,16 @@ class Runner:
             target[2] = float(self.command_state[2]) * min(max(w_max, w["lo"]), w["hi"])
         if "wz_clamp" in self.spec and target[0] > self.spec["wz_clamp_above_vx"]:
             target[2] = np.clip(target[2], -self.spec["wz_clamp"], self.spec["wz_clamp"])
+        if "command_limit" in self.spec:
+            command_limit = np.array(self.spec["command_limit"], np.float64)
+            target = np.clip(target, -command_limit, command_limit)
         self.command = target
         return self.command
+
+    @property
+    def command_zero(self) -> bool:
+        """The slewed command reached zero (runner.rs Targets::command_zero)."""
+        return bool((self.command_state == 0).all())
 
     def frame(self, s: RobotState) -> np.ndarray:
         parts: list[np.ndarray] = []
@@ -305,21 +313,17 @@ class Runner:
 
     def network_input(self, frame: np.ndarray) -> dict[str, np.ndarray]:
         n = self.spec["history"]
-        if self.spec["kind"] == "frames":
-            self.history = (
-                np.vstack([np.zeros((n - 1, len(frame)), np.float32), frame[None]])
-                if self.history is None
-                else np.vstack([self.history[1:], frame])
-            )
-            return {self.input_names[0]: np.concatenate([frame, self.history.ravel()])[None]}
-        self.history = (
+        history = (
             np.vstack([np.zeros((n - 1, len(frame)), np.float32), frame[None]])
             if self.history is None
             else np.vstack([self.history[1:], frame])
         )
+        self.history = history
+        if self.spec["kind"] == "frames":
+            return {self.input_names[0]: np.concatenate([frame, history.ravel()])[None]}
         command = self.sequence_command(s_gravity_z=self.gravity_z)
         return {
-            "state": self.history[None].astype(np.float32),
+            "state": history[None].astype(np.float32),
             "command": np.array([command], np.float32),
             "uncertain": np.zeros((1, 1), np.float32),
         }
@@ -390,7 +394,7 @@ class Runner:
         self.last_frame = self.frame(s)
         outputs = self.session.run(None, self.network_input(self.last_frame))
         act = self.spec["action"]
-        a = np.clip(outputs[0][0].astype(np.float64), -act["clip"], act["clip"])
+        a = np.clip(np.asarray(outputs[0], np.float64)[0], -act["clip"], act["clip"])
         self.steps += 1
         self.active_steps += 1
         self.collected += 1
@@ -406,5 +410,5 @@ class Runner:
         if self.clamp_targets:
             q[leg_idx] = np.clip(q[leg_idx], self.limits[0][leg_idx], self.limits[1][leg_idx])
             wheel = np.clip(wheel, self.limits[0][WHEELS], self.limits[1][WHEELS])
-        vel = outputs[1][0].astype(np.float64) if len(outputs) > 1 else None
+        vel = np.asarray(outputs[1], np.float64)[0] if len(outputs) > 1 else None
         return Targets(q=q, wheel_velocity=wheel, action=a, velocity_estimate=vel)

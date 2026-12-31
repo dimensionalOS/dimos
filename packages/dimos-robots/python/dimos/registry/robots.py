@@ -34,6 +34,7 @@ all_blueprints: dict[str, str] = {
 
 
 all_modules: dict[str, str] = {
+    "aic-loop": "dimos.robot.deeprobotics.m20.sim2.scenes.modules.aic_loop.AicLoop",
     "alfred-mount-tf": "dimos.robot.diy.alfred.mount_tf.AlfredMountTf",
     "echo": "dimos.robot.deeprobotics.m20.hosts_smoke.Echo",
     "flow-base-connection": "dimos.robot.flowbase.connection.FlowBaseConnection",
@@ -41,10 +42,12 @@ all_modules: dict[str, str] = {
     "head-camera-info": "dimos.robot.galaxea.r1pro.head_cameras.HeadCameraInfo",
     "head-left-camera": "dimos.robot.galaxea.r1pro.head_cameras.HeadLeftCamera",
     "head-right-camera": "dimos.robot.galaxea.r1pro.head_cameras.HeadRightCamera",
+    "m20-body": "dimos.robot.deeprobotics.m20.sim2.modules.robot.M20Body",
     "m20-camera-relay": "dimos.robot.deeprobotics.m20.camera.M20CameraRelay",
     "m20-connection": "dimos.robot.deeprobotics.m20.connection.M20Connection",
     "m20-controller": "dimos.robot.deeprobotics.m20.controller.module.M20Controller",
     "m20-controller-client": "dimos.robot.deeprobotics.m20.controller.service.M20ControllerClient",
+    "m20-controller-sim": "dimos.robot.deeprobotics.m20.sim2.modules.controller.M20ControllerSim",
     "m20-ctrl-mcu": "dimos.robot.deeprobotics.m20.ctrlmcu.module.M20CtrlMcu",
     "m20-dock-detector": "dimos.robot.deeprobotics.m20.controller.dock_detector.M20DockDetector",
     "m20-standing-joint-state": "dimos.robot.deeprobotics.m20.model.M20StandingJointState",
@@ -57,6 +60,7 @@ all_modules: dict[str, str] = {
     "r1-pro-lio": "dimos.robot.galaxea.r1pro.lio.R1ProLio",
     "r1-pro-point-lio": "dimos.robot.galaxea.r1pro.lio.R1ProPointLio",
     "sim-m20-world": "dimos.simulation.m20_sim.world.SimM20World",
+    "sim-slam": "dimos.robot.deeprobotics.m20.sim2.modules.slam.SimSlam",
 }
 
 

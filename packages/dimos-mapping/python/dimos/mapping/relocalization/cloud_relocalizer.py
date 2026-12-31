@@ -26,6 +26,8 @@ Configs are per-rig :data:`PRESETS`; see tune.md to measure a new one.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 import ctypes
 import functools
 from typing import TYPE_CHECKING, NamedTuple
@@ -178,11 +180,14 @@ class CloudRelocalizer:
         ``.transformation`` places the live cloud in the map (map <- live). With an
         ``initial`` placement (map <- live, 4x4) only ICP runs from it, no global search.
         """
+        with _limited_threads(self.config.threads):
+            return self._align(local_map, initial)
+
+    def _align(self, local_map: PointCloud, initial: np.ndarray | None) -> RegistrationResult:
         import open3d as o3d  # type: ignore[import-untyped]
 
         cfg = self.config
         reg = o3d.pipelines.registration
-        _limit_openmp_threads(cfg.threads)
 
         def refine(source: PointCloud, coarse_T: np.ndarray) -> RegistrationResult:
             """Point-to-plane ICP from wide to narrow, so a distant guess is still reachable."""
@@ -269,14 +274,30 @@ def _openmp_runtime() -> ctypes.CDLL | None:
             return ctypes.CDLL(path)
         except OSError:
             continue
-    logger.warning("relocalize: no OpenMP runtime found, its thread count is left as is")
+    logger.info("relocalize: no OpenMP runtime found, Open3D's own thread limit applies")
     return None
 
 
-def _limit_openmp_threads(threads: int) -> None:
-    """Cap the OpenMP team the calling thread starts (the setting is per thread, so call it from the aligning thread)."""
+@contextmanager
+def _limited_threads(threads: int) -> Iterator[None]:
+    """Cap the threads one align uses: the OpenMP team the calling thread starts (a per-thread setting, so enter it on the aligning thread), and Open3D's own pool where it has one (its Linux wheels run on TBB, not OpenMP), which is process-wide, so it is put back on exit."""
     if threads <= 0:
+        yield
         return
+    import open3d as o3d
+
+    # older Open3D builds have no thread-limit API; only cap (and restore) when both halves exist
+    has_thread_limit = hasattr(o3d.utility, "set_max_threads") and hasattr(
+        o3d.utility, "get_max_threads"
+    )
+    previous = o3d.utility.get_max_threads() if has_thread_limit else None
+    if has_thread_limit:
+        o3d.utility.set_max_threads(threads)
     runtime = _openmp_runtime()
     if runtime is not None:
         runtime.omp_set_num_threads(threads)
+    try:
+        yield
+    finally:
+        if has_thread_limit:
+            o3d.utility.set_max_threads(previous)
