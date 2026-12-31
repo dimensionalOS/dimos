@@ -92,6 +92,7 @@ def test_relocalize_once_stops_after_the_first_fix(module, monkeypatch):
         clouds = Subject()
         m._clouds = lambda clouds=clouds: clouds
         m.premap = cloud
+        m._premap_ready.set()  # start() never ran; a direct _start_matching() needs this itself
         m._start_matching()
         m.submit(tf)
         clouds.on_next(cloud)
@@ -268,6 +269,7 @@ def test_continuous_matching_starts_on_the_latest_live_map_as_the_last_attempt_e
     m.local_map = SimpleNamespace(observable=lambda: local_maps)
     m.lidar = SimpleNamespace(observable=Subject)
     m.premap = local_map([[0, 0, 0]])
+    m._premap_ready.set()  # start() never ran; a direct _start_matching() needs this itself
     m._start_matching()
 
     # Each local map holds the ones before it, as the ray tracer's window does
@@ -324,6 +326,7 @@ def test_continuous_lidar_matches_the_latest_window_of_placed_scans(
     m.lidar = SimpleNamespace(observable=lambda: scans)
     m.local_map = SimpleNamespace(observable=Subject)
     m.premap = local_map([[0, 0, 0]])
+    m._premap_ready.set()  # start() never ran; a direct _start_matching() needs this itself
     m._start_matching()
 
     def send(x):
@@ -604,6 +607,7 @@ def test_a_cloud_in_the_map_frame_is_refined_into_a_world_fix(module, monkeypatc
             return SimpleNamespace(fix=found, result=SimpleNamespace(fitness=0.9))
 
     m._relocalizer = FakeRelocalizer()
+    m._premap_ready.set()  # start() never ran; a direct _relocalize() needs this itself
     m._relocalize(PointCloud2.from_numpy(np.zeros((3, 3), dtype=np.float32), frame_id="map"))
     ((cloud_frame, initial_fix),) = seen
     # ICP starts from the latest map -> premap fix
@@ -630,6 +634,7 @@ def test_refused_refinements_fall_back_to_a_global_search(module):
             return SimpleNamespace(fix=found, result=SimpleNamespace(fitness=0.1))
 
     m._relocalizer = FakeRelocalizer()
+    m._premap_ready.set()  # start() never ran; a direct _relocalize() needs this itself
     cloud = PointCloud2.from_numpy(np.zeros((3, 3), dtype=np.float32), frame_id="map")
     for _ in range(4):
         m._relocalize(cloud)
@@ -661,6 +666,7 @@ def test_a_refinement_moves_the_fix_part_way_and_a_global_search_whole(module):
     def map_fix():
         return m._map_fix.translation.x, np.degrees(m._map_fix.rotation.euler.z)
 
+    m._premap_ready.set()  # start() never ran; a direct _relocalize() needs this itself
     m._relocalize(cloud(100.0))
     np.testing.assert_allclose(map_fix(), (2.0, 0.0), atol=1e-9)
     # One time constant later a refinement 1 m and 10 deg off moves the fix 1 - 1/e of the way
@@ -698,6 +704,7 @@ def test_clouds_without_a_transform_are_skipped(module):
     assert m._place_scan(scan) is None
     attempts = []
     m._relocalizer = SimpleNamespace(attempt=lambda *args: attempts.append(args))
+    m._premap_ready.set()  # start() never ran; a direct _relocalize() needs this itself
     m._relocalize(PointCloud2.from_numpy(np.zeros((3, 3), dtype=np.float32), frame_id="nowhere"))
     assert attempts == []
     assert m._refusals == 0
@@ -804,3 +811,103 @@ def test_a_silent_lidar_does_not_stop_the_attempts(module):
         m._on_scan(_scan_from("front"))
         m._keep_scans()
     assert len(changes) == 3
+
+
+def test_start_returns_before_the_premap_loads_and_a_location_lookup_waits_for_it(
+    module, monkeypatch, tmp_path
+):
+    """start() hands the premap/named-locations load to a background thread; location() waits for it."""
+    import threading
+
+    from reactivex import Subject
+
+    from dimos.memory.store.sqlite import SqliteStore
+    from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+    from dimos.msgs.visualization_msgs.InteractiveMarkerUpdate import (
+        InteractiveMarkerUpdate,
+        named_pose,
+    )
+
+    path = tmp_path / "slow.db"
+    with SqliteStore(path=str(path)) as store:
+        store.stream("map_v1_cloud", PointCloud2).append(
+            PointCloud2.from_numpy(np.zeros((3, 3), dtype=np.float32), timestamp=0.0), ts=0.0
+        )
+        dock = PoseStamped(
+            ts=0.0, frame_id="map/v1", position=[1.0, 2.0, 0.0], orientation=Quaternion()
+        )
+        store.stream("map_v1_named_locations", InteractiveMarkerUpdate).append(
+            InteractiveMarkerUpdate([named_pose("dock", dock)]), ts=0.0
+        )
+
+    gate = threading.Event()
+    real_load_premap = relocalization.load_premap
+
+    def slow_load_premap(map_file, stream=None):
+        gate.wait(5.0)
+        return real_load_premap(map_file, stream)
+
+    monkeypatch.setattr(relocalization, "load_premap", slow_load_premap)
+
+    m = module(map_file=str(path))
+    # Real ports need a connected transport; start() wires none here, so every
+    # port it touches (directly, or through _auto_bind_handlers' handle_* wiring) is faked.
+    m.tf = SimpleNamespace(publish=lambda _: None)
+    m.lidar = SimpleNamespace(observable=lambda: Subject())
+    m.named_locations = SimpleNamespace(publish=lambda _: None, pure_observable=lambda: Subject())
+    m.named_locations_request = SimpleNamespace(pure_observable=lambda: Subject())
+
+    m.start()
+    # start() returned without waiting on the gated load
+    assert not m._premap_ready.is_set()
+
+    results: dict[str, object] = {}
+
+    def lookup() -> None:
+        try:
+            results["pose"] = m.location("dock")
+        except Exception as e:
+            results["error"] = e
+
+    looker = threading.Thread(target=lookup)
+    looker.start()
+    gate.set()
+    looker.join(timeout=5.0)
+
+    assert not looker.is_alive(), "location() did not wait for the premap to load"
+    assert "error" not in results, results.get("error")
+    pose = results["pose"]
+    assert (round(pose.position.x, 6), round(pose.position.y, 6)) == (1.0, 2.0)
+    assert m.premap is not None
+
+
+def test_a_relocalize_attempt_made_before_the_premap_is_ready_waits_for_it(module):
+    """`_relocalize` waits on `_premap_ready`, so an attempt that arrives first still completes."""
+    import threading
+
+    m = module(live_cloud="local_map")
+    attempts = []
+    m._relocalizer = SimpleNamespace(
+        attempt=lambda *a, **k: (
+            attempts.append(a),
+            SimpleNamespace(fix=None, result=SimpleNamespace(fitness=0.1)),
+        )[1]
+    )
+    m.relocalization_strength = SimpleNamespace(publish=lambda _: None)
+    cloud = PointCloud2.from_numpy(np.zeros((3, 3), dtype=np.float32), frame_id="world")
+
+    attempted = threading.Event()
+
+    def send() -> None:
+        m._relocalize(cloud)
+        attempted.set()
+
+    assert not m._premap_ready.is_set()
+    sender = threading.Thread(target=send)
+    sender.start()
+    m._premap_ready.set()
+    sender.join(timeout=5.0)
+
+    assert not sender.is_alive()
+    assert attempted.is_set(), "_relocalize did not complete once the premap was marked ready"
+    assert len(attempts) == 1

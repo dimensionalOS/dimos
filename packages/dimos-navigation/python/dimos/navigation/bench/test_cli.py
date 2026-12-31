@@ -18,7 +18,6 @@ import sys
 import pytest
 from typer.testing import CliRunner
 
-from dimos.core.packages import MissingPackageError
 from dimos.navigation.bench import cli
 from dimos.navigation.bench.cli import DEFAULT_BLUEPRINT, app
 from dimos.robot.all_blueprints import all_blueprints
@@ -42,16 +41,15 @@ def test_a_command_without_the_simulation(command: str, tmp_path: Path, uninstal
     assert CliRunner().invoke(app, [command.split()[0], "--help"]).exit_code == 0
 
 
-def test_the_episode_driver_without_the_simulation(
+def test_the_episode_driver_is_discoverable_without_the_simulation(
     monkeypatch: pytest.MonkeyPatch, uninstall
 ) -> None:
+    """ground_truth (mujoco, scipy) loads only once an episode runs, so discovering the module alone never needs it."""
     uninstall("dimos-simulation", "dimos.simulation.scenes.mjcf", "mujoco")
     for name in ("driver", "ground_truth"):
         monkeypatch.delitem(sys.modules, f"dimos.navigation.bench.{name}", raising=False)
 
-    with pytest.raises(MissingPackageError) as error:
-        get_module_by_name("episode-driver")
-    assert str(error.value) == f"module episode-driver {NEEDS_SIMULATION}"
+    assert get_module_by_name("episode-driver") is not None
 
 
 def test_a_run_without_the_viewer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
