@@ -23,9 +23,6 @@ MESH_MIN_POINTS = 4
 # The files SQLite keeps beside a database, named by appending these to its path.
 SQLITE_SIDECARS = ("-wal", "-shm", "-journal")
 
-# The largest denominator a video frame rate is given with: rates are whole or NTSC-style n/1001 (29.97 = 30000/1001).
-VIDEO_RATE_DENOMINATOR = 1001
-
 # The sRGB standard's (IEC 61966-2-1) transfer curve to linear: values up to the cutoff are linear with this slope, above it ((c + offset) / (1 + offset)) ** gamma.
 SRGB_LINEAR_CUTOFF = 0.04045
 SRGB_LINEAR_SLOPE = 12.92
