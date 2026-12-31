@@ -20,7 +20,6 @@ massless sensor frames.
 """
 
 from collections import Counter
-from collections.abc import Mapping
 import hashlib
 import json
 from pathlib import Path
@@ -77,6 +76,11 @@ def usd_without_static_looks(usd: str) -> str:
     return str(layer.ExportToString()) if looks else usd
 
 
+# MuJoCo's quaternions are wxyz; a WorldState row's are xyzw.
+XYZW_FROM_WXYZ = [1, 2, 3, 0]
+# mj_objectVelocity and mj_objectAcceleration give angular then linear; a WorldState row has linear then angular.
+LINEAR_THEN_ANGULAR = [3, 4, 5, 0, 1, 2]
+
 # A scene's compiled MjModel depends only on its content, so it is cached under the scene's own revision.
 _MODEL_CACHE = CACHE_DIR / "sim2-mjb"
 
@@ -129,21 +133,17 @@ class MujocoBackend:
     def __init__(self) -> None:
         self._mounted: Mounts | None = None
         self._devices: list[SimulatedRobot] = []
-        self._object_rates: Mapping[str, float] = {}
 
-    def configure_mounts(
-        self, devices: list[SimulatedRobot], object_contact_rates: Mapping[str, float]
-    ) -> None:
+    def configure_mounts(self, devices: list[SimulatedRobot]) -> None:
         validate(devices)
         self._devices = devices
-        self._object_rates = object_contact_rates
 
     @property
     def timestep(self) -> float:
         return float(self.model.opt.timestep)
 
     def load(self, scene: UsdModel, dt_ns: int) -> None:
-        mounted = bool(self._devices or self._object_rates)
+        mounted = bool(self._devices)
         # Native names compile_world shortened, by the prim path MuJoCo's reader gave them.
         body_frames: dict[str, str] = {}
         renamed: dict[str, str] = {}
@@ -224,13 +224,11 @@ class MujocoBackend:
             if int(self.model.jnt_type[i]) in SCALAR_JOINTS
         )
         if mounted:
-            self._mounted = Mounts(
-                self.model, self._devices, self._object_rates, self.joint_ids, self.body_ids
-            )
+            self._mounted = Mounts(self.model, self._devices, self.joint_ids)
             self._layout = self._mounted.layout
         else:
             # Readers of the world need its layout row even with no robot in it.
-            self._layout = Mounts(self.model, [], {}, self.joint_ids, self.body_ids).layout
+            self._layout = Mounts(self.model, [], self.joint_ids).layout
         # The scene's own drives (props, a hand-written arm), then each mounted robot's, by compiled joint name.
         self._initial: dict[str, UsdDrive] = {}
         for path, drive in drives.items():
@@ -418,7 +416,7 @@ class MujocoBackend:
         # World-welded bodies keep zero twist and acceleration rows; links welded to moving ones still move.
         values = np.zeros((len(self.body_ids), BODY_WIDTH))
         values[:, POSITION] = data.xpos[1:]
-        values[:, ORIENTATION] = data.xquat[1:, (1, 2, 3, 0)]
+        values[:, ORIENTATION] = data.xquat[1:, XYZW_FROM_WXYZ]
         if self._mounted is not None and self._mounted.held:
             # The world is frozen (see _integrate); forward dynamics would report free fall.
             return values
@@ -432,8 +430,10 @@ class MujocoBackend:
             mujoco.mj_objectAcceleration(
                 model, data, mujoco.mjtObj.mjOBJ_XBODY, body, acceleration, 0
             )
-            row[LINEAR_VELOCITY], row[ANGULAR_VELOCITY] = velocity[3:], velocity[:3]
-            row[LINEAR_ACCELERATION], row[ANGULAR_ACCELERATION] = acceleration[3:], acceleration[:3]
+            row[LINEAR_VELOCITY.start : ANGULAR_VELOCITY.stop] = velocity[LINEAR_THEN_ANGULAR]
+            row[LINEAR_ACCELERATION.start : ANGULAR_ACCELERATION.stop] = acceleration[
+                LINEAR_THEN_ANGULAR
+            ]
         # MuJoCo reports gravity-subtracted acceleration. Export physical acceleration.
         values[moving, LINEAR_ACCELERATION] += model.opt.gravity
         return values
@@ -459,9 +459,7 @@ class MujocoBackend:
         )
 
     def read_cbor_observations(self, wall_ns: int) -> list[NamedCbor]:
-        if self._mounted is None:
-            return [self._layout]
-        return self._mounted.observations(self.data, wall_ns)
+        return [self._layout if self._mounted is None else self._mounted.layout]
 
     def close(self) -> None:
         pass
