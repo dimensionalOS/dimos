@@ -134,7 +134,7 @@ def _hfield_triangles(model: mujoco.MjModel, data: mujoco.MjData, geom: int) -> 
     grid_x, grid_y = np.meshgrid(
         np.linspace(-x_radius, x_radius, ncol), np.linspace(-y_radius, y_radius, nrow)
     )
-    local = np.stack([grid_x, grid_y, heights], axis=-1).reshape(-1, 3)
+    local = np.stack([grid_x, grid_y, heights], axis=-1).reshape(-1, SPACE_DIMENSIONS)
     rotation = data.geom_xmat[geom].reshape(SPACE_DIMENSIONS, SPACE_DIMENSIONS)
     vertices = (local @ rotation.T + data.geom_xpos[geom]).astype(np.float32)
     cell_row, cell_col = np.meshgrid(np.arange(nrow - 1), np.arange(ncol - 1), indexing="ij")
@@ -322,7 +322,7 @@ def export_scene_cache(
     local_pos = model.geom_pos[shapes]
     local_mat = _matrices(model.geom_quat[shapes][:, [1, 2, 3, 0]])
     world_pos = data.geom_xpos[shapes]
-    world_mat = data.geom_xmat[shapes].reshape(-1, 3, 3)
+    world_mat = data.geom_xmat[shapes].reshape(-1, SPACE_DIMENSIONS, SPACE_DIMENSIONS)
 
     def shape_entry(row: int, geom: int) -> dict[str, Any]:
         moving = bool(moving_body[row])
