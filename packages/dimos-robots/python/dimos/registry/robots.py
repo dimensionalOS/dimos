@@ -47,7 +47,6 @@ all_modules: dict[str, str] = {
     "m20-airy-sim": "dimos.robot.deeprobotics.m20.sim2.sensors.modules.airy.M20AirySim",
     "m20-body": "dimos.robot.deeprobotics.m20.sim2.modules.robot.M20Body",
     "m20-camera-relay": "dimos.robot.deeprobotics.m20.camera.M20CameraRelay",
-    "m20-camera-render-module": "dimos.robot.deeprobotics.m20.sim2.sensors.modules.cameras.M20CameraRenderModule",
     "m20-camera-sim": "dimos.robot.deeprobotics.m20.sim2.sensors.modules.cameras.M20CameraSim",
     "m20-connection": "dimos.robot.deeprobotics.m20.connection.M20Connection",
     "m20-controller": "dimos.robot.deeprobotics.m20.controller.module.M20Controller",

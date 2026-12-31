@@ -17,7 +17,7 @@
 use ffmpeg_next::codec::{self, Id};
 use ffmpeg_next::format::Pixel;
 use ffmpeg_next::software::scaling;
-use ffmpeg_next::{encoder, frame, Dictionary, Packet, Rational};
+use ffmpeg_next::{decoder, encoder, frame, Dictionary, Packet, Rational};
 
 // Nanoseconds per second: the unit every frame and packet stamp in this crate uses.
 const NS_PER_SECOND: i32 = 1_000_000_000;
@@ -295,6 +295,58 @@ pub fn available_encoders() -> Vec<&'static str> {
 /// Whether this FFmpeg build has an H.264 encoder at all (`Id::H264`'s default).
 pub fn has_any_h264_encoder() -> bool {
     encoder::find(Id::H264).is_some() || !available_encoders().is_empty()
+}
+
+/// Every `width` x `height` RGB24 frame decoded from `packets`, in order: the parity test's own check on what a
+/// real viewer would see, not the hot path.
+pub fn decode_to_rgb(packets: &[Vec<u8>], width: u32, height: u32) -> Result<Vec<Vec<u8>>, String> {
+    let codec = decoder::find(Id::H264).ok_or("no H.264 decoder in this FFmpeg build")?;
+    let context = codec::Context::new_with_codec(codec);
+    let mut video = context.decoder().video().map_err(|e| e.to_string())?;
+    let mut scaler: Option<scaling::Context> = None;
+    let mut frames = Vec::new();
+    let mut decoded = frame::Video::empty();
+    let mut drain = |video: &mut decoder::Video, frames: &mut Vec<Vec<u8>>| -> Result<(), String> {
+        while video.receive_frame(&mut decoded).is_ok() {
+            if scaler.is_none() {
+                scaler = Some(
+                    scaling::Context::get(
+                        decoded.format(),
+                        decoded.width(),
+                        decoded.height(),
+                        Pixel::RGB24,
+                        width,
+                        height,
+                        scaling::Flags::BILINEAR,
+                    )
+                    .map_err(|e| e.to_string())?,
+                );
+            }
+            let mut rgb = frame::Video::new(Pixel::RGB24, width, height);
+            scaler
+                .as_mut()
+                .expect("set just above")
+                .run(&decoded, &mut rgb)
+                .map_err(|e| e.to_string())?;
+            let stride = rgb.stride(0);
+            let row_bytes = width as usize * 3;
+            let mut packed = Vec::with_capacity(row_bytes * height as usize);
+            for row in rgb.data(0).chunks(stride).take(height as usize) {
+                packed.extend_from_slice(&row[..row_bytes]);
+            }
+            frames.push(packed);
+        }
+        Ok(())
+    };
+    for data in packets {
+        video
+            .send_packet(&Packet::copy(data))
+            .map_err(|e| e.to_string())?;
+        drain(&mut video, &mut frames)?;
+    }
+    video.send_eof().map_err(|e| e.to_string())?;
+    drain(&mut video, &mut frames)?;
+    Ok(frames)
 }
 
 #[cfg(test)]

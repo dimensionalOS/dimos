@@ -18,7 +18,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import replace
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -60,17 +59,12 @@ from dimos.robot.deeprobotics.m20.sim2.modules.robot import (
 )
 from dimos.robot.deeprobotics.m20.sim2.modules.slam import SimSlam
 from dimos.robot.deeprobotics.m20.sim2.scenes.aic_premap import AIC_PREMAP
-from dimos.robot.deeprobotics.m20.sim2.scenes.modules.aic_loop import (
-    AIC_LOOP_DIR,
-    AIC_LOOP_LOOKS,
-    AicLoop,
-)
-from dimos.robot.deeprobotics.m20.sim2.scenes.simplify import SCENE
+from dimos.robot.deeprobotics.m20.sim2.scenes.modules.aic_loop import AIC_LOOP_LOOKS, AicLoop
 from dimos.robot.deeprobotics.m20.sim2.sensors.modules.airy import M20AirySim, M20AirySimConfig
 from dimos.robot.deeprobotics.m20.sim2.sensors.modules.cameras import (
     CALIBRATION_DIR,
-    M20CameraRenderModule,
     M20CameraSim,
+    camera_mount_frame,
     m20_camera,
 )
 from dimos.robot.deeprobotics.m20.sim2.sensors.modules.lidar_render import M20LidarRenderModule
@@ -79,10 +73,9 @@ from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.devices import SIM_STREAMS, on_mount
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
-from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer, MujocoRenderSettings
-from dimos.sim2.sensors.camera.renderers.usdcam import (
-    UsdcamRenderer,
-    worker_available as usdcam_worker_available,
+from dimos.sim2.sensors.camera.modules.native_camera import (
+    NativeCamera,
+    dynamic_native_camera_blueprint,
 )
 from dimos.sim2.sensors.imu.modules.imu import ImuConfig
 from dimos.sim2.sensors.lidar.modules.native import Sim2LidarNative
@@ -154,8 +147,6 @@ class M20CamerasConfig(BaseModel):
     hz: float = Field(default=45.0, gt=0)
     # The cameras' calibrations, one ``<topic>.yaml`` each; point it at a newer calibration of the real cameras.
     calibration_dir: Path = CALIBRATION_DIR
-    # The image-based light a USD dome of intensity 1 lights the scene with: Filament's default indirect light (Filament ignores a dome's ambient light).
-    dome_lux: float = Field(default=30_000.0, ge=0)
     # usdcam bakes the scene's still lighting once (cached), so a frame draws only what moves lit live: fast enough for both cameras.
     usdcam_bake: bool = True
     # usdcam's cache cap, GB (None: usdcam's); the AIC loop's bake is ~3.5 GB, and a cap under it bakes again on every start.
@@ -166,75 +157,56 @@ class M20CamerasConfig(BaseModel):
     usdcam_bake_texels_per_meter: float | None = Field(default=None, gt=0)
 
 
+def _m20_camera_twin(
+    topic: str, mount: Mount, environment: str | None, config: M20CamerasConfig
+) -> Blueprint:
+    """``topic``'s camera (``front_camera`` or ``rear_camera``) on ``mount``, on the topics the real one uses: ``M20CameraSim`` mounts the camera's own USD (its Camera prim and tf), and a native ``NativeCamera`` draws it and publishes the real streams."""
+    camera = m20_camera(
+        config.calibration_dir / f"{topic}.yaml",
+        config.width,
+        config.height,
+        config.hz,
+        CAMERA_OPTICAL[topic],
+    )
+    camera = replace(camera, usd_frame_id=camera_mount_frame(mount, camera))
+    return on_mount(
+        autoconnect(
+            M20CameraSim.blueprint(attached_to=mount.name, sensor=camera, tf_hz=config.hz),
+            dynamic_native_camera_blueprint(
+                camera,
+                environment=environment,
+                bake=config.usdcam_bake,
+                cache_max_gb=config.usdcam_cache_max_gb,
+                bake_lamps_per_texel=config.usdcam_bake_lamps_per_texel,
+                bake_texels_per_meter=config.usdcam_bake_texels_per_meter,
+            ).remappings(
+                [
+                    (NativeCamera, "color_image", topic),
+                    (NativeCamera, "camera_info", f"{topic}_info"),
+                ]
+            ),
+        ).solidify(),
+        mount,
+        shared={topic, f"{topic}_info"},
+    )
+
+
 def m20_cameras(
     spawn: Mount, environment: str | None = None, config: M20CamerasConfig | None = None
-) -> MetaBlueprint:
-    """Both camera twins on ``spawn``'s M20 onto the topics the real ones use (``<mount>``, ``<mount>_info``) and their renderer, which sends their frames as H.264. The ``CameraRenderer`` choice draws them with usdcam (``environment``, the scene's textured original, in place of its own) or MuJoCo Filament (the scene as physics has it)."""
+) -> Blueprint:
+    """Both camera twins on ``spawn``'s M20 onto the topics the real ones use (``<mount>``, ``<mount>_info``), each its own dimos-sim2-camera native module drawing straight off ``observations`` with usdcam (``environment``, the scene's textured original, in place of its own), no Python in its render path."""
     config = config or M20CamerasConfig()
-    names = tuple(
-        f"{spawn.name}/{mount.name}/{M20CameraSim.name}" for mount in CAMERA_MOUNTS.values()
-    )
     cameras = autoconnect(
         *(
-            on_mount(
-                M20CameraSim.blueprint(
-                    attached_to=mount.name,
-                    sensor=m20_camera(
-                        config.calibration_dir / f"{topic}.yaml",
-                        config.width,
-                        config.height,
-                        config.hz,
-                        CAMERA_OPTICAL[topic],
-                    ),
-                    # Its edges are rigid on the robot: published once per image, not at the 50 Hz default.
-                    tf_hz=config.hz,
-                ).remappings(
-                    [
-                        (M20CameraSim, "color_image", topic),
-                        (M20CameraSim, "camera_info", f"{topic}_info"),
-                    ]
-                ),
-                mount,
-                shared={topic, f"{topic}_info"},
-            )
+            _m20_camera_twin(topic, mount, environment, config)
             for topic, mount in CAMERA_MOUNTS.items()
         )
     )
-    return autoconnect(
-        # solid (it has no choices), so on_mount() namespaces it now rather than leaving a deferred call a blueprint can't be saved with
-        on_mount(
-            cameras.solidify(),
-            spawn,
-            shared={*CAMERA_MOUNTS, *(f"{topic}_info" for topic in CAMERA_MOUNTS)},
-        ),
-        ChoiceAtom(
-            name="CameraRenderer",
-            # MuJoCo Filament where usdcam's worker is neither prebuilt beside the native modules nor buildable here.
-            default="usdcam" if usdcam_worker_available() else "mujoco",
-            choices={
-                "usdcam": M20CameraRenderModule.blueprint(
-                    renderer=partial(
-                        UsdcamRenderer,
-                        environment=environment,
-                        bake=config.usdcam_bake,
-                        cache_max_gb=config.usdcam_cache_max_gb,
-                        bake_lamps_per_texel=config.usdcam_bake_lamps_per_texel,
-                        bake_texels_per_meter=config.usdcam_bake_texels_per_meter,
-                    ),
-                    cameras=names,
-                    # usdcam draws the calibration's fisheye, so camera_info carries it as the real driver's does
-                    draws_distortion=True,
-                ),
-                "mujoco": M20CameraRenderModule.blueprint(
-                    renderer=partial(
-                        MujocoRenderer, MujocoRenderSettings(dome_lux=config.dome_lux)
-                    ),
-                    cameras=names,
-                    # AicLoop's own scene is colliders only; the path is cheap, fetched only once this choice deploys.
-                    scene=get_generated_data_dir(AIC_LOOP_DIR) / SCENE,
-                ),
-            },
-        ),
+    # solid (it has no choices), so on_mount() namespaces it now rather than leaving a deferred call a blueprint can't be saved with
+    return on_mount(
+        cameras.solidify(),
+        spawn,
+        shared={*CAMERA_MOUNTS, *(f"{topic}_info" for topic in CAMERA_MOUNTS)},
     )
 
 

@@ -39,7 +39,8 @@ from dimos.sim2.sensors.poses import renderer_names, watch_renderer
 
 class CameraModuleConfig(SimHardwareConfig):
     sensor: CameraConfig
-    renderer_name: str = "CameraRenderModule"
+    # None: this device mounts its own USD and tf for something else to draw from (a native module, its usd_frame_id this mount's), publishing neither color nor depth itself.
+    renderer_name: str | None = "CameraRenderModule"
 
     @model_validator(mode="before")
     @classmethod
@@ -78,8 +79,9 @@ class _SimCameraDevice(SimHardwareModule):
     @rpc
     def camera_config(self, renderer_name: str) -> CameraConfig:
         """Return the configuration, with its optical and USD Camera frames' tf ids, to this device's selected renderer."""
-        if renderer_name not in renderer_names(self.namespace, self.config.renderer_name):
-            raise ValueError(f"camera belongs to renderer {self.config.renderer_name!r}")
+        configured = self.config.renderer_name
+        if configured is None or renderer_name not in renderer_names(self.namespace, configured):
+            raise ValueError(f"camera belongs to renderer {configured!r}")
         return replace(
             self.config.sensor,
             frame_id=self.tf_frames[self.config.sensor.frame_id],
@@ -99,7 +101,8 @@ class _SimCameraDevice(SimHardwareModule):
                 raise ValueError(
                     f"camera {self.config.instance_name}: a device publishes {port} exactly when its sensor has that image"
                 )
-        watch_renderer(self, self.config.renderer_name, "camera", self._bind_renderer)
+        if self.config.renderer_name is not None:
+            watch_renderer(self, self.config.renderer_name, "camera", self._bind_renderer)
 
     def _bind_renderer(self, renderer: RPCClient | None) -> None:
         self._renderer = renderer

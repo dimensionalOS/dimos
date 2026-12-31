@@ -13,7 +13,8 @@ policy on `cmd_vel`), the two Airy lidars, the Yesense body IMU and the two came
   blueprint's navigation stack, dimSLAM, relocalization against the premap and the patrol
   orchestrator (send `patrol` on `orchestrator_request`); a simulated battery drains as it walks
   and charges only when docked within the charger's radius. `--choice RobotCameras=on` adds the
-  cameras, `--choice M20Slam=simslam` takes odometry from the true pose instead of dimSLAM.
+  cameras, each its own `dimos-sim2-camera` native module (usdcam, H.264, no Python in its render
+  path), `--choice M20Slam=simslam` takes odometry from the true pose instead of dimSLAM.
   `m20-sim2-walk` is the M20 alone, walked on `cmd_vel`.
 - The Airys cast their rays on the GPU where this machine has one with ray queries, else with
   Embree (sim2's `dimos-sim2-gpu-ray-scene` and `dimos-sim2-ray-scene` crates, built on first use),
