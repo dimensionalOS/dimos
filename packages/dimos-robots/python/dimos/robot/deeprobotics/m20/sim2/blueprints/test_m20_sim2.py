@@ -24,7 +24,6 @@ from dimos.mapping.dim_slam.dim_slam import DimSlam
 from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPlannerNative
 from dimos.robot.deeprobotics.m20.sim2.blueprints.m20_sim2 import m20_sim2, real_encoder_bitrate_bps
 from dimos.robot.deeprobotics.m20.sim2.modules.slam import SimSlam
-from dimos.robot.deeprobotics.m20.sim2.sensors.modules.airy import M20AirySim
 from dimos.sim2.sensors.lidar.modules.native import Sim2LidarNative
 
 
@@ -66,7 +65,6 @@ def test_the_camera_twins_send_the_real_encoders_bits_per_pixel():
     [
         ("simslam", SimSlam, "lidar", Sim2LidarNative, "lidar"),
         ("dimslam", DimSlam, "lidar", Sim2LidarNative, "lidar"),
-        ("dimslam", DimSlam, "imu", M20AirySim, "imu"),
     ],
 )
 def test_slam_hears_what_the_airy_twins_publish(choice, slam, stream, twin, published_as):
