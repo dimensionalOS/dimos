@@ -25,7 +25,6 @@ import numpy as np
 import pytest
 
 from dimos.core.native_module import prebuilt_native_dir
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
@@ -232,7 +231,6 @@ def _sample(scene: UsdModel, box_y: float):
     rows[0, :3] = (0, box_y, 0.25)
     return named_world_state(
         WorldState(
-            header=SampleHeader(time_ns=0, source_id=hashed_id("test")),
             model_revision=scene_revision(scene),
         ),
         ["world/box", "world/post"],
@@ -324,7 +322,6 @@ def test_a_world_mounted_camera_draws_from_one_place_every_frame(stub_worker):
     rows[0, 6] = 1
     sample = named_world_state(
         WorldState(
-            header=SampleHeader(time_ns=0, source_id=hashed_id("test")),
             model_revision=scene_revision(scene),
         ),
         ["world/box"],
