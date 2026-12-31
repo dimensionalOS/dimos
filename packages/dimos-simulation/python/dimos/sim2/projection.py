@@ -30,10 +30,9 @@ import numpy as np
 from numpy.typing import NDArray
 
 from dimos.msgs.world_msgs.WorldState import WorldState
-from dimos.sim2.constants import ORIENTATION, POSITION, WORLD_ID, WORLD_PATH
+from dimos.sim2.constants import LAYOUT, ORIENTATION, PATH, POSITION, WORLD_ID, WORLD_PATH
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import (
-    PATH,
     StateCacheConfig,
     StateCaches,
     WorldMirror,
@@ -43,10 +42,7 @@ from dimos.sim2.state import (
     measured_ns,
 )
 
-WORLD = 0
 ROBOT = "robot"
-# A cbor list with one [name, body row index, is robot] per body.
-LAYOUT = "hardware_layout"
 
 
 @dataclass
@@ -82,10 +78,10 @@ class DeviceState:
         self._listeners.append(listener)
 
     def _index(self, packet: WorldState, layout: bytes) -> None:
-        self.entities = {WORLD: Entity(WORLD_PATH)}
-        self.ids = {WORLD_PATH: WORLD}
+        self.entities = {WORLD_ID: Entity(WORLD_PATH)}
+        self.ids = {WORLD_PATH: WORLD_ID}
         self._body_indices.clear()
-        self._owners = {WORLD_ID: WORLD}
+        self._owners = {WORLD_ID: WORLD_ID}
         self._last.clear()
         bodies = body_ids(packet)
         for name, body, robot in cbor2.loads(layout):
