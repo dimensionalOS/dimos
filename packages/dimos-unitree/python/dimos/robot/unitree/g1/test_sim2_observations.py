@@ -61,8 +61,9 @@ from dimos.utils.usd_utils.pxr import load_pxr
 
 pytestmark = pytest.mark.self_hosted
 
-# GR00T's commands last as long as the simulator accepts, so a host stall cannot expire them mid-walk.
-COMMAND_TTL_NS = SimConfig.model_fields["max_command_horizon_ns"].default
+# GR00T's commands last a full day, so a host stall never expires one mid-walk; the simulator's own
+# command horizon is raised to match, since a command's duration may not exceed it.
+COMMAND_TTL_NS = 24 * 60 * 60 * NS_PER_SECOND
 # The simulator's physics step, which a sample's sequence counts.
 STEP_NS = SimConfig.model_fields["dt_ns"].default
 
@@ -83,7 +84,10 @@ def deployed_g1(tmp_path, monkeypatch, deployed_g1_start):
     blueprint = unitree_g1_sim2.global_config(zenoh_domain="sim2-g1-" + uuid.uuid4().hex).solidify()
     # Exercise the CLI configuration round-trip, including sensor factories.
     parsed = BlueprintConfigParser(blueprint).parse(
-        overrides={"g1policymodule": {"command_ttl_ns": COMMAND_TTL_NS}}
+        overrides={
+            "g1policymodule": {"command_ttl_ns": COMMAND_TTL_NS},
+            "simmodule": {"max_command_horizon_ns": COMMAND_TTL_NS},
+        }
     )
     deployment = ModuleCoordinator.build(blueprint, parsed_config=parsed)
     try:
