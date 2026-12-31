@@ -196,7 +196,7 @@ def _path_row(entity: int, path: str) -> CborObservation:
 
 def _identity(state: WorldState) -> int:
     # Sims are namespaced by topic, so two sims never share one model_revision.
-    return state.model_revision
+    return int(state.model_revision)
 
 
 def validate_state(state: WorldState) -> None:
