@@ -26,7 +26,6 @@ from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParse
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
@@ -50,7 +49,7 @@ from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import property_row
 from dimos.sim2.sensors.camera.modules.camera import SimCameraModule
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
-from dimos.sim2.state import entity_paths, source_id, wall_time_ns
+from dimos.sim2.state import entity_paths, wall_time_ns
 from dimos.utils.testing.waiting import wait_until
 
 pytestmark = pytest.mark.self_hosted
@@ -149,8 +148,7 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
     actions = list(g1_measurements["actions"])
     latest = sim.inspect()
     acquired = wall_time_ns(latest) / 1e9
-    # Public streams share the physics owner's acquisition clock. The controller
-    # sends commands in the elapsed time domain of the WorldState header.
+    # Public streams and commands all share the physics owner's one clock now.
     assert all(deployed_g1_start <= sample.ts <= acquired for sample in samples)
     assert all(deployed_g1_start <= transform.ts <= acquired for transform in transforms)
     config = G1PolicyConfig()
@@ -158,8 +156,8 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
         assert {cmd.joint_id for cmd in action.joint_commands} == {
             j.entity_id for j in latest.joints
         }
-        assert action.header.time_ns == action.apply_at_ns <= latest.header.time_ns
-        assert action.header.time_ns % config.period_ns == 0
+        assert wall_time_ns(action) == action.apply_at_ns <= wall_time_ns(latest)
+        assert wall_time_ns(action) % config.period_ns == 0
         assert action.duration_ns == config.command_ttl_ns
     buffer = MultiTBuffer()
     buffer.receive_transform(*transforms)
@@ -178,7 +176,7 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
     # This target clears the hip with the shoulder in its parked position.
     policy.arm_joint("g1/left_elbow_joint", 1.1)
     policy.move(Twist(linear=Vector3(0.2, 0, 0)), duration=20)
-    wait_until(lambda: sim.status()["time_ns"] > before.header.time_ns + 3_000_000_000, timeout=40)
+    wait_until(lambda: sim.status()["time_ns"] > wall_time_ns(before) + 3_000_000_000, timeout=40)
     after = sim.inspect()
     paths = entity_paths(after)
     policy.move(Twist(), duration=1)
@@ -218,12 +216,7 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
         revision = scene_revision(scene)
         for tick in range(51):
             state = capture(
-                backend,
-                SampleHeader(
-                    source_id=source_id("g1-mount-test"), sequence=tick, time_ns=tick * 2_000_000
-                ),
-                revision,
-                acquired_at_wall_ns=1_000_000_000 + tick * 2_000_000,
+                backend, tick, revision, acquired_at_wall_ns=1_000_000_000 + tick * 2_000_000
             )
             scan = lidar.measure(state)
         assert scan is not None

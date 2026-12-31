@@ -39,7 +39,6 @@ from dimos.core.module import Module
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.Imu import Imu
@@ -47,7 +46,7 @@ from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.modules.sim2_scene import desk_model
 from dimos.sim2.description import SceneConfig, joint_paths
-from dimos.sim2.state import EntityIds, source_id
+from dimos.sim2.state import EntityIds, source_id, timestamp
 from dimos.utils.data import LfsPath
 from dimos.utils.logging_config import setup_logger
 
@@ -246,11 +245,8 @@ class G1PolicyModule(Module):
                 np.r_[result.positions, self._arm_targets], self._lower, self._upper
             )
             self._last_action = SimActions(
-                header=SampleHeader(
-                    time_ns=identity,
-                    source_id=self._source_id,
-                    sequence=identity // self.config.period_ns,
-                ),
+                timestamp=timestamp(identity),
+                source_id=self._source_id,
                 apply_at_ns=identity,
                 duration_ns=self.config.command_ttl_ns,
                 joint_commands_length=len(joint_ids),
