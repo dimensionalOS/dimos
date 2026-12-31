@@ -14,10 +14,22 @@
 
 """dimos-sim2-lidar as a NativeModule: a Rust WorldMirror kept from the changes stream, the same sweep schedule and sampling as SimLidarModule, cast with no PyO3. Behind a blueprint choice beside the Python lidar path (see m20_sim2.py's M20LidarBackend) until it is verified to match the production scene."""
 
+from typing import Any
+
+from dimos.core.core import rpc
+from dimos.core.module import Module
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import In, Out
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.world_msgs.WorldState import WorldState
+from dimos.robot.assets.model import UsdModel
+from dimos.sim2.description import when_scene_modules_started
+from dimos.sim2.devices import meeting
+from dimos.sim2.protocols.devices import SimulatedWorldSpec
+from dimos.sim2.sensors.lidar.raycasters.scene_export import export_scene_cache
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
 
 
 class Sim2LidarNativeConfig(NativeModuleConfig):
@@ -27,7 +39,7 @@ class Sim2LidarNativeConfig(NativeModuleConfig):
     stdin_config: bool = True
 
     # The Airy's own tf frame (not the robot root): what casts the sweep and what the raw cloud is stamped in.
-    frame_id: str
+    lidar_frame: str
     # The world-registered truth cloud's frame; rename for a stack whose world frame is called otherwise (e.g. map).
     world_frame_id: str = "world"
     # Sweeps a second; the Airy's native rate.
@@ -50,8 +62,10 @@ class Sim2LidarNativeConfig(NativeModuleConfig):
     keep_every: int = 1
     # The simulator's step in nanoseconds: a sample's sequence counts its steps, so this must match the simulator's dt_ns.
     sim_step_ns: int
-    # Where scene_export.export_scene_cache (Python) wrote this scene's cast geoms.
-    scene_cache: str
+    # A scene_export.export_scene_cache file to cast on; empty: exported at start from the simulator's own world, as SimLidarModule reads it.
+    scene_cache: str = ""
+    # The bodies the scene leaves out: the lidar's housing and its robot's links (a real Airy's cloud has the body cut out).
+    excluded_bodies: tuple[str, ...] = ()
 
 
 class Sim2LidarNative(NativeModule):
@@ -61,3 +75,34 @@ class Sim2LidarNative(NativeModule):
     world: In[WorldState]
     lidar: Out[PointCloud2]
     pointcloud: Out[PointCloud2]
+
+    @rpc
+    def start(self) -> None:
+        if self.config.scene_cache:
+            super().start()
+            return
+        # The simulator's world exists only once it has started, so the process launches from there.
+        Module.start(self)
+        when_scene_modules_started(self, self._launch_on_world, self._fail)
+
+    def _launch_on_world(self, modules: list[Any]) -> None:
+        try:
+            worlds = meeting(SimulatedWorldSpec, modules)
+            if len(worlds) != 1:
+                raise ValueError(f"a native lidar casts one simulator's world, found {len(worlds)}")
+            scene = UsdModel.from_layer(worlds[0].get_world_usd())
+            excluded = self.config.excluded_bodies
+            if self.config.lidar_frame not in excluded:
+                excluded = (*excluded, self.config.lidar_frame)
+                self.config.excluded_bodies = excluded
+            self.config.scene_cache = str(export_scene_cache(scene, excluded))
+            # NativeModule.start would start Module again, so its launch steps run here.
+            self._prepare_native()
+            topics = self._collect_topics()
+            self._launch(self._argv(topics), self._stdin_blob(topics))
+        except Exception as error:
+            self._fail(error)
+
+    def _fail(self, error: BaseException) -> None:
+        logger.error("Native lidar failed to start", error=repr(error), exc_info=True)
+        self._events.publish("module_crashed", error=error)

@@ -25,7 +25,7 @@ use dimos_sim2_world::WorldMirror;
 #[native_config]
 struct Config {
     /// The Airy's own tf frame (not the robot root): what casts the sweep and what the raw cloud is stamped in.
-    frame_id: String,
+    lidar_frame: String,
     /// The world-registered truth cloud's frame; rename for a stack whose world frame is called otherwise (e.g. map).
     world_frame_id: String,
     /// Sweeps a second; the Airy's native rate.
@@ -58,6 +58,8 @@ struct Config {
     sim_step_ns: i64,
     /// Where scene_export.export_scene_cache (Python) wrote this scene's cast geoms.
     scene_cache: String,
+    /// The bodies the scene must leave out (the lidar's housing, its robot's links); a cache exported with others is refused.
+    excluded_bodies: Vec<String>,
 }
 
 #[derive(Module)]
@@ -79,13 +81,19 @@ struct Sim2Lidar {
 impl Sim2Lidar {
     async fn setup(&mut self) {
         match scene_cache::load(&self.config.scene_cache) {
+            Ok(scene) if scene.excluded_bodies != self.config.excluded_bodies => tracing::error!(
+                scene_cache = %self.config.scene_cache,
+                cached = ?scene.excluded_bodies,
+                configured = ?self.config.excluded_bodies,
+                "the scene cache leaves out other bodies than this lidar must, so it casts nothing"
+            ),
             Ok(scene) => self.scene = Some(scene),
             Err(e) => {
                 tracing::error!(scene_cache = %self.config.scene_cache, error = %e, "failed to load the lidar's scene cache")
             }
         }
         let sweep_config = LidarSweepConfig {
-            frame_id: self.config.frame_id.clone(),
+            frame_id: self.config.lidar_frame.clone(),
             world_frame_id: self.config.world_frame_id.clone(),
             scan_hz: self.config.scan_hz,
             motion_hz: self.config.motion_hz,

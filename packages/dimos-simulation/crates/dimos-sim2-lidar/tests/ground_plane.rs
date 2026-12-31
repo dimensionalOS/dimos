@@ -43,6 +43,7 @@ fn ground_plane_scene() -> LoadedScene {
             rounded: Vec::new(),
         },
         scene_revision: 1,
+        excluded_bodies: Vec::new(),
         body_paths: Vec::new(),
         plane_bodies: vec![None],
         rounded_bodies: Vec::new(),
