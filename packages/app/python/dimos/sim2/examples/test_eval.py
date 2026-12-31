@@ -53,8 +53,7 @@ pytestmark = pytest.mark.self_hosted
 _PHYSICS_STEP_NS = SimConfig.model_fields["dt_ns"].default
 # Every action and every settling observation advances simulated time by this much.
 _STEP_NS = 100_000_000
-# A push target lasts a full day, so no host stall can expire it before its physics steps run; the
-# simulator's own command horizon is raised to match, since a command's duration may not exceed it.
+# A day, so no host stall expires a push target; the simulator's command horizon is raised to match.
 _TARGET_LIFETIME_NS = 24 * 60 * 60 * NS_PER_SECOND
 
 
