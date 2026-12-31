@@ -20,7 +20,7 @@ from dataclasses import replace
 from typing import Any
 
 import numpy as np
-from pydantic import Field
+from pydantic import Field, PositiveInt
 
 from dimos.core.coordination.blueprints import Blueprint, autoconnect
 from dimos.core.core import rpc
@@ -87,6 +87,8 @@ class NativeCameraConfig(NativeModuleConfig):
     h264_nvenc_preset: str = "p1"
     h264_low_latency: bool = True
     h264_peak_bitrate_ratio: float = 1.25
+    # Frames that may wait between drawing and encoding; raise it if the encoder stalls.
+    queued_frames: PositiveInt = 8
 
     # Below: staging knobs (stage_usdcam_scene's), read by start() once the simulator's world is up; never sent to Rust.
     usd_frame_id: str = Field(default="", exclude=True)
