@@ -23,7 +23,6 @@ pytest.importorskip("pxr")
 from dimos.core.coordination.module_coordinator import _connect_module_refs
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2._sim2_test_helpers import start_scene
-from dimos.sim2.constants import LAYOUT
 from dimos.sim2.modules.scene import Logistics, SimScene, SimSceneConfig
 from dimos.sim2.scene import SpawnMounts, scene_usd
 from dimos.sim2.test_projection import acquisition
@@ -57,10 +56,8 @@ def test_a_scene_without_viewer_poses_builds_without_a_simulated_world() -> None
     _connect_module_refs(Logistics.blueprint(), Mock())
 
 
-@pytest.mark.parametrize("name", ["desk", "room/desk"])
-def test_scene_object_poses_are_relative_to_a_moved_scene_root(
-    tmp_path: Path, request: pytest.FixtureRequest, name: str
-) -> None:
+@pytest.fixture
+def moved_room(tmp_path: Path) -> type[SimScene]:
     path = tmp_path / "moved.usda"
     path.write_text(_MOVED_ROOM)
 
@@ -71,18 +68,44 @@ def test_scene_object_poses_are_relative_to_a_moved_scene_root(
         config: _RoomConfig
         mounts = SpawnMounts(path)
 
-    room = _Room(object_pose_rate_hz=25)
+    return _Room
+
+
+@pytest.mark.parametrize("name", ["desk", "room/desk"])
+def test_scene_object_poses_are_relative_to_a_moved_scene_root(
+    moved_room: type[SimScene], request: pytest.FixtureRequest, name: str
+) -> None:
+    room = moved_room(object_pose_rate_hz=25)
     request.addfinalizer(room.stop)
     observations, poses = start_scene(room)
     # Physics reports the desk where the USD puts it in the world: 1 m along the root's turned x.
-    sample = acquisition(1.0, {name: (5, 1, 0, 0, 0, 0.70710678, 0.70710678)})
-    if "/" in name:
-        # Without a layout, the entity is the body's full path.
-        sample.cbor_observations = [prop for prop in sample.cbor_observations if prop.key != LAYOUT]
-        sample.cbor_observations_length = len(sample.cbor_observations)
-    observations.publish(sample)
+    desk = (5, 1, 0, 0, 0, 0.70710678, 0.70710678)
+    # Without a layout, the entity is the body's full path.
+    observations.publish(acquisition(1.0, {name: desk}, layout="/" not in name))
     (published,) = poses.sent
     (pose,) = published.transforms
     assert (pose.frame_id, pose.child_frame_id) == ("room", "room/desk")
     assert pose.translation.x == pytest.approx(1) and pose.translation.y == pytest.approx(0)
-    assert pose.rotation.w == pytest.approx(1)
+    assert pose.rotation.w == pytest.approx(1) and pose.ts == pytest.approx(1)
+    # The next sample inside the rate's period is not published again.
+    observations.publish(acquisition(1.01, {name: desk}, layout="/" not in name))
+    assert len(poses.sent) == 1
+
+
+def test_scene_object_poses_leave_out_robots(
+    moved_room: type[SimScene], request: pytest.FixtureRequest
+) -> None:
+    room = moved_room(object_pose_rate_hz=25)
+    request.addfinalizer(room.stop)
+    observations, poses = start_scene(room)
+    observations.publish(acquisition(1.0, {"desk": (5, 1, 0, 0, 0, 0, 1)}, robots=["desk"]))
+    assert poses.sent == []
+
+
+def test_a_scene_reading_the_world_needs_a_simulated_world(
+    moved_room: type[SimScene], request: pytest.FixtureRequest
+) -> None:
+    room = moved_room(object_pose_rate_hz=25)
+    request.addfinalizer(room.stop)
+    with pytest.raises(ValueError, match="needs a simulated world"):
+        room.mirror_world()
