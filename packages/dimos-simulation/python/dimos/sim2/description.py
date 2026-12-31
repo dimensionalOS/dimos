@@ -194,6 +194,25 @@ def _scene_gravity(scene: UsdModel) -> tuple[NDArray[np.float64], float]:
     return _gravity(pxr, stage, *_authored_gravity(physics_scene))
 
 
+def sensor_gravity(
+    sensor: UsdModel, frame: str, scene: Callable[[], UsdModel]
+) -> tuple[float, float, float]:
+    """The gravity a sensor believes in, in m/s²: the physics:gravityDirection and physics:gravityMagnitude authored on its prim ``frame`` (if it has one), each defaulting to the scene's (so authoring one models a miscalibrated sensor)."""
+    pxr = load_pxr()
+    root = sensor.source_path.parent if sensor.source_path else None
+    stage = pxr.Usd.Stage.Open(layer_from(pxr, sensor.usd, "sensor gravity", root))
+    prim = next((each for each in stage.Traverse() if frame_path(each) == frame), None)
+    direction, magnitude = (None, None) if prim is None else _authored_gravity(prim)
+    if direction is not None and magnitude is not None:
+        unit, meters = _gravity(pxr, stage, direction, magnitude)
+    else:
+        world_direction, world_meters = _scene_gravity(scene())
+        unit = world_direction if direction is None else _unit(direction)
+        meters = world_meters if magnitude is None else _meters(pxr, stage, magnitude)
+    x, y, z = unit * meters
+    return float(x), float(y), float(z)
+
+
 def _authored_gravity(prim: Any) -> tuple[tuple[float, ...] | None, float | None]:
     """A prim's authored physics:gravityDirection (nonzero) and physics:gravityMagnitude (nonnegative), None where unset or a UsdPhysics default."""
     direction_attr = prim.GetAttribute("physics:gravityDirection")
