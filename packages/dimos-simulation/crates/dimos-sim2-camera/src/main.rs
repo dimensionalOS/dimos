@@ -72,6 +72,8 @@ struct Config {
     /// Each frame's packet sent as it is encoded; turn it off to let the encoder hold frames back for smaller packets, at more latency.
     h264_low_latency: bool,
     h264_peak_bitrate_ratio: f64,
+    /// Frames that may wait between drawing and encoding; raise it if the encoder stalls.
+    queued_frames: i64,
 }
 
 /// What the render worker hands back to the async side to publish.
@@ -125,7 +127,9 @@ impl Sim2Camera {
         self.shared = Some(shared.clone());
         let (wake_tx, wake_rx) = std::sync::mpsc::sync_channel::<()>(1);
         self.wake = Some(wake_tx);
-        let (results_tx, mut results_rx) = tokio::sync::mpsc::channel::<Produced>(8);
+        let queued = usize::try_from(self.config.queued_frames)
+            .expect("config validated queued_frames > 0");
+        let (results_tx, mut results_rx) = tokio::sync::mpsc::channel::<Produced>(queued);
         let config = clone_config(&self.config);
         self.worker = Some(std::thread::spawn(move || {
             if let Err(error) = render_worker(config, shared, wake_rx, results_tx.clone()) {
@@ -220,6 +224,7 @@ fn clone_config(config: &Config) -> Config {
         h264_nvenc_preset: config.h264_nvenc_preset.clone(),
         h264_low_latency: config.h264_low_latency,
         h264_peak_bitrate_ratio: config.h264_peak_bitrate_ratio,
+        queued_frames: config.queued_frames,
     }
 }
 
