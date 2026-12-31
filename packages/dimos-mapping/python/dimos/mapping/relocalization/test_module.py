@@ -228,7 +228,7 @@ def test_the_match_runs_on_the_latest_window_of_scans_once_the_last_match_ends(i
 
     scan(0)  # below min_frames
     scan(1)
-    busy.wait(5.0)
+    busy.wait()
     for i in range(2, 5):
         scan(i)
     release.set()
