@@ -38,7 +38,6 @@ dependencies = [
     "av>=16.1", # also the H264 video of the Go2 over DDS (go2/dds/video.py)
     "bleak>=3.0.2", # the Wi-Fi setup of a Go2 over Bluetooth (go2/cli/ble.py)
     "cryptography>=46.0.5", # go2/cli/ble.py
-    "lcm",
     "numpy",
     # The markers of dimos-core.
     "open3d-unofficial-arm; platform_system == 'Linux' and platform_machine == 'aarch64' and python_version < '3.13'",
@@ -59,12 +58,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The G1 and the Go2 over DDS with the SDK of Unitree. cyclonedds has no wheel for every
-# Python and then builds against the CycloneDDS C library.
+# The Unitree SDK for the G1 and Go2 over DDS. Linux arm64 needs a CycloneDDS source build.
 dds = [
     # 1.0.4 is the first release whose messages match the robots' under cyclonedds 11.
     "unitree-sdk2py-dimos>=1.0.4",
-    "cyclonedds>=11.1.0",
+    "cyclonedds>=11.1.1",
 ]
 # The whole-body policy of the G1 (control/tasks/g1_groot_wbc_task) and the learned gaits of
 # the simulated Go2 (simulation/go2_sim). Not a requirement: onnxruntime and onnxruntime-gpu

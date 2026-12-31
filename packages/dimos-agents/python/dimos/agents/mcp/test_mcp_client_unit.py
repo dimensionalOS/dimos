@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from queue import Empty
 from threading import Event, RLock, Thread
@@ -26,11 +27,14 @@ from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.messages.base import BaseMessage
 import pytest
+from pytest_mock import MockerFixture
 import requests
 
 from dimos.agents.agent import Agent, _append_image_to_history
 from dimos.agents.mcp.constants import TOOL_ORIGIN_KEY, TURN_FAILED_KEY
 from dimos.agents.testing.mock_model import MockModel
+from dimos.core.module_events import ModuleEvent, ModuleEventPublisher
+from dimos.core.rpc_client import RPCClient
 from dimos.utils.testing.waiting import wait_until
 
 
@@ -133,7 +137,7 @@ def test_agent_without_an_mcp_server_runs_with_no_tools() -> None:
             patch("langchain.agents.create_agent") as create,
             patch("dimos.agents.agent.init_model"),
         ):
-            client.on_system_modules_ready([])
+            client._refresh_tools()
         assert create.call_args.kwargs["tools"] == []
     finally:
         client.stop()
@@ -144,10 +148,110 @@ def mcp_client() -> Agent:
     """Build an Agent wired to a mock requests session."""
     client = Agent(mcp_server_url="http://localhost:9990/mcp")
     client._http_client = _mock_session(_mock_payload)
+    # As once it has its tools, so that a turn does not wait for them.
+    client._tools_bound.set()
     try:
         yield client
     finally:
         client.stop()
+
+
+@pytest.fixture
+def remote_server() -> Iterator[RPCClient]:
+    """A reference to an McpServer that runs under another coordinator."""
+    server = RPCClient(None, None, "runs/r/hosts/b/modules/mcpserver", ["mcp_url"])
+    yield server
+    server.stop_rpc_client()
+
+
+def test_the_agent_gets_its_tools_when_a_server_under_another_coordinator_is_ready(
+    remote_server: RPCClient, mocker: MockerFixture
+) -> None:
+    client = Agent(rpc_name="runs/r/hosts/a/modules/agent")
+    client._mcp_server = remote_server
+    refreshed = Event()
+    mocker.patch.object(client.human_input, "subscribe")
+    mocker.patch.object(client, "_rebuild_agent")
+    mocker.patch.object(client, "_refresh_tools", side_effect=refreshed.set)
+    server = ModuleEventPublisher("McpServer", remote_server.remote_name, ["mcp_url"])
+    try:
+        client.start()
+        asked_before_the_server_was_ready = refreshed.is_set()
+
+        server.publish("module_started")
+        server.publish("module_ready")
+
+        assert refreshed.wait(10)
+    finally:
+        server.close()
+        client.stop()
+    assert asked_before_the_server_was_ready is False
+
+
+def test_a_configured_server_is_asked_for_its_tools_at_start(
+    mcp_client: Agent, remote_server: RPCClient, mocker: MockerFixture
+) -> None:
+    mcp_client._mcp_server = remote_server
+    mocker.patch.object(mcp_client.human_input, "subscribe")
+    refresh = mocker.patch.object(mcp_client, "_refresh_tools")
+
+    mcp_client.start()
+
+    refresh.assert_called_once_with()
+
+
+def test_stop_interrupts_mcp_discovery(mcp_client: Agent, mocker: MockerFixture) -> None:
+    retrying = Event()
+    wait = mcp_client._stop_event.wait
+
+    def retry(timeout: float) -> bool:
+        # Hold the first retry until stop signals, regardless of scheduler delay.
+        retrying.set()
+        assert wait(10)
+        return True
+
+    mocker.patch.object(mcp_client._stop_event, "wait", side_effect=retry)
+    request = mocker.patch.object(mcp_client, "_mcp_request", side_effect=requests.ConnectionError)
+    rebuild = mocker.patch.object(mcp_client, "_rebuild_agent")
+    start = mocker.patch.object(mcp_client._thread, "start")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        ready = pool.submit(mcp_client._refresh_tools)
+        try:
+            assert retrying.wait(5)
+        finally:
+            mcp_client.stop()
+        ready.result(timeout=5)
+    request.assert_called_once_with("initialize")
+    rebuild.assert_not_called()
+    start.assert_not_called()
+
+
+def test_stop_releases_the_tools_refresh_during_a_slow_tools_list(
+    mcp_client: Agent, mocker: MockerFixture
+) -> None:
+    listing, resume, finished = Event(), Event(), Event()
+    post = mcp_client._http_client.post
+
+    def slow_post(url: str, *, json: dict[str, Any], timeout: float) -> requests.Response:
+        if json["method"] == "tools/list":
+            listing.set()
+            assert resume.wait(10)
+            finished.set()
+        return post(url, json=json, timeout=timeout)
+
+    requests_sent = mocker.patch.object(mcp_client._http_client, "post", side_effect=slow_post)
+    rebuild = mocker.patch.object(mcp_client, "_rebuild_agent")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        ready = pool.submit(mcp_client._refresh_tools)
+        try:
+            assert listing.wait(5)
+            mcp_client.stop()
+            ready.result(timeout=5)
+            assert requests_sent.call_args.kwargs["timeout"] == 120.0
+            rebuild.assert_not_called()
+        finally:
+            resume.set()
+        assert finished.wait(5)
 
 
 def test_fetch_tools_from_mcp_server(mcp_client: Agent) -> None:
@@ -218,6 +322,25 @@ def test_image_result_follows_as_a_tool_tagged_user_turn(mcp_client: Agent) -> N
         {"type": "text", "text": f"This is the artefact for the 'greet' tool with UUID:={uuid_}."},
         image,
     ]
+
+
+def test_mcp_image_block_becomes_an_image_url_for_the_model(mcp_client: Agent) -> None:
+    image = {"type": "image", "data": "AAAA", "mimeType": "image/jpeg"}
+
+    def image_payload(body: dict[str, object]) -> dict[str, object]:
+        if body["method"] != "tools/call":
+            return _mock_payload(body)
+        return {"jsonrpc": "2.0", "id": body["id"], "result": {"content": [image]}}
+
+    mcp_client._http_client = _mock_session(image_payload)
+    greet_tool = next(t for t in mcp_client._fetch_tools() if t.name == "greet")
+    greet_tool.func(name="Alice")
+    msg: BaseMessage = mcp_client._artifacts.pop()
+    assert isinstance(msg, HumanMessage)
+    assert msg.content[1] == {
+        "type": "image_url",
+        "image_url": {"url": "data:image/jpeg;base64,AAAA"},
+    }
 
 
 def test_mcp_request_error_propagation(mcp_client: Agent) -> None:
@@ -326,7 +449,7 @@ def configured_mcp_client(mcp_client: Agent, monkeypatch: pytest.MonkeyPatch) ->
     return mcp_client
 
 
-def test_on_system_modules_ready_uses_responses_api_model(
+def test_refresh_tools_uses_responses_api_model(
     configured_mcp_client: Agent, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Production agents use the Responses API required for Luna tool calls."""
@@ -336,7 +459,7 @@ def test_on_system_modules_ready_uses_responses_api_model(
     configured_mcp_client.config.model = "gpt-5.6-luna"
 
     with patch("langchain.agents.create_agent") as create_agent:
-        configured_mcp_client.on_system_modules_ready([])
+        configured_mcp_client._refresh_tools()
 
     model = create_agent.call_args.kwargs["model"]
     assert isinstance(model, ChatOpenAI)
@@ -346,7 +469,7 @@ def test_on_system_modules_ready_uses_responses_api_model(
 
 
 @pytest.mark.parametrize("model_name", ["gpt-4o", "ollama:qwen3:8b", "huggingface:Qwen/Qwen3-8B"])
-def test_on_system_modules_ready_resolves_non_reasoning_models(
+def test_refresh_tools_resolves_non_reasoning_models(
     configured_mcp_client: Agent, model_name: str
 ) -> None:
     """Models without Responses reasoning support use provider resolution."""
@@ -357,7 +480,7 @@ def test_on_system_modules_ready_resolves_non_reasoning_models(
         patch("langchain.agents.create_agent"),
         patch("langchain.chat_models.init_chat_model", return_value=resolved_model) as init,
     ):
-        configured_mcp_client.on_system_modules_ready([])
+        configured_mcp_client._refresh_tools()
 
     init.assert_called_once_with(model=model_name)
 
@@ -378,7 +501,7 @@ def test_the_run_log_names_the_model_backend_and_trace_dir(
         patch("dimos.agents.agent.init_model", return_value=ChatOllama()),
         patch("dimos.agents.agent.logger") as logger,
     ):
-        configured_mcp_client.on_system_modules_ready([])
+        configured_mcp_client._refresh_tools()
 
     logger.info.assert_called_once_with(
         "Agent model ready.",
@@ -404,7 +527,7 @@ def test_set_trace_dir_rebuilds_the_model_with_capture(
         configured_mcp_client.set_trace_dir("/eval/case/raw")  # no agent yet: stored only
         assert init.call_count == 0
 
-        configured_mcp_client.on_system_modules_ready([])
+        configured_mcp_client._refresh_tools()
         assert init.call_args.kwargs["trace_dir"] == Path("/eval/case/raw")
 
         configured_mcp_client.set_trace_dir(None)
@@ -592,6 +715,36 @@ def test_infer_raises_when_its_turn_fails(
 def test_infer_needs_the_model_to_be_built(mcp_client: Agent) -> None:
     with pytest.raises(RuntimeError, match="not running"):
         mcp_client.infer(HumanMessage("too early"))
+
+
+def test_infer_needs_the_tools_of_the_blueprints_server(
+    remote_server: RPCClient, mocker: MockerFixture
+) -> None:
+    client = Agent(rpc_name="runs/r/hosts/a/modules/agent")
+    client._mcp_server = remote_server
+    graph = _AnswersGraph()
+    mocker.patch.object(client.human_input, "subscribe")
+    mocker.patch.object(
+        client, "_rebuild_agent", side_effect=lambda: setattr(client, "_state_graph", graph)
+    )
+    mocker.patch.object(client, "_server_url", return_value="http://localhost:9990/mcp")
+    mocker.patch.object(client, "_fetch_tools", return_value=[])
+    mocker.patch("dimos.agents.agent._TOOLS_TIMEOUT_S", 0.0)
+    try:
+        client.start()
+        # The model is built, and the server has yet to say that it is ready.
+        with pytest.raises(RuntimeError, match="not running"):
+            client.infer(HumanMessage("too early"))
+        turns_before_the_tools = graph.turns
+
+        client._on_mcp_server_event(
+            ModuleEvent("module_ready", "McpServer", remote_server.remote_name, 0)
+        )
+
+        assert client.infer(HumanMessage("with the tools")).text == "turn 1"
+    finally:
+        client.stop()
+    assert turns_before_the_tools == 0
 
 
 class _EchoGraph:

@@ -62,6 +62,7 @@ module = [
     "lerobot.policies.pretrained",
     "lerobot.policies.utils",
     "lerobot.processor",
+    "lerobot.scripts.lerobot_train",
     "lerobot.types",
     "lerobot.utils.import_utils",
     "lerobot.utils.feature_utils",
