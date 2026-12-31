@@ -1,0 +1,11 @@
+package world_msgs;
+
+// One property of an entity, named by key, with one CBOR item as its value.
+struct CborObservation {
+    // The entity it describes; 0 is the world
+    int64_t entity_id;
+    // Which property, which also says how value is laid out
+    string key;
+    int32_t value_length;
+    byte value[value_length];
+}
