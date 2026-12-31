@@ -157,8 +157,6 @@ def test_an_offline_world_opened_by_a_relative_path_keeps_its_referenced_geometr
     (tmp_path / "elsewhere").mkdir()
     monkeypatch.chdir(tmp_path / "elsewhere")
     backend = MujocoBackend()
-    # Measuring the crate's contacts takes the path that caches a rewritten copy of the scene.
-    backend.configure_mounts([], {"*": 10})
     backend.load(UsdModel.from_file("../scenes/room.usda"), 2_000_000)
     assert backend.model.ngeom >= 1
 
