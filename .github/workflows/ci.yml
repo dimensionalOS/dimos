@@ -639,7 +639,9 @@ jobs:
         run: |
           uv sync --frozen --package "$PACKAGE" --extra sim2 --python 3.12
           uv export --frozen --only-group test-tools --no-emit-workspace --no-hashes | uv pip install -r -
-          .venv/bin/python -m pytest "packages/$PACKAGE/python/dimos/sim2" --cov="packages/$PACKAGE" --cov-report=xml --error-for-skips
+          # The app's Sim2 tests (an eval on a MuJoCo world) need only its evals beside dimos-simulation, not its dependencies.
+          uv pip install --no-deps -e packages/app/python
+          .venv/bin/python -m pytest "packages/$PACKAGE/python/dimos/sim2" packages/app/python/dimos/sim2 --cov="packages/$PACKAGE" --cov=packages/app/python/dimos/sim2 --cov-report=xml --error-for-skips
       - name: Upload Sim2 coverage
         # The tests jobs run Python 3.14 and skip these tests, so this is their only coverage.
         if: matrix.package == 'dimos-simulation'
