@@ -375,6 +375,9 @@ class SimModule(Module):
                     self._set_status(real_time_factor=factor)
                     if factor < 0.9:
                         self._warn("Simulation is running below real time", real_time_factor=factor)
+                        # A sustained lag must not starve staleness-checked readers forever.
+                        resync = time.time_ns() // self.config.dt_ns * self.config.dt_ns
+                        self._time_ns = max(self._time_ns, resync)
                     report_at, report_time_ns = now, self._time_ns
                 if self.config.pace_to_wall_time:
                     deadline += step_s
