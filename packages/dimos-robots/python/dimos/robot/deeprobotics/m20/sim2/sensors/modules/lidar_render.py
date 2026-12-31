@@ -22,6 +22,8 @@ from dimos.sim2.sensors.lidar.modules.render_module import LidarRenderConfig, Li
 class M20LidarRenderConfig(LidarRenderConfig):
     # The Airys need a native ray scene: auto picks the GPU, then Embree, then MuJoCo.
     lidar_backend: Literal["auto", "mujoco", "embree", "gpu"] = "auto"
+    # The scene AicLoop serves by default builds only colliders, with no optical surfaces to cast on instead.
+    collider_cast: bool = True
 
 
 class M20LidarRenderModule(LidarRenderModule):

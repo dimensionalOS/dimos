@@ -41,7 +41,7 @@ from dimos.robot.deeprobotics.m20.sim2.scenes.aic_locations import (
     load_aic_locations,
 )
 from dimos.robot.deeprobotics.m20.sim2.scenes.modules.aic_loop import (
-    AIC_LOOP_DIR,
+    AIC_LOOP_COLLIDERS_ONLY_DIR,
     AIC_WALK,
     AIRY_DIM_RANGE_M,
 )
@@ -49,14 +49,15 @@ from dimos.robot.deeprobotics.m20.sim2.scenes.simplify import SCENE
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
 from dimos.simulation.m20_sim.world import STAND_HEIGHT as M20_STAND_HEIGHT
 from dimos.simulation.sensors.airy.pattern import AZIMUTH_STEPS, BEAMS, AiryPattern
+from dimos.simulation.sim_world.body import COLLISION_GROUP
 from dimos.utils.data import get_data, get_generated_data_dir
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
 AIC_MAP_NAME = "aic_loop1"
-# Named after the scene's versioned folder, so a rebuilt scene of a new version needs its own premap.
-AIC_PREMAP = f"{AIC_LOOP_DIR}_premap.db"
+# Named after the scene's versioned folder, so a rebuilt scene of a new version needs its own premap: the colliders AicLoop and the default lidar now serve.
+AIC_PREMAP = f"{AIC_LOOP_COLLIDERS_ONLY_DIR}_premap.db"
 # The files SQLite keeps beside a database, named by appending these to its path.
 SQLITE_SIDECARS = ("-wal", "-shm", "-journal")
 
@@ -177,11 +178,12 @@ def build_aic_premap(
     out: Path,
     locations: dict[str, Location],
     mapping: MappingConfig | None = None,
+    cast_group: int = COLLISION_GROUP,
 ) -> dict[str, int]:
-    """Map ``scene`` from the walk in ``trajectory`` into a new premap at ``out``, with ``locations`` as its named locations."""
+    """Map ``scene`` from the walk in ``trajectory`` into a new premap at ``out``, with ``locations`` as its named locations. ``cast_group`` must match what the live lidar casts on, or relocalization sees a map of surfaces it cannot hit."""
     mapping = mapping or MappingConfig()
     caster = RaySceneRaycaster()
-    caster.load(UsdModel.from_file(scene))
+    caster.load(UsdModel.from_file(scene), cast_group=cast_group)
     viewpoints = walk_viewpoints(trajectory, mapping, caster)
     points = map_scene(caster, viewpoints, mapping)
     write_premap(out, points, locations)
@@ -205,7 +207,7 @@ def main() -> None:
     )
     args = parser.parse_args()
     out = args.out or get_generated_data_dir(AIC_PREMAP)
-    scene = get_generated_data_dir(AIC_LOOP_DIR) / SCENE
+    scene = get_generated_data_dir(AIC_LOOP_COLLIDERS_ONLY_DIR) / SCENE
     logger.info(
         "AIC premap built",
         out=str(out),
