@@ -37,3 +37,7 @@ WORLD_ID = 0
 WORLD_PATH = "world"
 # Earth's standard gravity in world axes (z up), m/s².
 STANDARD_GRAVITY = (0.0, 0.0, -9.81)
+# MuJoCo's quaternions are wxyz; a WorldState row's are xyzw.
+XYZW_FROM_WXYZ = [1, 2, 3, 0]
+# mj_objectVelocity and mj_objectAcceleration give angular then linear; a WorldState row has linear then angular.
+LINEAR_THEN_ANGULAR = [3, 4, 5, 0, 1, 2]
