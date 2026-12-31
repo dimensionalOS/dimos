@@ -31,6 +31,8 @@ from types import ModuleType
 import urllib.request
 
 from dimos.constants import DIMOS_PROJECT_ROOT, IS_CHECKOUT
+from dimos.core.global_config import global_config
+from dimos.core.native_module import skip_build
 from dimos.utils.data import get_generated_data_dir, get_project_root
 
 CRATE = DIMOS_PROJECT_ROOT / "packages/dimos-simulation/crates/dimos-sim2-ray-scene"
@@ -80,6 +82,9 @@ def nix_build(crate: Path, name: str) -> Path:
     """Crate ``crate``'s library ``name``, checked against the current checkout by nix."""
     # nix names the link to a derivation's lib output result-lib.
     out = crate / "result-lib"
+    library = next((out / "lib").glob(f"lib{name}.*"), None)
+    if library is not None and skip_build(library, build_native=global_config.build_native):
+        return library
     native = get_project_root() / "native" / "rust"
     build = ["nix", "build", "-L", "-f", str(native), f"{crate.name}.lib"]
     subprocess.run([*build, "--out-link", str(crate / "result")], check=True)
@@ -87,9 +92,11 @@ def nix_build(crate: Path, name: str) -> Path:
 
 
 def _cargo_build() -> Path:
-    embree = _embree_linux()
     target = get_generated_data_dir("sim2/ray_scene_target")
     library = target / "release" / f"lib{NAME}.so"
+    if skip_build(library, build_native=global_config.build_native):
+        return library
+    embree = _embree_linux()
     cargo = ["cargo", "rustc", "--lib", "--release", "-p", CRATE.name, "--features", "python"]
     link = ["-L", str(embree), "-C", f"link-arg=-Wl,-rpath,{embree}"]
     build = [*cargo, "--target-dir", str(target), "--", *link]
