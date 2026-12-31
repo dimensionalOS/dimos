@@ -1240,11 +1240,13 @@ def _deploy_all_modules(
         module_specs.append((bp.module, gc, {**kwargs, "deployed_modules": deployed_modules}))
         deployed_atoms[bp.name] = dataclasses.replace(bp, kwargs=dict(kwargs))
 
-    # Checks see every config field, defaults included, not just the ones someone set.
-    atoms = [
-        dataclasses.replace(atom, kwargs={**config_defaults(atom.module), **atom.kwargs})
-        for atom in [*module_coordinator._deployed_atoms.values(), *deployed_atoms.values()]
-    ]
+    # Every config field's default, resolved concurrently: a default_factory can be slow (a scene's assets).
+    def _with_defaults(atom: BlueprintAtom) -> BlueprintAtom:
+        return dataclasses.replace(atom, kwargs={**config_defaults(atom.module), **atom.kwargs})
+
+    atoms = safe_thread_map(
+        [*module_coordinator._deployed_atoms.values(), *deployed_atoms.values()], _with_defaults
+    )
     # Every base's own check (so mixins each keep theirs), and each distinct function once.
     checkers = list(
         dict.fromkeys(
