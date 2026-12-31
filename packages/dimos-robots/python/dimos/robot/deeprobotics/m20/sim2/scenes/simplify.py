@@ -320,6 +320,55 @@ def _merge_visuals(stage: Usd.Stage, root: Sdf.Path, cell_m: float) -> int:
     return len(groups)
 
 
+def _drop_class_templates(stage: Usd.Stage) -> int:
+    """Remove every USD ``class`` prim (and everything under it): an asset-template library a scene's instances ``inherits`` from, which ``Usd.Stage.Flatten()`` bakes onto each instance but still writes out verbatim alongside them. Invisible to a plain traversal (``class`` makes a prim and its subtree abstract), so cheap scenes of a few hundred shapes can carry the whole unused library (every car, tree and hydrant's full source mesh) if nothing removes it. Returns how many template roots were removed."""
+    roots: list[Sdf.Path] = []
+
+    def scan(prim: Usd.Prim) -> None:
+        if prim.IsAbstract():
+            roots.append(prim.GetPath())
+            return
+        for child in prim.GetFilteredChildren(Usd.PrimAllPrimsPredicate):
+            scan(child)
+
+    scan(stage.GetPseudoRoot())
+    with Sdf.ChangeBlock():
+        for path in roots:
+            stage.RemovePrim(path)
+    return len(roots)
+
+
+def _is_empty_group(prim: Any) -> bool:
+    """Whether ``prim`` is an Xform or Scope with no children left and nothing authored of its own but where it sits and (if it once instanced a dropped visual) how that visual was tinted: the object hierarchy a dropped visual or a moved collider left behind, safe to drop. ``purpose``/``visibility``/``proxyPrim`` are every Imageable's built-ins (present, Imageable's schema default, on any prim of the type whether or not anyone set them), so only an authored value on one counts as content; a primvar is shading data, meaningless once its geometry is gone."""
+    # an untyped prim (bare "def") is as much a plain group as an Xform or a Scope.
+    if prim.GetChildren() or prim.GetTypeName() not in ("", "Xform", "Scope"):
+        return False
+    for name in prim.GetPropertyNames():
+        if name.startswith("xformOp") or name.startswith("primvars:"):
+            continue
+        attribute = prim.GetAttribute(name)
+        if attribute and attribute.HasAuthoredValue():
+            return False
+    return True
+
+
+def _prune_empty_groups(stage: Usd.Stage, root: Sdf.Path) -> int:
+    """Remove every empty group under ``root`` (not ``root`` itself), bottom-up until none are left (a parent left empty by this round's removals is next round's); returns how many."""
+    removed = 0
+    while True:
+        empties = [
+            prim.GetPath()
+            for prim in stage.Traverse()
+            if prim.GetPath() != root and _is_empty_group(prim)
+        ]
+        if not empties:
+            return removed
+        with Sdf.ChangeBlock():
+            for path in empties:
+                stage.RemovePrim(path)
+        removed += len(empties)
+
+
 def _drop_non_colliders(stage: Usd.Stage, holder: Sdf.Path) -> int:
     """Remove every Gprim outside ``holder`` (MuJoCo and a collider raycaster need nothing else); returns how many."""
     dropped = [
@@ -464,6 +513,7 @@ def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, in
 
     logger.info("scene crop chosen", **counts, crossing_edge=len(clip))
     flat = Usd.Stage.Open(original.Flatten())
+    counts["dropped_templates"] = _drop_class_templates(flat)
     with Sdf.ChangeBlock():
         for path in remove:
             flat.RemovePrim(path)
@@ -573,6 +623,7 @@ def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, in
         owner = flat.GetRootLayer().GetPrimAtPath(path.GetPrimPath())
         owner.RemoveProperty(owner.properties[path.name])
     flat.RemovePrim(how.spawns_root)
+    counts["pruned_groups"] = _prune_empty_groups(flat, root.GetPath())
     out.mkdir(parents=True, exist_ok=True)
     flat.GetRootLayer().Export(str(out / GEOMETRY))
     _write_skeleton(out, root.GetPath(), how)
