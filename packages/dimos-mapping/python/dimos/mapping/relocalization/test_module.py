@@ -200,13 +200,6 @@ def immediate_handoff(monkeypatch):
     monkeypatch.setattr(reactive, "get_scheduler", ImmediateScheduler)
 
 
-def wait_for(condition, timeout=5.0):
-    deadline = time.monotonic() + timeout
-    while not condition():
-        assert time.monotonic() < deadline, "timed out"
-        time.sleep(0.001)
-
-
 def test_the_match_runs_on_the_latest_window_of_scans_once_the_last_match_ends(immediate_handoff):
     """A match sees the last `max_frames` scans; windows that land while it runs are dropped but the latest."""
     import threading
@@ -219,11 +212,14 @@ def test_the_match_runs_on_the_latest_window_of_scans_once_the_last_match_ends(i
     cfg = MID360.model_copy(update={"min_frames": 2, "max_frames": 3})
     scans = Subject()
     matched, busy, release = [], threading.Event(), threading.Event()
+    matched_enough = threading.Event()
 
     def match(cloud):
         busy.set()
         release.wait()
         matched.append(cloud)
+        if len(matched) == 2:
+            matched_enough.set()
 
     disposable = window(scans, cfg).subscribe(match)
 
@@ -236,7 +232,7 @@ def test_the_match_runs_on_the_latest_window_of_scans_once_the_last_match_ends(i
     for i in range(2, 5):
         scan(i)
     release.set()
-    wait_for(lambda: len(matched) == 2)
+    matched_enough.wait()
     disposable.dispose()
     # The second match holds the *last* three scans; the windows at 2 and 3 never ran.
     assert [sorted(set(c.points_f32()[:, 0])) for c in matched] == [[0.0, 1.0], [2.0, 3.0, 4.0]]
@@ -250,6 +246,7 @@ def test_continuous_matching_starts_on_the_latest_live_map_as_the_last_attempt_e
     from reactivex import Subject
 
     seen, busy, release = [], threading.Event(), threading.Event()
+    seen_enough = threading.Event()
 
     class FakeRelocalizer:
         def __init__(self, *_):
@@ -257,6 +254,8 @@ def test_continuous_matching_starts_on_the_latest_live_map_as_the_last_attempt_e
 
         def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None):
             seen.append(len(cloud.points))
+            if len(seen) == 2:
+                seen_enough.set()
             busy.set()
             release.wait()
             return SimpleNamespace(fix=None, result=SimpleNamespace(fitness=0.1))
@@ -274,6 +273,17 @@ def test_continuous_matching_starts_on_the_latest_live_map_as_the_last_attempt_e
     m._premap_ready.set()  # start() never ran; a direct _start_matching() needs this itself
     m._start_matching()
 
+    # Hook the point m.live actually grows at, rather than polling its length.
+    live_grown = threading.Event()
+    real_add = m.live.add
+
+    def add_and_signal(points):
+        real_add(points)
+        if len(m.live) == 4:
+            live_grown.set()
+
+    m.live.add = add_and_signal
+
     # Each local map holds the ones before it, as the ray tracer's window does
     def send(n):
         local_maps.on_next(local_map([[i, 0, 0] for i in range(1, n + 1)]))
@@ -282,9 +292,9 @@ def test_continuous_matching_starts_on_the_latest_live_map_as_the_last_attempt_e
     busy.wait()
     for n in (2, 3, 4):
         send(n)
-    wait_for(lambda: len(m.live) == 4)
+    live_grown.wait()
     release.set()
-    wait_for(lambda: len(seen) == 2)
+    seen_enough.wait()
     # One attempt on the first map, then one on the latest, none for those between
     assert seen == [1, 4]
 
@@ -299,6 +309,7 @@ def test_continuous_lidar_matches_the_latest_window_of_placed_scans(
     from dimos.mapping.relocalization.cloud_relocalizer import MID360
 
     seen, busy, release = [], threading.Event(), threading.Event()
+    seen_enough = threading.Event()
 
     class FakeRelocalizer:
         def __init__(self, *_):
@@ -306,6 +317,8 @@ def test_continuous_lidar_matches_the_latest_window_of_placed_scans(
 
         def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None):
             seen.append(sorted(np.asarray(cloud.points)[:, 0].round(2).tolist()))
+            if len(seen) == 2:
+                seen_enough.set()
             busy.set()
             release.wait()
             return SimpleNamespace(fix=None, result=SimpleNamespace(fitness=0.1))
@@ -342,7 +355,7 @@ def test_continuous_lidar_matches_the_latest_window_of_placed_scans(
     for x in (3, 4, 5):
         send(x)
     release.set()
-    wait_for(lambda: len(seen) == 2)
+    seen_enough.wait()
     # Scans placed 1 m along by odometry; the second match takes only the latest window
     assert seen == [[2.0, 3.0], [5.0, 6.0]]
 
