@@ -26,7 +26,7 @@ from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.measurement import public_measurement
 from dimos.sim2.sensors.sampling import Acquisition
-from dimos.sim2.state import joint_names, joint_rows
+from dimos.sim2.state import joint_names, joint_rows, measured_ns
 
 # The encoders' child of a seed's noise streams, so an IMU with the same seed draws other noise (its own is the root stream).
 NOISE_STREAM = (1,)
@@ -74,10 +74,10 @@ class SimJointEncoderModule(Module):
 
     def measure(self, truth: WorldState) -> JointState | None:
         sensor = self.config.sensor
-        acquisition = (truth.header.source_id, truth.header.time_ns)
+        acquisition = (truth.sequence, measured_ns(truth))
         if self._last is not None and acquisition == self._last_acquisition:
             return self._last
-        if not self._sampling.due(truth.header):
+        if not self._sampling.due(truth):
             return None
         paths, rows = joint_names(truth), joint_rows(truth)
         names = paths if sensor.joints is None else sensor.joints
@@ -87,7 +87,7 @@ class SimJointEncoderModule(Module):
             else [paths.index(name) for name in names]
         )
         position = rows[indices, 0] + sensor.offset
-        seed = np.random.SeedSequence([sensor.seed, truth.header.time_ns], spawn_key=NOISE_STREAM)
+        seed = np.random.SeedSequence([sensor.seed, measured_ns(truth)], spawn_key=NOISE_STREAM)
         rng = np.random.default_rng(seed)
         position += rng.normal(0, sensor.noise_std, len(indices))
         if sensor.resolution:
@@ -98,7 +98,7 @@ class SimJointEncoderModule(Module):
             position=position.tolist(),
             velocity=rows[indices, 1].tolist(),
             effort=[],
-            ts=truth.header.time_ns / 1e9,
+            ts=measured_ns(truth) / 1e9,
         )
         self._last = sample
         self._last_acquisition = acquisition
