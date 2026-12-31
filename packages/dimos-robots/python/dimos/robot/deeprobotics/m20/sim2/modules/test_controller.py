@@ -43,7 +43,7 @@ from dimos.sim2.state import (
     JOINT_WIDTH,
     ORIENTATION,
     POSITION,
-    entity_ids,
+    entity_paths,
     hashed_id,
     measured_ns,
     named_world_state,
@@ -335,7 +335,7 @@ def test_no_step_before_any_reading(twin):
 def test_fresh_readings_step_onto_the_world_joints(twin):
     sample = readings(twin, NOW - 10_000_000)
     action = twin.act(NOW)
-    ids = entity_ids(sample)
+    ids = {path: entity for entity, path in entity_paths(sample).items()}
     assert [row.joint_id for row in action.joint_commands] == [ids[name] for name in WORLD_JOINTS]
     # applied from the readings' stamp, valid for its TTL past now
     assert abs(action.apply_at_ns - (NOW - 10_000_000)) < 1_000

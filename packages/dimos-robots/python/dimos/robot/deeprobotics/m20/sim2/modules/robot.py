@@ -30,7 +30,6 @@ from dimos.core.core import rpc
 from dimos.hardware.hardware_module import HardwareModuleConfig, Mounts
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.deeprobotics.m20 import constants
-from dimos.robot.deeprobotics.m20.camera import M20CameraRelayConfig
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.simulation.m20_sim.world import STAND_HEIGHT as M20_STAND_HEIGHT
@@ -40,19 +39,12 @@ from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 # The real M20's USD, which its controller serves.
 M20_USD = Path(str(files("dimos.robot.deeprobotics.m20") / "assets" / "m20.usda"))
-# The material its textured look adds (visuals.usda in the archive).
-M20_LOOK = "M20Look"
 # Its top prim and body link (the controller's base_link).
 M20_TOP = "M20"
 M20_BODY = f"{M20_TOP}/{constants.BASE_FRAME}"
 
 # The devices' frames on the body link: m20.usda's, and the Yesense's, added below.
 MOUNT_NAMES = ("front_lidar", "rear_lidar", "front_camera", "rear_camera", "imu")
-# Each camera's optical frame (z forward, x right, y down), named as the real camera driver's config names it; its camera twin makes it below the USD Camera prim it mounts on the camera frame (x forward, z up).
-CAMERA_OPTICAL = {
-    camera: M20CameraRelayConfig.model_fields[f"{camera}_optical_frame_id"].default
-    for camera in ("front_camera", "rear_camera")
-}
 
 M20_MOUNTS = Mounts(**{name: f"{M20_BODY}/{name}" for name in MOUNT_NAMES})
 
