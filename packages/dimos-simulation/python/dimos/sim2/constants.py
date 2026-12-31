@@ -18,14 +18,8 @@ import numpy as np
 
 # How far an orientation quaternion's length may be from 1: 16 float32 rounding steps, a margin for poses from float32 code (sim2's own float64 poses are ~1e-15 off).
 UNIT_QUATERNION_TOLERANCE = 16 * float(np.finfo(np.float32).eps)
-# A part's volume may overshoot its spawn point's by one float32 rounding step, as volumes are float scales.
-SPAWN_FIT_SLACK = float(np.finfo(np.float32).eps)
 # Nanoseconds in a second, a unit.
 NS_PER_SECOND = 1_000_000_000
-# Bytes of a header or entity id: an int64.
-ID_BYTES = np.dtype(np.int64).itemsize
-# Hex digits of a layer's sha256 that name its cache file: an id's 64 bits (two digits a byte), so two different layers never share one.
-LAYER_FILE_HASH_DIGITS = 2 * ID_BYTES
 # A WorldState body row, the wire layout every producer and reader shares: position, xyzw orientation, then linear and angular velocity and acceleration in world axes.
 POSITION = slice(0, 3)
 ORIENTATION = slice(3, 7)
@@ -37,5 +31,3 @@ ANGULAR_ACCELERATION = slice(16, 19)
 WORLD_ID = 0
 # The path a producer gives the world itself, also the root tf frame its bodies are placed in.
 WORLD_PATH = "world"
-# Earth's standard gravity in world axes (z up), m/s².
-STANDARD_GRAVITY = (0.0, 0.0, -9.81)

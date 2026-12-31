@@ -20,13 +20,6 @@ from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.spec.utils import Spec
 
 
-class HardwareSpec(Spec, Protocol):
-    """Hardware that contributes a namespaced USD (served by its hardware file service) at a named mount."""
-
-    # A module can have a namespace without being mounted; this tells them apart.
-    def attached_to(self) -> str | None: ...
-
-
 class SimulatedWorldSpec(Spec, Protocol):
     """What a simulated sensor or robot asks the world for: the one composed USD everything is in."""
 
