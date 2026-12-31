@@ -128,11 +128,6 @@ def _aic_loop_path(scene_dir: str, build_hint: str) -> Path:
     return path
 
 
-def aic_loop_visual_path() -> Path:
-    """The full visual scene's file: every CameraRenderer choice resolves this (cheap, no fetch), but only a chosen MuJoCo renderer reads it, so a missing file is not checked here (it surfaces, read, where that choice loads it)."""
-    return get_generated_data_dir(AIC_LOOP_DIR) / SCENE
-
-
 class AicLoopConfig(SimSceneConfig):
     # Physics and the default lidar cast on this: colliders only, lighter and faster to load than the full visual scene.
     usd: UsdModel = Field(
