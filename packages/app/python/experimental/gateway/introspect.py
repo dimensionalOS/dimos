@@ -257,23 +257,38 @@ def blueprint_source(name: str) -> dict[str, Any]:
 
 
 def params(function: Any) -> list[dict[str, Any]]:
+    # The pinned gateway runs in the served checkout. Read that checkout's
+    # RPC metadata, including whichever optional choice fields it exposes.
+    from dimos.core.introspection.module.info import extract_rpc_info
+
     try:
         signature = inspect.signature(function)
+        parameters = extract_rpc_info(function).params
     except (TypeError, ValueError):
         return []
-    return [
-        {
-            "name": name,
-            "type": None
-            if param.annotation is inspect.Parameter.empty
-            else getattr(param.annotation, "__name__", str(param.annotation)),
-            "default": None if param.default is inspect.Parameter.empty else repr(param.default),
-            "required": param.default is inspect.Parameter.empty,
-            "choices": choices(param.annotation),
-        }
-        for name, param in signature.parameters.items()
-        if name not in ("self", "cls")
-    ]
+    records = []
+    for param in parameters:
+        if param.name == "cls":
+            continue
+        declared = signature.parameters[param.name]
+        metadata = vars(param)
+        records.append(
+            {
+                "name": param.name,
+                "type": param.type_name,
+                "default": None
+                if declared.default is inspect.Parameter.empty
+                else repr(declared.default),
+                "required": declared.default is inspect.Parameter.empty,
+                "choices": metadata.get("choices", choices(declared.annotation)),
+                **(
+                    {"choices_from": metadata["choices_from"]}
+                    if metadata.get("choices_from")
+                    else {}
+                ),
+            }
+        )
+    return records
 
 
 def return_type(function: Any) -> str | None:

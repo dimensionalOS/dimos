@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Generator
 from dataclasses import dataclass, field
 import math
+import threading
 import time
 
 import pytest
@@ -115,6 +116,20 @@ def test_valid_click_publishes_goal(manager_and_captured):
     assert captured.way_point == [click]
 
 
+def test_operator_stop_cancels_navigation_and_suppresses_queued_velocity(manager_and_captured):
+    manager, captured = manager_and_captured
+    manager.config.tele_cooldown_sec = 10.0
+    manager._on_nav(_twist(lx=0.8))
+
+    manager.stop_motion()
+    manager._on_nav(_twist(lx=0.8))
+
+    assert [msg.linear.x for msg in captured.cmd_vel] == [0.8, 0.0]
+    assert captured.stop_movement[-1].data is True
+    assert math.isnan(captured.goal[-1].x)
+    assert manager.movement_status()["source"] == "teleoperation"
+
+
 def test_invalid_clicks_rejected(manager_and_captured):
     """NaN, Inf, and out-of-range clicks should not publish."""
     manager, captured = manager_and_captured
@@ -161,3 +176,31 @@ def test_teleop_logs_stop_source_once_per_takeover(manager_and_captured, mocker,
     clock.return_value = 11.0
     manager._on_teleop(_twist(lx=velocity))
     assert log.call_count == 2
+
+
+def test_stop_orders_zero_after_an_in_flight_teleop(manager_and_captured, mocker):
+    manager, captured = manager_and_captured
+    cancel = manager._cancel_goal
+    entered, release, stopping = threading.Event(), threading.Event(), threading.Event()
+
+    def pause_cancel():
+        if not entered.is_set():
+            entered.set()
+            assert release.wait(2)
+        cancel()
+
+    def stop():
+        stopping.set()
+        manager.stop_motion()
+
+    mocker.patch.object(manager, "_cancel_goal", side_effect=pause_cancel)
+    teleop = threading.Thread(target=manager._on_teleop, args=(_twist(lx=0.8),))
+    stopper = threading.Thread(target=stop)
+    teleop.start()
+    assert entered.wait(2)
+    stopper.start()
+    assert stopping.wait(2)
+    release.set()
+    teleop.join(DEFAULT_THREAD_JOIN_TIMEOUT)
+    stopper.join(DEFAULT_THREAD_JOIN_TIMEOUT)
+    assert [msg.linear.x for msg in captured.cmd_vel] == [0.8, 0.0]

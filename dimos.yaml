@@ -2829,6 +2829,11 @@ provides:
               type: array
             - type: 'null'
             title: Choices
+          choices_from:
+            anyOf:
+            - type: string
+            - type: 'null'
+            title: Choices From
         additionalProperties: true
         type: object
         required:
