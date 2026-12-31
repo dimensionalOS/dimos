@@ -33,28 +33,19 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.protocol.tf.tf import MultiTBuffer
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sim2 import (
-    LIDAR,
-    LIDAR_MODEL,
     unitree_g1_sim2,
 )
 from dimos.robot.unitree.g1.modules.sim2_policy import G1PolicyConfig, G1PolicyModule
 from dimos.robot.unitree.g1.modules.sim2_scene import PELVIS, TORSO
 from dimos.sim2.constants import NS_PER_SECOND
-from dimos.sim2.description import compose_scene, scene_revision
-from dimos.sim2.modules.sim import SimConfig, SimModule
-from dimos.sim2.physics.mujoco import MujocoBackend
-from dimos.sim2.sensors.camera.modules.camera import SimCameraModule
+from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.sensors.lidar.body_poses import poses_by_id
-from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
 from dimos.sim2.state import (
     joint_names,
     joint_rows,
     measured_ns,
-    named_world_state,
-    unix_time,
 )
 from dimos.utils.testing.waiting import wait_until
 from dimos.utils.usd_utils.pxr import load_pxr
@@ -63,8 +54,6 @@ pytestmark = pytest.mark.self_hosted
 
 # A day, so no host stall expires a GR00T command mid-walk; the simulator's command horizon matches.
 COMMAND_TTL_NS = 24 * 60 * 60 * NS_PER_SECOND
-# The simulator's physics step, which a sample's sequence counts.
-STEP_NS = SimConfig.model_fields["dt_ns"].default
 
 
 @pytest.fixture
@@ -122,18 +111,19 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
 ):
     sim = deployed_g1.get_instance(SimModule)
     policy = deployed_g1.get_instance(G1PolicyModule)
-    camera = deployed_g1.get_instance(SimCameraModule)
-    lidar = deployed_g1.get_instance(SimLidarModule)
 
     def healthy() -> bool:
-        """Fail at once, instead of waiting forever, when physics or a sensor has faulted."""
-        errors = (sim.status()["error"], camera.statistics()["error"], lidar.statistics()["error"])
-        assert errors == ("", "", ""), errors
+        """Fail at once, instead of waiting forever, when physics has faulted."""
+        assert sim.status()["error"] == "", sim.status()["error"]
         return True
 
     wait_until(lambda: healthy() and sim.status()["sim_time_ns"] > 2_000_000_000, timeout=math.inf)
-    wait_until(lambda: healthy() and camera.statistics()["acquisitions"] >= 3, timeout=math.inf)
-    wait_until(lambda: healthy() and lidar.statistics()["acquisitions"] >= 3, timeout=math.inf)
+    # The native camera and lidar publish straight onto their streams.
+    wait_until(
+        lambda: healthy() and len(g1_measurements["camera_mount/camera_info"]) >= 3,
+        timeout=math.inf,
+    )
+    wait_until(lambda: healthy() and len(g1_measurements["lidar_raw"]) >= 3, timeout=math.inf)
     wait_until(
         lambda: healthy()
         and all(g1_measurements.values())
@@ -223,55 +213,19 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
         names.index(next(n for n in names if n.endswith("/left_elbow_joint"))), 0
     ] == pytest.approx(1.1, abs=0.12)
     assert poses_by_id(sim.inspect())[PELVIS].position.z > 0.68
-    assert (
-        sim.status()["error"] == camera.statistics()["error"] == lidar.statistics()["error"] == ""
-    )
+    assert sim.status()["error"] == ""
     assert policy.status()["inferences"] > before_inferences
 
 
-def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp_path):
-    scene = compose_scene(
-        [
-            deployed_g1.get_instance(d.instance_name)
-            for d in deployed_g1.list_modules()
-            if "attached_to" in d.rpc_names
-        ]
+def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(g1_measurements):
+    wait_until(
+        lambda: g1_measurements["pointcloud"] and g1_measurements["lidar_raw"], timeout=math.inf
     )
-    with ExitStack() as cleanup:
-        backend = MujocoBackend()
-        cleanup.callback(backend.close)
-        backend.load(scene, STEP_NS)
-        lidar = SimLidarModule(
-            scene=scene,
-            usd=LIDAR_MODEL,
-            instance_name="lidar_mount/lidar",
-            sensor=LIDAR,
-            lidar_backend="auto",
-            sim_step_ns=STEP_NS,
-        )
-        cleanup.callback(lidar.dispose)
-        lidar.build()
-        lidar.open_sensor(scene)
-        cleanup.callback(lidar.close_sensor)
-        revision = scene_revision(scene)
-        for tick in range(51):
-            bodies = backend.read_bodies()
-            state = named_world_state(
-                WorldState(
-                    # one second into the run
-                    sequence=NS_PER_SECOND // STEP_NS + tick,
-                    timestamp=unix_time(NS_PER_SECOND + tick * STEP_NS),
-                    model_revision=revision,
-                ),
-                list(backend.body_ids),
-                bodies,
-            )
-            scan = lidar.measure(state)
-        assert scan is not None
-        raw, world = scan
-        assert raw.ts == world.ts == 1.0
-        floor = world.points_f32()[np.abs(world.points_f32()[:, 2]) < 0.05]
-        assert len(floor) > 700
-        assert np.ptp(floor[:, 0]) > 4
-        assert np.ptp(floor[:, 1]) > 4
-        assert np.median(raw.points_f32()[:, 2]) > 0
+    world = g1_measurements["pointcloud"][-1]
+    raw = g1_measurements["lidar_raw"][-1]
+    assert world.frame_id == "world"
+    floor = world.points_f32()[np.abs(world.points_f32()[:, 2]) < 0.05]
+    assert len(floor) > 700
+    assert np.ptp(floor[:, 0]) > 4
+    assert np.ptp(floor[:, 1]) > 4
+    assert np.median(raw.points_f32()[:, 2]) > 0

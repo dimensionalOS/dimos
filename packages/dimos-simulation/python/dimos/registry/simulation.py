@@ -22,23 +22,20 @@ all_blueprints: dict[str, str] = {
 
 all_modules: dict[str, str] = {
     "basic-scene": "dimos.sim2.examples.modules.scene.BasicScene",
-    "camera-render-module": "dimos.sim2.sensors.camera.modules.render_module.CameraRenderModule",
     "habitat-connection": "dimos.simulation.habitat.connection.HabitatConnection",
     "logistics": "dimos.sim2.modules.scene.Logistics",
     "mujoco-arm-connection": "dimos.simulation.engines.mujoco_arm_connection.MujocoArmConnection",
     "mujoco-sim-module": "dimos.simulation.engines.mujoco_sim_module.MujocoSimModule",
-    "sim-camera-module": "dimos.sim2.sensors.camera.modules.camera.SimCameraModule",
-    "sim-color-camera-module": "dimos.sim2.sensors.camera.modules.camera.SimColorCameraModule",
-    "sim-compressed-camera-module": "dimos.sim2.sensors.camera.modules.camera.SimCompressedCameraModule",
-    "sim-depth-camera-module": "dimos.sim2.sensors.camera.modules.camera.SimDepthCameraModule",
+    "native-camera": "dimos.sim2.sensors.camera.modules.native_camera.NativeCamera",
+    "sim-camera-device": "dimos.sim2.sensors.camera.modules.camera.SimCameraDevice",
     "sim-hardware-module": "dimos.sim2.modules.hardware.SimHardwareModule",
     "sim-imu-module": "dimos.sim2.sensors.imu.modules.imu.SimImuModule",
     "sim-joint-encoder-module": "dimos.sim2.sensors.encoder.modules.encoder.SimJointEncoderModule",
     "sim-lidar-device": "dimos.sim2.sensors.lidar.modules.lidar.SimLidarDevice",
-    "sim-lidar-module": "dimos.sim2.sensors.lidar.modules.lidar.SimLidarModule",
     "sim-module": "dimos.sim2.modules.sim.SimModule",
     "sim-scene": "dimos.sim2.modules.scene.SimScene",
     "sim-sensor": "dimos.sim2.modules.sensor.SimSensor",
+    "sim2-lidar-native": "dimos.sim2.sensors.lidar.modules.native.Sim2LidarNative",
 }
 
 

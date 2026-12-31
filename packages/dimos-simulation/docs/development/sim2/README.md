@@ -31,25 +31,24 @@ USD for geometry. An explicit `scene=UsdModel(...)` is also useful in tests.
 
 The physics and geometry consumers compare a revision derived from canonical
 asset names and contents. Hardware publishes only its own TF edges, stamped at
-acquisition. The render and raycast models have no dynamics coordinates.
-`CameraRenderModule` batches all cameras due at the same acquisition and sends
-the images to each device’s declared ports. It owns one renderer per scene.
-Rolling lidar retains a bounded history for firing times and counts gaps.
-An encoder measures a named subset of joints. The IMU projects world angular
-velocity and gravity-subtracted acceleration into its own axes.
+acquisition. The camera and lidar are native modules with no Python in their
+render path. `NativeCamera` (`dimos-sim2-camera`) draws one camera with usdcam
+and publishes H.264 `color_image` and `camera_info`. `Sim2LidarNative`
+(`dimos-sim2-lidar`) casts one lidar's sweeps on Embree and publishes `lidar`,
+and with `publish_truth` the world-registered `pointcloud`. Each keeps a bounded
+pose history for firing times and drops a sweep across a gap. An encoder
+measures a named subset of joints. The IMU projects world angular velocity and
+gravity-subtracted acceleration into its own axes.
 
-### Choosing a LiDAR backend
+### Cameras and lidars
 
-The basic blueprint uses `lidar_backend="auto"`. It tries a hardware Vulkan or
-Metal adapter with ray queries, then Embree on CPU, then MuJoCo. To require
-one backend, pass `"gpu"`, `"embree"` or `"mujoco"` to `SimLidarModule` or
-`LidarRenderModule`. A supplied `raycaster` factory is used instead of the
-backend choice, except that on `"auto"` a GPU raycaster that cannot load the
-scene still falls back to Embree, then MuJoCo.
-An explicit backend reports errors if unavailable. The module default is MuJoCo.
-
-For example, to try a GPU sweep with the Airy pattern, use these arguments
-in a standalone LiDAR attachment.
+`native_camera(mount, CameraConfig(...))` and `native_lidar(mount, LidarConfig(...))`
+put a sensor on a mount. Each is a device module, which mounts the sensor's USD
+and tf, and the native module that draws or casts from it. Both start once the
+blueprint's simulator has started, staging their scene from its composed USD. A
+lidar's pattern is `UniformScan` (the default), `AiryScan` or `Mid360Scan`, and
+its returns come from its `response`, or exact hits noised by `range_std` without one.
+For example, a lidar with the Airy pattern:
 
 ```python
 from functools import partial
@@ -57,30 +56,19 @@ from functools import partial
 from dimos.sim2.examples.modules.scene import BasicScene
 from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
 from dimos.sim2.sensors.lidar.config import LidarConfig
-from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
+from dimos.sim2.sensors.lidar.modules.native import native_lidar
 
-lidar = SimLidarModule.attach(
+lidar = native_lidar(
     BasicScene.mounts.lidar_mount,
-    instance_name="lidar",
-    sensor=LidarConfig(
+    LidarConfig(
         "lidar", pattern=partial(AiryScan, keep_every=3), response=AiryReturns,
         min_range=0.1, max_range=60.0, publish_truth=False,
     ),
-    lidar_backend="gpu",
 )
 ```
 
-The GPU casts and packs a whole rotating Airy sweep when only raw points are
-requested. Other patterns such as Mid-360, or scans with world-frame truth,
-use the selected raycaster on each motion interval. All paths use the same
-scheduled scan boundaries and acquisition timestamps. Multiple
-`SimLidarDevice` instances on one `LidarRenderModule` share a scene when
-their excluded bodies match.
-
-The native extensions can be installed beside the raycasters. In a checkout
-their first use can build them with Cargo on Linux or Nix on macOS. The Linux
-Embree build fetches the pinned x86-64 release and checks its digest. Wheels
-without native extensions can use MuJoCo.
+The native binaries build with Nix on their first use in a checkout. An AppImage
+ships them prebuilt.
 
 ### Mounted devices
 
@@ -97,7 +85,7 @@ Every stamp the simulator produces is the wall clock. A
 owner captured the state, even when a change packet has no rows. Acquisition
 rates, rolling scan geometry, policy ticks, `SimActions` deadlines and every
 public IMU, encoder, camera and TF message use it, even if they leave different
-workers later. A camera checks image age before and after rendering. Contacts
+workers later. Contacts
 measured on that step share the stamp. Sim time since the start only paces the
 steps and acquisitions; `status()` reports it as `sim_time_ns`.
 
@@ -116,7 +104,7 @@ unmounted encoder publishes `sim_joint_state` alongside `joint_state`.
 A rolling scan's point offsets come from the acquisition stamps, so the scan and
 TF stay aligned when the simulator slows down. A host pause longer than the
 lidar's pose gap, a backwards wall jump or an offset exceeding the uint32 limit
-drops that scan and increments `gaps`. The next complete window can publish normally.
+drops that scan. The next complete window can publish normally.
 
 ## Observations
 

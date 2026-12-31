@@ -12,10 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The native camera's H.264 frame against the Python `UsdcamRenderer`'s own frame for the same static WorldState
-//! on pushers.usda (fixtures from tests/fixtures/make_parity.py): decodes the native module's first published frame
-//! and compares it with the Python renderer's pixels (PSNR), the check `native_camera.py` asked for before its
-//! Python renderer could be deleted.
+//! The native camera's H.264 frame against a reference frame for a static WorldState on pushers.usda: decodes the
+//! native module's first published frame and compares it with the fixtures' pixels (PSNR). The fixtures froze the
+//! retired Python usdcam renderer's frame, so a change to the drawing shows up here.
 
 use std::path::PathBuf;
 
@@ -152,10 +151,10 @@ fn the_native_frame_matches_the_python_renderers_frame_for_a_static_world_state(
     let diff = mean_abs_diff(first, &python);
     let ratio = psnr(first, &python);
     println!("camera parity: mean abs diff {diff:.3}, PSNR {ratio:.1} dB");
-    // H.264 is lossy and usdcam's own pixel math (tone mapping, antialiasing) need not bit-match Python's worker
-    // process exactly; this threshold is the same one the M20 H.264 twin test uses for libx264 at its bitrate.
+    // H.264 is lossy and usdcam's own pixel math (tone mapping, antialiasing) need not bit-match the reference
+    // exactly; this threshold is the same one the M20 H.264 twin test uses for libx264 at its bitrate.
     assert!(
         ratio > 30.0,
-        "PSNR {ratio:.1} dB is too far from the Python renderer's frame"
+        "PSNR {ratio:.1} dB is too far from the reference frame"
     );
 }

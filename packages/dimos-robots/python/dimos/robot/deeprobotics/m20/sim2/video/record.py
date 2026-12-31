@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Record a running M20 sim2 blueprint for a video: the world's state at 30 Hz and the composed world USD. With ``--drive`` it walks the M20 itself on a plan of cmd_vel segments (published on ``cmd_vel``, as a planner would); without it, it only records (a nav goal or a person drives). ``python -m dimos.robot.deeprobotics.m20.sim2.video.render`` then renders the recording, an npz read with ``allow_pickle=False`` so a shared one cannot run code."""
+"""Record a running M20 sim2 blueprint: the world's state at 30 Hz and the composed world USD. With ``--drive`` it walks the M20 itself on a plan of cmd_vel segments (published on ``cmd_vel``, as a planner would); without it, it only records (a nav goal or a person drives). ``load_recording`` reads the recording back, an npz read with ``allow_pickle=False`` so a shared one cannot run code."""
 
 from __future__ import annotations
 

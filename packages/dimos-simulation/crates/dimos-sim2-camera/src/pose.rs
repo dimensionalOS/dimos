@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Body and camera pose math, ported from `sim2/sensors/camera/renderers/usdcam.py`'s `transform`/`_view`.
+//! Body and camera pose math: where a mounted camera's eye is and which way it looks.
 
 /// A 4x4 homogeneous transform, row-major (`m[row][col]`), as numpy's `.tolist()` gives one.
 pub type Mat4 = [[f64; 4]; 4];
@@ -37,7 +37,7 @@ pub fn quaternion_to_matrix(q: [f64; 4]) -> [[f64; 3]; 3] {
     ]
 }
 
-/// The homogeneous transform rotating by `rotation`, then moving by `translation` (usdcam.py's `transform`).
+/// The homogeneous transform rotating by `rotation`, then moving by `translation`.
 pub fn homogeneous(rotation: [[f64; 3]; 3], translation: [f64; 3]) -> Mat4 {
     let mut m = [[0.0; 4]; 4];
     for row in 0..3 {
@@ -73,7 +73,7 @@ pub fn view_pose(mount: &Mount, body_poses: &[Mat4]) -> Option<Mat4> {
     }
 }
 
-/// usdcam's eye position and optical-axes columns from a camera's world pose: rotation times diag(1, -1, -1) (usdcam.py's USD_FROM_OPTICAL).
+/// usdcam's eye position and optical-axes columns from a camera's world pose: rotation times diag(1, -1, -1) (camera/config.py's USD_FROM_OPTICAL).
 pub fn eye_and_optical_axes(view: &Mat4) -> ([f32; 3], [[f32; 3]; 3]) {
     let eye = [view[0][3] as f32, view[1][3] as f32, view[2][3] as f32];
     let signs = [1.0, -1.0, -1.0];

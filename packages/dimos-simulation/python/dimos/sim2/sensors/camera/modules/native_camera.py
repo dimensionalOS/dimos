@@ -12,28 +12,32 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""sim2's camera renderer as a native module: the Rust sim2_camera binary reads WorldState and publishes H.264 directly, no Python pixel relay. Verified against UsdcamRenderer's own frame for a fixed pose by dimos-sim2-camera's tests/parity.rs. UsdcamRenderer's own staging (``_stage()``) is reused here (it stays: m20/sim2/video/render.py's offline chase-cam tool still drives its worker directly)."""
+"""sim2's camera: the Rust sim2_camera binary (dimos-sim2-camera) as a NativeModule, reading WorldState, drawing with usdcam and publishing H.264 directly, no Python pixel relay. Its scene is staged by staging.stage_usdcam_scene once its blueprint's simulator has started."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
 from pydantic import Field
 
+from dimos.core.coordination.blueprints import Blueprint, autoconnect
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import In, Out
+from dimos.hardware.hardware_module import Mount
 from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import when_scene_modules_started
-from dimos.sim2.devices import meeting
+from dimos.sim2.devices import meeting, on_mount
 from dimos.sim2.protocols.devices import SimulatedWorldSpec
-from dimos.sim2.sensors.camera.config import CameraConfig
-from dimos.sim2.sensors.camera.renderers.usdcam import UsdcamRenderer, _Mount
+from dimos.sim2.sensors.camera.config import USD_CAMERA, CameraConfig
+from dimos.sim2.sensors.camera.modules.camera import SimCameraDevice
+from dimos.sim2.sensors.camera.staging import CameraMount, stage_usdcam_scene
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -81,7 +85,7 @@ class NativeCameraConfig(NativeModuleConfig):
     h264_low_latency: bool = True
     h264_peak_bitrate_ratio: float = 1.25
 
-    # Below: UsdcamRenderer's own staging knobs, read by start() once the simulator's world is up; never sent to Rust.
+    # Below: staging knobs (stage_usdcam_scene's), read by start() once the simulator's world is up; never sent to Rust.
     usd_frame_id: str = Field(default="", exclude=True)
     environment: str | None = Field(default=None, exclude=True)
     hide_camera_bodies: bool = Field(default=True, exclude=True)
@@ -127,7 +131,6 @@ class NativeCamera(NativeModule):
                 cy=self.config.cy,
                 distortion_model=self.config.distortion_model,
                 distortion=tuple(self.config.distortion),
-                depth=False,
                 usd_frame_id=self.config.usd_frame_id,
             )
             staged = staged_camera_config(
@@ -165,17 +168,16 @@ def staged_camera_config(
     bake_lamps_per_texel: int | None = None,
     bake_texels_per_meter: float | None = None,
 ) -> dict[str, Any]:
-    """The NativeCameraConfig fields UsdcamRenderer's own USD staging already computes for one camera, reused as is. Only its staging (``_stage()``) is used: UsdcamRenderer's worker-driving stays for its other caller, m20/sim2/video/render.py's offline chase-cam tool."""
-    renderer = UsdcamRenderer(
+    """The NativeCameraConfig fields for one camera in ``scene``: its staged usdcam scene, the bodies whose poses it reads and its mount."""
+    usd, bodies, mounts = stage_usdcam_scene(
+        scene,
+        (camera,),
         environment=environment,
-        hide_camera_bodies=hide_camera_bodies,
         bake=bake,
-        cache_max_gb=cache_max_gb,
         bake_lamps_per_texel=bake_lamps_per_texel,
         bake_texels_per_meter=bake_texels_per_meter,
     )
-    usd, bodies, mounts = renderer._stage(scene, (camera,))
-    mount: _Mount = mounts[0]
+    mount: CameraMount = mounts[0]
     offset = tuple(float(x) for x in np.asarray(mount.offset, dtype=float).flatten())
     if len(offset) != 16:
         raise ValueError("a camera's mount offset must be a 4x4 matrix")
@@ -255,3 +257,29 @@ def dynamic_native_camera_blueprint(
         bake_texels_per_meter=bake_texels_per_meter,
         **h264,
     )
+
+
+def native_camera(
+    mount: Mount,
+    sensor: CameraConfig,
+    *,
+    instance_name: str = "camera",
+    environment: str | None = None,
+    bake: bool = False,
+    **h264: Any,
+) -> Blueprint:
+    """A camera on ``mount``: a SimCameraDevice mounting its USD (camera_link, its USD Camera prim, its optical frame) and the NativeCamera that draws it, publishing ``color_image`` (H.264) and ``camera_info`` stamped in its optical frame, both under the mount's name as attach() puts one module; ``h264`` sets any NativeCameraConfig H.264 field."""
+    atom = SimCameraDevice.attach(mount, instance_name=instance_name, sensor=sensor).blueprints[0]
+    frames = SimCameraDevice.frame_ids_of(atom)
+    camera = replace(sensor, frame_id=frames[sensor.frame_id], usd_frame_id=frames[USD_CAMERA])
+    device = SimCameraDevice.blueprint(
+        attached_to=mount.name, instance_name=instance_name, sensor=sensor
+    )
+    drawn = dynamic_native_camera_blueprint(
+        camera,
+        environment=environment,
+        bake=bake,
+        instance_name=f"{instance_name}_renderer",
+        **h264,
+    )
+    return on_mount(autoconnect(device, drawn).solidify(), mount)

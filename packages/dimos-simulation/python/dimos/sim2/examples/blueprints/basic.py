@@ -19,25 +19,16 @@ from dimos.sim2.examples.modules.scene import BasicScene
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.config import CameraConfig
-from dimos.sim2.sensors.camera.modules.camera import SimCameraModule
-from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
-from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
+from dimos.sim2.sensors.camera.modules.native_camera import native_camera
 from dimos.sim2.sensors.encoder.modules.encoder import EncoderConfig, SimJointEncoderModule
 from dimos.sim2.sensors.imu.modules.imu import ImuConfig, SimImuModule
 from dimos.sim2.sensors.lidar.config import LidarConfig
-from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
+from dimos.sim2.sensors.lidar.modules.native import native_lidar
 
-_camera = SimCameraModule.attach(
-    BasicScene.mounts.camera_mount,
-    instance_name="camera",
-    sensor=CameraConfig("camera_optical", mount_axes="ros"),
+_camera = native_camera(
+    BasicScene.mounts.camera_mount, CameraConfig("camera_optical", mount_axes="ros")
 )
-_lidar = SimLidarModule.attach(
-    BasicScene.mounts.lidar_mount,
-    instance_name="lidar",
-    sensor=LidarConfig("lidar"),
-    lidar_backend="auto",
-)
+_lidar = native_lidar(BasicScene.mounts.lidar_mount, LidarConfig("lidar"))
 _imu = SimImuModule.attach(
     BasicScene.mounts.imu_mount, instance_name="imu", sensor=ImuConfig("imu", orientation="ideal")
 )
@@ -47,9 +38,6 @@ sim2_basic = autoconnect(
     _camera,
     _lidar,
     _imu,
-    CameraRenderModule.blueprint(
-        renderer=MujocoRenderer, cameras=tuple(atom.name for atom in _camera.active_blueprints)
-    ),
     SimModule.blueprint(backend=MujocoBackend, joint_ids=("world/joints/tool_joint",)),
     SimJointEncoderModule.blueprint(sensor=EncoderConfig(("world/joints/tool_joint",))),
 ).global_config(viewer="none", transport="zenoh", n_workers=5)

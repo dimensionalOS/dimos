@@ -21,7 +21,7 @@ from dimos.core.stream import Stream, Transport
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.sensors.camera.config import CameraConfig
-from dimos.sim2.sensors.camera.modules.camera import SimCameraModule
+from dimos.sim2.sensors.camera.modules.camera import SimCameraDevice
 from dimos.sim2.state import BODY_WIDTH, ORIENTATION, POSITION, hashed_id, named_world_state
 
 
@@ -45,7 +45,7 @@ class TfStream(Transport[TFMessage]):
 
 
 def test_a_device_publishes_its_edges_without_reading_the_tf_stream():
-    device = SimCameraModule(sensor=CameraConfig("camera_optical", depth=False))
+    device = SimCameraDevice(sensor=CameraConfig("camera_optical"))
     stream = TfStream()
     device.tf.transport = stream
     try:

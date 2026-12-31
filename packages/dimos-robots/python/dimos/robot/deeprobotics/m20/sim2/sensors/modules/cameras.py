@@ -12,18 +12,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The M20 cameras' sim twin: dimos-sim2-camera (a native module, no Python in its render path) on each M20 camera mount, drawing straight off ``observations`` and publishing the real cameras' own streams. The real ``RockchipH264Cameras`` publishes ``front_camera`` / ``rear_camera`` (H.264 ``CompressedVideo``) and their ``*_camera_info``; the twin publishes the same, from sim2's camera renderer (usdcam) drawing the M20's own mount. ``M20CameraSim`` mounts the camera's own USD (its Camera prim and tf edges, the same as a hardware driver's calibration does) for the native module to draw from; its own ``color_image``/``camera_info`` stay unconnected, since the native module publishes those directly."""
+"""The M20 cameras' sim twin: dimos-sim2-camera (a native module, no Python in its render path) on each M20 camera mount, drawing straight off ``observations`` and publishing the real cameras' own streams. The real ``RockchipH264Cameras`` publishes ``front_camera`` / ``rear_camera`` (H.264 ``CompressedVideo``) and their ``*_camera_info``; the twin publishes the same, from sim2's camera renderer (usdcam) drawing the M20's own mount. ``M20CameraSim`` mounts the camera's own USD (its Camera prim and tf edges, the same as a hardware driver's calibration does) for the native module to draw from and publish."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from dimos.core.stream import Out
 from dimos.hardware.hardware_module import Mount
-from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.sim2.sensors.camera.config import USD_CAMERA, CameraConfig
-from dimos.sim2.sensors.camera.modules.camera import CameraModuleConfig, _SimCameraDevice
+from dimos.sim2.sensors.camera.modules.camera import SimCameraDevice
 
 
 def m20_camera(
@@ -48,7 +46,6 @@ def m20_camera(
         # An equidistant (fisheye) model's coefficients act on angles, so they hold at any size.
         distortion_model=lens.distortion_model,
         distortion=tuple(map(float, lens.D)),
-        depth=False,
         # No contact shadows: each camera sees the robot's own body cm from its lens, which a screen-space trace reads as an overhang and darkens a body-shaped patch of ground.
         look=(("contactShadow", 0.0),),
     )
@@ -59,18 +56,10 @@ CALIBRATION_DIR = Path(__file__).parent.parent / "calibration"
 
 
 def camera_mount_frame(mount: Mount, camera: CameraConfig) -> str:
-    """``camera``'s USD Camera prim's tf frame once mounted on ``mount`` (unprefixed by any further spawn namespace, as ``on_mount()`` adds): computed statically from ``_SimCameraDevice``'s own tf frame math, matching what ``M20CameraSim.attach(mount, sensor=camera)`` mounts once deployed."""
-    atom = _SimCameraDevice.attach(mount, sensor=camera).blueprints[0]
-    return _SimCameraDevice.frame_ids_of(atom)[USD_CAMERA]
+    """``camera``'s USD Camera prim's tf frame once mounted on ``mount`` (unprefixed by any further spawn namespace, as ``on_mount()`` adds): computed statically from ``SimCameraDevice``'s own tf frame math, matching what ``M20CameraSim.attach(mount, sensor=camera)`` mounts once deployed."""
+    atom = SimCameraDevice.attach(mount, sensor=camera).blueprints[0]
+    return SimCameraDevice.frame_ids_of(atom)[USD_CAMERA]
 
 
-class M20CameraSimConfig(CameraModuleConfig):
-    # No renderer: dimos-sim2-camera (a NativeCamera given this mount's usd_frame_id) draws and publishes directly.
-    renderer_name: str | None = None
-
-
-class M20CameraSim(_SimCameraDevice):
-    """Mounts one M20 camera's USD (its Camera prim and tf edges) on an M20 camera mount; give it ``sensor=m20_camera(...)``. Its own outputs stay unconnected: dimos-sim2-camera (a ``NativeCamera``, this mount's ``usd_frame_id``) renders and publishes the real streams directly."""
-
-    config: M20CameraSimConfig
-    color_image: Out[CompressedVideo]
+class M20CameraSim(SimCameraDevice):
+    """Mounts one M20 camera's USD (its Camera prim and tf edges) on an M20 camera mount; give it ``sensor=m20_camera(...)``. dimos-sim2-camera (a ``NativeCamera``, this mount's ``usd_frame_id``) renders and publishes the real streams."""

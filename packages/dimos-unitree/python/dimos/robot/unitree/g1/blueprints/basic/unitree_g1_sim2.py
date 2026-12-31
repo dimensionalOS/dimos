@@ -25,14 +25,12 @@ from dimos.robot.unitree.g1.modules.sim2_scene import TORSO, G1Desk
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.config import CameraConfig
-from dimos.sim2.sensors.camera.modules.camera import SimCameraModule
-from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
-from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
+from dimos.sim2.sensors.camera.modules.native_camera import native_camera
 from dimos.sim2.sensors.encoder.modules.encoder import EncoderConfig, SimJointEncoderModule
 from dimos.sim2.sensors.imu.modules.imu import ImuConfig, SimImuModule
 from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.mid360 import Mid360Returns, Mid360Scan
-from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
+from dimos.sim2.sensors.lidar.modules.native import Sim2LidarNative, native_lidar
 from dimos.utils.data import LfsPath
 
 IMU = ImuConfig("imu", orientation="ideal")
@@ -61,22 +59,15 @@ LIDAR = LidarConfig(
 _imu = SimImuModule.attach(
     G1Desk.mounts.imu_mount, instance_name="imu", sensor=IMU, publish_sim_time=True
 ).remappings([(SimImuModule, "imu", "imu"), (SimImuModule, "sim_imu", "sim_imu")])
-_camera = SimCameraModule.attach(G1Desk.mounts.camera_mount, instance_name="camera", sensor=CAMERA)
-_lidar = SimLidarModule.attach(
-    G1Desk.mounts.lidar_mount,
-    instance_name="lidar",
-    sensor=LIDAR,
-    lidar_backend="auto",
-    usd=LIDAR_MODEL,
-).remappings([(SimLidarModule, "lidar", "lidar_raw"), (SimLidarModule, "pointcloud", "pointcloud")])
+_camera = native_camera(G1Desk.mounts.camera_mount, CAMERA)
+_lidar = native_lidar(G1Desk.mounts.lidar_mount, LIDAR, usd=LIDAR_MODEL).remappings(
+    [(Sim2LidarNative, "lidar", "lidar_raw"), (Sim2LidarNative, "pointcloud", "pointcloud")]
+)
 _scene = G1Desk.blueprint(instance_name="scene")
 
 unitree_g1_sim2 = autoconnect(
     _imu,
     _camera,
-    CameraRenderModule.blueprint(
-        renderer=MujocoRenderer, cameras=tuple(atom.name for atom in _camera.active_blueprints)
-    ),
     _lidar,
     _scene,
     SimModule.blueprint(

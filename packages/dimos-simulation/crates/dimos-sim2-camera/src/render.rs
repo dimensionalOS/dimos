@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Scene load and single-frame render, shared by the live module (`main.rs`) and the parity test against the Python renderer.
+//! Scene load and single-frame render, shared by the live module (`main.rs`) and the parity test against its reference frame.
 
 use std::collections::{BTreeSet, HashMap};
 

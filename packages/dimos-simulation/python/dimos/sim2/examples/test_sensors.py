@@ -22,21 +22,20 @@ import pytest
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.hardware.hardware_module import Mounts
+from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Imu import Imu
+from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.modules.hardware import SimHardwareModule
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.config import CameraConfig
-from dimos.sim2.sensors.camera.modules.camera import SimCameraModule
-from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
-from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
+from dimos.sim2.sensors.camera.modules.native_camera import native_camera
 from dimos.sim2.sensors.encoder.modules.encoder import EncoderConfig, SimJointEncoderModule
 from dimos.sim2.sensors.imu.modules.imu import ImuConfig, SimImuModule
 from dimos.sim2.sensors.lidar.body_poses import poses_by_id
 from dimos.sim2.sensors.lidar.config import LidarConfig
-from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
-from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
+from dimos.sim2.sensors.lidar.modules.native import native_lidar
 from dimos.utils.testing.waiting import wait_until
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
@@ -69,12 +68,10 @@ def deployed_world(mujoco_usd, world, tmp_path, monkeypatch, command_horizon_ns)
     imu = SimImuModule.attach(SensorScene.mounts.imu, sensor=ImuConfig("imu")).remappings(
         [(SimImuModule, "imu", "imu")]
     )
-    camera = SimCameraModule.attach(
-        SensorScene.mounts.camera, sensor=CameraConfig("camera_optical", mount_axes="ros")
+    camera = native_camera(
+        SensorScene.mounts.camera, CameraConfig("camera_optical", mount_axes="ros")
     )
-    lidar = SimLidarModule.attach(
-        SensorScene.mounts.lidar, sensor=LidarConfig("lidar"), raycaster=MujocoRaycaster
-    )
+    lidar = native_lidar(SensorScene.mounts.lidar, LidarConfig("lidar"))
     blueprint = autoconnect(
         SensorScene.blueprint(usd=moon(world), instance_name="scene"),
         SimModule.blueprint(
@@ -87,9 +84,6 @@ def deployed_world(mujoco_usd, world, tmp_path, monkeypatch, command_horizon_ns)
         camera,
         lidar,
         SimJointEncoderModule.blueprint(sensor=EncoderConfig((_JOINT,))),
-        CameraRenderModule.blueprint(
-            renderer=MujocoRenderer, cameras=tuple(a.name for a in camera.active_blueprints)
-        ),
     ).global_config(
         viewer="none",
         transport="zenoh",
@@ -105,34 +99,34 @@ def deployed_world(mujoco_usd, world, tmp_path, monkeypatch, command_horizon_ns)
 
 def test_separate_sensor_modules_run_with_standard_timestamps(deployed_world, command):
     sim = deployed_world.get_instance(SimModule)
-    camera = deployed_world.get_instance(SimCameraModule)
-    lidar = deployed_world.get_instance(SimLidarModule)
+    received: dict[str, Queue] = {"camera": Queue(), "lidar": Queue(), "imu": Queue()}
 
     def healthy() -> bool:
-        """Fail at once, instead of waiting forever, when physics or a sensor has faulted."""
-        errors = (sim.status()["error"], camera.statistics()["error"], lidar.statistics()["error"])
-        assert errors == ("", "", ""), errors
+        """Fail at once, instead of waiting forever, when physics has faulted."""
+        assert sim.status()["error"] == "", sim.status()["error"]
         return True
 
-    wait_until(lambda: healthy() and camera.statistics()["acquisitions"] >= 2, timeout=math.inf)
-    wait_until(lambda: healthy() and lidar.statistics()["acquisitions"] >= 2, timeout=math.inf)
-    # The deployed IMU believes in the scene's non-Earth gravity, which it reads from the world's USD.
-    samples = Queue()
-    transport = deployed_world.transports[("imu", Imu)]
     with ExitStack() as cleanup:
-        cleanup.callback(transport.stop)
-        cleanup.callback(transport.subscribe(samples.put))
-        wait_until(lambda: healthy() and not samples.empty(), timeout=math.inf)
-        sample = samples.get_nowait()
-    assert sample.linear_acceleration.z == pytest.approx(1.62, abs=1e-6)
-    before = sim.inspect()
-    sim.submit(command(before, positions=(0.65,)))
-    wait_until(
-        lambda: healthy()
-        and poses_by_id(sim.inspect())["world/world/box_mount/box/box"].position.x > 0.1,
-        timeout=math.inf,
-    )
-    count = camera.statistics()["acquisitions"]
-    wait_until(lambda: healthy() and camera.statistics()["acquisitions"] > count, timeout=math.inf)
-    assert camera.statistics()["error"] == lidar.statistics()["error"] == ""
+        for name, topic, message in (
+            ("camera", f"{SensorScene.mounts.camera.name}/camera_info", CameraInfo),
+            ("lidar", f"{SensorScene.mounts.lidar.name}/lidar", PointCloud2),
+            ("imu", "imu", Imu),
+        ):
+            transport = deployed_world.transports[(topic, message)]
+            cleanup.callback(transport.stop)
+            cleanup.callback(transport.subscribe(received[name].put))
+        wait_until(lambda: healthy() and received["camera"].qsize() >= 2, timeout=math.inf)
+        wait_until(lambda: healthy() and received["lidar"].qsize() >= 2, timeout=math.inf)
+        # The deployed IMU believes in the scene's non-Earth gravity, which it reads from the world's USD.
+        wait_until(lambda: healthy() and not received["imu"].empty(), timeout=math.inf)
+        assert received["imu"].get_nowait().linear_acceleration.z == pytest.approx(1.62, abs=1e-6)
+        before = sim.inspect()
+        sim.submit(command(before, positions=(0.65,)))
+        wait_until(
+            lambda: healthy()
+            and poses_by_id(sim.inspect())["world/world/box_mount/box/box"].position.x > 0.1,
+            timeout=math.inf,
+        )
+        count = received["camera"].qsize()
+        wait_until(lambda: healthy() and received["camera"].qsize() > count, timeout=math.inf)
     assert sim.status()["error"] == sim.status()["publication_error"] == ""
