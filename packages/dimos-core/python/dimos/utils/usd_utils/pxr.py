@@ -55,11 +55,12 @@ def load_pxr() -> Pxr:
             except ImportError:
                 pass
             try:
-                from pxr import Gf, Sdf, Tf, Usd, UsdGeom, UsdPhysics, UsdSkel, UsdUtils, Vt
+                from pxr import Gf, Plug, Sdf, Tf, Usd, UsdGeom, UsdPhysics, UsdSkel, UsdUtils, Vt
             except ImportError as exc:  # pragma: no cover - only where the extra is absent
                 raise ImportError(_NO_USD) from exc
             _PXR = Pxr(
                 Gf=Gf,
+                Plug=Plug,
                 Sdf=Sdf,
                 Tf=Tf,
                 Usd=Usd,
@@ -82,6 +83,7 @@ Stage: TypeAlias = Any
 @dataclass(frozen=True)
 class Pxr:
     Gf: ModuleType
+    Plug: ModuleType
     Sdf: ModuleType
     Tf: ModuleType
     Usd: ModuleType
