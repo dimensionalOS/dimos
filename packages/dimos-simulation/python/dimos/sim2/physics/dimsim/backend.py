@@ -37,7 +37,7 @@ from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
-from dimos.sim2.constants import WORLD_PATH
+from dimos.sim2.constants import NS_PER_SECOND, WORLD_PATH
 from dimos.sim2.description import scene_gravity
 from dimos.sim2.mujoco.names import short_names
 from dimos.sim2.physics.dimsim.scene import PURPOSES, authored_mass, stage_bodies
@@ -136,7 +136,7 @@ class DimSimBackend:
         self._layout = NamedCbor(WORLD_PATH, LAYOUT, cbor2.dumps(layout))
         self._init = dict(
             op="init",
-            timestep=dt_ns / 1e9,
+            timestep=dt_ns / NS_PER_SECOND,
             gravity=scene_gravity(scene),
             controller=self._controller.model_dump(),
             bodies=bodies,
