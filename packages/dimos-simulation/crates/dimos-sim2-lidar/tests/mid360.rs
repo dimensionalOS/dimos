@@ -42,16 +42,17 @@ fn scan(keep_every: i64) -> (Mid360Scan, Case) {
         .copied()
         .zip(case.mid360_slow_orders.iter().copied())
         .collect();
-    let scan = Mid360Scan::new(
-        case.mid360_point_rate,
-        case.mid360_channels,
-        case.mid360_freq_fast,
-        case.mid360_freq_slow,
+    let scan = Mid360Scan {
+        point_rate: case.mid360_point_rate,
+        channels: case.mid360_channels,
+        freq_fast: case.mid360_freq_fast,
+        freq_slow: case.mid360_freq_slow,
         harmonics,
-        case.mid360_coefs_re.clone(),
-        case.mid360_coefs_im.clone(),
+        coefs_re: case.mid360_coefs_re.clone(),
+        coefs_im: case.mid360_coefs_im.clone(),
         keep_every,
-    )
+    }
+    .validated()
     .unwrap();
     (scan, case)
 }

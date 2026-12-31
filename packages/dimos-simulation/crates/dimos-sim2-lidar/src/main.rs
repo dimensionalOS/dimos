@@ -209,21 +209,24 @@ impl Sim2Lidar {
             "mid360" if config.mid360_fast_orders.len() != config.mid360_slow_orders.len() => {
                 Err("each Mid-360 harmonic needs a fast and a slow order".into())
             }
-            "mid360" => Ok(Box::new(Mid360Scan::new(
-                config.mid360_point_rate,
-                config.mid360_channels,
-                config.mid360_freq_fast,
-                config.mid360_freq_slow,
-                config
-                    .mid360_fast_orders
-                    .iter()
-                    .copied()
-                    .zip(config.mid360_slow_orders.iter().copied())
-                    .collect(),
-                config.mid360_coefs_re.clone(),
-                config.mid360_coefs_im.clone(),
-                config.keep_every,
-            )?)),
+            "mid360" => Ok(Box::new(
+                Mid360Scan {
+                    point_rate: config.mid360_point_rate,
+                    channels: config.mid360_channels,
+                    freq_fast: config.mid360_freq_fast,
+                    freq_slow: config.mid360_freq_slow,
+                    harmonics: config
+                        .mid360_fast_orders
+                        .iter()
+                        .copied()
+                        .zip(config.mid360_slow_orders.iter().copied())
+                        .collect(),
+                    coefs_re: config.mid360_coefs_re.clone(),
+                    coefs_im: config.mid360_coefs_im.clone(),
+                    keep_every: config.keep_every,
+                }
+                .validated()?,
+            )),
             other => Err(format!(
                 "unknown scan pattern {other:?}: expected airy, mid360 or uniform"
             )),
