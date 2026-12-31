@@ -28,11 +28,16 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 import math
+import re
 from typing import TypeVar
 
 import numpy as np
 
-from dimos.evals.environments.lib.recorded_poses import first_body_transform, last_body_transform
+from dimos.evals.environments.lib.recorded_poses import (
+    body_transforms,
+    first_body_transform,
+    last_body_transform,
+)
 from dimos.evals.types import OperatorAnswer, Outcome, recording
 from dimos.utils.prompt import ask
 
@@ -92,8 +97,6 @@ def ranking(text: str) -> tuple[str, ...]:
 def first_number(text: str) -> float:
     """The number a reply answers with: the only number on its last line ("...\\n\\n4",
     "≈ 3.1 m²", "Answer: 4"), else the first number anywhere ("about 12.5 meters")."""
-    import re
-
     plain = text.replace("\N{MINUS SIGN}", "-")
     if not plain.isascii():  # Apply the same leading-zero rule to every decimal digit set.
         plain = re.sub(r"\d", lambda digit: str(int(digit[0])), plain)
@@ -108,8 +111,6 @@ def first_number(text: str) -> float:
 
 def yes_no(text: str) -> str:
     """Normalize a reply to "yes"/"no": the only yes/no on its last line, else its opening word."""
-    import re
-
     # A bare "None." is a no, but "None of the cameras worked." is no answer.
     last_line = re.sub(r"^[\W_]*none[\W_]*$", "no", _last_line(text).lower())
     found = re.findall(r"\b_*(yes|no|nope)_*\b", last_line)
@@ -130,8 +131,6 @@ def choice(options: Sequence[str], *, case_sensitive: bool = False) -> Callable[
     Boundaries are alphanumeric lookarounds rather than ``\\b``, so options that
     end in punctuation (e.g. ``under 25%``) still match when quoted or alone.
     """
-    import re
-
     words = "|".join(re.escape(o) for o in sorted(options, key=len, reverse=True))
     # (?<![A-Za-z0-9_]) / (?![A-Za-z0-9_]) ≈ word edges, but also allow a match
     # to end on '%', which \\b does not ('%' is non-word, so \\b after it needs
@@ -196,8 +195,7 @@ def stacked_on(
     def grade(outcome: Outcome) -> float:
         with recording(outcome) as store:
             try:
-                upper = last_body_transform(store, top)
-                lower = last_body_transform(store, base)
+                upper, lower = body_transforms(store, top, base)
             except LookupError:
                 return 0.0
         offset = upper.translation - lower.translation
@@ -222,10 +220,10 @@ def inside(
     def grade(outcome: Outcome) -> float:
         with recording(outcome) as store:
             try:
-                t = last_body_transform(store, body).translation
-                c = last_body_transform(store, container)
+                pose, c = body_transforms(store, body, container)
             except LookupError:
                 return 0.0
+        t = pose.translation
         rotation = c.rotation.to_rotation_matrix()
         if rotation[2, 2] < 0.5:  # tilted by more than 60 degrees
             return 0.0
@@ -241,19 +239,17 @@ def inside(
 def opened_door(outcome: Outcome) -> float:
     with recording(outcome) as store:
         try:
-            frame = last_body_transform(store, "Door_frame").rotation.to_rotation_matrix()
-            panel = last_body_transform(store, "Door_door").rotation.to_rotation_matrix()
+            frame, panel = body_transforms(store, "Door_frame", "Door_door")
         except LookupError:
             return 0.0
-    relative = frame.T @ panel
+    relative = frame.rotation.to_rotation_matrix().T @ panel.rotation.to_rotation_matrix()
     return float(math.atan2(relative[1, 0], relative[0, 0]) >= 0.3)
 
 
 def placed_can(outcome: Outcome) -> float:
     with recording(outcome) as store:
         try:
-            can = last_body_transform(store, "Can_main")
-            marker = last_body_transform(store, "VisualCan_main")
+            can, marker = body_transforms(store, "Can_main", "VisualCan_main")
         except LookupError:
             return 0.0
     delta = (can.translation - marker.translation).to_numpy()
@@ -266,8 +262,7 @@ def placed_can(outcome: Outcome) -> float:
 def seated_nut(outcome: Outcome) -> float:
     with recording(outcome) as store:
         try:
-            nut = last_body_transform(store, "SquareNut_main")
-            peg = last_body_transform(store, "peg1")
+            nut, peg = body_transforms(store, "SquareNut_main", "peg1")
         except LookupError:
             return 0.0
     delta = (nut.translation - peg.translation).to_numpy()
@@ -283,9 +278,9 @@ def hung_tool(outcome: Outcome) -> float:
     """Geometric assembly/hanging proxy from body poses; does not check contact or release."""
     with recording(outcome) as store:
         try:
-            stand = last_body_transform(store, "stand_root")
-            frame = last_body_transform(store, "frame_root")
-            hole = last_body_transform(store, "tool_hole1_root")
+            stand, frame, hole = body_transforms(
+                store, "stand_root", "frame_root", "tool_hole1_root"
+            )
         except LookupError:
             return 0.0
     stand_r = stand.rotation.to_rotation_matrix()

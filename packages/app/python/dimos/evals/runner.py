@@ -256,7 +256,7 @@ class EvalRunner(Configurable):
         result = EvalResult(
             case_id=case.id,
             score=score,
-            passed=bool(score >= case.threshold) and not error,
+            passed=score >= float(case.threshold) and not error,
             duration_s=time.monotonic() - t0,
             agent_duration_s=agent_duration_s,
             error=error,

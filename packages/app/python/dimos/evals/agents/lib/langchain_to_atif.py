@@ -41,13 +41,19 @@ def append_ai_message_to_atif(
         "total_tokens": 0,
     }
     meta = message.response_metadata
+    # Some providers skip bare strings when translating a list of content blocks.
+    if isinstance(message.content, list) and any(isinstance(part, str) for part in message.content):
+        content = [
+            {"type": "text", "text": part} if isinstance(part, str) else part
+            for part in message.content
+        ]
+        message = message.model_copy(update={"content": content})
+    blocks = message.content_blocks
     trajectory.step(
-        message=" ".join(
-            block["text"] for block in message.content_blocks if block["type"] == "text"
-        ),
+        message=" ".join(block["text"] for block in blocks if block["type"] == "text"),
         reasoning="\n\n".join(
             block["reasoning"]
-            for block in message.content_blocks
+            for block in blocks
             if block["type"] == "reasoning" and block.get("reasoning")
         ),
         tool_calls=tuple(
