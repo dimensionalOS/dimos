@@ -107,7 +107,9 @@ What it cannot see:
 
 - Whether the robot moved at all, if its recording has no `coordinator_joint_state`, as with a Go2.
 - What happened in a case with `attach=True`, because the recording covers more than that case. It
-  then compares the results and only checks that the object was tracked at all.
+  compares the results and checks whether the grader saw the object. For attached runs,
+  `missing_bodies` in `results.jsonl` lists the bodies the grader could not find. Without
+  that field, comparison can only check whether they appear anywhere in the recording.
 - Whether a motion was the agent's. If an arm goes home at startup or shutdown while its joints are
   recorded, the report takes that for the start or the end of its work.
 - A moved camera or other light, except in the photos of the start.

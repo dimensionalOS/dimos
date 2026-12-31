@@ -227,7 +227,7 @@ class EvalRunner(Configurable):
                     agent_duration_s=agent_duration_s,
                     error=f"missing artifacts: {missing}",
                 )
-            graded_bodies: list[str] = []
+            graded_bodies: dict[str, bool] = {}
             asked = bodies_asked_for.set(graded_bodies)
             try:
                 grade = case.grade(Outcome(trajectory=trajectory, artifacts=env.artifacts))
@@ -237,7 +237,12 @@ class EvalRunner(Configurable):
                 result = self._result(
                     case, t0, trajectory, agent_duration_s=agent_duration_s, score=grade
                 )
-                return replace(result, graded_bodies=tuple(dict.fromkeys(graded_bodies)))
+                missing = tuple(body for body, found in graded_bodies.items() if not found)
+                return replace(
+                    result,
+                    graded_bodies=tuple(graded_bodies),
+                    missing_bodies=missing if result.attached else (),
+                )
             unknown = grade == OperatorAnswer.UNKNOWN
             result = self._result(
                 case,

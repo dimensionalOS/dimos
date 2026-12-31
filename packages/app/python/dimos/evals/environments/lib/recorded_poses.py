@@ -28,9 +28,8 @@ if TYPE_CHECKING:
     from dimos.msgs.geometry_msgs.Vector3 import Vector3
 
 
-# Every body a grader asks for, found or not. Scorers turn a missing one into a 0, the score of a
-# miss, so the runner keeps the names to tell the two apart.
-bodies_asked_for: ContextVar[list[str]] = ContextVar("bodies_asked_for")
+# Whether the grader found each requested body. A shared recording can grow after grading.
+bodies_asked_for: ContextVar[dict[str, bool]] = ContextVar("bodies_asked_for")
 
 
 def is_finite_pose(position: Vector3, rotation: Quaternion) -> bool:
@@ -60,7 +59,8 @@ def first_body_transform(recording: Store, body: str) -> Transform:
 
 
 def _body_transform(recording: Store, body: str, *, newest: bool) -> Transform:
-    bodies_asked_for.get([]).append(body)
+    asked = bodies_asked_for.get({})
+    asked.setdefault(body, False)
     if "body_poses" not in recording.streams:
         raise LookupError("No body_poses recorded")
     # In the order they were saved. If the clock is set back during a run, the timestamps are not.
@@ -69,5 +69,6 @@ def _body_transform(recording: Store, body: str, *, newest: bool) -> Transform:
             if transform.child_frame_id == body and is_finite_pose(
                 transform.translation, transform.rotation
             ):
+                asked[body] = True
                 return cast("Transform", transform)
     raise LookupError(f"No pose for body {body!r}; is it in tracked_bodies?")

@@ -21,6 +21,7 @@ until 6 s, and objects go from their first pose to their second at 5 s, unless a
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from functools import partial
 from io import StringIO
@@ -29,6 +30,8 @@ import math
 from pathlib import Path
 import shutil
 import sqlite3
+import sys
+from threading import Barrier
 from typing import Any
 
 import cv2
@@ -39,7 +42,7 @@ from typer.testing import CliRunner
 from dimos.cli.dimos import main as app
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.agents.lib.trajectory_builder import TrajectoryBuilder
-from dimos.evals.compare import CHANCE, compare_runs
+from dimos.evals.compare import CHANCE, compare_runs, save_answer
 from dimos.evals.environments.base import Environment, EnvironmentConfig
 from dimos.evals.environments.lib.recorded_poses import bodies_asked_for
 from dimos.evals.runner import EvalRunner
@@ -424,7 +427,13 @@ def test_a_recording_that_covers_other_cases_does_not_show_a_start(evaluate, rec
     assert told(before, after)[1] == "broke: 1 | passed both times: 1"
     never = record({})
     unseen = attached(cube=(lift, never), other=(lift, never))
-    assert "not measured, no reading of cube" in compare_runs(before, unseen)
+    report = compare_runs(before, unseen)
+    assert "not measured, no reading of cube" in report
+    # A later case starts tracking the cube in the same recording.
+    with SqliteStore(path=never) as store:
+        pose = Transform(child_frame_id="cube", ts=25.0)
+        store.stream("body_poses", TFMessage).append(TFMessage(pose), ts=25.0)
+    assert compare_runs(before, unseen) == report
 
 
 def test_a_moved_table_does_not_fill_the_report_with_names(evaluate, record) -> None:
@@ -446,6 +455,16 @@ def test_a_recording_shorter_than_the_run_shows_no_result(evaluate, record, fiel
     assert "After:  not measured, the recording is 2.1 s shorter than the run" in told(
         before, after
     )
+
+
+def test_tracking_just_before_the_first_joint_step_counts(pick) -> None:
+    """The first step is at 4.1 s. At 3.9 s the joints are still at rest."""
+    early = pick(0.1, moves_at=3.9)
+    lines = told(pick(0.0), early)
+    assert lines[1] == "could not be measured: 1"
+    assert any("cube rose 100.0 mm before the robot moved" in line for line in lines)
+    missed = pick(0.0, seen=lambda body, now: now >= 3.9 or None)
+    assert told(pick(0.1), missed)[1] == "broke: 1"
 
 
 def test_a_part_raised_before_the_robot_moved_is_not_its_lift(pick) -> None:
@@ -535,6 +554,28 @@ def test_a_pass_after_a_robot_that_did_nothing_is_not_credited(pick, evaluate, r
     vertical = {"cube": (rests["cube"][0], ((0.45, 0.0, 1.02), LEVEL))}
     raised = evaluate(cube=(lift, record(vertical, moves_at=0.5, joints=lambda now: [0.0])))
     assert told(held[0], raised)[1] == "passed, cause unknown: 1"
+
+
+def test_a_brief_lift_after_the_stop_can_turn_a_miss_into_a_pass(pick, evaluate, record) -> None:
+    vertical = {"cube": (_cube(0.0)["cube"][0], ((0.45, 0.0, 1.02), LEVEL))}
+
+    def rise(now: float) -> float:
+        # The cube rises from 48 to 54 mm, then settles at 51 mm.
+        return 0.48 * (now >= 5) + 0.06 * (now >= 7.1) - 0.03 * (now >= 7.3)
+
+    after = evaluate(cube=(lift, record(vertical, way=rise)))
+    lines = told(pick(0.0), after)
+    assert lines[1] == "passed, cause unknown: 1"
+    assert "Later run: cube moved 3.0 mm, seen 1.1 s after the robot stopped" in lines
+
+
+@pytest.mark.parametrize("every", [1, 3])
+def test_slow_drift_stays_below_the_limit_at_both_tracker_rates(pick, every: int) -> None:
+    def seen(body: str, now: float) -> bool | None:
+        return round(10 * now) % every == 0 or None
+
+    after = pick(0.1, seconds=10, creep_m_s=0.0038, seen=seen)
+    assert told(pick(0.0), after)[1] == "fixed: 1"
 
 
 def test_a_hand_may_put_a_part_in_place_slowly(pick) -> None:
@@ -629,6 +670,17 @@ def test_a_photo_that_cannot_be_saved_does_not_cost_the_report(pick, photos, mon
     assert "broke: 1" in compare_runs(before, after)
 
 
+def test_a_missing_photo_renderer_does_not_cost_the_report(pick, monkeypatch) -> None:
+    cameras = {"scene": (0, ImageFormat.GRAY)}
+    before, after = pick(0.1, cameras=cameras), pick(0.0, cameras=cameras)
+    # Provide already decoded frames so only the renderer needs OpenCV.
+    frame = Image(np.zeros((24, 32, 3), np.uint8), ImageFormat.BGR)
+    monkeypatch.setattr(Image, "to_bgr", lambda image: frame)
+    monkeypatch.setitem(sys.modules, "cv2", None)
+    report = compare_runs(before, after)
+    assert "broke: 1" in report and "Photos: could not be saved in" in report
+
+
 def test_cli_compares_and_explains_a_bad_folder(evaluate, record, tmp_path: Path) -> None:
     older, newer = (evaluate(True, cube=(lift, record(_cube(0.1)))) for _ in range(2))
     assert "BEFORE is the newer run." not in compare_runs(older, newer)
@@ -680,6 +732,24 @@ def test_answers_about_runs_of_the_same_name_are_all_kept(
     }
 
 
+def test_overlapping_saves_leave_one_complete_answer(tmp_path: Path, monkeypatch) -> None:
+    before, after = tmp_path / "before", tmp_path / "after"
+    opened = Barrier(2, timeout=5)
+
+    def overlap(path: Path, text: str) -> int:
+        with path.open("w") as stream:
+            opened.wait()  # both writers hold their descriptors before either can publish
+            return stream.write(text)
+
+    monkeypatch.setattr(Path, "write_text", overlap)
+    reports = ("Nothing broke", "Cannot tell\n" + "missing reading\n" * 100)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(partial(save_answer, before, after), reports))
+    (path,) = (tmp_path / "compare").iterdir()
+    saved = json.loads(path.read_text())
+    assert saved["report"] in reports and saved["answer"] == saved["report"].splitlines()[0]
+
+
 def test_cli_saves_its_answer_next_to_the_later_run(
     evaluate, record, monkeypatch, tmp_path: Path
 ) -> None:
@@ -708,7 +778,7 @@ def test_cli_saves_its_answer_next_to_the_later_run(
         full.setattr(Path, "write_text", fill_the_disk)
         result = CliRunner().invoke(app, ["evals", "compare", str(older), str(newer)])
     assert "not saved" in result.stderr and json.loads(path.read_text()) == saved
-    folder.joinpath(f"{path.stem}.tmp").unlink()
+    assert list(folder.iterdir()) == [path]
     # Who reads only the answer has to know that the runs may be swapped.
     result = CliRunner().invoke(app, ["evals", "compare", str(newer), str(older)])
     assert result.exit_code == 0 and result.output.startswith("BEFORE is the newer run.")
@@ -844,6 +914,20 @@ def test_a_part_that_moved_while_it_was_hidden(pick, hidden, credited) -> None:
     assert lines[1] == ("fixed: 1" if credited else "passed, cause unknown: 1")
     says = "Later run: cube moved 141.4 mm, seen 3.0 s after the robot stopped"
     assert (says in lines) is not credited
+
+
+@pytest.mark.parametrize("last_seen", [7.2, 7.4])
+def test_tracking_lost_while_the_arm_creeps_is_not_a_result(pick, last_seen: float) -> None:
+    def creep(now: float) -> list[float]:
+        return [_turns(now) + 0.01 * max(0.0, now - 6.0)] * 2
+
+    missed = pick(0.0)
+    lost = pick(0.1, joints=creep, seen=lambda body, now: now <= last_seen or None)
+    lines = told(missed, lost)
+    assert lines[1] == "could not be measured: 1"
+    why = "the last reading of cube came before the robot stopped moving"
+    assert f"After:  not measured, {why}" in lines
+    assert told(lost, missed)[1] == "could not be measured: 1"
 
 
 def test_tracking_lost_during_the_last_small_step(pick) -> None:
