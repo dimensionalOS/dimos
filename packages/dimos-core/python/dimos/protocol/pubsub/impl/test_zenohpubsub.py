@@ -511,3 +511,35 @@ class TestTopicKeyExprConversion:
         reconstructed = _key_expr_to_topic(key)
         assert reconstructed.topic == original.topic
         assert reconstructed.lcm_type is None
+
+
+def test_late_reader_gets_only_last_announcement_then_live_replies(pubsub):
+    from queue import Queue
+
+    announced = Topic("dimos/test/announcements", latched=True)
+    live = Topic(announced.topic)
+    received = Queue()
+    pubsub.publish(announced, b"first")
+    pubsub.publish(announced, b"latest")
+    pubsub.publish(live, b"an earlier reply")
+
+    unsubscribe = pubsub.subscribe(announced, lambda data, _: received.put(data))
+    try:
+        assert received.get(timeout=5) == b"latest"
+        pubsub.publish(live, b"a live reply")
+        assert received.get(timeout=5) == b"a live reply"
+    finally:
+        unsubscribe()
+
+
+def test_early_reader_gets_the_announcement(pubsub):
+    from queue import Queue
+
+    topic = Topic("dimos/test/early", latched=True)
+    received = Queue()
+    unsubscribe = pubsub.subscribe(topic, lambda data, _: received.put(data))
+    try:
+        pubsub.publish(topic, b"root")
+        assert received.get(timeout=5) == b"root"
+    finally:
+        unsubscribe()

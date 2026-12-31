@@ -23,7 +23,9 @@ from dimos.core.transport import (
     DDSTransport,
     JpegLcmTransport,
     LCMTransport,
+    ZenohTransport,
     pLCMTransport,
+    pZenohTransport,
 )
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.protocol.encode.cbor import decode, encode
@@ -52,6 +54,16 @@ def test_lcm_transport_roundtrip_preserves_connection_settings(transport_class):
             restored.stop()
     finally:
         transport.stop()
+
+
+@pytest.mark.parametrize("transport_class", [ZenohTransport, pZenohTransport])
+def test_zenoh_latch_survives_transport_roundtrip(transport_class):
+    args = (Image,) if transport_class is ZenohTransport else ()
+    transport = transport_class("/root", *args, latched=True)
+    restored = decode(encode(transport))
+    assert type(restored) is transport_class
+    assert restored.cbor_encode()["latched"] is True
+    assert restored.with_topic("/other").cbor_encode()["latched"] is True
 
 
 def test_with_topic_keeps_every_other_setting() -> None:

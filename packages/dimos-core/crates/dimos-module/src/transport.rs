@@ -50,6 +50,14 @@ impl<F: Fn(&[u8]) + Send + Sync> Deliver for F {
 pub trait Transport: Send + Sync + 'static {
     /// Send `data` on `channel`.
     fn publish(&self, channel: &str, data: Vec<u8>) -> impl Future<Output = io::Result<()>> + Send;
+    /// Publish an announcement. Transports with history retain the last announcement on this channel.
+    fn publish_latched(
+        &self,
+        channel: &str,
+        data: Vec<u8>,
+    ) -> impl Future<Output = io::Result<()>> + Send {
+        self.publish(channel, data)
+    }
     /// Send one message on `channel` once a subscriber can hear it; the default is a plain publish.
     fn publish_once_heard(
         &self,

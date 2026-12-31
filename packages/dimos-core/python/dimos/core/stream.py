@@ -103,6 +103,10 @@ class Transport(Resource, ObservableMixin[T]):
     def broadcast(self, selfstream: Stream[T] | None, value: T) -> None:
         raise NotImplementedError
 
+    def broadcast_latched(self, stream: Out[T], value: T) -> None:
+        """Announce a value. Transports supporting history also keep it for late readers."""
+        self.broadcast(stream, value)
+
     def broadcast_if_current(self, stream: Out[T], value: T, cancelled: Callable[[], bool]) -> None:
         # Keep a stop behind a drive already in the transport. Local subscribers
         # run outside this lock so that a stalled callback cannot block a stop.
@@ -281,6 +285,15 @@ class Out(ModuleStream[T]):
                 self._transport.broadcast(self, msg)
             else:
                 self._transport.broadcast_if_current(self, msg, cancelled)
+        self._notify(msg, cancelled)
+
+    def publish_latched(self, msg: T) -> None:
+        """Keep this announcement until the next latched publish or publisher shutdown."""
+        if hasattr(self, "_transport") and self._transport is not None:
+            self._transport.broadcast_latched(self, msg)
+        self._notify(msg, None)
+
+    def _notify(self, msg: T, cancelled: Callable[[], bool] | None) -> None:
         # Snapshot: a callback may unsubscribe during delivery (a peek completes on
         # its first value), and removing from the live list would skip the next one.
         for cb in list(self._subscribers):

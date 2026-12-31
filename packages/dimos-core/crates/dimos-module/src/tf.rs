@@ -442,7 +442,7 @@ impl Graph {
 #[derive(Clone)]
 pub struct Tf {
     graph: Arc<Graph>,
-    sender: mpsc::Sender<Vec<u8>>,
+    sender: mpsc::Sender<crate::module::Publication>,
     /// Set for a tf or hardware module that did not opt out with `skip_tf_checks`.
     checks: Option<Arc<Checks>>,
     /// Present only when the module declared a tf handler; the route feeds it.
@@ -552,7 +552,7 @@ impl Tf {
         let msg = crate::lcm_msgs::tf2_msgs::TFMessage {
             transforms: transforms.iter().map(to_stamped).collect(),
         };
-        crate::module::publish_encoded(&self.sender, msg.encode()).await
+        crate::module::publish_encoded(&self.sender, msg.encode(), false).await
     }
 }
 
@@ -776,7 +776,7 @@ impl Route for TfRoute {
 pub(crate) fn tf_subscription(
     topic: String,
     window_secs: f64,
-    sender: mpsc::Sender<Vec<u8>>,
+    sender: mpsc::Sender<crate::module::Publication>,
     decl: Option<&TfDecl>,
 ) -> (Tf, Box<dyn Route>) {
     let graph = Arc::new(Graph::new(window_secs));
@@ -806,7 +806,9 @@ mod tests {
         (tf, handle)
     }
 
-    fn tf_with_publish(window_secs: f64) -> (Tf, mpsc::Receiver<Vec<u8>>, MultiHandle) {
+    fn tf_with_publish(
+        window_secs: f64,
+    ) -> (Tf, mpsc::Receiver<crate::module::Publication>, MultiHandle) {
         let graph = Arc::new(Graph::new(window_secs));
         let (tx, rx) = mpsc::channel(8);
         (
@@ -1354,7 +1356,7 @@ mod tests {
             .publish(&[Transform::new("a", "b", 3.25, iso)])
             .await
             .unwrap();
-        let bytes = rx.recv().await.unwrap();
+        let bytes = rx.recv().await.unwrap().bytes;
 
         let (tx, _rx2) = mpsc::channel(8);
         let (tf_in, route) = tf_subscription("/tf".to_string(), DEFAULT_TF_WINDOW_SECS, tx, None);
@@ -1508,7 +1510,7 @@ mod tests {
         assert!(got.is_empty());
     }
 
-    fn checked_tf(skip_tf_checks: bool) -> (Tf, mpsc::Receiver<Vec<u8>>) {
+    fn checked_tf(skip_tf_checks: bool) -> (Tf, mpsc::Receiver<crate::module::Publication>) {
         let decl = TfDecl {
             frames: [("world", "world"), ("body", "go2/base_link")]
                 .into_iter()
@@ -1552,7 +1554,8 @@ mod tests {
         tf.publish(&[wheel, declared])
             .await
             .expect("the rest publishes");
-        let sent = crate::lcm_msgs::tf2_msgs::TFMessage::decode(&rx.try_recv().unwrap()).unwrap();
+        let sent =
+            crate::lcm_msgs::tf2_msgs::TFMessage::decode(&rx.try_recv().unwrap().bytes).unwrap();
         assert_eq!(sent.transforms.len(), 1);
     }
 
