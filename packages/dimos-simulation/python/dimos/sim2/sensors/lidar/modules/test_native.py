@@ -25,15 +25,19 @@ import numpy as np
 import pytest
 
 from dimos.constants import DIMOS_PROJECT_ROOT
+from dimos.hardware.hardware_module import Mount
 from dimos.msgs.raw.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
 from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.mid360 import Mid360Returns, Mid360Scan
+from dimos.sim2.sensors.lidar.modules.lidar import SimLidarDevice
 from dimos.sim2.sensors.lidar.modules.native import (
+    Sim2LidarNative,
     Sim2LidarNativeConfig,
     inert_response,
     lidar_fields,
+    native_lidar,
 )
 from dimos.sim2.state import unix_time
 from dimos.simulation.sensors.airy.lidar import RETURNS as AIRY_RETURNS
@@ -179,3 +183,23 @@ def test_the_native_module_publishes_the_reference_sweep(tmp_path: Path) -> None
     )
     # offset_time, tag and line are exact; the stamp is the sweep's, which may be a later one.
     np.testing.assert_array_equal(native_rows[:, 16:], reference_rows[:, 16:])
+
+
+def test_a_pattern_the_native_lidar_cannot_cast_is_refused() -> None:
+    with pytest.raises(TypeError, match="casts no object pattern"):
+        lidar_fields(LidarConfig("lidar", pattern=object))
+
+
+def test_a_native_lidar_casts_from_its_own_frame_on_the_world_observations() -> None:
+    pytest.importorskip("pxr")
+    blueprint = native_lidar(
+        Mount(frame="room/spawn", name="spawn"), LidarConfig("lidar", max_range=12.0), seed=7
+    )
+    atoms = {atom.module: atom for atom in blueprint.blueprints}
+    assert set(atoms) == {SimLidarDevice, Sim2LidarNative}
+    caster = atoms[Sim2LidarNative]
+    assert caster.instance_name == "spawn/lidar_caster"
+    # The caster's frame is the device's lidar frame, as tf names it under the mount.
+    assert caster.kwargs["lidar_frame"] == "spawn/lidar/lidar"
+    assert (caster.kwargs["seed"], caster.kwargs["max_range"]) == (7, 12.0)
+    assert blueprint.remapping_map[("spawn/lidar_caster", "world")] == "observations"
