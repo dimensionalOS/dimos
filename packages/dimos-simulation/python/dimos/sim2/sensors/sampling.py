@@ -16,8 +16,9 @@
 
 import math
 
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.constants import NS_PER_SECOND
+from dimos.sim2.state import measured_ns
 
 
 class Acquisition:
@@ -28,16 +29,17 @@ class Acquisition:
         self.last_ns = -1
         self.next_ns = 0
 
-    def due(self, header: SampleHeader) -> bool:
-        if header.time_ns < 0:
+    def due(self, state: WorldState) -> bool:
+        time_ns = measured_ns(state)
+        if time_ns < 0:
             raise ValueError("negative acquisition time")
-        if header.time_ns == self.last_ns:
+        if time_ns == self.last_ns:
             return False
         # Time going back is a restarted simulator, which starts its own timeline.
-        if header.time_ns < self.last_ns:
+        if time_ns < self.last_ns:
             self.next_ns = 0
-        self.last_ns = header.time_ns
-        if header.time_ns < self.next_ns:
+        self.last_ns = time_ns
+        if time_ns < self.next_ns:
             return False
-        self.next_ns = (header.time_ns // self.period_ns + 1) * self.period_ns
+        self.next_ns = (time_ns // self.period_ns + 1) * self.period_ns
         return True

@@ -27,7 +27,6 @@ from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.raw.world_msgs.BodyState import BodyState
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.JointState import JointState
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState as LCMWorldState
 
 VECTOR3 = [("x", ">f8"), ("y", ">f8"), ("z", ">f8")]
@@ -44,8 +43,8 @@ JOINT_DTYPE = np.dtype(
     [("entity_id", ">i8"), ("position", ">f8"), ("velocity", ">f8"), ("effort", ">f8")]
 )
 COUNT = struct.Struct(">i")
-# std_msgs.Time, SampleHeader, model_revision, incremental and base_sequence, before the bodies
-LEADING_FIELDS = struct.Struct(">iiqqqqbq")
+# std_msgs.Time, sequence, model_revision, incremental and base_sequence, before the bodies
+LEADING_FIELDS = struct.Struct(">iiqqbq")
 
 Row = TypeVar("Row")
 
@@ -123,8 +122,11 @@ class WorldState(LCMWorldState):  # type: ignore[misc]
         buffer = BytesIO()
         buffer.write(LCMWorldState._get_packed_fingerprint())
         self.timestamp._encode_one(buffer)
-        self.header._encode_one(buffer)
-        buffer.write(struct.pack(">qbq", self.model_revision, self.incremental, self.base_sequence))
+        buffer.write(
+            struct.pack(
+                ">qqbq", self.sequence, self.model_revision, self.incremental, self.base_sequence
+            )
+        )
         for rows in (self.bodies, self.joints):
             buffer.write(COUNT.pack(len(rows)))
             buffer.write(rows.records.tobytes())
@@ -138,8 +140,8 @@ class WorldState(LCMWorldState):  # type: ignore[misc]
         """As the generated decoder, but bodies and joints are Records over the wire bytes."""
         data = bytes(data)
         bodies, joints, offset = cls._rows(data)
-        sec, nsec, time_ns, source_id, sequence, revision, incremental, base = (
-            LEADING_FIELDS.unpack_from(data, len(cls._get_packed_fingerprint()))
+        sec, nsec, sequence, revision, incremental, base = LEADING_FIELDS.unpack_from(
+            data, len(cls._get_packed_fingerprint())
         )
         buffer = BytesIO(data)
         buffer.seek(offset)
@@ -147,7 +149,7 @@ class WorldState(LCMWorldState):  # type: ignore[misc]
         observations = [CborObservation._decode_one(buffer) for _ in range(count)]
         return cls(
             timestamp=Time(sec=sec, nsec=nsec),
-            header=SampleHeader(time_ns=time_ns, source_id=source_id, sequence=sequence),
+            sequence=sequence,
             model_revision=revision,
             incremental=bool(incremental),
             base_sequence=base,

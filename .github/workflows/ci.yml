@@ -1244,6 +1244,10 @@ jobs:
           build-users-group =
           # Substitute-only: everything should be compiled already and stored in Cachix.
           max-jobs = 0
+          # /root/.cache outlives the job and keeps each file's download address for
+          # 30 days. A file that is uploaded to Cachix again gets a new address, so
+          # ask for it every time.
+          narinfo-cache-positive-ttl = 0
           EOF
           echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
       - name: Put Nix on PATH (macOS)

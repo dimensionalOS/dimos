@@ -26,7 +26,6 @@ import numpy as np
 
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.sensor_msgs.JointState import JointState
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
@@ -81,21 +80,22 @@ class MountedBackend(Protocol):
 
 def capture(
     backend: PhysicsBackend,
-    header: SampleHeader,
+    wall_ns: int,
+    sequence: int,
     revision: int,
     joint_ids: tuple[str, ...] = (),
 ) -> WorldState:
-    """One detached full acquisition of ``backend``, stamped with its header's wall-clock time."""
+    """One detached full acquisition of ``backend``, stamped with the wall-clock time it was read."""
     joint_names = joint_ids or backend.joint_ids
     bodies = backend.read_bodies()
     joints = backend.read_joints(joint_names)
     sample = named_world_state(
-        WorldState(timestamp=unix_time(header.time_ns), header=header, model_revision=revision),
+        WorldState(timestamp=unix_time(wall_ns), sequence=sequence, model_revision=revision),
         backend.body_ids,
         bodies,
         joint_names,
         np.column_stack((joints.position, joints.velocity, joints.effort)).reshape(-1, JOINT_WIDTH),
-        backend.read_cbor_observations(header.time_ns),
+        backend.read_cbor_observations(wall_ns),
         entities=(*backend.body_ids, *backend.joint_ids),
     )
     validate_state(sample)
