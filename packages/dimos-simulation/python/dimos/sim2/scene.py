@@ -84,11 +84,9 @@ _SCHEMA = Path(__file__).parent / "schema"
 
 @dataclass(frozen=True)
 class SpawnPoint:
-    """A spawn point: its frame (its prim path without the leading "/") and the box it accepts, in its own frame."""
+    """A spawn point: its frame (its prim path without the leading "/")."""
 
     frame: str
-    low: tuple[float, float, float]
-    high: tuple[float, float, float]
 
 
 def is_spawn_point(prim: Prim) -> bool:
@@ -97,9 +95,8 @@ def is_spawn_point(prim: Prim) -> bool:
 
 
 def spawn_points(stage: Stage) -> list[SpawnPoint]:
-    """Every spawn point of ``stage``, each with the volume its guide children bound."""
+    """Every spawn point of ``stage``; each must have a guide child bounding what it accepts."""
     pxr = load_pxr()
-    cache = pxr.UsdGeom.BBoxCache(pxr.Usd.TimeCode.Default(), [pxr.UsdGeom.Tokens.guide])
     points = []
     for prim in stage.Traverse():
         if not is_spawn_point(prim):
@@ -115,14 +112,7 @@ def spawn_points(stage: Stage) -> list[SpawnPoint]:
                 f"the spawn point {prim.GetPath()} has no volume: give it a guide-purpose "
                 f"Cube, Sphere, Cylinder or Capsule child bounding what it accepts"
             )
-        box = pxr.Gf.Range3d()
-        for volume in volumes:
-            box.UnionWith(cache.ComputeRelativeBound(volume, prim).ComputeAlignedRange())
-        low_x, low_y, low_z = map(float, box.GetMin())
-        high_x, high_y, high_z = map(float, box.GetMax())
-        points.append(
-            SpawnPoint(str(prim.GetPath())[1:], (low_x, low_y, low_z), (high_x, high_y, high_z))
-        )
+        points.append(SpawnPoint(str(prim.GetPath())[1:]))
     return points
 
 
