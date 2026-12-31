@@ -117,10 +117,13 @@ struct Sim2Lidar {
     mirror: WorldMirror,
     sweep: Option<LidarSweep>,
     scene: Option<LoadedScene>,
+    /// Whether the first sweep has logged, so the startup trace stays to one line.
+    logged_first_sweep: bool,
 }
 
 impl Sim2Lidar {
     async fn setup(&mut self) {
+        let started = std::time::Instant::now();
         match scene_cache::load(&self.config.scene_cache) {
             Ok(scene) if scene.excluded_bodies != self.config.excluded_bodies => tracing::error!(
                 scene_cache = %self.config.scene_cache,
@@ -128,7 +131,10 @@ impl Sim2Lidar {
                 configured = ?self.config.excluded_bodies,
                 "the scene cache leaves out other bodies than this lidar must, so it casts nothing"
             ),
-            Ok(scene) => self.scene = Some(scene),
+            Ok(scene) => {
+                tracing::info!(scene_cache = %self.config.scene_cache, seconds = started.elapsed().as_secs_f64(), "scene cache loaded");
+                self.scene = Some(scene)
+            }
             Err(e) => {
                 tracing::error!(scene_cache = %self.config.scene_cache, error = %e, "failed to load the lidar's scene cache")
             }
@@ -186,6 +192,10 @@ impl Sim2Lidar {
         };
         match sweep.cast(start, scene) {
             Ok(Some((raw, world))) => {
+                if !self.logged_first_sweep {
+                    self.logged_first_sweep = true;
+                    tracing::info!(points = raw.width, "first sweep cast");
+                }
                 if let Err(e) = self.lidar.publish(&raw).await {
                     tracing::warn!(error = %e, "publishing the lidar cloud failed");
                 }
