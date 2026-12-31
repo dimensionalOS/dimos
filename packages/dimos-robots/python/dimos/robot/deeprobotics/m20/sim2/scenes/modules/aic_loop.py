@@ -51,8 +51,9 @@ AIC_LOOP_DATASET = Path("lite_recorder/aic_loop1")
 AIC_LOOP_SOURCE = Path("6f4909e1a7f0607fd05c898782e82962/aic_loop1_v3966") / "scene.usda"
 # The live scene's looks layers (textures, lamps, sky and RenderSettings, the files its scene.usda reaches, published with bin/data-push), what usdcam draws where the checkpoint draws flat: the same v3966 folder, its looks published alongside it.
 AIC_LOOP_LOOKS = "6f4909e1a7f0607fd05c898782e82962/aic_loop1_v3966"
+# The full visual scene, loaded only where a CameraRenderer choice needs it (the MuJoCo renderer; usdcam draws AIC_LOOP_LOOKS instead).
 AIC_LOOP_DIR = "m20_sim2/aic_loop1_v3966"
-# --colliders-only's output: the same square with every visual mesh and light dropped, for sizing and timing a colliders-only physics scene (not yet what AicLoop serves).
+# --colliders-only's output: the same square with every visual mesh and light dropped, what AicLoop serves by default (physics and the default lidar need no visuals).
 AIC_LOOP_COLLIDERS_ONLY_DIR = "m20_sim2/aic_loop1_v3966_colliders_only"
 # The recording's walk around the block (its camera's poses, in the scene's frame): the scene is kept along it, and mapped from it.
 AIC_WALK = AIC_LOOP_DATASET / "sim_live" / "traj.npz"
@@ -105,14 +106,24 @@ AIC_LOOP = Simplification(
 )
 
 
-def aic_loop_usd() -> UsdModel:
-    path = get_generated_data_dir(AIC_LOOP_DIR) / SCENE
+def _aic_loop_path(scene_dir: str, build_hint: str) -> Path:
+    path = get_generated_data_dir(scene_dir) / SCENE
     if not path.exists():
         raise FileNotFoundError(
-            f"{path} is not built: run `python -m dimos.robot.deeprobotics.m20.sim2.scenes.modules.aic_loop` "
+            f"{path} is not built: run `python -m dimos.robot.deeprobotics.m20.sim2.scenes.modules.aic_loop{build_hint}` "
             f"(it reads {AIC_LOOP_SOURCE} in dimos's data folder)"
         )
-    return scene_usd(path).with_hashes()
+    return path
+
+
+def aic_loop_usd() -> UsdModel:
+    """Physics and the default lidar cast on this: colliders only, lighter and faster to load than the full visual scene."""
+    return scene_usd(_aic_loop_path(AIC_LOOP_COLLIDERS_ONLY_DIR, " --colliders-only")).with_hashes()
+
+
+def aic_loop_visual_path() -> Path:
+    """The full visual scene's file, cheap to resolve (no fetch): only the MuJoCo camera renderer, chosen by CameraRenderer, loads it."""
+    return _aic_loop_path(AIC_LOOP_DIR, "")
 
 
 class AicLoopConfig(SimSceneConfig):
@@ -181,7 +192,7 @@ def main() -> None:
         "--colliders-only",
         action="store_true",
         help=f"drop every visual mesh and light, writing to {AIC_LOOP_COLLIDERS_ONLY_DIR} "
-        "instead: a lidar casting against SCENE_VISUAL_GROUP sees nothing in this scene today",
+        "instead: what AicLoop serves by default, built for physics and the default (collider-cast) lidar",
     )
     args = parser.parse_args()
     out = args.out or get_generated_data_dir(
