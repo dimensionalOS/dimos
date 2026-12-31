@@ -68,11 +68,16 @@ def declared_hashes(pxr: Pxr, layer: Layer, resolve: Callable[[str], str]) -> di
         by_path = {resolve(asset): asset for asset in assets}
         hashes = version_hashes(version, by_path) or {}
         for path, asset in by_path.items():
-            if hashes.get(path) is not None:
-                named[asset] = hashes[path]
-            else:
-                named.setdefault(asset, None)
+            _record_version(named, asset, hashes.get(path))
     return named
+
+
+def _record_version(versions: dict[str, str | None], uri: str, digest: str | None) -> None:
+    """A second reference can supply the hash before or after a shared file arrives."""
+    previous = versions.get(uri)
+    if previous is not None and digest is not None and previous != digest:
+        raise ValueError(f"{uri!r} has conflicting hashes {previous} and {digest}")
+    versions[uri] = digest or previous
 
 
 def version_hashes(version: object, paths: Iterable[str]) -> dict[str, str] | None:
@@ -128,7 +133,7 @@ def _fetch_tree(
     unsubscribe = subscribe(fetching.on_reply)
     try:
         if not retained:
-            fetching.advance()
+            requests.publish(String(HARDWARE_USD))
         if not fetching.done.wait(timeout=30):
             raise TimeoutError(
                 f"Hardware files for {namespace!r} timed out. Check the serving module's USD verification and file streams."
@@ -137,13 +142,10 @@ def _fetch_tree(
         unsubscribe()
     if fetching.failure is not None:
         raise fetching.failure
-    # Publish only complete trees. Unversioned dependencies can change even
-    # when the root USD is byte-identical. All symlinks target hashed files.
-    manifest = {
-        str(path.relative_to(staging)): asset_hash(path.read_bytes()) for path in fetching._received
-    }
-    manifest[HARDWARE_USD] = asset_hash((staging / HARDWARE_USD).read_bytes())
-    tree = cache / "trees" / _hex(asset_hash(json.dumps(manifest, sort_keys=True).encode()))
+    # A complete tree includes the actual hashes of unversioned replies.
+    # This keeps its identity independent of the order shared files were discovered.
+    manifest = json.dumps(fetching.hashes, sort_keys=True).encode()
+    tree = cache / "trees" / _hex(asset_hash(manifest))
     tree.parent.mkdir(exist_ok=True)
     try:
         staging.rename(tree)
@@ -155,125 +157,79 @@ def _fetch_tree(
 
 
 class _Fetching:
-    """Fire-and-forget requests for whatever the tree still lacks, re-walked on every reply until nothing is outstanding."""
+    """Resolve each URI once, starting from the announced or requested root."""
 
     def __init__(
         self, namespace: str, cache: Path, staging: Path, publish: Callable[[String], None]
     ) -> None:
         self.namespace = namespace
         self.cache = cache
+        self.tree = staging
         self.done = threading.Event()
         self.failure: Exception | None = None
-        # root.usda as this fetch received it, and the folder its files are laid out in.
-        self.usd: Path | None = None
-        self.tree = staging
         self._publish = publish
         self._lock = threading.Lock()
-        self._asked: set[str] = set()
-        self._declared: dict[str, str | None] = {}
-        # Files with no declared sha256, written into the tree by this fetch.
-        self._received: set[Path] = set()
-        self._named: dict[tuple[str, Path], dict[str, str | None]] = {}
-        # What is kept and linked already: a walk runs on every reply, so it checks the disk once per file, not once per reply.
-        self._on_disk: set[Path] = set()
-        self._linked: set[tuple[Path, str, Path]] = set()
+        self._pending = {HARDWARE_USD}
+        # A URI enters once. A missing version becomes the digest of its reply.
+        self.hashes: dict[str, str | None] = {HARDWARE_USD: None}
 
     def on_reply(self, reply: File) -> None:
         with self._lock:
             if self.done.is_set():
                 return
             try:
-                self._take(reply)
+                fresh = self._take(reply)
             except Exception as error:
-                self._fail(error)
-                return
-        self.advance()
-
-    def _take(self, reply: File) -> None:
-        uri, data = reply.uri, reply.data
-        if uri != HARDWARE_USD and uri not in self._declared:
-            # Not asked for by this fetch: another asker's.
-            return
-        declared = self._declared.get(uri)
-        # Empty is what the module cannot provide; a file with a declared sha256 fails its hash instead.
-        if not data and declared is None:
-            raise RuntimeError(f"the HardwareModule in {self.namespace!r} cannot provide {uri!r}")
-        if uri == HARDWARE_USD:
-            # Announced whole when the module can answer, so what was asked before then is asked again.
-            if self.usd is not None and self.usd.read_bytes() != data:
-                raise RuntimeError("hardware description changed during fetch")
-            self.usd = _write(self.tree / HARDWARE_USD, data)
-            self._asked.clear()
-        elif declared is None:
-            self._received.add(_write(self.tree / uri, data))
-        elif asset_hash(data) != declared:
-            raise ValueError(
-                f"{uri!r} from the HardwareModule in {self.namespace!r} does not hash to the {declared} its USD declares"
-            )
-        else:
-            _write(self.cache / _hex(declared) / posixpath.basename(uri), data)
-
-    def advance(self) -> None:
-        """Link in what is kept, ask for what is not, and finish once nothing is outstanding."""
-        with self._lock:
-            if self.done.is_set():
-                return
-            try:
-                wanted = self._walk()
-            except Exception as error:
-                self._fail(error)
-                return
-            if not wanted:
+                self.failure = error
                 self.done.set()
-            fresh = [uri for uri in wanted if uri not in self._asked]
-            self._asked |= set(fresh)
+                return
+            if not self._pending:
+                self.done.set()
         for uri in fresh:
             self._publish(String(uri))
 
-    def _fail(self, error: Exception) -> None:
-        self.failure = error
-        self.done.set()
-
-    def _walk(self) -> list[str]:
-        """The uris the tree still needs, from ``root.usda`` down through every layer it reaches."""
-        if self.usd is None:
-            return [HARDWARE_USD]
-        wanted: list[str] = []
-        visited = {HARDWARE_USD}
-        layers = [(HARDWARE_USD, self.usd)]
-        while layers:
-            uri, stored = layers.pop()
-            for reached, declared in self._names(uri, stored).items():
-                if reached in visited:
-                    continue
-                visited.add(reached)
-                self._declared[reached] = declared
-                kept = self._kept(reached, declared)
-                if kept is None:
-                    wanted.append(reached)
-                    continue
-                if declared is not None and (self.tree, reached, kept) not in self._linked:
-                    _link(self.tree, reached, kept)
-                    self._linked.add((self.tree, reached, kept))
-                layers.append((reached, kept))
-        return wanted
-
-    def _kept(self, uri: str, declared: str | None) -> Path | None:
+    def _take(self, reply: File) -> list[str]:
+        uri, data = reply.uri, reply.data
+        if uri not in self._pending:
+            # Other readers share the response stream.
+            if uri == HARDWARE_USD and self.hashes[uri] != asset_hash(data):
+                raise RuntimeError("hardware description changed during fetch")
+            return []
+        self._pending.remove(uri)
+        declared = self.hashes[uri]
         if declared is None:
-            received = self.tree / uri
-            return received if received in self._received else None
-        stored = self.cache / _hex(declared) / posixpath.basename(uri)
-        if stored not in self._on_disk and stored.is_file():
-            self._on_disk.add(stored)
-        return stored if stored in self._on_disk else None
+            if not data:
+                raise RuntimeError(
+                    f"the HardwareModule in {self.namespace!r} cannot provide {uri!r}"
+                )
+            stored = _write(self.tree / uri, data)
+            self.hashes[uri] = asset_hash(data)
+        else:
+            if asset_hash(data) != declared:
+                raise ValueError(
+                    f"{uri!r} from the HardwareModule in {self.namespace!r} does not hash to the {declared} its USD declares"
+                )
+            stored = _write(self.cache / _hex(declared) / posixpath.basename(uri), data)
+            _link(self.tree, uri, stored)
 
-    def _names(self, uri: str, stored: Path) -> dict[str, str | None]:
-        """Each file the layer at ``uri`` names, relative to the module, with the sha256 it declares; parsed once per kept file and directory."""
-        # By directory too: one kept file provided in two directories names files relative to each.
-        key = (posixpath.dirname(uri), stored)
-        if key not in self._named:
-            self._named[key] = _named_by(uri, stored)
-        return self._named[key]
+        wanted = []
+        layers = [(uri, stored)]
+        while layers:
+            parent, path = layers.pop()
+            for child, digest in _named_by(parent, path).items():
+                seen = child in self.hashes
+                _record_version(self.hashes, child, digest)
+                if seen:
+                    continue
+                if digest is not None:
+                    kept = self.cache / _hex(digest) / posixpath.basename(child)
+                    if kept.is_file():
+                        _link(self.tree, child, kept)
+                        layers.append((child, kept))
+                        continue
+                self._pending.add(child)
+                wanted.append(child)
+        return wanted
 
 
 def _hex(sha256: str) -> str:
@@ -321,5 +277,5 @@ def _named_by(uri: str, stored: Path) -> dict[str, str | None]:
         if not reached or reached.startswith("/") or ".." in reached.split("/"):
             logger.warning(f"{uri!r} names {name!r}, which is not relative to the module")
             continue
-        named[reached] = sha256
+        _record_version(named, reached, sha256)
     return named
