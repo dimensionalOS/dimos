@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Sequence
+import importlib
 from io import BytesIO
 import struct
 from typing import Any, Generic, TypeVar, overload
@@ -29,22 +30,42 @@ from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.JointState import JointState
 from dimos.msgs.raw.world_msgs.WorldState import WorldState as LCMWorldState
 
-VECTOR3 = [("x", ">f8"), ("y", ">f8"), ("z", ">f8")]
-TWIST = [("linear", VECTOR3), ("angular", VECTOR3)]
-POSE = [
-    ("position", VECTOR3),
-    ("orientation", [("x", ">f8"), ("y", ">f8"), ("z", ">f8"), ("w", ">f8")]),
-]
+# Big-endian numpy and struct codes of the LCM primitive types the generated classes name.
+_PRIMITIVE_DTYPES = {"int64_t": ">i8", "int32_t": ">i4", "double": ">f8", "boolean": ">i1"}
+_PRIMITIVE_STRUCT = {"int64_t": "q", "int32_t": "i", "double": "d", "boolean": "b"}
+
+
+def _generated(typename: str) -> Any:
+    package, _, name = typename.partition(".")
+    return getattr(importlib.import_module(f"dimos.msgs.raw.{package}.{name}"), name)
+
+
+def _wire_dtype(message: Any) -> list[tuple[str, Any]]:
+    """A generated fixed-size message's fields as a numpy record layout, as LCM lays them on the wire."""
+    return [
+        (slot, _PRIMITIVE_DTYPES.get(typename) or _wire_dtype(_generated(typename)))
+        for slot, typename in zip(message.__slots__, message.__typenames__, strict=True)
+    ]
+
+
+def _wire_struct(message: Any, slots: Sequence[str]) -> str:
+    return "".join(
+        _PRIMITIVE_STRUCT.get(typename)
+        or _wire_struct(_generated(typename), _generated(typename).__slots__)
+        for slot, typename in zip(message.__slots__, message.__typenames__, strict=True)
+        if slot in slots
+    )
+
+
 # world_msgs.BodyState and world_msgs.JointState as they lie on the wire, rows back to back
-BODY_DTYPE = np.dtype(
-    [("entity_id", ">i8"), ("pose", POSE), ("velocity", TWIST), ("acceleration", TWIST)]
-)
-JOINT_DTYPE = np.dtype(
-    [("entity_id", ">i8"), ("position", ">f8"), ("velocity", ">f8"), ("effort", ">f8")]
-)
+BODY_DTYPE = np.dtype(_wire_dtype(BodyState))
+JOINT_DTYPE = np.dtype(_wire_dtype(JointState))
 COUNT = struct.Struct(">i")
-# std_msgs.Time, sequence, model_revision, incremental and base_sequence, before the bodies
-LEADING_FIELDS = struct.Struct(">iiqqbq")
+_LEADING_SLOTS = LCMWorldState.__slots__[: LCMWorldState.__slots__.index("bodies_length")]
+# sequence, model_revision, incremental and base_sequence, after the timestamp
+SCALARS = struct.Struct(">" + _wire_struct(LCMWorldState, _LEADING_SLOTS[1:]))
+# std_msgs.Time and the scalars above, before the bodies
+LEADING_FIELDS = struct.Struct(">" + _wire_struct(LCMWorldState, _LEADING_SLOTS))
 
 Row = TypeVar("Row")
 
@@ -95,12 +116,6 @@ class WorldState(LCMWorldState):  # type: ignore[misc]
     __annotations__ = LCMWorldState.__annotations__
 
     @staticmethod
-    def rows(data: bytes) -> tuple[np.ndarray, np.ndarray]:
-        """The bodies and joints of an encoded WorldState as numpy record arrays (BODY_DTYPE, JOINT_DTYPE), read in place."""
-        bodies, joints, _ = WorldState._rows(data)
-        return bodies, joints
-
-    @staticmethod
     def _rows(data: bytes) -> tuple[np.ndarray, np.ndarray, int]:
         fingerprint = LCMWorldState._get_packed_fingerprint()
         if data[: len(fingerprint)] != fingerprint:
@@ -123,9 +138,7 @@ class WorldState(LCMWorldState):  # type: ignore[misc]
         buffer.write(LCMWorldState._get_packed_fingerprint())
         self.timestamp._encode_one(buffer)
         buffer.write(
-            struct.pack(
-                ">qqbq", self.sequence, self.model_revision, self.incremental, self.base_sequence
-            )
+            SCALARS.pack(self.sequence, self.model_revision, self.incremental, self.base_sequence)
         )
         for rows in (self.bodies, self.joints):
             buffer.write(COUNT.pack(len(rows)))
