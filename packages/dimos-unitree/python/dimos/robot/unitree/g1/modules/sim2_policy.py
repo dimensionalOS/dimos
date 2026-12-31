@@ -43,7 +43,6 @@ from dimos.core.module import Module
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
@@ -53,7 +52,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.modules.sim2_scene import desk_model
 from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.description import SceneConfig, joint_paths
-from dimos.sim2.state import entity_ids, hashed_id
+from dimos.sim2.state import entity_ids, hashed_id, unix_time
 from dimos.utils.data import LfsPath
 from dimos.utils.logging_config import setup_logger
 
@@ -70,14 +69,13 @@ class EntityIds:
 
     def __init__(self) -> None:
         self.ids: dict[str, int] = {}
-        self._identity: tuple[int, int] | None = None
+        self._identity: int | None = None
 
     def learn(self, state: WorldState) -> None:
-        """Take the ids of ``state``'s producer, once per (source, model revision)."""
-        identity = state.header.source_id, state.model_revision
-        if not state.incremental and identity != self._identity:
+        """Take the ids of ``state``'s producer, once per model revision."""
+        if not state.incremental and state.model_revision != self._identity:
             self.ids = entity_ids(state)
-            self._identity = identity
+            self._identity = state.model_revision
 
     def resolve(self, paths: Iterable[str]) -> list[int] | None:
         """The ids of ``paths``, or None before a packet naming all of them."""
@@ -296,11 +294,8 @@ class G1PolicyModule(Module):
         self._identity = identity
         self.inferences += 1
         return SimActions(
-            header=SampleHeader(
-                time_ns=identity,
-                source_id=hashed_id(self.config.instance_name or "g1/groot"),
-                sequence=identity // self.config.period_ns,
-            ),
+            timestamp=unix_time(identity),
+            source_id=hashed_id(self.config.instance_name or "g1/groot"),
             apply_at_ns=identity,
             duration_ns=self.config.command_ttl_ns,
             joint_commands_length=len(joint_ids),
