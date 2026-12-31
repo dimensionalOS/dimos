@@ -2712,6 +2712,12 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+graph = [
+    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (sys_platform != 'linux' and sys_platform != 'win32')" },
+    { name = "torch", version = "2.11.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "(platform_machine == 'x86_64' and sys_platform == 'linux') or sys_platform == 'win32'" },
+    { name = "transformers" },
+]
 whisper = [
     { name = "faster-whisper" },
 ]
@@ -2725,6 +2731,10 @@ requires-dist = [
     { name = "dimos-web", editable = "packages/dimos-web/python" },
     { name = "fastapi", specifier = ">=0.115.6" },
     { name = "faster-whisper", marker = "extra == 'whisper'", specifier = ">=1.0.0" },
+    { name = "torch", marker = "platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'graph'", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torch", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'graph') or (sys_platform == 'win32' and extra == 'graph')", index = "https://download.pytorch.org/whl/cu128" },
+    { name = "torch", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux' and extra == 'graph') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'graph')" },
+    { name = "transformers", marker = "extra == 'graph'" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "langchain", specifier = ">=1.2.11,<2" },
     { name = "langchain-core" },
@@ -2751,7 +2761,7 @@ requires-dist = [
     { name = "typing-extensions" },
     { name = "uvicorn" },
 ]
-provides-extras = ["whisper"]
+provides-extras = ["whisper", "graph"]
 
 [[package]]
 name = "dimos-arms"
@@ -3673,7 +3683,6 @@ dependencies = [
     { name = "dimos-navigation", extra = ["pgo"] },
     { name = "dimos-perception" },
     { name = "dimos-simulation" },
-    { name = "lcm" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },
@@ -3721,7 +3730,6 @@ requires-dist = [
     { name = "dimos-navigation", extras = ["pgo"], editable = "packages/dimos-navigation/python" },
     { name = "dimos-perception", editable = "packages/dimos-perception/python" },
     { name = "dimos-simulation", editable = "packages/dimos-simulation/python" },
-    { name = "lcm" },
     { name = "numpy" },
     { name = "onnxruntime", marker = "extra == 'onnx'", specifier = ">=1.21" },
     { name = "open3d", marker = "python_full_version >= '3.13' or platform_machine != 'aarch64' or sys_platform != 'linux'" },

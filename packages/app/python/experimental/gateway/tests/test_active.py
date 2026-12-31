@@ -32,6 +32,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 import dimos
+from dimos.core.coordination.process_lifecycle import process_identity
 from dimos.core.run_registry import RunEntry, get_most_recent, stop_entry
 from dimos.utils.testing.install import link_dimos
 from experimental.gateway import launches, shared_config
@@ -474,6 +475,21 @@ def test_relaunch_starts_the_last_launch_with_its_secrets(
     assert client.get("/active").json()["runId"] not in (first, second)
 
 
+def test_a_stop_that_leaves_the_run_up_is_an_error(
+    client: TestClient, mocker: MockerFixture
+) -> None:
+    client.post("/active/launch", json={"blueprint": "demo"})
+    until(running(client))
+    denied = mocker.patch.object(launches, "stop_entry", return_value=("Not permitted", False))
+    refused = client.post("/active/stop")
+    assert (refused.status_code, refused.json()["error"]) == (409, "Not permitted")
+    # still running, not stopping
+    assert launch_of(client)["phase"] == "running"
+    mocker.stop(denied)
+    assert client.post("/active/stop").status_code == 200
+    until(stopped(client))
+
+
 def test_a_launch_stopped_while_starting_is_stopped_not_failed(client: TestClient) -> None:
     client.post("/active/launch", json={"blueprint": "slow"})
     until(output_has(client, "args"))
@@ -816,6 +832,7 @@ def test_relaunch_copies_a_run_the_gateway_did_not_launch(
         blueprint="outside",
         started_at="2026-01-01T12:00:00+00:00",
         log_dir=str(tmp_path),
+        pid_identity=process_identity(outside.pid),
     ).save()
     assert client.get("/active").json()["blueprint"] == "outside"
     relaunched = client.post("/active/relaunch")

@@ -13,7 +13,7 @@
 # limitations under the License.
 
 import asyncio
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 import threading
 from types import MappingProxyType
 from typing import Any, Protocol, overload
@@ -113,8 +113,14 @@ class RPCServer(Protocol):
         raise NotImplementedError
 
     def serve_module_rpc(
-        self, module: RPCInspectable, name: str | None = None, *, skip: Collection[str] = ()
+        self,
+        module: RPCInspectable,
+        name: str | None = None,
+        *,
+        skip: Collection[str] = (),
+        replace: Mapping[str, Callable[..., Any]] = MappingProxyType({}),
     ) -> None:
+        """Serve the module's rpcs. ``replace`` gives what to serve in place of a method, by its name."""
         for fname in module.rpcs.keys():
             # Served at the same address by someone else, e.g. a native module's own process.
             if fname in skip:
@@ -126,7 +132,7 @@ class RPCServer(Protocol):
                 return getattr(module, fname)(*args, **kwargs)
 
             topic = name + "/" + fname
-            self.serve_rpc(override_f, topic)
+            self.serve_rpc(replace.get(fname, override_f), topic)
 
 
 class RPCSpec(RPCServer, RPCClient):
