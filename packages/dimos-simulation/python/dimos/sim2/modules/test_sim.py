@@ -124,24 +124,31 @@ def test_future_action_waits_for_its_time_without_stalling_physics(make_sim, com
     wait_until(lambda: sim.inspect().joints[0].position > 0.1, timeout=3)
 
 
-def test_command_expiry_holds_motor_while_physics_continues(make_sim, command):
-    sim = make_sim(joint_ids=("world/world/left_mount/cartesian_pusher/joints/slide_x",))
-    action = command(sim.inspect(), positions=(0.6,), ttl=0.1)
-    # Give RPC delivery time without changing the 100 ms active command window.
+def test_command_expiry_holds_motor_while_physics_continues(stepped_sim, command):
+    sim = stepped_sim
+
+    def advance_until(time_ns):
+        # The same per-step loop _run() uses, minus its wall-clock pacing.
+        while sim._time_ns < time_ns:
+            sim._apply_commands()
+            sim._step()
+
+    action = command(sim._inspect(), positions=(0.6,), ttl=0.1)
+    # Schedule it a bit ahead, like a real controller would, not immediately due.
     action.apply_at_ns += 500_000_000
     sim.submit(action)
-    wait_until(lambda: sim.status()["expired_targets"] == 1, timeout=3)
+    advance_until(action.apply_at_ns + action.duration_ns)
+    assert sim.status()["expired_targets"] == 0
+    advance_until(action.apply_at_ns + action.duration_ns + sim.config.dt_ns)
+    assert sim.status()["expired_targets"] == 1
     # Holding changes the PD target, not the joint's instantaneous velocity.
-    # Observe a settled hold over a simulation-time interval, independent of RPC latency.
-    wait_until(
-        lambda: sim.status()["time_ns"] >= action.apply_at_ns + action.duration_ns + 1_000_000_000,
-        timeout=3,
-    )
-    state = sim.inspect()
+    # Observe a settled hold over a stepped interval, not a wall-clock wait.
+    advance_until(action.apply_at_ns + action.duration_ns + 1_000_000_000)
+    state = sim._inspect()
     assert 0 < state.joints[0].position < 0.55
     assert abs(state.joints[0].velocity) < 0.05
-    wait_until(lambda: sim.status()["time_ns"] >= wall_time_ns(state) + 200_000_000, timeout=3)
-    held = sim.inspect()
+    advance_until(wall_time_ns(state) + 200_000_000)
+    held = sim._inspect()
     assert held.joints[0].position == pytest.approx(state.joints[0].position, abs=0.005)
     assert abs(held.joints[0].velocity) < 0.05
     assert sim.status()["status"] == "running"
