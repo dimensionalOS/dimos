@@ -46,15 +46,6 @@ pub struct NamedCbor {
     pub value: Vec<u8>,
 }
 
-/// A name as a numeric id: the first 8 bytes of its UTF-8 sha256, as a big-endian signed int64.
-pub fn hashed_id(text: &str) -> i64 {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(text.as_bytes());
-    let mut bytes = [0u8; 8];
-    bytes.copy_from_slice(&digest[..8]);
-    i64::from_be_bytes(bytes)
-}
-
 /// The Unix time `state` was measured or sent, in nanoseconds.
 pub fn measured_ns(state: &WorldState) -> i64 {
     state.timestamp.sec as i64 * NS_PER_SECOND + state.timestamp.nsec as i64
@@ -185,14 +176,6 @@ pub fn entity_paths(state: &WorldState) -> Result<BTreeMap<i64, String>, String>
     Ok(out)
 }
 
-/// Each named entity's path -> its id.
-pub fn entity_ids(state: &WorldState) -> Result<BTreeMap<String, i64>, String> {
-    Ok(entity_paths(state)?
-        .into_iter()
-        .map(|(id, path)| (path, id))
-        .collect())
-}
-
 fn named(ids: &[i64], paths: &BTreeMap<i64, String>) -> Result<Vec<String>, String> {
     ids.iter()
         .map(|id| {
@@ -207,11 +190,6 @@ fn named(ids: &[i64], paths: &BTreeMap<i64, String>) -> Result<Vec<String>, Stri
 /// The path of each body row, in order.
 pub fn body_names(state: &WorldState) -> Result<Vec<String>, String> {
     named(&body_ids(state), &entity_paths(state)?)
-}
-
-/// The path of each joint row, in order.
-pub fn joint_names(state: &WorldState) -> Result<Vec<String>, String> {
-    named(&joint_ids(state), &entity_paths(state)?)
 }
 
 /// A rigid body's pose (x, y, z, qx, qy, qz, qw) by its tf path, shared by the lidar and camera NativeModules.
@@ -418,74 +396,6 @@ pub fn validate_state(state: &WorldState) -> Result<(), String> {
     Ok(())
 }
 
-fn property_id(prop: &CborObservation) -> (i64, &str) {
-    (prop.entity_id, prop.key.as_str())
-}
-
-/// Diff complete samples exactly, including acceleration-only and effort-only changes.
-pub fn changes_from(
-    previous: Option<&WorldState>,
-    current: &WorldState,
-) -> Result<WorldState, String> {
-    if current.incremental || previous.is_some_and(|p| p.incremental) {
-        return Err("changes require complete inputs".into());
-    }
-    let bodies_now = body_ids(current);
-    let joints_now = joint_ids(current);
-    let same_shape = previous.is_some_and(|previous| {
-        previous.model_revision == current.model_revision
-            && body_ids(previous) == bodies_now
-            && joint_ids(previous) == joints_now
-            && previous
-                .cbor_observations
-                .iter()
-                .map(property_id)
-                .eq(current.cbor_observations.iter().map(property_id))
-            && previous.sequence < current.sequence
-    });
-    if !same_shape {
-        return Ok(current.clone());
-    }
-    let previous = previous.expect("same_shape implied Some");
-    let bodies = body_rows(current);
-    let joints = joint_rows(current);
-    let prev_bodies = body_rows(previous);
-    let prev_joints = joint_rows(previous);
-    let changed_bodies: Vec<usize> = (0..bodies.len())
-        .filter(|&i| prev_bodies[i] != bodies[i])
-        .collect();
-    let changed_joints: Vec<usize> = (0..joints.len())
-        .filter(|&i| prev_joints[i] != joints[i])
-        .collect();
-    // By encoded bytes, as a contact reading repeats over physics steps: no decoding, no precision lost.
-    let properties: Vec<CborObservation> = previous
-        .cbor_observations
-        .iter()
-        .zip(&current.cbor_observations)
-        .filter(|(old, new)| old.value != new.value)
-        .map(|(_, new)| new.clone())
-        .collect();
-    if changed_bodies.len() == bodies.len()
-        && changed_joints.len() == joints.len()
-        && properties.len() == current.cbor_observations.len()
-    {
-        return Ok(current.clone());
-    }
-    let changed_body_entities: Vec<i64> = changed_bodies.iter().map(|&i| bodies_now[i]).collect();
-    let changed_body_rows: Vec<BodyRow> = changed_bodies.iter().map(|&i| bodies[i]).collect();
-    let changed_joint_entities: Vec<i64> = changed_joints.iter().map(|&i| joints_now[i]).collect();
-    let changed_joint_rows: Vec<JointRow> = changed_joints.iter().map(|&i| joints[i]).collect();
-    Ok(world_state(
-        current,
-        &changed_body_entities,
-        &changed_body_rows,
-        &changed_joint_entities,
-        &changed_joint_rows,
-        properties,
-        Some(previous.sequence),
-    ))
-}
-
 fn replace_rows<const N: usize>(
     rows: Vec<[f64; N]>,
     ids: &[i64],
@@ -503,32 +413,16 @@ fn replace_rows<const N: usize>(
     Ok(result)
 }
 
-/// Folds one ordered changes subscription into the latest complete state; a gap drops the baseline until a full packet or snapshot recovers it.
+/// Folds one ordered changes subscription into the latest complete state; a gap drops the baseline until a full packet recovers it.
+#[derive(Default)]
 pub struct WorldMirror {
-    snapshot: Option<Box<dyn Fn() -> WorldState + Send>>,
     pub current: Option<WorldState>,
     latest: Option<i64>,
 }
 
-impl Default for WorldMirror {
-    fn default() -> Self {
-        Self::new(None)
-    }
-}
-
 impl WorldMirror {
-    pub fn new(snapshot: Option<Box<dyn Fn() -> WorldState + Send>>) -> Self {
-        Self {
-            snapshot,
-            current: None,
-            latest: None,
-        }
-    }
-
-    /// Forget the baseline and the newest sequence seen, as the simulator started over.
-    pub fn restart(&mut self) {
-        self.current = None;
-        self.latest = None;
+    pub fn new() -> Self {
+        Self::default()
     }
 
     pub fn apply(&mut self, packet: WorldState) -> Result<Option<WorldState>, String> {
@@ -545,35 +439,13 @@ impl WorldMirror {
             self.current = Some(packet.clone());
             return Ok(Some(packet));
         }
-        let mut current = current;
-        let needs_baseline = match &current {
-            None => true,
-            Some(current) => {
-                current.model_revision != packet.model_revision
-                    || current.sequence != packet.base_sequence
-            }
-        };
-        if needs_baseline {
+        let Some(current) = current.filter(|current| {
+            current.model_revision == packet.model_revision
+                && current.sequence == packet.base_sequence
+        }) else {
             self.current = None;
-            let Some(snapshot) = &self.snapshot else {
-                return Ok(None);
-            };
-            let snap = snapshot();
-            validate_state(&snap)?;
-            if snap.incremental || snap.model_revision != packet.model_revision {
-                return Ok(None);
-            }
-            if snap.sequence >= packet.sequence {
-                self.current = Some(snap.clone());
-                self.latest = Some(snap.sequence);
-                return Ok(Some(snap));
-            }
-            if snap.sequence != packet.base_sequence {
-                return Ok(None);
-            }
-            current = Some(snap);
-        }
-        let current = current.expect("resolved a complete baseline above");
+            return Ok(None);
+        };
         self.current = None;
         let current_bodies = body_ids(&current);
         let current_joints = joint_ids(&current);

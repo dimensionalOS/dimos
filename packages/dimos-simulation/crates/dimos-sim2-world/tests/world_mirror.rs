@@ -16,10 +16,103 @@
 
 use dimos_module::lcm_msgs::world_msgs::{CborObservation, WorldState};
 use dimos_sim2_world::{
-    body_ids, body_names, body_rows, changes_from, hashed_id, joint_ids, joint_names, joint_rows,
-    named_world_state, unix_time, world_state, BodyRow, JointRow, NamedCbor, WorldMirror,
-    BODY_WIDTH,
+    body_ids, body_names, body_rows, entity_paths, joint_ids, joint_rows, named_world_state,
+    unix_time, world_state, BodyRow, JointRow, NamedCbor, WorldMirror, BODY_WIDTH,
 };
+
+/// A name as a numeric id: the first 8 bytes of its UTF-8 sha256, as a big-endian signed int64.
+fn hashed_id(text: &str) -> i64 {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(text.as_bytes());
+    let mut bytes = [0u8; 8];
+    bytes.copy_from_slice(&digest[..8]);
+    i64::from_be_bytes(bytes)
+}
+
+/// The path of each joint row, in order.
+fn joint_names(state: &WorldState) -> Result<Vec<String>, String> {
+    let paths = entity_paths(state)?;
+    joint_ids(state)
+        .iter()
+        .map(|id| {
+            paths
+                .get(id)
+                .cloned()
+                .ok_or_else(|| format!("entity {id} has no path"))
+        })
+        .collect()
+}
+
+fn property_id(prop: &CborObservation) -> (i64, &str) {
+    (prop.entity_id, prop.key.as_str())
+}
+
+/// The producer's side, as sim2/state.py's changes_from: a change packet against `previous`, or the complete one when the shape changed.
+fn changes_from(previous: Option<&WorldState>, current: &WorldState) -> Result<WorldState, String> {
+    if current.incremental || previous.is_some_and(|p| p.incremental) {
+        return Err("changes require complete inputs".into());
+    }
+    let bodies_now = body_ids(current);
+    let joints_now = joint_ids(current);
+    let same_shape = previous.is_some_and(|previous| {
+        previous.model_revision == current.model_revision
+            && body_ids(previous) == bodies_now
+            && joint_ids(previous) == joints_now
+            && previous
+                .cbor_observations
+                .iter()
+                .map(property_id)
+                .eq(current.cbor_observations.iter().map(property_id))
+            && previous.sequence < current.sequence
+    });
+    let Some(previous) = previous.filter(|_| same_shape) else {
+        return Ok(current.clone());
+    };
+    let bodies = body_rows(current);
+    let joints = joint_rows(current);
+    let prev_bodies = body_rows(previous);
+    let prev_joints = joint_rows(previous);
+    let changed_bodies: Vec<usize> = (0..bodies.len())
+        .filter(|&i| prev_bodies[i] != bodies[i])
+        .collect();
+    let changed_joints: Vec<usize> = (0..joints.len())
+        .filter(|&i| prev_joints[i] != joints[i])
+        .collect();
+    let properties: Vec<CborObservation> = previous
+        .cbor_observations
+        .iter()
+        .zip(&current.cbor_observations)
+        .filter(|(old, new)| old.value != new.value)
+        .map(|(_, new)| new.clone())
+        .collect();
+    if changed_bodies.len() == bodies.len()
+        && changed_joints.len() == joints.len()
+        && properties.len() == current.cbor_observations.len()
+    {
+        return Ok(current.clone());
+    }
+    Ok(world_state(
+        current,
+        &changed_bodies
+            .iter()
+            .map(|&i| bodies_now[i])
+            .collect::<Vec<i64>>(),
+        &changed_bodies
+            .iter()
+            .map(|&i| bodies[i])
+            .collect::<Vec<BodyRow>>(),
+        &changed_joints
+            .iter()
+            .map(|&i| joints_now[i])
+            .collect::<Vec<i64>>(),
+        &changed_joints
+            .iter()
+            .map(|&i| joints[i])
+            .collect::<Vec<JointRow>>(),
+        properties,
+        Some(previous.sequence),
+    ))
+}
 
 // frame()'s ids: its bodies, then its joint, from 1.
 const TIN: i64 = 1;
@@ -111,27 +204,30 @@ fn empty_delta_preserves_exact_wall_time_even_when_the_clock_steps_back() {
 }
 
 #[test]
-fn omitted_last_movement_recovers_and_ignores_out_of_order_packets() {
+fn omitted_last_movement_waits_for_a_complete_frame_and_ignores_out_of_order_packets() {
     let initial = frame(2, 0.0);
     let moved = frame(5, 0.6);
     let stopped = frame(7, 0.6);
     let latest = frame(10, 0.6);
-    let snapshot = move || wire(&latest);
-    let mut mirror = WorldMirror::new(Some(Box::new(snapshot)));
+    let mut mirror = WorldMirror::new();
     mirror.apply(wire(&initial)).unwrap();
     // The update that moved the tin is missing. The next one has no body rows.
     let empty = wire(&changes_from(Some(&moved), &stopped).unwrap());
     assert!(empty.incremental && empty.base_sequence == 5 && body_ids(&empty).is_empty());
-    let result = mirror.apply(empty.clone()).unwrap().expect("recovered");
+    assert!(mirror.apply(empty.clone()).unwrap().is_none());
+    assert!(mirror.current.is_none());
+    let result = mirror
+        .apply(wire(&latest))
+        .unwrap()
+        .expect("a complete frame recovers");
     assert_eq!(body_rows(&result)[0][0], 0.6);
-    assert_eq!(result.sequence, 10);
     assert!(mirror.apply(wire(&moved)).unwrap().is_none());
     assert!(mirror.apply(empty).unwrap().is_none());
     assert_eq!(mirror.current.as_ref().unwrap().sequence, result.sequence);
 }
 
 #[test]
-fn late_join_and_recovery_without_a_snapshot() {
+fn late_join_waits_for_a_complete_frame() {
     let first = frame(7, 0.0);
     let second = frame(11, 0.3);
     let third = frame(14, 0.3);
@@ -150,22 +246,6 @@ fn late_join_and_recovery_without_a_snapshot() {
     assert!(mirror.apply(wire(&third)).unwrap().is_some());
     let current = mirror.current.as_ref().unwrap();
     assert_eq!(body_rows(current)[0][0], 0.3);
-}
-
-#[test]
-fn gap_can_recover_the_precise_base_then_apply_the_delta() {
-    let base = frame(3, 0.1);
-    let latest = frame(5, 0.2);
-    let snapshot = {
-        let base = base.clone();
-        move || wire(&base)
-    };
-    let mut mirror = WorldMirror::new(Some(Box::new(snapshot)));
-    let result = mirror
-        .apply(wire(&changes_from(Some(&base), &latest).unwrap()))
-        .unwrap()
-        .expect("recovered the base then applied the delta");
-    assert_eq!(result.encode(), latest.encode());
 }
 
 #[test]
@@ -255,7 +335,7 @@ fn malformed_state_is_rejected() {
 }
 
 #[test]
-fn stale_keyframe_cannot_undo_a_gap_and_a_restart_starts_over() {
+fn stale_keyframe_cannot_undo_a_gap() {
     let initial = frame(2, 0.0);
     let moved = frame(5, 0.6);
     let stopped = frame(7, 0.6);
@@ -269,18 +349,6 @@ fn stale_keyframe_cannot_undo_a_gap_and_a_restart_starts_over() {
     assert!(mirror.apply(wire(&moved)).unwrap().is_none());
     assert!(mirror.current.is_none());
     assert!(mirror.apply(wire(&stopped)).unwrap().is_some());
-
-    let reset = frame(0, 0.0);
-    let newer = frame(1, 0.2);
-    // A restarted simulator numbers its packets again, and its changes need its own complete frame first.
-    assert!(mirror.apply(wire(&newer)).unwrap().is_none());
-    mirror.restart();
-    assert!(mirror
-        .apply(wire(&changes_from(Some(&reset), &newer).unwrap()))
-        .unwrap()
-        .is_none());
-    assert!(mirror.current.is_none());
-    assert!(mirror.apply(wire(&newer)).unwrap().is_some());
 }
 
 #[test]
@@ -323,17 +391,12 @@ fn contact_updates_are_sparse_and_property_layout_changes_send_a_keyframe() {
     // Missing an update invalidates even a later packet with no changed rows.
     let mut stopped = wire(&fourth);
     stopped.sequence += 1;
-    let snapshot = {
-        let stopped = stopped.clone();
-        move || wire(&stopped)
-    };
-    let mut late = WorldMirror::new(Some(Box::new(snapshot)));
+    let mut late = WorldMirror::new();
     late.apply(wire(&third)).unwrap();
-    let view = late
+    assert!(late
         .apply(wire(&changes_from(Some(&fourth), &stopped).unwrap()))
         .unwrap()
-        .expect("recovered from the snapshot");
-    assert_eq!(view.encode(), stopped.encode());
+        .is_none());
 }
 
 #[test]

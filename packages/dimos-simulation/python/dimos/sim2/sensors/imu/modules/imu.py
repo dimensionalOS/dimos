@@ -29,6 +29,7 @@ from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.description import sensor_gravity
 from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.sim2.modules.sim import SimModule
@@ -152,7 +153,7 @@ class SimImuModule(SimHardwareModule):
             linear_acceleration_covariance=(np.eye(len(accel)) * sensor.accel_std**2)
             .ravel()
             .tolist(),
-            ts=measured_ns(truth) / 1e9,
+            ts=measured_ns(truth) / NS_PER_SECOND,
         )
         self._last = sample
         self._last_acquisition = acquisition
