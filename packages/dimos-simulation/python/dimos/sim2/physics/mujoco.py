@@ -88,17 +88,13 @@ def _scene_cache_key(scene: UsdModel) -> str:
     return f"{int.from_bytes(digest[: bits // 8], 'big'):0{bits // 4}x}"
 
 
-def _model_cache_paths(key: str) -> tuple[Path, Path]:
-    return _MODEL_CACHE / f"{key}.mjb", _MODEL_CACHE / f"{key}.json"
-
-
 # What load() reads back instead of the USD (pxr) on a cache hit; an older cache (missing one) is a miss, not a crash.
 _CACHED_FIELDS = ("body_frames", "renamed", "frames", "gravity", "drives")
 
 
 def _load_cached_model(key: str) -> tuple[mujoco.MjModel, dict[str, Any]] | None:
     """The compiled model and everything load() would otherwise read from the USD (pxr) to go with it, or None: a cache miss costs nothing extra."""
-    mjb, sidecar = _model_cache_paths(key)
+    mjb, sidecar = _MODEL_CACHE / f"{key}.mjb", _MODEL_CACHE / f"{key}.json"
     if not (mjb.exists() and sidecar.exists()):
         return None
     try:
@@ -116,7 +112,7 @@ def _load_cached_model(key: str) -> tuple[mujoco.MjModel, dict[str, Any]] | None
 
 
 def _save_cached_model(key: str, model: mujoco.MjModel, named: dict[str, Any]) -> None:
-    mjb, sidecar = _model_cache_paths(key)
+    mjb, sidecar = _MODEL_CACHE / f"{key}.mjb", _MODEL_CACHE / f"{key}.json"
     mjb.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=mjb.parent) as staging:
         partial_mjb = Path(staging) / mjb.name

@@ -204,6 +204,18 @@ def main() -> None:
         help=f"drop every visual mesh and light, writing to {AIC_LOOP_COLLIDERS_ONLY_DIR} "
         "instead: what AicLoop serves by default, built for physics and the default (collider-cast) lidar",
     )
+    parser.add_argument(
+        "--ground-sample-m",
+        type=float,
+        default=AIC_LOOP_GROUND_SAMPLE_M,
+        help="the ground heightfield's sample spacing (m): coarser is a lighter file, finer follows curbs closer",
+    )
+    parser.add_argument(
+        "--ground-tile-samples",
+        type=int,
+        default=AIC_LOOP_GROUND_TILE_SAMPLES,
+        help="ground samples per heightfield tile's side: more means fewer tile prims for the same samples",
+    )
     args = parser.parse_args()
     out = args.out or get_generated_data_dir(
         AIC_LOOP_COLLIDERS_ONLY_DIR if args.colliders_only else AIC_LOOP_DIR
@@ -219,6 +231,12 @@ def main() -> None:
         along_walk(AIC_LOOP, args.walk.expanduser() if args.walk else get_data(AIC_WALK)),
         spawns=(replace(spawn, low=low, high=high),),
         visuals=not args.colliders_only,
+        colliders=replace(
+            AIC_LOOP.colliders,
+            support_sample_m=args.ground_sample_m,
+            # A fixed sample count per tile side, so the tile stays the coarse one --ground-sample-m picked.
+            support_tile_m=args.ground_sample_m * args.ground_tile_samples,
+        ),
     )
     source = args.source.expanduser() if args.source else get_data(AIC_LOOP_SOURCE)
     # a pinned checkpoint names its version and content hash beside its root layer
