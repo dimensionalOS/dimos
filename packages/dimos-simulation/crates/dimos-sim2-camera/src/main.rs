@@ -127,8 +127,8 @@ impl Sim2Camera {
         self.shared = Some(shared.clone());
         let (wake_tx, wake_rx) = std::sync::mpsc::sync_channel::<()>(1);
         self.wake = Some(wake_tx);
-        let queued = usize::try_from(self.config.queued_frames)
-            .expect("config validated queued_frames > 0");
+        let queued =
+            usize::try_from(self.config.queued_frames).expect("config validated queued_frames > 0");
         let (results_tx, mut results_rx) = tokio::sync::mpsc::channel::<Produced>(queued);
         let config = clone_config(&self.config);
         self.worker = Some(std::thread::spawn(move || {
