@@ -239,7 +239,7 @@ def _slam(spawn: Mount) -> ChoiceAtom:
                         "body_mask": BodyMaskConfig(enabled=False),
                     }
                 },
-            ).remappings([(DimSlam, "imu", "lidar_imu")]),
+            ),
         },
     )
 
@@ -271,11 +271,14 @@ def m20_twins(
         return on_mount(autoconnect(controller, yesense).solidify(), spawn, shared=WALK_STREAMS)
     return autoconnect(
         # namespaced as on_mount() would, its shared streams named, as the SLAM choice leaves on_mount() a deferred call a blueprint can't be saved with
-        autoconnect(controller, yesense, _slam(spawn)).namespace(
-            # No M20 module reads the sim's epoch; lidar/lidar_imu are the Airy twins', named by _airys()'s namespace() below.
+        autoconnect(controller, yesense, _slam(spawn))
+        .namespace(
+            # No M20 module reads the sim's epoch; SLAM hears lidar as the Airy twins publish it (shared by _airys()'s namespace() below).
             spawn.name,
-            shared=ROBOT_STREAMS - {"lidar", "lidar_imu"} | SIM_STREAMS - {"epoch"},
-        ),
+            shared=ROBOT_STREAMS - {"lidar_imu"} | SIM_STREAMS - {"epoch"},
+        )
+        # dimSLAM (when chosen) reads the rear Airy's IMU as the twins publish it; simslam has no lidar_imu stream to share.
+        .remappings([(DimSlam, "imu", "lidar_imu")]),
         _airys(spawn),
     )
 
