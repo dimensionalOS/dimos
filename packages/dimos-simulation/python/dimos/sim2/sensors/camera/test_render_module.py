@@ -526,7 +526,7 @@ def pipelined_renderer(mocker):
 
     def render(sample, names):
         nonlocal drawing
-        drawn, drawing = drawing, {name: sample.header.time_ns // 1_000_000 for name in names}
+        drawn, drawing = drawing, {name: measured_ns(sample) // 1_000_000 for name in names}
         return {
             name: (np.full(COLOR_SHAPE, at, np.uint8), np.zeros(DEPTH_SHAPE, np.float32))
             for name, at in drawn.items()
