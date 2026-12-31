@@ -159,9 +159,9 @@ class M20CamerasConfig(BaseModel):
 
 def real_encoder_bitrate_bps(width: int, height: int, hz: float) -> int:
     """The real M20 encoder's bitrate (its driver's default at its default size and rate), scaled by pixels a second to ``width`` x ``height`` at ``hz``."""
-    driver = RockchipH264CamerasConfig.model_fields
-    pixel_rate = driver["width"].default * driver["height"].default * driver["fps"].default
-    return round(driver["bitrate_bps"].default * width * height * hz / pixel_rate)
+    driver = RockchipH264CamerasConfig()
+    pixel_rate = driver.width * driver.height * driver.fps
+    return round(driver.bitrate_bps * width * height * hz / pixel_rate)
 
 
 def _m20_camera_twin(
