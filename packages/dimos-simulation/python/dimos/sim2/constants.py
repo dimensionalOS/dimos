@@ -36,6 +36,8 @@ REPORT_DECIMALS = 2
 ID_BYTES = np.dtype(np.int64).itemsize
 # Hex digits of a layer's sha256 that name its cache file: an id's 64 bits (two digits a byte), so two different layers never share one.
 LAYER_FILE_HASH_DIGITS = 2 * ID_BYTES
+# Hex digits of a host driver set's sha256 that name its link folder: the same 64 bits as a layer's cache file, so two different driver sets never share one.
+DRIVER_SET_HASH_DIGITS = LAYER_FILE_HASH_DIGITS
 # A WorldState body row, the wire layout every producer and reader shares: position, xyzw orientation, then linear and angular velocity and acceleration in world axes.
 POSITION = slice(0, 3)
 ORIENTATION = slice(3, 7)
