@@ -41,6 +41,8 @@ class MujocoRaycaster:
             build_optical_scene(scene, cast_group=cast_group).compile(), scene_revision(scene)
         )
         self.geometry.select_surfaces(excluded_bodies)
+        # Static geometry's world pose, so a cast before the first set_poses (as RaySceneRaycaster already has it) still hits it.
+        mujoco.mj_kinematics(self.geometry.model, self.geometry.data)
         self.body_ids = self.geometry.body_ids
         # mj_ray's group mask: cast_group's surfaces only.
         self._groups = np.zeros(len(mujoco.MjvOption().geomgroup), dtype=np.uint8)
