@@ -16,6 +16,7 @@
 """A lidar's returns from its ReturnModel (``dimos.simulation.sensors.lidar``): blind range, detection range by target reflectivity, grazing dropout, range noise."""
 
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -49,3 +50,21 @@ class LidarReturns:
             / np.maximum(cosine, model.min_cos_incidence) ** model.incidence_exponent
         )
         return np.where(keep, ranges + rng.normal(0.0, 1.0, len(ranges)) * noise, -1.0)
+
+
+def response_fields(model: ReturnModel) -> dict[str, Any]:
+    """``Sim2LidarNativeConfig``'s falloff fields for any ``ReturnModel``: ``reference_range_m`` is never None (the native config takes no optional field), a concrete ``max_range`` standing in for "every target seen out to max_range" with ``reference_reflectivity`` forced to ``default_reflectivity`` so the scale factor is exactly 1."""
+    no_scaling = model.reference_range_m is None
+    return dict(
+        noise_floor_m=model.noise_floor_m,
+        noise_per_m=model.noise_per_m,
+        incidence_exponent=model.incidence_exponent,
+        min_cos_incidence=model.min_cos_incidence,
+        incidence_deg=model.incidence_deg,
+        incidence_p_return=model.incidence_p_return,
+        reference_range_m=model.max_range if no_scaling else model.reference_range_m,
+        reference_reflectivity=model.default_reflectivity
+        if no_scaling
+        else model.reference_reflectivity,
+        default_reflectivity=model.default_reflectivity,
+    )

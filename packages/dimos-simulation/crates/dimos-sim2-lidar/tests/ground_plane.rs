@@ -16,6 +16,7 @@
 
 use dimos_module::lcm_msgs::world_msgs::WorldState;
 use dimos_sim2_lidar::pattern::{Rays, ScanPattern};
+use dimos_sim2_lidar::response::ResponseModel;
 use dimos_sim2_lidar::scene_cache::LoadedScene;
 use dimos_sim2_lidar::sweep::{LidarSweep, LidarSweepConfig};
 use dimos_sim2_world::{named_world_state, unix_time, NamedCbor};
@@ -91,7 +92,7 @@ fn a_lidar_above_a_ground_plane_sees_it_at_exactly_its_height() {
         motion_hz: 200.0,
         min_range: 0.05,
         max_range: 40.0,
-        range_std: 0.0,
+        response: ResponseModel::inert(40.0),
         seed: 0,
         max_pose_gap_ns: 10_000_000,
         publish_truth: true,

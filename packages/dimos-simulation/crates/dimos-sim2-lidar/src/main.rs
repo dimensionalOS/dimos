@@ -18,11 +18,30 @@ use dimos_module::lcm_msgs::sensor_msgs::PointCloud2;
 use dimos_module::lcm_msgs::world_msgs::WorldState;
 use dimos_module::{native_config, run_with_transport, Input, Module, Output};
 use dimos_sim2_lidar::pattern::AiryScan;
+use dimos_sim2_lidar::response::ResponseModel;
 use dimos_sim2_lidar::scene_cache::{self, LoadedScene};
 use dimos_sim2_lidar::sweep::{LidarSweep, LidarSweepConfig};
 use dimos_sim2_world::WorldMirror;
+use validator::ValidationError;
+
+/// incidence_deg and incidence_p_return must pair up as numpy.interp's knots: equal length, at least one, and sorted.
+fn incidence_table_is_valid(cfg: &Config) -> Result<(), ValidationError> {
+    let degrees = &cfg.incidence_deg;
+    if degrees.is_empty() || degrees.len() != cfg.incidence_p_return.len() {
+        return Err(ValidationError::new(
+            "incidence_deg must pair 1:1 with incidence_p_return, both non-empty",
+        ));
+    }
+    if degrees.windows(2).any(|w| w[0] > w[1]) {
+        return Err(ValidationError::new(
+            "incidence_deg must be sorted ascending",
+        ));
+    }
+    Ok(())
+}
 
 #[native_config]
+#[validate(schema(function = incidence_table_is_valid))]
 struct Config {
     /// The Airy's own tf frame (not the robot root): what casts the sweep and what the raw cloud is stamped in.
     lidar_frame: String,
@@ -37,14 +56,36 @@ struct Config {
     /// Nearer returns than this are dropped (the Airy's blind range).
     #[validate(range(min = 0.0))]
     min_range: f64,
-    /// Farther returns than this are dropped (the Airy's detection range at its default reflectivity).
+    /// Farther returns than this are dropped outright; the reflectivity-scaled detection range below can only be nearer.
     #[validate(range(min = 0.0))]
     max_range: f64,
-    /// Per-return range noise in metres; 0 casts an exact ray, for a test or a parity check.
-    #[validate(range(min = 0.0))]
-    range_std: f64,
     /// The noise RNG's seed, for a reproducible sweep.
     seed: i64,
+    /// Range noise (metres) at zero range; the Airy's datasheet noise floor (0 for an exact ray, e.g. a parity check).
+    #[validate(range(min = 0.0))]
+    noise_floor_m: f64,
+    /// Range noise (metres) added per metre of range.
+    #[validate(range(min = 0.0))]
+    noise_per_m: f64,
+    /// How steeply range noise grows as a ray grazes a surface; 1 for a plain 1/cos falloff.
+    #[validate(range(min = 0.0))]
+    incidence_exponent: f64,
+    /// The grazing incidence cosine below which range noise stops growing; raise it to calm grazing returns.
+    #[validate(range(exclusive_min = 0.0))]
+    min_cos_incidence: f64,
+    /// Incidence angles (degrees) a return's keep probability is interpolated over; must match incidence_p_return's length.
+    incidence_deg: Vec<f64>,
+    /// Each incidence_deg angle's probability a hit still returns (datasheet grazing dropout); 1.0 throughout disables it.
+    incidence_p_return: Vec<f64>,
+    /// The range (m) a target of reference_reflectivity returns at; raise with default_reflectivity for a brighter scene, or set to max_range with reference_reflectivity == default_reflectivity to disable reflectivity scaling.
+    #[validate(range(min = 0.0))]
+    reference_range_m: f64,
+    /// The reflectivity reference_range_m was measured at (the datasheet's target, usually 0.1).
+    #[validate(range(exclusive_min = 0.0))]
+    reference_reflectivity: f64,
+    /// The reflectivity of surfaces the scene gives none; raise for a brighter scene (concrete/asphalt/painted walls are 0.1-0.4 at 905 nm).
+    #[validate(range(exclusive_min = 0.0))]
+    default_reflectivity: f64,
     /// A sweep whose held pose is older than this (ns) is dropped rather than cast stale; raise it for a slower-posting simulator.
     #[validate(range(min = 0))]
     max_pose_gap_ns: i64,
@@ -99,10 +140,20 @@ impl Sim2Lidar {
             motion_hz: self.config.motion_hz,
             min_range: self.config.min_range,
             max_range: self.config.max_range,
-            range_std: self.config.range_std,
             seed: self.config.seed,
             max_pose_gap_ns: self.config.max_pose_gap_ns,
             publish_truth: self.config.publish_truth,
+            response: ResponseModel {
+                noise_floor_m: self.config.noise_floor_m,
+                noise_per_m: self.config.noise_per_m,
+                incidence_exponent: self.config.incidence_exponent,
+                min_cos_incidence: self.config.min_cos_incidence,
+                incidence_deg: self.config.incidence_deg.clone(),
+                incidence_p_return: self.config.incidence_p_return.clone(),
+                reference_range_m: self.config.reference_range_m,
+                reference_reflectivity: self.config.reference_reflectivity,
+                default_reflectivity: self.config.default_reflectivity,
+            },
         };
         let pattern = Box::new(AiryScan {
             keep_every: self.config.keep_every,

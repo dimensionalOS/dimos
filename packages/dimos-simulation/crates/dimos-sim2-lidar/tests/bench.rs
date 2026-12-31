@@ -18,6 +18,7 @@ use std::path::PathBuf;
 
 use dimos_module::lcm_msgs::world_msgs::WorldState;
 use dimos_sim2_lidar::pattern::AiryScan;
+use dimos_sim2_lidar::response::ResponseModel;
 use dimos_sim2_lidar::scene_cache;
 use dimos_sim2_lidar::sweep::{LidarSweep, LidarSweepConfig};
 use dimos_sim2_world::unix_time;
@@ -59,7 +60,7 @@ fn native_sweep_time() {
         motion_hz: case.motion_hz,
         min_range: case.min_range,
         max_range: case.max_range,
-        range_std: 0.0,
+        response: ResponseModel::inert(case.max_range),
         seed: 0,
         max_pose_gap_ns: 10_000_000,
         publish_truth: false,
