@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from dimos.robot.deeprobotics.m20.sim2.scenes.colliders import ColliderPolicy
 from dimos.robot.deeprobotics.m20.sim2.scenes.simplify import (
     SCENE,
     Simplification,
@@ -32,7 +33,7 @@ from dimos.utils.usd_utils.pxr import load_pxr
 pxr = pytest.importorskip("pxr")
 mujoco = pytest.importorskip("mujoco")
 
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdPhysics, UsdShade
 
 PNG = bytes.fromhex(
     "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de"
@@ -148,3 +149,41 @@ def test_a_scene_is_cut_flattened_and_loads(tmp_path):
         model.geom_group[geoms["/town/ground"]] == 3
         and model.geom_contype[geoms["/town/ground"]] == 1
     )
+
+
+def test_visuals_false_drops_every_mesh_light_and_material_but_the_colliders(tmp_path):
+    how = Simplification(
+        center=(0.0, 0.0),
+        half_size_m=10.0,
+        spawns=(
+            Spawn(
+                "/town/spawns/robot", (0.0, 0.0, 0.0), low=(-0.5, -0.5, 0.0), high=(0.5, 0.5, 1.0)
+            ),
+        ),
+        spawns_root="/town/spawns",
+        clip_min_points=1,
+        object_depth=2,
+        merge_cell_m=100.0,
+        colliders=ColliderPolicy(),
+        visuals=False,
+    )
+    simplify_scene(_source(tmp_path), tmp_path / "out", how)
+    stage = Usd.Stage.Open(str(tmp_path / "out" / SCENE))
+    # The spawn volume (a guide, from _add_spawns) is not simplify_scene's to drop.
+    meshes = [
+        p
+        for p in stage.Traverse()
+        if p.IsA(UsdGeom.Gprim) and not str(p.GetPath()).startswith("/town/spawns/")
+    ]
+    holder = stage.GetDefaultPrim().GetPath().AppendChild("SimColliders")
+    assert meshes and all(str(p.GetPath()).startswith(str(holder) + "/") for p in meshes)
+    assert not any(p.IsA(UsdShade.Material) for p in stage.Traverse())
+    assert not any(p.HasAPI(UsdLux.LightAPI) for p in stage.Traverse())
+    assert is_spawn_point(stage.GetPrimAtPath("/town/spawns/robot"))
+
+    load_pxr()
+    pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
+    spec = mujoco.MjSpec.from_file(str(tmp_path / "out" / SCENE))
+    model = spec.compile()
+    colliders = [i for i in range(model.ngeom) if "SimColliders" in (model.geom(i).name or "")]
+    assert colliders and all(model.geom_group[i] == 3 for i in colliders)

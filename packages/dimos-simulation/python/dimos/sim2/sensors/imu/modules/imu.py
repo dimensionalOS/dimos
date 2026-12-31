@@ -118,9 +118,11 @@ class SimImuModule(SimHardwareModule):
         return self._gravity[1]
 
     def measure(self, truth: WorldState) -> Imu | None:
-        sensor = replace(self.config.sensor, frame_id=self.tf_frames[self.config.sensor.frame_id])
-        if sensor.frame_id not in body_names(truth):
-            raise ValueError(f"WorldState lacks configured IMU body: {sensor.frame_id}")
+        sensor = self.config.sensor
+        frame = self.tf_frames[sensor.frame_id]
+        names = body_names(truth)
+        if frame not in names:
+            raise ValueError(f"WorldState lacks configured IMU body: {frame}")
         acquisition = (truth.header.source_id, truth.header.time_ns)
         if self._last is not None and acquisition == self._last_acquisition:
             return self._last
@@ -128,7 +130,7 @@ class SimImuModule(SimHardwareModule):
             self._step_ns = simulator_step(self.config.sim_step_ns, [self._simulation])
         if not self._sampling.due(SampleHeader(time_ns=truth.header.sequence * self._step_ns)):
             return None
-        row = body_rows(truth)[body_names(truth).index(sensor.frame_id)]
+        row = body_rows(truth)[names.index(frame)]
         orientation = row[ORIENTATION]
         rotation = Rotation.from_quat(orientation).as_matrix()
         gyro = rotation.T @ row[ANGULAR_VELOCITY]
@@ -140,7 +142,7 @@ class SimImuModule(SimHardwareModule):
             angular_velocity=Vector3(*gyro),
             linear_acceleration=Vector3(*accel),
             orientation=Quaternion(*orientation),
-            frame_id=sensor.frame_id,
+            frame_id=frame,
             orientation_covariance=([-1.0] + [0.0] * 8)
             if sensor.orientation == "none"
             else [0.0] * 9,

@@ -242,9 +242,10 @@ class M20ControllerSim(M20Body):
     def _update_battery(self, sample: WorldState) -> None:
         """Drain (or charge) the battery by what the body did since the last sample, and report it when due."""
         body = self.tf_frames[constants.BASE_FRAME]
-        if body not in body_names(sample):
+        names = body_names(sample)
+        if body not in names:
             return
-        x, y = body_rows(sample)[body_names(sample).index(body), POSITION][:2]
+        x, y = body_rows(sample)[names.index(body), POSITION][:2]
         with self._lock:
             if self._where is not None and self._where_ns is not None:
                 walked = math.dist((x, y), self._where)

@@ -43,6 +43,7 @@ from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sim2 import (
 )
 from dimos.robot.unitree.g1.modules.sim2_policy import G1PolicyConfig, G1PolicyModule
 from dimos.robot.unitree.g1.modules.sim2_scene import PELVIS, TORSO
+from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.description import compose_scene, scene_revision
 from dimos.sim2.modules.sim import SimConfig, SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
@@ -63,6 +64,8 @@ pytestmark = pytest.mark.self_hosted
 
 # GR00T's commands last as long as the simulator accepts, so a host stall cannot expire them mid-walk.
 COMMAND_TTL_NS = SimConfig.model_fields["max_command_horizon_ns"].default
+# The simulator's physics step, which a sample's sequence counts.
+STEP_NS = SimConfig.model_fields["dt_ns"].default
 
 
 @pytest.fixture
@@ -165,7 +168,7 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
     )
     actions = list(g1_measurements["actions"])
     latest = sim.inspect()
-    acquired = measured_ns(latest) / 1e9
+    acquired = measured_ns(latest) / NS_PER_SECOND
     # Public streams and the controller's commands share the physics owner's wall clock.
     assert all(deployed_g1_start <= sample.ts <= acquired for sample in samples)
     assert all(deployed_g1_start <= transform.ts <= acquired for transform in transforms)
@@ -235,28 +238,31 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
     with ExitStack() as cleanup:
         backend = MujocoBackend()
         cleanup.callback(backend.close)
-        backend.load(scene, 2_000_000)
+        backend.load(scene, STEP_NS)
         lidar = SimLidarModule(
             scene=scene,
             usd=LIDAR_MODEL,
             instance_name="lidar_mount/lidar",
             sensor=LIDAR,
             lidar_backend="auto",
-            sim_step_ns=2_000_000,
+            sim_step_ns=STEP_NS,
         )
         cleanup.callback(lidar.dispose)
         lidar.build()
         lidar.open_sensor(scene)
         cleanup.callback(lidar.close_sensor)
+        revision = scene_revision(scene)
         for tick in range(51):
             bodies = backend.read_bodies()
             state = named_world_state(
                 WorldState(
+                    # one second into the run
                     header=SampleHeader(
-                        time_ns=1_000_000_000 + tick * 2_000_000, sequence=500 + tick
+                        time_ns=NS_PER_SECOND + tick * STEP_NS,
+                        sequence=NS_PER_SECOND // STEP_NS + tick,
                     ),
-                    timestamp=unix_time(1_000_000_000 + tick * 2_000_000),
-                    model_revision=scene_revision(scene),
+                    timestamp=unix_time(NS_PER_SECOND + tick * STEP_NS),
+                    model_revision=revision,
                 ),
                 list(backend.body_ids),
                 bodies,

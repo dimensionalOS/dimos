@@ -127,7 +127,6 @@ class MujocoBackend:
             )
             self.model = build_scene(servos, dt_ns, gravity_world=gravity_world).compile()
         self.data = mujoco.MjData(self.model)
-        root = scene.source_path.parent if scene.source_path else None
 
         self.body_ids = tuple(
             body_frames.get(name, name)
@@ -149,26 +148,23 @@ class MujocoBackend:
             self._layout = Mounts(self.model, [], {}, self.joint_ids, self.body_ids).layout
         # The scene's own drives (props, a hand-written arm), then each mounted robot's, by compiled joint name.
         self._initial: dict[str, UsdDrive] = {}
-        for path, drive in usd_drives(scene.usd, root).items():
+        for path, drive in usd_drives(scene.usd, scene.asset_root).items():
             native = renamed.get(f"/{path}", frames.get(path, path))
             if native in self.joint_ids:
                 self._initial[native] = drive
         if self._mounted is not None:
             self._initial.update(self._mounted.initial)
         # An actuator name need not match its driven joint (in particular, mounted grippers).
-        driven = Counter(
-            int(self.model.actuator_trnid[i, 0])
+        driven = [
+            (int(self.model.actuator_trnid[i, 0]), i)
             for i in range(self.model.nu)
             if self.model.actuator_trntype[i] == mujoco.mjtTrn.mjTRN_JOINT
-        )
+        ]
+        counts = Counter(joint for joint, _ in driven)
         self._shared = {
-            self.model.joint(joint).name for joint, count in driven.items() if count > 1
+            self.model.joint(joint).name for joint, count in counts.items() if count > 1
         }
-        self._drives = {
-            self.model.joint(int(self.model.actuator_trnid[i, 0])).name: i
-            for i in range(self.model.nu)
-            if self.model.actuator_trntype[i] == mujoco.mjtTrn.mjTRN_JOINT
-        }
+        self._drives = {self.model.joint(joint).name: i for joint, i in driven}
         self.driven_joint_ids = tuple(self._drives)
         self.root_ids = tuple(
             self.body_ids[int(self.model.jnt_bodyid[i]) - 1]

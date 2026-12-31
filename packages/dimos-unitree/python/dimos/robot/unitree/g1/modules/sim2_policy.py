@@ -26,6 +26,7 @@ import time
 from typing import Any
 
 import numpy as np
+from pydantic import Field
 from reactivex.disposable import Disposable
 
 from dimos.control.components import make_humanoid_joints
@@ -50,6 +51,7 @@ from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.modules.sim2_scene import desk_model
+from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.description import SceneConfig, joint_paths
 from dimos.sim2.state import entity_ids, hashed_id
 from dimos.utils.data import LfsPath
@@ -58,17 +60,9 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 JOINTS = tuple(n + "_joint" for n in make_humanoid_joints("g1"))
-POLICY = G1GrootWBCTaskConfig(
-    balance_onnx=LfsPath("305ed4b8538cb8083d91518e687b184b/groot/balance.onnx"),
-    walk_onnx=LfsPath("305ed4b8538cb8083d91518e687b184b/groot/walk.onnx"),
-    joint_names=[n + "_joint" for n in g1_legs_waist],
-    all_joint_names=list(JOINTS),
-    auto_arm=True,
-    default_ramp_seconds=0,
-    decimation=1,
-)
-# JOINTS lists the policy's legs and waist first, then the arms it leaves to arm_joint().
-FIRST_ARM_JOINT = len(POLICY.joint_names)
+# The legs and waist GR00T drives; JOINTS lists them first, then the arms it leaves to arm_joint().
+POLICY_JOINTS = [n + "_joint" for n in g1_legs_waist]
+FIRST_ARM_JOINT = len(POLICY_JOINTS)
 
 
 class EntityIds:
@@ -102,6 +96,13 @@ class G1PolicyConfig(SceneConfig):
     max_velocity: tuple[float, float, float] = (0.5, 0.3, 0.6)
     # Seconds one cmd_vel message keeps the robot walking: it must outlast the sender's period, and is how far the robot walks after the sender stops.
     cmd_vel_hold_s: float = 0.3
+    # GR00T's balance and walk checkpoints (LFS data names): point them at another checkpoint to try it.
+    balance_onnx: str = "305ed4b8538cb8083d91518e687b184b/groot/balance.onnx"
+    walk_onnx: str = "305ed4b8538cb8083d91518e687b184b/groot/walk.onnx"
+    # Seconds the policy ramps from the current pose to its own when armed: the sim starts in the policy's pose, so none; raise it for a gentler start.
+    ramp_seconds: float = Field(default=0.0, ge=0)
+    # Ticks per inference: the policy runs on every acquisition at period_ns, so 1; raise it only to run inference less often than it is fed.
+    decimation: int = Field(default=1, ge=1)
 
 
 class G1PolicyModule(Module):
@@ -118,7 +119,16 @@ class G1PolicyModule(Module):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        self._task = G1GrootWBCTask("groot_wbc", POLICY)
+        policy = G1GrootWBCTaskConfig(
+            balance_onnx=LfsPath(self.config.balance_onnx),
+            walk_onnx=LfsPath(self.config.walk_onnx),
+            joint_names=POLICY_JOINTS,
+            all_joint_names=list(JOINTS),
+            auto_arm=True,
+            default_ramp_seconds=self.config.ramp_seconds,
+            decimation=self.config.decimation,
+        )
+        self._task = G1GrootWBCTask("groot_wbc", policy)
         self._lock = threading.RLock()
         self._velocity = np.zeros_like(self.config.max_velocity)
         self._until = 0.0
@@ -126,7 +136,7 @@ class G1PolicyModule(Module):
         self._joints: dict[int, JointState] = {}
         self._imus: dict[int, Imu] = {}
         self._ids = EntityIds()
-        self._arm_targets = np.array(POLICY.default_positions_29[FIRST_ARM_JOINT:])
+        self._arm_targets = np.array(policy.default_positions_29[FIRST_ARM_JOINT:])
         self.inferences = 0
         self._missed_samples = 0
         # The missed-acquisition warning logs once per run; later misses only count here.
@@ -195,7 +205,7 @@ class G1PolicyModule(Module):
         if not math.isfinite(stamp) or stamp < 0:
             return None
         period = self.config.period_ns
-        return int(stamp * 1e9) // period * period
+        return int(stamp * NS_PER_SECOND) // period * period
 
     async def _receive(self, sample: JointState | Imu) -> None:
         identity = self._control_time(sample.ts)
@@ -236,7 +246,7 @@ class G1PolicyModule(Module):
             return None
         if imu.orientation_covariance[0] < 0:
             raise ValueError("GR00T requires an attitude estimate or explicitly ideal orientation")
-        now = identity / 1e9
+        now = identity / NS_PER_SECOND
         walking = time.monotonic() < self._until
         velocity = self._velocity if walking else np.zeros_like(self._velocity)
         self._task.set_velocity_command(
@@ -247,14 +257,15 @@ class G1PolicyModule(Module):
             imu.angular_velocity,
             imu.linear_acceleration,
         )
+        rows = {path: row for row, path in enumerate(joints.name)}
         state = CoordinatorState(
             joints=JointStateSnapshot(
                 joint_positions={
-                    name: joints.position[joints.name.index(path)]
+                    name: joints.position[rows[path]]
                     for name, path in zip(JOINTS, self._joint_ids, strict=True)
                 },
                 joint_velocities={
-                    name: joints.velocity[joints.name.index(path)]
+                    name: joints.velocity[rows[path]]
                     for name, path in zip(JOINTS, self._joint_ids, strict=True)
                 },
                 timestamp=now,
@@ -276,7 +287,7 @@ class G1PolicyModule(Module):
                 }
             ),
             t_now=now,
-            dt=self.config.period_ns / 1e9,
+            dt=self.config.period_ns / NS_PER_SECOND,
         )
         result = self._task.compute(state)
         if result is None or result.positions is None:

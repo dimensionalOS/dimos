@@ -32,7 +32,13 @@ from dimos.hardware.hardware_files import HARDWARE_USD
 from dimos.msgs.files.File import File
 from dimos.msgs.std_msgs.String import String
 from dimos.utils.logging_config import setup_logger
-from dimos.utils.usd_utils.assets import URL_PATTERN, asset_hash, is_asset_hash, rename_assets
+from dimos.utils.usd_utils.assets import (
+    URL_PATTERN,
+    asset_hash,
+    is_asset_hash,
+    names_files,
+    rename_assets,
+)
 from dimos.utils.usd_utils.pxr import Layer, Pxr, load_pxr
 
 logger = setup_logger()
@@ -164,7 +170,7 @@ class _Fetching:
         self._named: dict[tuple[str, Path], dict[str, str | None]] = {}
         # What is kept and linked already: a walk runs on every reply, so it checks the disk once per file, not once per reply.
         self._on_disk: set[Path] = set()
-        self._linked: set[tuple[Path, str, Path]] = set()
+        self._linked: set[tuple[str, Path]] = set()
 
     def on_reply(self, reply: File) -> None:
         with self._lock:
@@ -251,9 +257,9 @@ class _Fetching:
                 if kept is None:
                     wanted.append(reached)
                     continue
-                if declared is not None and (self.tree, reached, kept) not in self._linked:
+                if declared is not None and (reached, kept) not in self._linked:
                     _link(self.tree, reached, kept)
-                    self._linked.add((self.tree, reached, kept))
+                    self._linked.add((reached, kept))
                 layers.append((reached, kept))
         return wanted
 
@@ -305,7 +311,9 @@ def _link(tree: Path, uri: str, stored: Path) -> Path:
 
 def _named_by(uri: str, stored: Path) -> dict[str, str | None]:
     pxr = load_pxr()
-    if pxr.Sdf.FileFormat.FindByExtension(Path(uri).suffix[1:]) is None:
+    if pxr.Sdf.FileFormat.FindByExtension(Path(uri).suffix[1:]) is None or not names_files(
+        pxr, str(stored)
+    ):
         return {}
     directory = posixpath.dirname(uri)
     named: dict[str, str | None] = {}

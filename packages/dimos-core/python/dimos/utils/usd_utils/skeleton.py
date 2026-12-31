@@ -25,7 +25,13 @@ import threading
 from typing import TYPE_CHECKING
 
 from dimos.utils.logging_config import setup_logger
-from dimos.utils.usd_utils.assets import URL_PATTERN, asset_hash, files_version, spec_asset_paths
+from dimos.utils.usd_utils.assets import (
+    URL_PATTERN,
+    asset_hash,
+    files_version,
+    names_files,
+    spec_asset_paths,
+)
 from dimos.utils.usd_utils.lfs import pull_lfs_files, pull_usd_layers
 from dimos.utils.usd_utils.pxr import Layer, Pxr, Spec, Stage, layer_from, load_pxr
 
@@ -185,7 +191,11 @@ def _physics_in_extras(
                 f"bodies at {', '.join(physics)}: an extra holds only heavy data, so move those into "
                 f"a skeleton layer"
             )
-        names = [asset for _, spec in stated for asset in spec_asset_paths(pxr, spec)]
+        names = (
+            [asset for _, spec in stated for asset in spec_asset_paths(pxr, spec)]
+            if layer.dirty or not layer.realPath or names_files(pxr, layer.realPath)
+            else []
+        )
         for child in _resolved(layer, [*names, *layer.subLayerPaths]):
             if child not in visited:
                 visited.add(child)

@@ -20,6 +20,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from queue import Empty, Full, Queue
 import threading
+import time
 from typing import Any, ClassVar
 
 from pydantic import Field
@@ -32,6 +33,7 @@ from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import In
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.constants import STARTUP_LOG_DECIMALS
 from dimos.sim2.description import SceneConfig, compose_scene, when_scene_modules_started
 from dimos.sim2.devices import meeting
 from dimos.sim2.protocols.devices import SimulatedWorldSpec
@@ -104,6 +106,8 @@ class _PoseSensorModule(Module, ABC):
         }
         # The last reason warned about: a sensor that keeps falling behind warns once, not every frame.
         self._warned: str | None = None
+        # Seconds from every scene provider starting to having the scene.
+        self._scene_s = 0.0
 
     @rpc
     def start(self) -> None:
@@ -134,6 +138,7 @@ class _PoseSensorModule(Module, ABC):
     def _configure(self, modules: list[Any]) -> None:
         if self._thread is not None:
             return
+        started = time.monotonic()
         scene = self.config.scene
         worlds = meeting(SimulatedWorldSpec, modules)
         if scene is not None:
@@ -143,6 +148,7 @@ class _PoseSensorModule(Module, ABC):
             self._scene = UsdModel.from_layer(worlds[0].get_world_usd())
         else:
             self._scene = compose_scene(modules, self.config)
+        self._scene_s = time.monotonic() - started
         self._start_sensor()
 
     def _start_sensor(self) -> None:
@@ -168,7 +174,14 @@ class _PoseSensorModule(Module, ABC):
         if self._done.is_set():
             return
         try:
+            started = time.monotonic()
             self.open_sensor(self._scene)
+            logger.info(
+                "Simulated sensor opened",
+                sensor=self.config.instance_name or type(self).__name__,
+                scene_s=round(self._scene_s, STARTUP_LOG_DECIMALS),
+                open_s=round(time.monotonic() - started, STARTUP_LOG_DECIMALS),
+            )
             try:
                 if self._done.is_set():
                     return

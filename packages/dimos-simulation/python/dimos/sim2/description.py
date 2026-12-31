@@ -34,7 +34,7 @@ from dimos.sim2.devices import meeting
 from dimos.sim2.protocols.devices import HardwareSpec
 from dimos.sim2.scene import check_same_units, check_spawn_fits, layer_file, overlay_usds
 from dimos.utils.safe_thread_map import safe_thread_map
-from dimos.utils.usd_utils.assets import publish_usd_assets, resolve_usd_assets
+from dimos.utils.usd_utils.assets import names_files, publish_usd_assets, resolve_usd_assets
 from dimos.utils.usd_utils.frames import world_frame_prims
 from dimos.utils.usd_utils.layers import usd_moved_under
 from dimos.utils.usd_utils.lfs import pull_usd_assets
@@ -112,9 +112,10 @@ def compose_usds(described: Sequence[tuple[str, str | None]]) -> UsdModel:
         )
     # Before any stage is opened on them: a stage opens every layer they reference, such as a scene's hulls.
     pull_usd_assets(usd for usd, _ in described)
-    check_same_units(roots[0], [usd for usd, frame in described if frame is not None])
+    scene = open_stage(roots[0], "a scene")
+    check_same_units(scene, [usd for usd, frame in described if frame is not None])
     # A part's namespace is its mount's tf frame, which some part already placed has, so parents go first.
-    prims = world_frame_prims(open_stage(roots[0]))
+    prims = world_frame_prims(scene)
     waiting = [(usd, frame) for usd, frame in described if frame is not None]
     mounted: list[tuple[str, str]] = []
     while waiting:
@@ -130,7 +131,7 @@ def compose_usds(described: Sequence[tuple[str, str | None]]) -> UsdModel:
             prims.update(world_frame_prims(open_stage(moved)))
             mounted.append((moved, prims[frame]))
             waiting.remove((usd, frame))
-    check_spawn_fits(roots[0], mounted)
+    check_spawn_fits(scene, mounted)
     return UsdModel.from_layer(overlay_usds(roots[0], mounted))
 
 
@@ -151,7 +152,8 @@ def _hash_layer(revision: Any, usd: str, root: Path | None, seen: set[Path]) -> 
         if path in seen or not path.is_file():
             continue
         seen.add(path)
-        if path.suffix in (".usd", ".usda", ".usdc"):
+        # A layer naming no file is hashed as stored, like any other file: exporting a big crate as text takes minutes.
+        if path.suffix in (".usd", ".usda", ".usdc") and names_files(load_pxr(), str(path)):
             layer = load_pxr().Sdf.Layer.FindOrOpen(str(path))
             _hash_layer(revision, layer.ExportToString(), path.parent, seen)
         else:
