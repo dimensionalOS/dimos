@@ -976,9 +976,13 @@ def test_reference_must_stay_inside_its_archive(tmp_path, monkeypatch, setting):
     monkeypatch.delenv("DIMOS_DATA_DIR", raising=False)
     monkeypatch.setenv(setting, str(tmp_path))
 
-    for member in ("../other", "link"):
-        with pytest.raises(ValueError, match="leaves its archive"):
-            data.get_data(f"{_NO_ARCHIVE}/{member}")
+    try:
+        for member in ("../other", "link"):
+            with pytest.raises(ValueError, match="leaves its archive"):
+                data.get_data(f"{_NO_ARCHIVE}/{member}")
+    finally:
+        # An installed archive is read-only, so pytest could not clean it up.
+        root.chmod(0o755)
 
 
 def test_packaged_reference_can_use_a_linked_hash_directory(tmp_path, monkeypatch):
@@ -1047,3 +1051,82 @@ def test_every_reference_in_the_repository_is_in_the_bucket() -> None:
 
     assert hashes
     assert missing == []
+
+
+def test_a_stored_archive_left_writable_by_a_stopped_fetch_is_made_read_only_without_fetching(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> None:
+    monkeypatch.setenv("DIMOS_DATA_CACHE", str(tmp_path))
+    monkeypatch.setattr(data.sys, "platform", "darwin")
+    fetch = mocker.patch.object(data, "_fetch_archive")
+    unpacked = tmp_path / "abc123"
+    unpacked.mkdir()
+    (unpacked / "scene.usda").write_text("#usda 1.0\n")
+    assert data._get_stored_data(Path("abc123/scene.usda"), None).read_text() == "#usda 1.0\n"
+    assert not unpacked.stat().st_mode & 0o222
+    fetch.assert_not_called()
+    # So pytest can clean it up.
+    unpacked.chmod(0o755)
+
+
+def test_a_linked_stored_archive_is_used_as_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> None:
+    monkeypatch.setenv("DIMOS_DATA_CACHE", str(tmp_path / "store"))
+    fetch = mocker.patch.object(data, "_fetch_archive")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "scene.usda").write_text("#usda 1.0\n")
+    (tmp_path / "store").mkdir()
+    (tmp_path / "store" / "abc123").symlink_to(elsewhere)
+    assert data._get_stored_data(Path("abc123/scene.usda"), None).read_text() == "#usda 1.0\n"
+    assert elsewhere.stat().st_mode & 0o200
+    fetch.assert_not_called()
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_a_stored_archive_another_user_owns_is_read_as_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture, platform: str
+) -> None:
+    monkeypatch.setenv("DIMOS_DATA_CACHE", str(tmp_path))
+    monkeypatch.setattr(data.sys, "platform", platform)
+    monkeypatch.setattr(data.os, "getuid", lambda: os.stat(tmp_path).st_uid + 1)
+    fetch = mocker.patch.object(data, "_fetch_archive")
+    unpacked = tmp_path / "abc123"
+    unpacked.mkdir(mode=0o755)
+    (unpacked / "scene.usda").write_text("#usda 1.0\n")
+    chmod = mocker.spy(Path, "chmod")
+    assert data._get_stored_data(Path("abc123/scene.usda"), None).read_text() == "#usda 1.0\n"
+    chmod.assert_not_called()
+    fetch.assert_not_called()
+
+
+def test_an_install_stopped_while_waiting_for_the_lock_is_still_made_read_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+) -> None:
+    monkeypatch.setenv("DIMOS_DATA_CACHE", str(tmp_path))
+    monkeypatch.setattr(data.sys, "platform", "darwin")
+    fetch = mocker.patch.object(data, "_fetch_archive")
+    unpacked = tmp_path / "abc123"
+
+    class StoppedFetcher:
+        """The lock another fetcher held: it renamed the archive into place, then stopped before its chmod."""
+
+        def __init__(self, *_: object) -> None:
+            pass
+
+        def __enter__(self) -> None:
+            unpacked.mkdir(mode=0o755)
+            (unpacked / "scene.usda").write_text("#usda 1.0\n")
+
+        def __exit__(self, *_: object) -> None:
+            pass
+
+    mocker.patch.object(data, "FileLock", StoppedFetcher)
+    try:
+        assert data._get_stored_data(Path("abc123/scene.usda"), None).read_text() == "#usda 1.0\n"
+        assert not unpacked.stat().st_mode & 0o222
+        fetch.assert_not_called()
+    finally:
+        # So pytest can clean it up.
+        unpacked.chmod(0o755)
