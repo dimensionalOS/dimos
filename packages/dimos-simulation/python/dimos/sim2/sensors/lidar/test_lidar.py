@@ -58,7 +58,7 @@ class _UncompilableGpu(GpuRaySceneRaycaster):
     def __init__(self) -> None:
         """No GPU scene to make: load() fails first."""
 
-    def load(self, *_scene: object) -> None:
+    def load(self, *_scene: object, **_kwargs: object) -> None:
         raise RuntimeError("shader compilation failed")
 
     def close(self) -> None:

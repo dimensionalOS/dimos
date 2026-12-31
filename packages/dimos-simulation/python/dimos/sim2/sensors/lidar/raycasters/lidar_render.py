@@ -32,6 +32,7 @@ from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.raycasters.native import ray_scene_native
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster, UncastableSceneError
 from dimos.sim2.sensors.poses import PoseSensorConfig
+from dimos.simulation.sim_world.body import COLLISION_GROUP, SCENE_VISUAL_GROUP
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -82,6 +83,8 @@ class RaycastConfig(PoseSensorConfig):
 
     raycaster: Callable[[], Raycaster] | None = None
     lidar_backend: Literal["auto", "mujoco", "embree", "gpu"] = "mujoco"
+    # Cast against the scene's colliders (ignoring the realistic mode's optical surfaces) instead of what a camera sees; set it where a scene builds only its colliders, with no optical geometry to cast against.
+    collider_cast: bool = False
     gpu: GpuLidarConfig = Field(default_factory=GpuLidarConfig)
     # The simulator's physics step (ns), which a sample's sequence counts: sweeps are scheduled and cast on it. None reads it from the one simulator at start; set it only where no simulator is deployed (replaying recorded samples).
     sim_step_ns: int | None = Field(default=None, gt=0)
@@ -102,14 +105,15 @@ class RaycastConfig(PoseSensorConfig):
         preferred: NativeBackend,
     ) -> Raycaster:
         """A raycaster loaded with ``scene``: the ``preferred`` backend's where auto has it, else the first of ``factories``; the auto backend falls back to MuJoCo's for a scene the native casters cannot cast."""
+        cast_group = COLLISION_GROUP if self.collider_cast else SCENE_VISUAL_GROUP
         raycaster = factories.get(preferred, next(iter(factories.values())))()
         try:
-            raycaster.load(scene, excluded)
+            raycaster.load(scene, excluded, cast_group=cast_group)
         except UncastableSceneError as error:
             raycaster.close()
             if self.raycaster is not None or self.lidar_backend != "auto":
                 raise
             logger.warning(f"Using MuJoCo for lidar: {error}")
             raycaster = MujocoRaycaster()
-            raycaster.load(scene, excluded)
+            raycaster.load(scene, excluded, cast_group=cast_group)
         return raycaster

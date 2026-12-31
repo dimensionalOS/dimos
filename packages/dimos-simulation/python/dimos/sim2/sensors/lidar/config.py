@@ -23,6 +23,7 @@ from numpy.typing import NDArray
 
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.simulation.sim_world.body import SCENE_VISUAL_GROUP
 
 # The native ray caster the auto backend casts a lidar's sweeps on: a pattern names it with an ``auto_backend`` attribute, else the GPU.
 NativeBackend = Literal["gpu", "embree"]
@@ -92,7 +93,13 @@ class LidarConfig:
 
 
 class Raycaster(Protocol):
-    def load(self, scene: UsdModel, excluded_bodies: tuple[str, ...] = ()) -> None: ...
+    def load(
+        self,
+        scene: UsdModel,
+        excluded_bodies: tuple[str, ...] = (),
+        *,
+        cast_group: int = SCENE_VISUAL_GROUP,
+    ) -> None: ...
     def set_poses(self, sample: WorldState) -> None: ...
     def cast(
         self,
