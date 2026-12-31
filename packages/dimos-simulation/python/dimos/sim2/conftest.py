@@ -23,6 +23,7 @@ The self-contained USD fixture carries all joints, actuators and sensors.
 from contextlib import ExitStack
 from pathlib import Path
 import uuid
+import zlib
 
 import pytest
 from reactivex.testing import TestScheduler
@@ -38,7 +39,7 @@ from dimos.sim2.description import scene_revision
 from dimos.sim2.modules.sim import SimConfig, SimModule
 from dimos.sim2.physics.interface import capture as capture_state
 from dimos.sim2.physics.mujoco import MujocoBackend
-from dimos.sim2.state import entity_paths, hashed_id, measured_ns, naming
+from dimos.sim2.state import entity_paths, measured_ns, naming
 from dimos.utils.usd_utils.pxr import load_pxr
 
 # The physics step the backend fixture steps at (the simulator's default), which numbers its samples.
@@ -195,7 +196,7 @@ def command(world, command_horizon_ns):
         ]
         return SimActions(
             timestamp=sample.timestamp,
-            source_id=hashed_id("test"),
+            source_id=zlib.crc32(b"test"),
             apply_at_ns=measured_ns(sample),
             duration_ns=round(ttl * NS_PER_SECOND),
             joint_commands_length=len(rows),

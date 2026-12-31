@@ -41,5 +41,9 @@ LINEAR_VELOCITY = slice(7, 10)
 ANGULAR_VELOCITY = slice(10, 13)
 LINEAR_ACCELERATION = slice(13, 16)
 ANGULAR_ACCELERATION = slice(16, 19)
+# The entity id of the world itself, which every WorldState producer and reader shares.
+WORLD_ID = 0
+# The path a producer gives the world itself, also the root tf frame its bodies are placed in.
+WORLD_PATH = "world"
 # Earth's standard gravity in world axes (z up), m/s².
 STANDARD_GRAVITY = (0.0, 0.0, -9.81)
