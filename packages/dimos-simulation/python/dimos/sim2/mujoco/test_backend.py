@@ -333,13 +333,14 @@ def test_held_free_base_needs_an_accepted_action_before_stepping(world, robot_mo
     module._scene = world
     try:
         module._load()
+        start = module._time_ns
         reader = DeviceState()
         initial = backend.data.qpos.copy()
         for _ in range(10):
             module._step()
         np.testing.assert_array_equal(initial, backend.data.qpos)
         sample = module._inspect()
-        assert sample.header.time_ns == 10 * module.config.dt_ns
+        assert wall_time_ns(sample) - start == 10 * module.config.dt_ns
         # A suspended robot is at rest before the first command, not in free fall.
         np.testing.assert_allclose(body_rows(sample)[:, LINEAR_ACCELERATION], 0, atol=1e-9)
         reader.apply(sample)
@@ -366,7 +367,7 @@ def test_held_free_base_needs_an_accepted_action_before_stepping(world, robot_mo
         module.stop()
 
 
-def test_wall_corrections_never_shift_action_time_or_renew_old_sensor_packets(
+def test_wall_corrections_shift_action_time_but_never_renew_old_sensor_packets(
     world, robot_model, mocker
 ):
     with contextlib.closing(MujocoBackend(world, [SimulatedRobot("dog", robot_model)])) as backend:
@@ -382,11 +383,9 @@ def test_wall_corrections_never_shift_action_time_or_renew_old_sensor_packets(
         after = backend.frame()
         reader.apply(after)
         assert reader.ts == wall_time_ns(after) == clock.return_value
-        assert after.header.time_ns - before.header.time_ns == round(backend.timestep * 1e9)
-        assert (
-            reader.action(JointTargets("dog", ("neck",), effort=(0.5,))).apply_at_ns
-            == after.header.time_ns
-        )
+        assert reader.action(
+            JointTargets("dog", ("neck",), effort=(0.5,))
+        ).apply_at_ns == wall_time_ns(after)
         clock.return_value += 1_000_000_000
         reader.apply(before)
         assert clock.return_value - reader.ts == 1_000_000_000
@@ -430,7 +429,7 @@ def test_frames_announce_robots_and_moving_objects_and_actions_cross_the_wire_to
 
     target = JointTargets("dog", ("neck",), effort=(0.5,))
     packet = SimActions.lcm_decode(seen.action(target).lcm_encode())
-    assert packet.header.time_ns == round(data.time * 1e9)
+    assert packet.apply_at_ns == seen.ts
     assert [row.joint_id for row in packet.joint_commands] == [entity_id("dog/neck")]
     backend.apply_action(packet.joint_commands, packet.cbor_commands)
     assert backend.data.ctrl[backend.model.actuator("dog/neck").id] == 0.5
@@ -489,7 +488,7 @@ def test_contact_sampling_preserves_trajectory_and_measures_current_capture(worl
             mujoco.mj_step(observed.model, observed.data)
             baseline.frame()
             state = observed.frame()
-            assert wall_time_ns(state) == 1_000_000_000 + state.header.time_ns
+            assert wall_time_ns(state) == 1_000_000_000 + round(observed.data.time * 1e9)
             mirror.apply(state)
             np.testing.assert_array_equal(observed.data.qpos, baseline.data.qpos)
             np.testing.assert_array_equal(observed.data.qvel, baseline.data.qvel)

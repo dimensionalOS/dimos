@@ -22,7 +22,6 @@ import numpy as np
 import pytest
 
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
@@ -32,7 +31,7 @@ from dimos.sim2.physics.dimsim.backend import DimSimBackend
 from dimos.sim2.physics.interface import PhysicsBackend, capture
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import LAYOUT, DeviceState, JointTargets
-from dimos.sim2.state import body_values, entity_id, source_id, wall_time_ns
+from dimos.sim2.state import body_values, entity_id, wall_time_ns
 from dimos.utils.usd_utils.layers import usd_under_namespace
 
 FIXTURES = Path(__file__).with_name("fixtures")
@@ -182,8 +181,7 @@ def test_one_mounted_velocity_command_works_through_both_engines(kind, room: Usd
         reader = DeviceState()
 
         def sample(i: int):
-            header = SampleHeader(time_ns=i * 2_000_000, sequence=i, source_id=source_id("sim"))
-            packet = capture(engine, header, scene_revision(room))
+            packet = capture(engine, i, scene_revision(room))
             reader.apply(WorldState.lcm_decode(packet.lcm_encode()))
             assert reader.ts == wall_time_ns(packet) > 0
             assert {row.key for row in packet.cbor_observations} == {"path", LAYOUT}
