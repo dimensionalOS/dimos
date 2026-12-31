@@ -19,13 +19,15 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+import cbor2
 import mujoco
 
+from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.constants import WORLD_PATH
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.mujoco.names import resolve, resolved, short_names
 from dimos.sim2.physics.drives import UsdDrive, usd_drives
-from dimos.sim2.projection import LAYOUT, property_row
+from dimos.sim2.projection import LAYOUT
 from dimos.utils.usd_utils.pxr import frame_name
 
 SCALAR_JOINTS = (int(mujoco.mjtJoint.mjJNT_HINGE), int(mujoco.mjtJoint.mjJNT_SLIDE))
@@ -49,10 +51,12 @@ class Mounts:
             owners = [robot for robot in self._robots if joint.startswith(robot + "/")]
             if owners:
                 self._joint_owners[joint] = max(owners, key=len)
-        self.layout = property_row(
+        self.layout = NamedCbor(
             WORLD_PATH,
             LAYOUT,
-            [[name, body - 1, name in self._robots] for name, body in self._roots.items()],
+            cbor2.dumps(
+                [[name, body - 1, name in self._robots] for name, body in self._roots.items()]
+            ),
         )
         self.initial: dict[str, UsdDrive] = {}
         for robot in simulated:
