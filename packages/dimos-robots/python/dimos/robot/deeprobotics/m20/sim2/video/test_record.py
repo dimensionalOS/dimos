@@ -27,6 +27,7 @@ from dimos.msgs.nav_msgs.Path import Path as NavPath
 from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
 from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.robot.deeprobotics.m20.sim2.video.record import (
+    STATE_LENGTH,
     EventLog,
     FrameSchedule,
     path_event,
@@ -63,12 +64,12 @@ def load_recording(out: Path) -> dict[str, Any]:
             }
     data = Path(f"{out}.states").read_bytes()
     states, at = [], 0
-    while at + _LENGTH_BYTES <= len(data):
-        (size,) = struct.unpack_from("<I", data, at)
-        if at + _LENGTH_BYTES + size > len(data):
+    while at + STATE_LENGTH.size <= len(data):
+        (size,) = STATE_LENGTH.unpack_from(data, at)
+        if at + STATE_LENGTH.size + size > len(data):
             break
-        states.append(data[at + _LENGTH_BYTES : at + _LENGTH_BYTES + size])
-        at += _LENGTH_BYTES + size
+        states.append(data[at + STATE_LENGTH.size : at + STATE_LENGTH.size + size])
+        at += STATE_LENGTH.size + size
     meta = json.loads(Path(f"{out}.meta.json").read_text())
     return {
         "usd": Path(f"{out}.usd").read_text(),

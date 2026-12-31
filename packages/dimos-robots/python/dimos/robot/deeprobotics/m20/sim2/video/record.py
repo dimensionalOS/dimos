@@ -55,8 +55,8 @@ from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
 
-# A record's length prefix, before its encoded state.
-_LENGTH_BYTES = struct.calcsize("<I")
+# Each streamed state is prefixed by its length in bytes, a little-endian uint32.
+STATE_LENGTH = struct.Struct("<I")
 
 # A goal's nav_status at or past PREEMPTED (SUCCEEDED, ABORTED, ...) says it is over.
 SUCCEEDED_OR_OVER = GoalStatus.PREEMPTED
@@ -286,7 +286,7 @@ def main() -> None:
                 return
             encoded = msg.lcm_encode()
             states.append(encoded)
-            streamed.write(struct.pack("<I", len(encoded)) + encoded)
+            streamed.write(STATE_LENGTH.pack(len(encoded)) + encoded)
             streamed.flush()
         if waypoints and settled.is_set() and args.body in body_names(msg):
             row = body_rows(msg)[body_names(msg).index(args.body)]
