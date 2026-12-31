@@ -23,6 +23,7 @@ import sys
 import numpy as np
 import pytest
 
+from dimos.core.global_config import GlobalConfig
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.protocol.encode import cbor
 from dimos.sim2.conftest import STEP_NS
@@ -31,7 +32,7 @@ from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.mid360 import Mid360Scan
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
 from dimos.sim2.sensors.lidar.modules.render_module import LidarRenderModule
-from dimos.sim2.sensors.lidar.raycasters import lidar_render, native
+from dimos.sim2.sensors.lidar.raycasters import gpu_lidar, lidar_render, native
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import (
     GpuLidarConfig,
     GpuLidarSweep,
@@ -484,3 +485,27 @@ def test_auto_probes_once_in_module_build(mocker):
         load.assert_called_once()
     finally:
         renderer.dispose()
+
+
+def test_gpu_cargo_build_skips_an_existing_library(tmp_path, mocker):
+    target = tmp_path / "gpu_ray_scene_target"
+    library = target / "release" / f"lib{gpu_lidar.NAME}.so"
+    library.parent.mkdir(parents=True)
+    library.touch()
+    mocker.patch.object(gpu_lidar, "get_generated_data_dir", return_value=target)
+    mocker.patch.object(gpu_lidar, "global_config", GlobalConfig(build_native=False))
+    run = mocker.patch.object(gpu_lidar.subprocess, "run")
+    assert gpu_lidar._cargo_build() == library
+    run.assert_not_called()
+
+
+def test_gpu_cargo_build_native_forces_a_rebuild(tmp_path, mocker):
+    target = tmp_path / "gpu_ray_scene_target"
+    library = target / "release" / f"lib{gpu_lidar.NAME}.so"
+    library.parent.mkdir(parents=True)
+    library.touch()
+    mocker.patch.object(gpu_lidar, "get_generated_data_dir", return_value=target)
+    mocker.patch.object(gpu_lidar, "global_config", GlobalConfig(build_native=True))
+    run = mocker.patch.object(gpu_lidar.subprocess, "run")
+    assert gpu_lidar._cargo_build() == library
+    run.assert_called_once()
