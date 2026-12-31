@@ -18,7 +18,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
 from typing import TypeVar, cast
 
 from dimos.core.coordination.blueprints import (
@@ -27,30 +26,6 @@ from dimos.core.coordination.blueprints import (
     MetaBlueprint,
 )
 from dimos.hardware.hardware_module import Mount
-from dimos.robot.assets.model import UsdModel
-
-
-@dataclass(frozen=True)
-class SimulatedRobot:
-    """A robot's entity in the world: its id (the robot's namespace) and its own USD."""
-
-    robot_id: str
-    model: UsdModel
-    # The world holds still until this robot is commanded: a robot held up by a policy falls before it is driven.
-    held_until_commanded: bool = False
-
-
-def validate(simulated: Iterable[SimulatedRobot]) -> None:
-    simulated = list(simulated)
-    robot_ids = [robot.robot_id for robot in simulated]
-    if len(set(robot_ids)) != len(robot_ids):
-        raise ValueError(f"duplicate simulated robot ids: {sorted(robot_ids)}")
-    unnamed = [robot for robot in simulated if not robot.robot_id]
-    if unnamed:
-        raise ValueError(
-            "a simulated robot is named by its namespace: put it in one, e.g. .namespace('g1')"
-        )
-
 
 BlueprintT = TypeVar("BlueprintT", bound=BlueprintProtocol)
 

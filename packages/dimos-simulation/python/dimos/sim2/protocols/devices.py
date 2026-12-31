@@ -21,7 +21,6 @@ from dimos.spec.utils import Spec
 
 
 class SimulatedWorldSpec(Spec, Protocol):
-    """What a simulated sensor or robot asks the world for: the one composed USD everything is in."""
+    """What a simulated sensor or robot asks the world for: its current state."""
 
-    def get_world_usd(self) -> str: ...
     def snapshot(self) -> WorldState: ...

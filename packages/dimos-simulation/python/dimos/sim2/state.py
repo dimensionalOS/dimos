@@ -51,6 +51,7 @@ from dimos.sim2.constants import (
     LINEAR_VELOCITY as LINEAR_VELOCITY,
     NS_PER_SECOND,
     ORIENTATION as ORIENTATION,
+    PATH,
     POSITION as POSITION,
     UNIT_QUATERNION_TOLERANCE,
     WORLD_ID,
@@ -62,8 +63,6 @@ BODY_WIDTH = ANGULAR_ACCELERATION.stop
 # A joint row's values, in order.
 JOINT_FIELDS = ("position", "velocity", "effort")
 JOINT_WIDTH = len(JOINT_FIELDS)
-# The CborObservation key that names an entity (a CBOR text string), in every complete packet.
-PATH = "path"
 
 
 def measured_ns(state: WorldState | SimActions) -> int:
