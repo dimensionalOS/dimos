@@ -288,8 +288,7 @@ def _spec_is_spawn(spec: Any) -> bool:
     return listed is not None and SPAWN_API in listed.ApplyOperations([])
 
 
-# No usd-core wheel is available for Python 3.10 on linux-aarch64.
-# Registers DimosSpawnAPI so ``prim.HasAPI("DimosSpawnAPI")`` works; it has to run before the process opens its first stage.
+# Registers DimosSpawnAPI for prim.HasAPI() before any stage opens, where usd-core exists (no wheel for 3.10 on linux-aarch64).
 if importlib.util.find_spec("pxr") is not None:
     load_pxr().Plug.Registry().RegisterPlugins(str(_SCHEMA))
 
