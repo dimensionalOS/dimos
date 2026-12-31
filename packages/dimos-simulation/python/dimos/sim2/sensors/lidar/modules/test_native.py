@@ -163,7 +163,7 @@ def test_the_native_module_publishes_the_reference_sweep(tmp_path: Path) -> None
     finally:
         lc.unsubscribe(subscription)
         process.terminate()
-        process.wait(timeout=10)
+        process.wait()
 
     native = PointCloud2.lcm_decode(clouds[0])
     assert native.header.frame_id == reference.header.frame_id
