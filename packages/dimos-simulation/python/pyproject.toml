@@ -88,7 +88,7 @@ DEP002 = ["dimos-contracts", "dimos-control", "dimos-core", "dimos-hardware", "d
 DEP001 = ["pytest", "pytest_mock", "habitat_sim"]
 # Two tests use the Open3D and the structlog of dimos-core, and the DimSim test the psutil of dimos-core.
 # - The native lidar's test publishes its world state with the lcm of dimos-core.
-# - pxr comes with the extra usd of dimos-core; the camera imports UsdLux after load_pxr().
+# - pxr comes with the extra usd of dimos-core; sim2 imports Plug (and the camera UsdLux) after load_pxr().
 DEP003 = ["pytest", "pytest_mock", "habitat_sim", "open3d", "structlog", "psutil", "lcm", "pxr"]
 
 [tool.deptry.package_module_name_map]
