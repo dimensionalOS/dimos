@@ -33,7 +33,7 @@ def main() -> None:
         "firings": FIRINGS,
         "directions": [pattern.directions(firing, 1)[0].tolist() for firing in FIRINGS],
     }
-    Path(__file__).with_name("mid360_pattern.json").write_text(json.dumps(case))
+    Path(__file__).with_name("mid360_pattern.json").write_text(json.dumps(case, indent=2) + "\n")
 
 
 if __name__ == "__main__":
