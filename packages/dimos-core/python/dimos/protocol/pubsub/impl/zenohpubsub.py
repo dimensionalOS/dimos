@@ -24,7 +24,6 @@ import threading
 from typing import Any, Literal
 
 import zenoh
-import zenoh.ext
 
 from dimos.msgs.helpers import resolve_msg_type
 from dimos.protocol.pubsub.encoders import CborEncoderMixin, LCMEncoderMixin
@@ -98,13 +97,10 @@ class Topic(LCMTopic):
     """LCM-compatible Topic plus Zenoh per-topic settings.
 
     `qos` applies to the publisher declared for this topic (subscribing ignores
-    it). A latched topic publishes one retained sample or subscribes with history.
-    Plain lcmpubsub Topics can be published too; they get default QoS.
+    it). Plain lcmpubsub Topics can be published too; they get default QoS.
     """
 
     qos: ZenohQoS | None = None
-    # A separate publisher on the same key keeps ordinary traffic out of history.
-    latched: bool = False
 
     @property
     def key_expr(self) -> str:
@@ -161,9 +157,8 @@ class ZenohPubSubBase(ZenohService, AllPubSub[Topic, bytes]):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._publishers: dict[str, zenoh.Publisher] = {}
-        self._latched: dict[str, zenoh.ext.AdvancedPublisher] = {}
         self._publisher_lock = threading.Lock()
-        self._subscribers: list[Callable[[], None]] = []
+        self._subscribers: list[zenoh.Subscriber[Any]] = []
         self._drain_stops: list[Callable[[], None]] = []
         self._subscriber_lock = threading.Lock()
         self._stopped = False
@@ -182,20 +177,6 @@ class ZenohPubSubBase(ZenohService, AllPubSub[Topic, bytes]):
             self._publishers[key_expr] = self.session.declare_publisher(key_expr, **kwargs)
         return self._publishers[key_expr]
 
-    def _latched_publisher(self, key: str, qos: ZenohQoS | None) -> zenoh.ext.AdvancedPublisher:
-        if key not in self._latched:
-            self._latched[key] = zenoh.ext.declare_advanced_publisher(
-                self.session,
-                key,
-                cache=zenoh.ext.CacheConfig(max_samples=1),
-                publisher_detection=True,
-                sample_miss_detection=zenoh.ext.MissDetectionConfig(
-                    heartbeat=None, sporadic_heartbeat=None
-                ),
-                **(qos.publisher_kwargs() if qos else {}),
-            )
-        return self._latched[key]
-
     def publish(self, topic: Topic, message: bytes) -> None:
         """Publish bytes, logging transport errors by default."""
         self.publish_bytes(topic, message)
@@ -211,11 +192,7 @@ class ZenohPubSubBase(ZenohService, AllPubSub[Topic, bytes]):
             with self._publisher_lock:
                 # A stop may have overtaken this command during encoding. Check
                 # inside the same critical section that orders the puts.
-                publisher = (
-                    self._latched_publisher(key_expr, qos)
-                    if isinstance(topic, Topic) and topic.latched
-                    else self._get_publisher(key_expr, qos)
-                )
+                publisher = self._get_publisher(key_expr, qos)
                 if cancelled is None or not cancelled():
                     publisher.put(message)
         except Exception:
@@ -244,31 +221,19 @@ class ZenohPubSubBase(ZenohService, AllPubSub[Topic, bytes]):
                 recv_topic = _key_expr_to_topic(sample_key, topic.lcm_type)
             callback(data, recv_topic)
 
-        if isinstance(topic, Topic) and topic.latched:
-            sub: zenoh.ext.AdvancedSubscriber[Any] | zenoh.Subscriber[Any]
-            sub = zenoh.ext.declare_advanced_subscriber(
-                self.session,
-                key_expr,
-                on_sample,
-                history=zenoh.ext.HistoryConfig(detect_late_publishers=True, max_samples=1),
-            )
-        else:
-            sub = self.session.declare_subscriber(key_expr, on_sample)
-        return self._track_subscription(sub.undeclare)
-
-    def _track_subscription(self, undeclare: Callable[[], None]) -> Callable[[], None]:
+        sub = self.session.declare_subscriber(key_expr, on_sample)
         with self._subscriber_lock:
             if self._stopped:
-                undeclare()
+                sub.undeclare()
                 return lambda: None
-            self._subscribers.append(undeclare)
+            self._subscribers.append(sub)
 
         def unsubscribe() -> None:
             with self._subscriber_lock:
-                if undeclare not in self._subscribers:
+                if sub not in self._subscribers:
                     return  # Already removed by stop() or a concurrent unsubscribe
-                self._subscribers.remove(undeclare)
-            undeclare()
+                self._subscribers.remove(sub)
+            sub.undeclare()
 
         return unsubscribe
 
@@ -364,16 +329,13 @@ class ZenohPubSubBase(ZenohService, AllPubSub[Topic, bytes]):
         for stop_drain in drain_stops:
             stop_drain()
         with self._subscriber_lock:
-            for undeclare in self._subscribers:
-                undeclare()
+            for subscriber in self._subscribers:
+                subscriber.undeclare()
             self._subscribers.clear()
         with self._publisher_lock:
             for publisher in self._publishers.values():
                 publisher.undeclare()
             self._publishers.clear()
-            for latch in self._latched.values():
-                latch.undeclare()
-            self._latched.clear()
         super().stop()
 
 

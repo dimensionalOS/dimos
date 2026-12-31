@@ -18,13 +18,12 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use ::zenoh::bytes::Encoding;
-use ::zenoh::pubsub::{Publisher, PublisherBuilder};
+use ::zenoh::pubsub::Publisher;
 use ::zenoh::qos::{CongestionControl, Reliability};
 use ::zenoh::query::Query;
 use ::zenoh::Session;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
-use zenoh_ext::{AdvancedPublisher, AdvancedPublisherBuilderExt, CacheConfig, MissDetectionConfig};
 
 use crate::rpc::RpcCall;
 use crate::transport::{Dispatch, Transport};
@@ -170,8 +169,6 @@ pub struct ZenohTransport {
     session: Session,
     qos: OnceLock<HashMap<String, ChannelQos>>,
     publishers: Mutex<HashMap<String, Arc<Publisher<'static>>>>,
-    // A separate publisher on the same key keeps ordinary replies out of history.
-    latched: Mutex<HashMap<String, Arc<AdvancedPublisher<'static>>>>,
 }
 
 /// The host:port forms a live link to this locator may report.
@@ -281,11 +278,10 @@ impl ZenohTransport {
             session,
             qos: OnceLock::new(),
             publishers: Mutex::new(HashMap::new()),
-            latched: Mutex::new(HashMap::new()),
         }
     }
 
-    fn publisher_builder(&self, channel: &str) -> PublisherBuilder<'_, 'static> {
+    async fn declare_publisher(&self, channel: &str) -> io::Result<Publisher<'static>> {
         let qos = self
             .qos
             .get()
@@ -301,7 +297,7 @@ impl ZenohTransport {
         if let Some(reliability) = qos.reliability {
             builder = builder.reliability(reliability);
         }
-        builder
+        builder.await.map_err(to_io)
     }
 
     /// The cached publisher for `channel`, declared on first use.
@@ -311,7 +307,7 @@ impl ZenohTransport {
         if let Some(publisher) = publishers.get(channel) {
             return Ok(Arc::clone(publisher));
         }
-        let publisher = Arc::new(self.publisher_builder(channel).await.map_err(to_io)?);
+        let publisher = Arc::new(self.declare_publisher(channel).await?);
         publishers.insert(channel.to_string(), Arc::clone(&publisher));
         Ok(publisher)
     }
@@ -324,27 +320,6 @@ impl Transport for ZenohTransport {
             .put(data)
             .await
             .map_err(to_io)
-    }
-
-    async fn publish_latched(&self, channel: &str, data: Vec<u8>) -> io::Result<()> {
-        let publisher = {
-            let mut publishers = self.latched.lock().await;
-            if let Some(publisher) = publishers.get(channel) {
-                Arc::clone(publisher)
-            } else {
-                let publisher = self
-                    .publisher_builder(channel)
-                    .cache(CacheConfig::default().max_samples(1))
-                    .publisher_detection()
-                    .sample_miss_detection(MissDetectionConfig::default())
-                    .await
-                    .map_err(to_io)?;
-                let publisher = Arc::new(publisher);
-                publishers.insert(channel.to_string(), Arc::clone(&publisher));
-                publisher
-            }
-        };
-        publisher.put(data).await.map_err(to_io)
     }
 
     async fn publish_once_heard(&self, channel: &str, data: Vec<u8>) -> io::Result<()> {
@@ -890,57 +865,18 @@ mod tests {
         }));
 
         let dropper = transport
-            .publisher_builder("dimos_test/drop_chan")
+            .declare_publisher("dimos_test/drop_chan")
             .await
             .expect("declare drop publisher");
         assert_eq!(dropper.congestion_control(), CongestionControl::Drop);
         assert_eq!(dropper.reliability(), Reliability::BestEffort);
 
         let blocker = transport
-            .publisher_builder("dimos_test/block_chan")
+            .declare_publisher("dimos_test/block_chan")
             .await
             .expect("declare block publisher");
         assert_eq!(blocker.congestion_control(), CongestionControl::Block);
         assert_eq!(blocker.reliability(), Reliability::Reliable);
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn late_reader_receives_only_the_last_announcement_after_ordinary_replies() {
-        use zenoh_ext::{AdvancedSubscriberBuilderExt, HistoryConfig};
-
-        let transport = ZenohTransport::wrap(open_session("peer", &[], &[]).await);
-        let key = "dimos_test/announcement";
-        transport
-            .publish_latched(key, b"first".to_vec())
-            .await
-            .unwrap();
-        transport
-            .publish_latched(key, b"second".to_vec())
-            .await
-            .unwrap();
-        transport.publish(key, b"reply".to_vec()).await.unwrap();
-        let reader = transport
-            .session
-            .declare_subscriber(key)
-            .history(
-                HistoryConfig::default()
-                    .detect_late_publishers()
-                    .max_samples(1),
-            )
-            .await
-            .unwrap();
-        let next = || async {
-            tokio::time::timeout(Duration::from_secs(5), reader.recv_async())
-                .await
-                .expect("sample arrived")
-                .unwrap()
-                .payload()
-                .to_bytes()
-                .into_owned()
-        };
-        assert_eq!(next().await, b"second");
-        transport.publish(key, b"live".to_vec()).await.unwrap();
-        assert_eq!(next().await, b"live");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

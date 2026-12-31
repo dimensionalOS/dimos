@@ -26,7 +26,6 @@ from typing import Any
 import uuid
 
 from dimos.constants import CACHE_DIR
-from dimos.core.transport import ZenohTransport
 from dimos.core.transport_factory import make_transport
 from dimos.hardware.hardware_files import HARDWARE_USD
 from dimos.msgs.files.File import File
@@ -90,13 +89,8 @@ def version_hashes(version: object, paths: Iterable[str]) -> dict[str, str] | No
     return dict(zip(ordered, hashes, strict=True))
 
 
-def fetch_hardware_files(
-    namespace: str, cache: Path = HARDWARE_FILES_CACHE, *, latched_root: bool = False
-) -> Path:
-    """Fetch the module's root and its dependencies. Sim2 providers latch the root on Zenoh.
-
-    Plain file servers and LCM use the explicit request for the root.
-    """
+def fetch_hardware_files(namespace: str, cache: Path = HARDWARE_FILES_CACHE) -> Path:
+    """The local ``root.usda`` of the HardwareModule in ``namespace``, with every file it reaches under ``files/`` beside it."""
     request_topic, response_topic = hardware_file_topics(namespace)
     requests = make_transport(request_topic, String)
     responses = make_transport(response_topic, File)
@@ -108,32 +102,14 @@ def fetch_hardware_files(
         cache = cache.resolve()
         cache.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=cache) as temp:
-            return _fetch_tree(
-                namespace,
-                cache,
-                Path(temp) / "tree",
-                requests,
-                responses,
-                latched_root=latched_root,
-            )
+            return _fetch_tree(namespace, cache, Path(temp) / "tree", requests, responses)
 
 
-def _fetch_tree(
-    namespace: str,
-    cache: Path,
-    staging: Path,
-    requests: Any,
-    responses: Any,
-    *,
-    latched_root: bool = False,
-) -> Path:
+def _fetch_tree(namespace: str, cache: Path, staging: Path, requests: Any, responses: Any) -> Path:
     fetching = _Fetching(namespace, cache, staging, requests.publish)
-    retained = latched_root and isinstance(responses, ZenohTransport)
-    subscribe = responses.subscribe_latched if retained else responses.subscribe
-    unsubscribe = subscribe(fetching.on_reply)
+    unsubscribe = responses.subscribe(fetching.on_reply)
     try:
-        if not retained:
-            requests.publish(String(HARDWARE_USD))
+        requests.publish(String(HARDWARE_USD))
         if not fetching.done.wait(timeout=30):
             raise TimeoutError(
                 f"Hardware files for {namespace!r} timed out. Check the serving module's USD verification and file streams."

@@ -41,7 +41,7 @@ class SceneConfig(ModuleConfig):
 
 def fetched_usd(namespace: str) -> str:
     """Resolve the hardware file service's verified assets on this host."""
-    local = fetch_hardware_files(namespace, latched_root=True)
+    local = fetch_hardware_files(namespace)
     return resolve_usd_assets(local.read_text(), str(local.parent))
 
 

@@ -16,7 +16,6 @@ from __future__ import annotations
 
 from abc import abstractmethod
 import copy
-from dataclasses import replace
 import importlib.util
 import threading
 import time
@@ -549,11 +548,10 @@ class ZenohTransport(PubSubTransport[T]):
         topic: str | ZenohTopic,
         type: type | None = None,
         qos: ZenohQoS | None = None,
-        latched: bool = False,
         **kwargs: Any,
     ) -> None:
         if isinstance(topic, str):
-            topic = ZenohTopic(topic, type, qos=qos, latched=latched)
+            topic = ZenohTopic(topic, type, qos=qos)
         super().__init__(topic)
         self.zenoh = Zenoh(**kwargs)
         self._start_lock = threading.RLock()
@@ -568,12 +566,7 @@ class ZenohTransport(PubSubTransport[T]):
         return qos.to_wire() if qos is not None else None
 
     def cbor_encode(self) -> dict[str, Any]:
-        return {
-            "topic": self.topic.topic,
-            "type": self.topic.lcm_type,
-            "qos": self.topic.qos,
-            "latched": self.topic.latched,
-        }
+        return {"topic": self.topic.topic, "type": self.topic.lcm_type, "qos": self.topic.qos}
 
     def start(self) -> None:
         with self._start_lock:
@@ -591,19 +584,6 @@ class ZenohTransport(PubSubTransport[T]):
         if not self._started:
             self.start()
         self.zenoh.publish(self.topic, cast("DimosMsg", msg))
-
-    def broadcast_latched(self, stream: Out[T], value: T) -> None:
-        if not self._started:
-            self.start()
-        self.zenoh.publish(replace(self.topic, latched=True), cast("DimosMsg", value))
-
-    def subscribe_latched(self, callback: Callable[[T], None]) -> Callable[[], None]:
-        """Receive the last retained value and all live traffic on the same key."""
-        if not self._started:
-            self.start()
-        return self.zenoh.subscribe(
-            replace(self.topic, latched=True), lambda msg, topic: callback(cast("T", msg))
-        )
 
     def broadcast_if_current(self, stream: Out[T], value: T, cancelled: Callable[[], bool]) -> None:
         if not self._started:
@@ -628,16 +608,8 @@ class pZenohTransport(PubSubTransport[T]):
 
     _started: bool = False
 
-    def __init__(
-        self,
-        topic: str | ZenohTopic,
-        qos: ZenohQoS | None = None,
-        latched: bool = False,
-        **kwargs: Any,
-    ) -> None:
-        self._zenoh_topic = (
-            ZenohTopic(topic, qos=qos, latched=latched) if isinstance(topic, str) else topic
-        )
+    def __init__(self, topic: str | ZenohTopic, qos: ZenohQoS | None = None, **kwargs: Any) -> None:
+        self._zenoh_topic = ZenohTopic(topic, qos=qos) if isinstance(topic, str) else topic
         super().__init__(self._zenoh_topic.pattern)
         self.zenoh = CborZenoh(**kwargs)
         self._start_lock = threading.RLock()
@@ -652,11 +624,7 @@ class pZenohTransport(PubSubTransport[T]):
         return qos.to_wire() if qos is not None else None
 
     def cbor_encode(self) -> dict[str, Any]:
-        return {
-            "topic": self._zenoh_topic.topic,
-            "qos": self._zenoh_topic.qos,
-            "latched": self._zenoh_topic.latched,
-        }
+        return {"topic": self._zenoh_topic.topic, "qos": self._zenoh_topic.qos}
 
     def start(self) -> None:
         with self._start_lock:
@@ -674,11 +642,6 @@ class pZenohTransport(PubSubTransport[T]):
         if not self._started:
             self.start()
         self.zenoh.publish(self._zenoh_topic, msg)
-
-    def broadcast_latched(self, stream: Out[T], value: T) -> None:
-        if not self._started:
-            self.start()
-        self.zenoh.publish(replace(self._zenoh_topic, latched=True), value)
 
     def subscribe(
         self, callback: Callable[[T], None], selfstream: Stream[T] | None = None

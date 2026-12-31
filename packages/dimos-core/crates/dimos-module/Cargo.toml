@@ -22,7 +22,6 @@ tracing-subscriber = { workspace = true, features = ["json", "env-filter"] }
 url = "2"
 validator = { workspace = true, features = ["derive"] }
 zenoh = { workspace = true, features = ["transport_tcp", "unstable", "shared-memory"] }
-zenoh-ext = { version = "=1.10.2", default-features = false, features = ["unstable"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

@@ -129,26 +129,16 @@ impl<T> Input<T> {
     }
 }
 
-pub(crate) struct Publication {
-    pub bytes: Vec<u8>,
-    latched: bool,
-}
-
 #[derive(Clone)]
 pub struct Output<T> {
     pub topic: String,
     encode: fn(&T) -> Vec<u8>,
-    sender: mpsc::Sender<Publication>,
+    sender: mpsc::Sender<Vec<u8>>,
 }
 
 impl<T> Output<T> {
     pub async fn publish(&self, msg: &T) -> io::Result<()> {
-        publish_encoded(&self.sender, (self.encode)(msg), false).await
-    }
-
-    /// Keep this announcement for late subscribers, independently of ordinary replies.
-    pub async fn publish_latched(&self, msg: &T) -> io::Result<()> {
-        publish_encoded(&self.sender, (self.encode)(msg), true).await
+        publish_encoded(&self.sender, (self.encode)(msg)).await
     }
 }
 
@@ -160,7 +150,7 @@ pub struct Io<T> {
     pub topic: String,
     receiver: async_channel::Receiver<T>,
     encode: fn(&T) -> Vec<u8>,
-    sender: mpsc::Sender<Publication>,
+    sender: mpsc::Sender<Vec<u8>>,
 }
 
 impl<T> Io<T> {
@@ -169,17 +159,16 @@ impl<T> Io<T> {
     }
 
     pub async fn publish(&self, msg: &T) -> io::Result<()> {
-        publish_encoded(&self.sender, (self.encode)(msg), false).await
+        publish_encoded(&self.sender, (self.encode)(msg)).await
     }
 }
 
 pub(crate) async fn publish_encoded(
-    sender: &mpsc::Sender<Publication>,
-    bytes: Vec<u8>,
-    latched: bool,
+    sender: &mpsc::Sender<Vec<u8>>,
+    data: Vec<u8>,
 ) -> io::Result<()> {
     sender
-        .send(Publication { bytes, latched })
+        .send(data)
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "background task gone"))
 }
@@ -389,7 +378,7 @@ pub struct Builder {
     requested: BTreeSet<String>,
     routes: HashMap<String, Vec<Box<dyn Route>>>,
     // One publish queue per output channel, drained by its own worker.
-    outputs: Vec<(String, mpsc::Receiver<Publication>)>,
+    outputs: Vec<(String, mpsc::Receiver<Vec<u8>>)>,
     tf: Option<crate::tf::Tf>,
     rpc_inbox: Option<mpsc::UnboundedSender<crate::rpc::RpcCall>>,
     // Only a tf or hardware module gets one.
@@ -462,7 +451,7 @@ impl Builder {
         rx
     }
 
-    fn add_publisher(&mut self, topic: &str) -> mpsc::Sender<Publication> {
+    fn add_publisher(&mut self, topic: &str) -> mpsc::Sender<Vec<u8>> {
         let (tx, rx) = mpsc::channel(PUBLISH_CHANNEL_CAPACITY);
         self.outputs.push((topic.to_string(), rx));
         tx
@@ -599,19 +588,14 @@ impl Deliver for TopicRoutes {
 /// Spawn one worker per output channel so they don't block each other
 pub(crate) fn spawn_publish_tasks<T: Transport>(
     transport: Arc<T>,
-    outputs: Vec<(String, mpsc::Receiver<Publication>)>,
+    outputs: Vec<(String, mpsc::Receiver<Vec<u8>>)>,
 ) -> tokio::task::JoinSet<()> {
     let mut tasks = tokio::task::JoinSet::new();
     for (topic, mut rx) in outputs {
         let transport = Arc::clone(&transport);
         tasks.spawn(async move {
-            while let Some(Publication { bytes, latched }) = rx.recv().await {
-                let result = if latched {
-                    transport.publish_latched(&topic, bytes).await
-                } else {
-                    transport.publish(&topic, bytes).await
-                };
-                if let Err(e) = result {
+            while let Some(data) = rx.recv().await {
+                if let Err(e) = transport.publish(&topic, data).await {
                     error!(topic = %topic, error = %e, "publish error");
                 }
             }
@@ -1306,7 +1290,7 @@ mod tests {
 
         io.publish(&b"outbound".to_vec()).await.expect("publish");
         let (_, rx) = &mut builder.outputs[0];
-        assert_eq!(rx.recv().await.expect("published bytes").bytes, b"outbound");
+        assert_eq!(rx.recv().await.expect("published bytes"), b"outbound");
     }
 
     #[tokio::test]
@@ -1670,7 +1654,7 @@ mod tests {
 
             let (topic, rx) = &mut builder.outputs[0];
             assert_eq!(topic, "/robot/cmd");
-            assert_eq!(rx.recv().await.expect("handler reply").bytes, b"pong");
+            assert_eq!(rx.recv().await.expect("handler reply"), b"pong");
         }
     }
 
