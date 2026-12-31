@@ -196,3 +196,9 @@ def Xform "world" {
     names = [geom.name for geom in spec.geoms]
     assert len(names) == 1
     assert names[0].endswith("/floor")
+
+
+@pytest.mark.parametrize("dt_ns", [0, -2_000_000])
+def test_a_scene_only_steps_forward_in_time(mujoco_usd: None, world: UsdModel, dt_ns: int) -> None:
+    with pytest.raises(ValueError, match="dt must be positive"):
+        build_scene(world, dt_ns)
