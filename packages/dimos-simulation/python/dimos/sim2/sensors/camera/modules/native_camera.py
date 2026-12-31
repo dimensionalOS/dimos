@@ -55,6 +55,8 @@ class NativeCameraConfig(NativeModuleConfig):
     build_command: str | None = "nix build -L -f ../../../../native/rust dimos-sim2-camera"
     stdin_config: bool = True
 
+    # frame_id is a module base field, which a native config sends only when it opts in.
+    base_fields: frozenset[str] = frozenset({"frame_id"})
     usd: str = ""
     bodies: list[str] = []
     hidden: list[int] = []
