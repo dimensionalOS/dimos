@@ -45,18 +45,18 @@ def _scan_timing(
     end_ns = start_ns + duration_ns
     window: list[WorldState] = []
     for state in history:
-        if state.header.time_ns <= start_ns:
+        if wall_time_ns(state) <= start_ns:
             window.clear()
         window.append(state)
-        if state.header.time_ns >= end_ns:
+        if wall_time_ns(state) >= end_ns:
             break
-    if not window or window[0].header.time_ns > start_ns or window[-1].header.time_ns < end_ns:
+    if not window or wall_time_ns(window[0]) > start_ns or wall_time_ns(window[-1]) < end_ns:
         return None
     wall = [wall_time_ns(state) for state in window]
     if any(later < earlier for earlier, later in pairwise(wall)):
         return None
     # Interpolate small differences. Epoch nanoseconds lose precision as floats.
-    sim = [state.header.time_ns - start_ns for state in window]
+    sim = [wall_time_ns(state) - start_ns for state in window]
     elapsed = [stamp - wall[0] for stamp in wall]
     first = round(float(np.interp(0, sim, elapsed)))
     origin = wall[0] + first
@@ -100,8 +100,7 @@ class LidarSweep:
         self._sampling = Acquisition(sensor.scan_hz)
 
     def starts_new_history(self, sample: WorldState) -> bool:
-        h = sample.header
-        return h.source_id != self._sampling.source_id or self._sampling.is_rewind(h)
+        return self._sampling.is_rewind(sample)
 
     def sensor_pose(self, sample: WorldState) -> NDArray[np.float64]:
         """Get the mounting body's pose without decoding names for every firing interval."""
@@ -128,14 +127,15 @@ class LidarSweep:
         scan_hz = self.sensor.scan_hz
         if self.starts_new_history(sample):
             self._history.clear()
-        due = self._sampling.due(sample.header)
-        if sample.header.time_ns != self._sampling.last_ns:
+        due = self._sampling.due(sample)
+        ns = wall_time_ns(sample)
+        if ns != self._sampling.last_ns:
             return None
-        if self._history and sample.header.time_ns <= self._history[-1].header.time_ns:
+        if self._history and ns <= wall_time_ns(self._history[-1]):
             return None
         self._history.append(sample)
-        cutoff = sample.header.time_ns - round(2e9 / scan_hz)
-        while len(self._history) > 2 and self._history[1].header.time_ns < cutoff:
+        cutoff = ns - round(2e9 / scan_hz)
+        while len(self._history) > 2 and wall_time_ns(self._history[1]) < cutoff:
             self._history.popleft()
         if len(self._history) > 4096:
             raise ValueError("lidar history exceeds the bounded input budget")
@@ -144,7 +144,7 @@ class LidarSweep:
         # Observations bracket a scan boundary. A late sample cannot move the
         # boundary, or consecutive sweeps overlap and leave gaps.
         start = self._sampling.next_ns - 2 * self._sampling.period_ns
-        if start < self._history[0].header.time_ns:
+        if start < wall_time_ns(self._history[0]):
             self._count("gaps")
             return None
         return start
@@ -171,8 +171,8 @@ class LidarSweep:
         for bucket in np.unique(buckets):
             indices = np.flatnonzero(buckets == bucket)
             stamp = start + int(offsets[indices[0]])
-            state = next((s for s in reversed(self._history) if s.header.time_ns <= stamp), None)
-            if state is None or stamp - state.header.time_ns > sensor.max_pose_gap_ns:
+            state = next((s for s in reversed(self._history) if wall_time_ns(s) <= stamp), None)
+            if state is None or stamp - wall_time_ns(state) > sensor.max_pose_gap_ns:
                 self._count("gaps")
                 return None
             self.raycaster.set_poses(state)
@@ -181,7 +181,7 @@ class LidarSweep:
             world_rays = directions[indices] @ rotation.T
             origins = np.broadcast_to(pose[:3], world_rays.shape).copy()
             distance, normals = self.raycaster.cast(origins, world_rays, sensor.frame_id)
-            rng = np.random.default_rng([sensor.seed, state.header.sequence, stamp])
+            rng = np.random.default_rng([sensor.seed, state.sequence, stamp])
             hit = distance >= 0
             if self._response is not None:
                 distance = self._response.measure(

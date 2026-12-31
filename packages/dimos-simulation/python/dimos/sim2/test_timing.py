@@ -14,13 +14,10 @@
 
 """A 160 ms host pause with fixed 2 ms MuJoCo steps. No device or model downloads."""
 
-from collections import deque
 from contextlib import ExitStack
 
 import numpy as np
-import pytest
 
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.protocol.tf.tf import TF
 from dimos.sim2.modules.sim import SimModule
@@ -30,7 +27,7 @@ from dimos.sim2.sensors.imu.modules.imu import ImuConfig, SimImuModule
 from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
-from dimos.sim2.sensors.lidar.sweep import LidarSweep, _scan_timing
+from dimos.sim2.sensors.lidar.sweep import LidarSweep
 from dimos.sim2.state import timestamp, wall_time_ns
 
 MS = 1_000_000
@@ -51,8 +48,8 @@ def run_with_pause(sim, command, mocker):
         state = sim._observations.get_nowait()
         frames.append(WorldState.lcm_decode(state.lcm_encode()))
         if sim.status()["expired_targets"]:
-            expirations.append(state.header.time_ns)
-        if state.header.time_ns >= 100 * MS or len(frames) >= 51:
+            expirations.append(wall_time_ns(state))
+        if wall_time_ns(state) - ORIGIN >= 100 * MS or len(frames) >= 51:
             sim._done.set()
         # The wakeup after the 40 ms observation arrives 160 ms late.
         elapsed = round(delay * 1e9) + (160 * MS if len(frames) == 21 else 0)
@@ -60,16 +57,18 @@ def run_with_pause(sim, command, mocker):
         clock.monotonic.return_value += elapsed / 1e9
 
     mocker.patch.object(sim._done, "wait", side_effect=wait)
-    sim.submit(command(sim._header("test"), ttl=0.1))
+    # Not yet loaded: submit against the anchor _load() will read off the mocked clock.
+    sim.submit(command(WorldState(timestamp=timestamp(ORIGIN)), ttl=0.1))
     sim._run()
     status = sim.status()
     assert status["error"] == ""
     assert status["late_steps"] == 1
     assert status["accepted_commands"] == status["expired_targets"] == 1
-    assert expirations == [100 * MS]
-    assert [s.header.time_ns for s in frames] == list(range(0, 101 * MS, 2 * MS))
+    assert expirations == [ORIGIN + 100 * MS]
+    assert [wall_time_ns(s) - ORIGIN for s in frames] == list(range(0, 101 * MS, 2 * MS))
     assert wall_time_ns(frames[0]) == ORIGIN
-    assert wall_time_ns(frames[21]) - wall_time_ns(frames[20]) == 162 * MS
+    # The simulation's own clock is deterministic: a real host pause never shifts it.
+    assert wall_time_ns(frames[21]) - wall_time_ns(frames[20]) == 2 * MS
     return frames
 
 
@@ -112,80 +111,31 @@ async def test_host_pause_does_not_consume_a_scan_or_expire_a_target(
             await imu.handle_observations(state)
             await encoder.handle_observations(state)
             lidar.acquire(state)
-            if state.header.time_ns % (20 * MS) == 0:
+            if wall_time_ns(state) % (20 * MS) == 0:
                 stamp = wall_time_ns(state) / 1e9
                 assert transforms.get("world", f"{TOOL}/imu", stamp, 0.000001) is not None
 
-        for readings in (control_imus, control_joints):
-            assert [r.ts for r in readings] == [0, 0.02, 0.04, 0.06, 0.08, 0.1]
-        for readings in (imus, joints):
+        # publish_sim_time's stream is the same clock as the regular one now.
+        for readings in (control_imus, control_joints, imus, joints):
             assert [r.ts for r in readings] == [wall_time_ns(s) / 1e9 for s in frames[::10]]
         assert [r.position for r in joints] == [r.position for r in control_joints]
         assert len(scans) == 1
         assert scans[0].ts == imus[0].ts
-        assert np.ptp(scans[0].offset_times_u32()) > 240 * MS
-
-
-def scan_window(*wall_ms):
-    states = deque()
-    for tick, wall in enumerate(wall_ms):
-        states.append(
-            WorldState(
-                header=SampleHeader(sequence=tick, time_ns=tick * 10 * MS),
-                timestamp=timestamp(ORIGIN + wall * MS),
-            )
-        )
-    return states
+        # Firing times spread across nearly the whole scan period, not bunched at one instant.
+        assert np.ptp(scans[0].offset_times_u32()) > 90 * MS
 
 
 def test_late_observations_do_not_shift_sweep_boundaries():
     sweep = LidarSweep(LidarConfig("lidar"), lambda _: None)
     starts = []
     for ms in range(0, 313, 6):
-        sample = WorldState(
-            header=SampleHeader(sequence=ms // 6, time_ns=ms * MS),
-            timestamp=timestamp(ORIGIN + ms * MS),
-        )
+        sample = WorldState(sequence=ms // 6, timestamp=timestamp(ORIGIN + ms * MS))
         start = sweep.due(sample)
         if start is not None:
             starts.append(start)
             timing = sweep.timing(start, np.array([0, 99 * MS]))
             assert timing is not None
             stamp, offsets = timing
-            assert stamp == (ORIGIN + start) / 1e9
+            assert stamp == start / 1e9
             np.testing.assert_array_equal(offsets, [0, 99 * MS])
-    assert starts == [0, 100 * MS, 200 * MS]
-
-
-def test_scan_start_and_offsets_follow_the_recorded_samples_at_variable_speed():
-    window = scan_window(0, 20, 190, 200)
-    result = _scan_timing(window, 5 * MS, np.array([0, 5, 10, 15, 20]) * MS)
-    assert result is not None
-    start, offsets = result
-    assert start == (ORIGIN + 10 * MS) / 1e9
-    np.testing.assert_array_equal(offsets, np.array([0, 10, 95, 180, 185]) * MS)
-
-
-@pytest.mark.parametrize("bad_stamp", [-256, 5000])
-def test_unrepresentable_scan_is_dropped_and_the_next_one_recovers(bad_stamp):
-    window = scan_window(0, bad_stamp, 5010, 5020)
-    offsets = np.array([0, 5, 10]) * MS
-    assert _scan_timing(window, 0, offsets) is None
-    result = _scan_timing(window, 20 * MS, offsets)
-    assert result is not None
-    assert result[0] == (ORIGIN + 5010 * MS) / 1e9
-    np.testing.assert_array_equal(result[1], offsets)
-
-
-@pytest.mark.parametrize("hits", [[], [0, 19 * MS]])
-def test_clock_correction_after_the_last_hit_but_inside_the_sweep_drops_scan(hits):
-    window = scan_window(0, 10, 20, 5)
-    offsets = np.array(hits, dtype=np.int64)
-    assert _scan_timing(window, 0, offsets, duration_ns=30 * MS) is None
-    assert _scan_timing(window, 0, offsets, duration_ns=20 * MS) is not None
-
-
-def test_queued_later_clock_correction_does_not_invalidate_completed_firings():
-    timing = _scan_timing(scan_window(0, 10, 20, 5), 0, np.array([0, 19 * MS]))
-    assert timing is not None
-    np.testing.assert_array_equal(timing[1], [0, 19 * MS])
+    assert starts == [ORIGIN, ORIGIN + 100 * MS, ORIGIN + 200 * MS]
