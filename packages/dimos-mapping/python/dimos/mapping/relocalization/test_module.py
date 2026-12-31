@@ -647,7 +647,8 @@ def test_refused_refinements_fall_back_to_a_global_search(module):
 
 
 def test_a_refinement_moves_the_fix_part_way_and_a_global_search_whole(module):
-    m = module(map_frame="premap", relocalize_once=False, fix_smoothing_s=2.0)
+    m = module(map_frame="premap", relocalize_once=False)
+    tau = m.config.fix_smoothing_s
     m.relocalization_strength = SimpleNamespace(publish=lambda _: None)
     m.tf = SimpleNamespace(publish=lambda _: None)
     searches = iter([2.0, 5.0])
@@ -673,13 +674,13 @@ def test_a_refinement_moves_the_fix_part_way_and_a_global_search_whole(module):
     m._relocalize(cloud(100.0))
     np.testing.assert_allclose(map_fix(), (2.0, 0.0), atol=1e-9)
     # One time constant later a refinement 1 m and 10 deg off moves the fix 1 - 1/e of the way
-    m._relocalize(cloud(102.0))
+    m._relocalize(cloud(100.0 + tau))
     np.testing.assert_allclose(
         map_fix(), (3.0 - np.exp(-1.0), 10.0 * (1 - np.exp(-1.0))), atol=1e-6
     )
     # Lost, the next match searches the whole premap and its fix applies whole
     m._refusals = m.config.global_after_refusals
-    m._relocalize(cloud(102.1))
+    m._relocalize(cloud(100.0 + tau + 0.1))
     np.testing.assert_allclose(map_fix(), (5.0, 0.0), atol=1e-9)
 
 
