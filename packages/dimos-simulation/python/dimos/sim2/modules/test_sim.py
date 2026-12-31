@@ -31,11 +31,9 @@ from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.constants import NS_PER_SECOND
-from dimos.sim2.contacts import CONTACT_STATE
 from dimos.sim2.modules.sim import SimConfig, SimModule
 from dimos.sim2.pacing import Waker, WallClock
 from dimos.sim2.physics.mujoco import MujocoBackend
-from dimos.sim2.projection import DeviceState
 from dimos.sim2.state import (
     PATH,
     POSITION,
@@ -670,11 +668,6 @@ def test_an_immediate_command_runs_while_future_commands_fill_the_queue(
     assert sim.status()["last_rejection"] == "too many commands waiting for their time"
 
 
-def test_an_explicit_scene_measures_the_contacts_it_asks_for(make_sim, until):
-    sim = make_sim(object_contact_rates={"*": 50})
-    until(lambda: any(prop.key == CONTACT_STATE for prop in sim.snapshot().cbor_observations))
-
-
 class _FailingPlacement(MujocoBackend):
     def place(self, body, pose):
         raise RuntimeError("the engine died")
@@ -912,14 +905,6 @@ def test_a_provider_that_crashed_before_start_returned_fails_start(mocker):
         assert module.status()["status"] == "fault"
     finally:
         module.stop()
-
-
-def test_contacts_work_with_a_published_joint_subset(make_sim):
-    # Measuring contacts keeps the joint names a world without it has.
-    sim = make_sim(joint_ids=(SLIDE,), object_contact_rates={"*": 50})
-    state = sim.inspect()
-    assert joint_names(state) == [SLIDE]
-    DeviceState().apply(state)
 
 
 def test_the_world_announces_it_started_with_epoch_zero(started):

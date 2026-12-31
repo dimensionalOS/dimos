@@ -64,15 +64,17 @@ def add_heightfields(spec: mujoco.MjSpec, stage: Any) -> int:
         spacing = float(prim.GetAttribute(PREFIX + "spacing").Get())
         x0, y0 = prim.GetAttribute(PREFIX + "origin").Get()
         depth = float(prim.GetAttribute(PREFIX + "depth").Get())
-        world = np.asarray(xforms.GetLocalToWorldTransform(prim), dtype=np.float64)
-        if not np.allclose(world[:3, :3], np.eye(3)):
+        placed = pxr.Gf.Transform(xforms.GetLocalToWorldTransform(prim))
+        if not (
+            np.isclose(placed.GetRotation().GetAngle(), 0.0) and np.allclose(placed.GetScale(), 1.0)
+        ):
             raise ValueError(
                 f"heightfield {prim.GetPath()} is turned or scaled; only moving it is supported"
             )
-        shift = world[3, :3]
+        shift = placed.GetTranslation()
         rows = np.asarray(attribute.Get(), dtype=np.float64).reshape(ny, nx)
         low, high = float(rows.min()), float(rows.max())
-        # MuJoCo scales the points by a positive rise: a level tile gets the smallest float32 one above its height
+        # MuJoCo needs a positive rise: a level tile gets the float32 step at |high| + 1 m, never the subnormal step at 0.
         rise = max(high - low, float(np.spacing(np.float32(abs(high) + 1.0))))
         name = str(prim.GetPath())
         half = ((nx - 1) * spacing / 2, (ny - 1) * spacing / 2)

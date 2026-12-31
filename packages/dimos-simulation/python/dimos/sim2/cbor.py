@@ -23,7 +23,6 @@ import cbor2
 
 from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
-from dimos.sim2.constants import REMEMBERED_OBSERVATION_BYTES, REMEMBERED_OBSERVATIONS
 
 
 @dataclass(frozen=True)
@@ -39,8 +38,18 @@ class NamedCbor:
         return len(self.value)
 
 
+class RememberedObservations:
+    """The last ``count`` valid CBOR observations of at most ``max_bytes``: observations repeat at the physics rate (commands never), so a repeated one is not decoded again."""
+
+    def __init__(self, count: int, max_bytes: int) -> None:
+        self.max_bytes = max_bytes
+        self.validate = lru_cache(maxsize=count)(_validate_payload)
+
+
 def validate_cbor_entries(
-    entries: Sequence[CborObservation | CborCommand], entity_ids: set[Hashable]
+    entries: Sequence[CborObservation | CborCommand],
+    entity_ids: set[Hashable],
+    remembered: RememberedObservations | None = None,
 ) -> None:
     """Reject ambiguous addressing or malformed CBOR; payload semantics belong to the addressed key."""
     seen: set[tuple[Hashable, str]] = set()
@@ -54,8 +63,12 @@ def validate_cbor_entries(
         if prop.value_length != len(prop.value):
             raise ValueError("CBOR byte count mismatch")
         raw = bytes(prop.value)
-        if isinstance(prop, CborObservation) and len(raw) <= REMEMBERED_OBSERVATION_BYTES:
-            _validate_small_observation(raw)
+        if (
+            remembered is not None
+            and isinstance(prop, CborObservation)
+            and len(raw) <= remembered.max_bytes
+        ):
+            remembered.validate(raw)
         else:
             _validate_payload(raw)
 
@@ -68,7 +81,3 @@ def _validate_payload(raw: bytes) -> None:
         raise ValueError("invalid CBOR") from error
     if payload.read(1):
         raise ValueError("CBOR entry must contain exactly one CBOR value")
-
-
-# Observations repeat at the physics rate, so a valid one is remembered (commands never).
-_validate_small_observation = lru_cache(maxsize=REMEMBERED_OBSERVATIONS)(_validate_payload)

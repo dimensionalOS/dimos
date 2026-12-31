@@ -14,9 +14,7 @@
 
 """Acquisition cadence in the source clock; duplicates never resample noise."""
 
-from collections.abc import Sequence
 import math
-from typing import Any
 
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.constants import NS_PER_SECOND
@@ -45,14 +43,3 @@ class Acquisition:
             return False
         self.next_ns = (time_ns // self.period_ns + 1) * self.period_ns
         return True
-
-
-def simulator_step(configured_ns: int | None, worlds: Sequence[Any]) -> int:
-    """The simulator's step (ns), which a sample's sequence counts: ``configured_ns``, else the one simulator in ``worlds``'s."""
-    if configured_ns is not None:
-        return configured_ns
-    if len(worlds) != 1:
-        raise ValueError(
-            f"a sensor reads its timing from one simulator, found {len(worlds)}: set sim_step_ns"
-        )
-    return int(worlds[0].get_config()["dt_ns"])

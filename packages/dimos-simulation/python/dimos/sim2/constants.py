@@ -34,14 +34,6 @@ STARTUP_LOG_DECIMALS = 3
 ID_BYTES = np.dtype(np.int64).itemsize
 # Hex digits of a layer's sha256 that name its cache file: an id's 64 bits (two digits a byte), so two different layers never share one.
 LAYER_FILE_HASH_DIGITS = 2 * ID_BYTES
-# Entity paths remembered decoded: more than any scene has entities, so a steady stream never decodes one twice.
-ENTITY_PATH_CACHE = 65536
-# Producers whose path naming is remembered: a world has one physics producer, plus a few on a handoff.
-NAMING_CACHE = 8
-# CBOR observations larger than this are checked every time rather than remembered.
-REMEMBERED_OBSERVATION_BYTES = 64 * 1024
-# Valid observations remembered: with REMEMBERED_OBSERVATION_BYTES, at most 2 MiB.
-REMEMBERED_OBSERVATIONS = 32
 # A WorldState body row, the wire layout every producer and reader shares: position, xyzw orientation, then linear and angular velocity and acceleration in world axes.
 POSITION = slice(0, 3)
 ORIENTATION = slice(3, 7)
@@ -51,5 +43,3 @@ LINEAR_ACCELERATION = slice(13, 16)
 ANGULAR_ACCELERATION = slice(16, 19)
 # Earth's standard gravity in world axes (z up), m/s².
 STANDARD_GRAVITY = (0.0, 0.0, -9.81)
-# The density UsdPhysics gives a rigid body that authors no mass, kg/m³.
-USD_PHYSICS_DEFAULT_DENSITY = 1000.0

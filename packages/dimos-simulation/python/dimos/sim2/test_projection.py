@@ -22,7 +22,7 @@ import numpy as np
 
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2._sim2_test_helpers import device_entity
-from dimos.sim2.constants import NS_PER_SECOND
+from dimos.sim2.constants import ANGULAR_VELOCITY, NS_PER_SECOND, ORIENTATION
 from dimos.sim2.projection import LAYOUT, DeviceState, property_row
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import (
@@ -42,8 +42,8 @@ def acquisition(
     rows = []
     for body, (name, pose) in enumerate(bodies.items()):
         layout.append([name, body, name in robots])
-        assert len(pose) in (7, 13, 19)
-        rows.extend([*pose, *([0.0] * (19 - len(pose)))])
+        assert len(pose) in (ORIENTATION.stop, ANGULAR_VELOCITY.stop, BODY_WIDTH)
+        rows.extend([*pose, *([0.0] * (BODY_WIDTH - len(pose)))])
     template = WorldState(
         sequence=stamp_ns,
         timestamp=unix_time(stamp_ns),
