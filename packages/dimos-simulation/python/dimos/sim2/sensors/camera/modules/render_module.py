@@ -138,9 +138,7 @@ class CameraRenderModule(_PoseSensorModule):
             rate.begin()
         if not latest:
             return
-        due = tuple(
-            name for name, schedule in self._sampling.items() if schedule.due(sample.header)
-        )
+        due = tuple(name for name, schedule in self._sampling.items() if schedule.due(sample))
         if not due:
             return
         stamp = wall_time_ns(sample) / 1e9

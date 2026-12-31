@@ -20,11 +20,11 @@ import uuid
 import pytest
 from reactivex.subject import Subject
 
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
 from dimos.sim2.sensors.poses import _PoseSensorModule
+from dimos.sim2.state import timestamp, wall_time_ns
 
 
 @pytest.fixture
@@ -51,11 +51,11 @@ def sensor_input(sensor, mocker):
     consuming, release, drained = threading.Event(), threading.Event(), threading.Event()
 
     def acquire(sample, *, latest):
-        received.append(sample.header.time_ns)
+        received.append(wall_time_ns(sample))
         if len(received) == 1:
             consuming.set()
             assert release.wait(5)
-        if latest and sample.header.time_ns > 0:
+        if latest and wall_time_ns(sample) > 0:
             drained.set()
 
     mocker.patch.object(module, "acquire", side_effect=acquire)
@@ -77,10 +77,10 @@ def sensor_input(sensor, mocker):
 
 def test_sensor_retains_ordered_samples_while_dispatch_and_acquisition_are_busy(sensor_input):
     module, source, received, consuming, release, drained = sensor_input
-    source.on_next(WorldState(header=SampleHeader(time_ns=0)))
+    source.on_next(WorldState(timestamp=timestamp(0)))
     assert consuming.wait(5)
     for tick in range(1, 51):
-        source.on_next(WorldState(header=SampleHeader(time_ns=tick * 2_000_000)))
+        source.on_next(WorldState(timestamp=timestamp(tick * 2_000_000)))
     release.set()
     assert drained.wait(5)
     assert received == [tick * 2_000_000 for tick in range(51)]
@@ -89,10 +89,10 @@ def test_sensor_retains_ordered_samples_while_dispatch_and_acquisition_are_busy(
 
 def test_sensor_bounds_backlog_and_reports_each_overflow(sensor_input):
     module, source, received, consuming, release, drained = sensor_input
-    source.on_next(WorldState(header=SampleHeader(time_ns=0)))
+    source.on_next(WorldState(timestamp=timestamp(0)))
     assert consuming.wait(5)
     for tick in range(1, 131):
-        source.on_next(WorldState(header=SampleHeader(time_ns=tick * 2_000_000)))
+        source.on_next(WorldState(timestamp=timestamp(tick * 2_000_000)))
     release.set()
     assert drained.wait(5)
     assert received == [0, *[tick * 2_000_000 for tick in range(3, 131)]]

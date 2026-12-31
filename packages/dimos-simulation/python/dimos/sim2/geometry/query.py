@@ -20,7 +20,7 @@ from numpy.typing import NDArray
 
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.geometry.poses import pose_array
-from dimos.sim2.state import EntityIds
+from dimos.sim2.state import EntityIds, wall_time_ns
 
 
 def scene_poses(
@@ -85,7 +85,7 @@ class MujocoGeometry:
         values = scene_poses(sample, self.revision, self.body_ids, self.entities)
         self.data.mocap_pos[self.mocap_ids] = values[:, :3]
         self.data.mocap_quat[self.mocap_ids] = values[:, [6, 3, 4, 5]]
-        self.data.time = sample.header.time_ns / 1e9
+        self.data.time = wall_time_ns(sample) / 1e9
         mujoco.mj_kinematics(self.model, self.data)
         mujoco.mj_comPos(self.model, self.data)
         mujoco.mj_camlight(self.model, self.data)
