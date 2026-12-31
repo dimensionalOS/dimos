@@ -21,6 +21,7 @@ from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2._sim2_test_helpers import device_entity, toy_on_logistics_spot, toy_robot, toy_world
 from dimos.sim2.cbor import NamedCbor
+from dimos.sim2.conftest import STEP_NS
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.physics.mujoco import MujocoBackend, usd_without_static_looks
 from dimos.sim2.projection import DeviceState
@@ -340,7 +341,7 @@ def test_a_cached_compiled_model_is_reused_without_recompiling(mujoco_usd, tmp_p
     scene, robot = toy_on_logistics_spot()
     first = MujocoBackend()
     first.configure_mounts([robot])
-    first.load(scene, 2_000_000)
+    first.load(scene, STEP_NS)
     first_bodies, first_joints = first.body_ids, first.joint_ids
     first.close()
 
@@ -354,7 +355,7 @@ def test_a_cached_compiled_model_is_reused_without_recompiling(mujoco_usd, tmp_p
     )
     second = MujocoBackend()
     second.configure_mounts([robot])
-    second.load(scene, 2_000_000)
+    second.load(scene, STEP_NS)
     try:
         assert second.body_ids == first_bodies
         assert second.joint_ids == first_joints
