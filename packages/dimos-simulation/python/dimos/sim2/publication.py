@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, PositiveFloat, PositiveInt
 
+from dimos.sim2.constants import REPORT_DECIMALS
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -95,9 +96,9 @@ class PublicationRate:
                 module=self._module.config.instance_name or type(self._module).__name__,
                 output=self._output,
                 requested_hz=self._hz,
-                actual_hz=round(actual_hz, 2),
+                actual_hz=round(actual_hz, REPORT_DECIMALS),
                 published=count,
                 # Shortfall against the configured rate, not a measured transport loss.
                 publication_shortfall=max(0, round(expected) - count),
-                window_s=round(elapsed, 2),
+                window_s=round(elapsed, REPORT_DECIMALS),
             )
