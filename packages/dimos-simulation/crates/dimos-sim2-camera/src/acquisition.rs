@@ -73,7 +73,10 @@ mod tests {
     fn a_clock_going_backward_restarts_the_schedule() {
         let mut acq = Acquisition::new(10.0).unwrap();
         assert!(acq.due(200_000_000).unwrap());
-        assert!(acq.due(0).unwrap(), "a rewound clock is a restart, so it is due again");
+        assert!(
+            acq.due(0).unwrap(),
+            "a rewound clock is a restart, so it is due again"
+        );
     }
 
     #[test]

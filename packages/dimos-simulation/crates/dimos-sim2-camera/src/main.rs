@@ -24,7 +24,9 @@ use dimos_module::lcm_msgs::world_msgs::WorldState;
 use dimos_module::{native_config, run_with_transport, Input, Module, Output};
 use dimos_sim2_camera::acquisition::Acquisition;
 use dimos_sim2_camera::encoder::{Frame as EncFrame, H264Settings, H264Stream};
-use dimos_sim2_camera::pose::{eye_and_optical_axes, homogeneous, quaternion_to_matrix, view_pose, Mount};
+use dimos_sim2_camera::pose::{
+    eye_and_optical_axes, homogeneous, quaternion_to_matrix, view_pose, Mount,
+};
 use dimos_sim2_world::WorldMirror;
 use usdcam::glam::{Mat3, Vec3};
 use usdcam::render::Renderer;
@@ -133,7 +135,12 @@ fn body_poses(state: &WorldState, bodies: &[String]) -> Option<Vec<[[f64; 4]; 4]
             dimos_sim2_world::body_pose(state, path)
                 .ok()
                 .flatten()
-                .map(|row| homogeneous(quaternion_to_matrix([row[3], row[4], row[5], row[6]]), [row[0], row[1], row[2]]))
+                .map(|row| {
+                    homogeneous(
+                        quaternion_to_matrix([row[3], row[4], row[5], row[6]]),
+                        [row[0], row[1], row[2]],
+                    )
+                })
         })
         .collect()
 }
@@ -180,7 +187,12 @@ impl Sim2Camera {
         };
         let Some(state) = result else { return };
         let measured = dimos_sim2_world::measured_ns(&state);
-        let due = match self.sampling.as_mut().expect("spawn_worker runs first").due(measured) {
+        let due = match self
+            .sampling
+            .as_mut()
+            .expect("spawn_worker runs first")
+            .due(measured)
+        {
             Ok(due) => due,
             Err(error) => {
                 tracing::warn!("camera acquisition schedule rejected a sample: {error}");
@@ -188,7 +200,10 @@ impl Sim2Camera {
             }
         };
         if let Some(shared) = &self.shared {
-            *shared.latest.lock().expect("render worker never panics while holding this") = Some(state);
+            *shared
+                .latest
+                .lock()
+                .expect("render worker never panics while holding this") = Some(state);
         }
         if due {
             if let Some(wake) = &self.wake {
@@ -257,8 +272,15 @@ fn render_worker(
     }
     let look = Look::default();
     let style = Style::default();
-    let scene = usdcam::cache::load(&config.usd, &body_of, &config.bodies.join("\n"), look.textures, look.sun_strength, &style)
-        .map_err(|e| format!("usdcam scene load: {e}"))?;
+    let scene = usdcam::cache::load(
+        &config.usd,
+        &body_of,
+        &config.bodies.join("\n"),
+        look.textures,
+        look.sun_strength,
+        &style,
+    )
+    .map_err(|e| format!("usdcam scene load: {e}"))?;
     let lens = Lens {
         pinhole: Pinhole {
             width: config.width as u32,
@@ -274,7 +296,8 @@ fn render_worker(
     };
     let agx = Agx::builtin();
     let options = look.options(&scene, lens.pinhole, &style);
-    let mut renderer = Renderer::new(&scene, &moving, &hidden, &agx, options).map_err(|e| format!("usdcam renderer: {e}"))?;
+    let mut renderer = Renderer::new(&scene, &moving, &hidden, &agx, options)
+        .map_err(|e| format!("usdcam renderer: {e}"))?;
     let mount = mount_of(&config);
     let settings = H264Settings {
         encoder: config.h264_encoder.clone(),
@@ -289,7 +312,12 @@ fn render_worker(
     let mut stream = H264Stream::new(settings, config.hz);
     let mut image = Vec::new();
     while wake.recv().is_ok() {
-        let Some(state) = shared.latest.lock().expect("the async side never panics while holding this").clone() else {
+        let Some(state) = shared
+            .latest
+            .lock()
+            .expect("the async side never panics while holding this")
+            .clone()
+        else {
             continue;
         };
         let Some(poses) = body_poses(&state, &config.bodies) else {
@@ -299,19 +327,33 @@ fn render_worker(
             continue;
         };
         let (eye, axes) = eye_and_optical_axes(&view);
-        let optical = Mat3::from_cols(Vec3::from(axes[0]), Vec3::from(axes[1]), Vec3::from(axes[2]));
+        let optical = Mat3::from_cols(
+            Vec3::from(axes[0]),
+            Vec3::from(axes[1]),
+            Vec3::from(axes[2]),
+        );
         let body_transforms: HashMap<usize, usdcam::glam::Mat4> = poses
             .iter()
             .enumerate()
             .map(|(index, pose)| {
                 let rotation = usdcam::glam::Quat::from_mat3(&row_major_to_mat3(pose));
                 let position = Vec3::new(pose[0][3] as f32, pose[1][3] as f32, pose[2][3] as f32);
-                (index, usdcam::glam::Mat4::from_rotation_translation(rotation, position))
+                (
+                    index,
+                    usdcam::glam::Mat4::from_rotation_translation(rotation, position),
+                )
             })
             .collect();
-        Renderer::render_all_into(&mut [&mut renderer], &[(Vec3::from(eye), optical)], &body_transforms, std::slice::from_mut(&mut image))
-            .map_err(|e| format!("usdcam draw: {e}"))?;
-        renderer.flush_into(&mut image).map_err(|e| format!("usdcam flush: {e}"))?;
+        Renderer::render_all_into(
+            &mut [&mut renderer],
+            &[(Vec3::from(eye), optical)],
+            &body_transforms,
+            std::slice::from_mut(&mut image),
+        )
+        .map_err(|e| format!("usdcam draw: {e}"))?;
+        renderer
+            .flush_into(&mut image)
+            .map_err(|e| format!("usdcam flush: {e}"))?;
         let stamp_ns = dimos_sim2_world::measured_ns(&state);
         let frame = EncFrame {
             rgb: &image,
@@ -346,9 +388,13 @@ fn render_worker(
             width: config.width as i32,
             distortion_model: "plumb_bob".into(),
             D: vec![0.0; 5],
-            K: [config.fx, 0.0, config.cx, 0.0, config.fy, config.cy, 0.0, 0.0, 1.0],
+            K: [
+                config.fx, 0.0, config.cx, 0.0, config.fy, config.cy, 0.0, 0.0, 1.0,
+            ],
             R: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
-            P: [config.fx, 0.0, config.cx, 0.0, 0.0, config.fy, config.cy, 0.0, 0.0, 0.0, 1.0, 0.0],
+            P: [
+                config.fx, 0.0, config.cx, 0.0, 0.0, config.fy, config.cy, 0.0, 0.0, 0.0, 1.0, 0.0,
+            ],
             binning_x: 0,
             binning_y: 0,
             roi: Default::default(),

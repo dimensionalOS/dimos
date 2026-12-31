@@ -67,7 +67,9 @@ pub fn matmul4(a: &Mat4, b: &Mat4) -> Mat4 {
 pub fn view_pose(mount: &Mount, body_poses: &[Mat4]) -> Option<Mat4> {
     match mount.body {
         None => Some(mount.offset),
-        Some(body) => body_poses.get(body).map(|pose| matmul4(pose, &mount.offset)),
+        Some(body) => body_poses
+            .get(body)
+            .map(|pose| matmul4(pose, &mount.offset)),
     }
 }
 
@@ -113,7 +115,10 @@ mod tests {
     fn world_mounted_camera_ignores_body_poses() {
         let mount = Mount {
             body: None,
-            offset: homogeneous([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], [1.0, 2.0, 3.0]),
+            offset: homogeneous(
+                [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                [1.0, 2.0, 3.0],
+            ),
         };
         let view = view_pose(&mount, &[]).unwrap();
         assert_eq!(view, mount.offset);
@@ -124,7 +129,10 @@ mod tests {
         let body = body_pose([5.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]);
         let mount = Mount {
             body: Some(0),
-            offset: homogeneous([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], [0.0, 0.0, 1.0]),
+            offset: homogeneous(
+                [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                [0.0, 0.0, 1.0],
+            ),
         };
         let view = view_pose(&mount, &[body]).unwrap();
         // The body sits at x=5 with identity rotation, offset 1m up: the camera is at (5, 0, 1).
@@ -135,14 +143,20 @@ mod tests {
     fn an_unknown_body_has_no_view() {
         let mount = Mount {
             body: Some(3),
-            offset: homogeneous([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], [0.0, 0.0, 0.0]),
+            offset: homogeneous(
+                [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                [0.0, 0.0, 0.0],
+            ),
         };
         assert!(view_pose(&mount, &[]).is_none());
     }
 
     #[test]
     fn eye_and_optical_axes_flip_y_and_z_for_the_ros_optical_frame() {
-        let view = homogeneous([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], [1.0, 2.0, 3.0]);
+        let view = homogeneous(
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            [1.0, 2.0, 3.0],
+        );
         let (eye, axes) = eye_and_optical_axes(&view);
         assert_eq!(eye, [1.0, 2.0, 3.0]);
         // x stays, y and z (columns 1 and 2) flip sign.

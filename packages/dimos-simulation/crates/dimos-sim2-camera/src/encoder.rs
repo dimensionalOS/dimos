@@ -198,12 +198,17 @@ impl H264Stream {
         }
     }
 
-    fn packets(video: &mut encoder::Video, pending: &mut std::collections::HashMap<i64, (i64, String)>) -> Vec<EncodedPacket> {
+    fn packets(
+        video: &mut encoder::Video,
+        pending: &mut std::collections::HashMap<i64, (i64, String)>,
+    ) -> Vec<EncodedPacket> {
         let mut sent = Vec::new();
         let mut packet = Packet::empty();
         while video.receive_packet(&mut packet).is_ok() {
             let pts = packet.pts().expect("every sent frame carries a pts");
-            let (stamp_ns, frame_id) = pending.remove(&pts).expect("a packet's pts is a sent frame's");
+            let (stamp_ns, frame_id) = pending
+                .remove(&pts)
+                .expect("a packet's pts is a sent frame's");
             sent.push(EncodedPacket {
                 data: packet.data().expect("an encoded packet has data").to_vec(),
                 stamp_ns,
@@ -270,7 +275,8 @@ impl H264Stream {
         let pts = (self.last_pts + 1).max(frame.stamp_ns - self.start_stamp_ns);
         self.last_pts = pts;
         picture.set_pts(Some(pts));
-        self.pending.insert(pts, (frame.stamp_ns, frame.frame_id.clone()));
+        self.pending
+            .insert(pts, (frame.stamp_ns, frame.frame_id.clone()));
         video.send_frame(&picture).map_err(|e| e.to_string())?;
         sent.extend(Self::packets(video, &mut self.pending));
         Ok(sent)
@@ -328,7 +334,10 @@ mod tests {
             packets.extend(stream.encode(&frame).unwrap());
         }
         packets.extend(stream.flush());
-        assert!(!packets.is_empty(), "every frame eventually produces a packet");
+        assert!(
+            !packets.is_empty(),
+            "every frame eventually produces a packet"
+        );
         assert_eq!(stream.encoder_name, Some("libx264"));
         // Every packet is stamped with one of the frames sent (not a synthetic pts).
         for packet in &packets {
