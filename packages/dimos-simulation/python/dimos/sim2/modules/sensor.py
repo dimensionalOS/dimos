@@ -27,6 +27,7 @@ from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.devices import on_mount
 from dimos.sim2.projection import DeviceState
 from dimos.sim2.protocols.devices import SimulatedWorldSpec
+from dimos.sim2.state import StateCacheConfig
 from dimos.utils.usd_utils.lfs import pull_model_assets
 
 
@@ -50,12 +51,12 @@ class SimSensor(HardwareModule):
         pull_model_assets(self.config.usd)
         super().start()
 
-    def mirror_world(self) -> DeviceState:
+    def mirror_world(self, caches: StateCacheConfig | None = None) -> DeviceState:
         if self.world is None:
             raise ValueError(
                 f"{type(self).__name__} reads the world, so its blueprint needs a simulated world"
             )
-        world = DeviceState()
+        world = DeviceState(caches)
         self.register_disposable(
             Disposable(world.subscribe(self.observations, self.world.snapshot))
         )
