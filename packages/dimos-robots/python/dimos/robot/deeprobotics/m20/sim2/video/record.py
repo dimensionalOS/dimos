@@ -50,7 +50,7 @@ from dimos.robot.deeprobotics.m20 import constants
 from dimos.robot.deeprobotics.m20.sim2.blueprints.aic_patrol import patrol_constants
 from dimos.robot.deeprobotics.m20.sim2.scenes.modules.aic_loop import AicLoop
 from dimos.sim2.constants import NS_PER_SECOND
-from dimos.sim2.state import ORIENTATION, POSITION, body_names, body_rows
+from dimos.sim2.state import ORIENTATION, POSITION, body_names, body_rows, measured_ns
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -325,7 +325,7 @@ def main() -> None:
     def on_state(msg: WorldState) -> None:
         """Keep a state each video frame, and drive the M20 then."""
         with lock:
-            if done.is_set() or not schedule.due(msg.header.time_ns):
+            if done.is_set() or not schedule.due(measured_ns(msg)):
                 return
             encoded = msg.lcm_encode()
             states.append(encoded)

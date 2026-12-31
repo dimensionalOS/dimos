@@ -31,7 +31,6 @@ from dimos.core.core import rpc
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.sensor_msgs.BatteryState import BatteryState
 from dimos.msgs.sensor_msgs.Imu import Imu
@@ -53,6 +52,7 @@ from dimos.sim2.state import (
     joint_names,
     joint_rows,
     measured_ns,
+    unix_time,
 )
 from dimos.simulation.m20_policy_sim import config as real
 from dimos.simulation.m20_policy_sim.runner import RobotState, Runner
@@ -154,7 +154,6 @@ class M20ControllerSim(M20Body):
         self._based_on_ns = 0
         self._wheel_hold: NDArray[np.float64] | None = None
         self._holding = ""
-        self._sequence: int | None = None
         self._joint_sampling = Acquisition(self.config.joint_state_hz)
         self._battery = SimBattery(self.config.battery)
         self._battery_sampling = Acquisition(self.config.battery_hz)
@@ -235,7 +234,7 @@ class M20ControllerSim(M20Body):
             return
         with self._lock:
             self._joints = joints
-        if self._joint_sampling.due(sample.header):
+        if self._joint_sampling.due(sample):
             self.joint_state.publish(joints)
         self._update_battery(sample)
 
@@ -249,10 +248,10 @@ class M20ControllerSim(M20Body):
         with self._lock:
             if self._where is not None and self._where_ns is not None:
                 walked = math.dist((x, y), self._where)
-                dt = max(0, sample.header.time_ns - self._where_ns) / NS_PER_SECOND
+                dt = max(0, measured_ns(sample) - self._where_ns) / NS_PER_SECOND
                 self._battery.update(walked, dt, (x, y))
-            self._where, self._where_ns = (x, y), sample.header.time_ns
-            if not self._battery_sampling.due(sample.header):
+            self._where, self._where_ns = (x, y), measured_ns(sample)
+            if not self._battery_sampling.due(sample):
                 return
             state = BatteryState(
                 ts=measured_ns(sample) / NS_PER_SECOND,
@@ -461,18 +460,12 @@ class M20ControllerSim(M20Body):
         """The targets as the world's motor action on the wall clock the world stamps with: applied now (their readings' stamp has passed), valid for command_ttl_s."""
         assert self._world_ids is not None
         position, velocity, kp, kd = targets
-        period_ns = round(NS_PER_SECOND / self.config.rate_hz)
-        tick = now_ns // period_ns
-        self._sequence = tick if self._sequence is None else max(self._sequence + 1, tick)
         based_on_ns = self._based_on_ns
         joints = list(self._world_ids)
         valid_until_ns = max(now_ns, based_on_ns) + round(self.config.command_ttl_s * NS_PER_SECOND)
         return SimActions(
-            header=SampleHeader(
-                time_ns=now_ns,
-                source_id=hashed_id(self.config.instance_name or "m20/controller"),
-                sequence=self._sequence,
-            ),
+            timestamp=unix_time(now_ns),
+            source_id=hashed_id(self.config.instance_name or "m20/controller"),
             apply_at_ns=based_on_ns,
             duration_ns=valid_until_ns - based_on_ns,
             joint_commands_length=len(joints),

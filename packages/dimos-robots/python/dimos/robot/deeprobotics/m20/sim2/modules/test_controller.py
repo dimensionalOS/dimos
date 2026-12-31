@@ -30,7 +30,6 @@ from dimos.core.stream import Stream, Transport
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.deeprobotics.m20 import constants
@@ -46,14 +45,13 @@ from dimos.sim2.state import (
     POSITION,
     entity_ids,
     hashed_id,
+    measured_ns,
     named_world_state,
     unix_time,
 )
 from dimos.simulation.m20_policy_sim import config as real, runner as runner_module
 
 NOW = 1_700_000_000_000_000_000
-# The wall time the test world's sim clock starts at, before every reading here.
-SIM_START = NOW - 1_000_000_000
 # The test world's charger (x, y), and a spot away from it.
 CHARGER = (5.0, 0.0)
 AWAY = (0.0, 0.0)
@@ -146,7 +144,6 @@ def observe(
     body[0, ORIENTATION] = (0.0, 0.0, 0.0, 1.0)
     sample = named_world_state(
         WorldState(
-            header=SampleHeader(time_ns=stamp_ns - SIM_START, source_id=hashed_id("test")),
             timestamp=unix_time(stamp_ns),
             model_revision=hashed_id("test"),
         ),
@@ -355,7 +352,7 @@ def test_a_cmd_vel_is_clamped_and_a_non_finite_one_is_zero(twin, monkeypatch, se
 def test_commands_are_stamped_and_scheduled_on_the_wall_clock(twin):
     readings(twin, NOW - 10_000_000)
     action = twin.act(NOW)
-    assert action.header.time_ns == NOW
+    assert measured_ns(action) == NOW
     assert abs(action.apply_at_ns - (NOW - 10_000_000)) < 1_000
 
 

@@ -147,7 +147,7 @@ class SimSlam(TfModule):
         names, rows = body_names(sample), body_rows(sample)
         self._remember(sample, names, rows)
         self._send_covered()
-        if not self._sampling.due(sample.header):
+        if not self._sampling.due(sample):
             return
         body = self.frame.body
         if body not in names:
@@ -190,12 +190,12 @@ class SimSlam(TfModule):
             return
         # Keyed by acquisition stamp, the clock the lidar sweeps are stamped on.
         time_ns = measured_ns(sample)
-        if self._poses and sample.header.time_ns < self._poses[-1][1]:
+        if self._poses and time_ns < self._poses[-1][1]:
             # sim time going back (the sim restarted) starts the history over
             self._poses.clear()
         if self._poses and time_ns <= self._poses[-1][0]:
             return
-        self._poses.append((time_ns, sample.header.time_ns, names, rows))
+        self._poses.append((time_ns, time_ns, names, rows))
         while len(self._poses) > 2 and self._poses[1][0] < time_ns - self._history_ns:
             self._poses.popleft()
 

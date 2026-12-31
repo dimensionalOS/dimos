@@ -27,7 +27,6 @@ from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.hardware.hardware_module import Mounts
 from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.msgs.world_msgs.WorldState import WorldState
@@ -109,7 +108,6 @@ def test_a_frame_older_than_the_camera_period_is_still_published_as_h264(tmp_pat
         observations.publish(
             named_world_state(
                 WorldState(
-                    header=SampleHeader(time_ns=0),
                     timestamp=unix_time(acquired),
                     model_revision=scene_revision(scene),
                 ),
