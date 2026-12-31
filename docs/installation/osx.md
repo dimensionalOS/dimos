@@ -6,7 +6,7 @@ On an Apple Silicon Mac, [try dimOS without a robot](#read-a-go2-camera-frame) o
 
 Use Python to save the first frame of a recorded Unitree Go2 walk. Then change one line to see where the walk ended.
 
-For this exercise you need macOS 15 or newer on Apple Silicon, [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Homebrew](https://brew.sh/) for the JPEG decoder. No robot, webcam, GPU, ROS or API key is needed.
+For this exercise you need macOS 15 or newer on Apple Silicon, [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Homebrew](https://brew.sh/) for the JPEG decoder. No robot, webcam, GPU or API key is needed.
 
 In Terminal, start in an empty folder. These commands create a Python 3.12 environment and install the [single-package release](/docs/installation/packages.md). `--managed-python` selects uv's own Python because opening the recording loads a SQLite extension, which some other Python builds for macOS cannot do. The recording takes about 84 MB to download and 230 MB to unpack.
 
