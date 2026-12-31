@@ -51,7 +51,7 @@ AIC_LOOP_DATASET = Path("lite_recorder/aic_loop1")
 AIC_LOOP_SOURCE = Path("6f4909e1a7f0607fd05c898782e82962/aic_loop1_v3966") / "scene.usda"
 # The live scene's looks layers (textures, lamps, sky and RenderSettings, the files its scene.usda reaches, published with bin/data-push), what usdcam draws where the checkpoint draws flat: the same v3966 folder, its looks published alongside it.
 AIC_LOOP_LOOKS = "6f4909e1a7f0607fd05c898782e82962/aic_loop1_v3966"
-# The full visual scene, loaded only where a CameraRenderer choice needs it (the MuJoCo renderer; usdcam draws AIC_LOOP_LOOKS instead).
+# The full visual scene, which this module builds without --colliders-only (usdcam draws AIC_LOOP_LOOKS instead).
 AIC_LOOP_DIR = "m20_sim2/aic_loop1_v3966"
 # --colliders-only's output: the same square with every visual mesh and light dropped, what AicLoop serves by default (physics and the default lidar need no visuals).
 AIC_LOOP_COLLIDERS_ONLY_DIR = "m20_sim2/aic_loop1_v3966_colliders_only"

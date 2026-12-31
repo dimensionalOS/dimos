@@ -18,8 +18,9 @@ import pytest
 
 pytest.importorskip("onnxruntime")
 
+from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264CamerasConfig
 from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPlannerNative
-from dimos.robot.deeprobotics.m20.sim2.blueprints.m20_sim2 import m20_sim2
+from dimos.robot.deeprobotics.m20.sim2.blueprints.m20_sim2 import m20_sim2, real_encoder_bitrate_bps
 
 
 def test_nothing_reads_a_global_map():
@@ -40,3 +41,12 @@ def test_its_planner_plans_on_the_voxel_maps_local_map():
     blueprint = m20_sim2.solidify()
     (planner,) = [atom for atom in blueprint.active_blueprints if atom.module is MLSPlannerNative]
     assert blueprint.remapping_map.get((planner.name, "local_map"), "local_map") == "local_map"
+
+
+def test_the_camera_twins_send_the_real_encoders_bits_per_pixel():
+    driver = RockchipH264CamerasConfig()
+    assert real_encoder_bitrate_bps(driver.width, driver.height, driver.fps) == driver.bitrate_bps
+    # Half the pixels a second gets half the bits.
+    assert real_encoder_bitrate_bps(driver.width, driver.height, driver.fps / 2) == round(
+        driver.bitrate_bps / 2
+    )

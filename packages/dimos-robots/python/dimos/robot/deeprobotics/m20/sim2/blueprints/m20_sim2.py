@@ -33,6 +33,7 @@ from dimos.core.coordination.blueprints import (
 from dimos.core.global_config import global_config
 from dimos.core.module import ModuleBase
 from dimos.hardware.hardware_module import Mount, hardware_frame_ids
+from dimos.hardware.sensors.camera.rockchip_h264.module import RockchipH264CamerasConfig
 from dimos.mapping.dim_slam.dim_slam import BodyMaskConfig, DimSlam
 from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
 from dimos.mapping.relocalization.module import PremapModule
@@ -156,6 +157,13 @@ class M20CamerasConfig(BaseModel):
     usdcam_bake_texels_per_meter: float | None = Field(default=None, gt=0)
 
 
+def real_encoder_bitrate_bps(width: int, height: int, hz: float) -> int:
+    """The real M20 encoder's bitrate (its driver's default at its default size and rate), scaled by pixels a second to ``width`` x ``height`` at ``hz``."""
+    driver = RockchipH264CamerasConfig.model_fields
+    pixel_rate = driver["width"].default * driver["height"].default * driver["fps"].default
+    return round(driver["bitrate_bps"].default * width * height * hz / pixel_rate)
+
+
 def _m20_camera_twin(
     spawn: Mount, topic: str, mount: Mount, environment: str | None, config: M20CamerasConfig
 ) -> Blueprint:
@@ -179,6 +187,7 @@ def _m20_camera_twin(
                 cache_max_gb=config.usdcam_cache_max_gb,
                 bake_lamps_per_texel=config.usdcam_bake_lamps_per_texel,
                 bake_texels_per_meter=config.usdcam_bake_texels_per_meter,
+                h264_bitrate_bps=real_encoder_bitrate_bps(camera.width, camera.height, camera.hz),
             ).remappings(
                 [
                     (NativeCamera, "color_image", topic),

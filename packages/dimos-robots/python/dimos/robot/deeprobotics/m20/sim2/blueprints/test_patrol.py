@@ -78,6 +78,11 @@ def test_a_battery_started_at_or_under_the_low_mark_drops_below_it_on_the_first_
 def test_the_stops_go_around_the_whole_block():
     constants = tomllib.loads(SIM.read_text())["constants"]
     stops = [AIC_LOCATIONS.locations[name] for name in constants["goals"]]
-    xs, ys = [s.x for s in stops], [s.y for s in stops]
-    # the block is about 190 x 250 m: the stops span most of it, not one corner
-    assert max(xs) - min(xs) > 100 and max(ys) - min(ys) > 150
+    places = list(AIC_LOCATIONS.locations.values())
+
+    def span(points: list, axis: str) -> float:
+        return max(getattr(p, axis) for p in points) - min(getattr(p, axis) for p in points)
+
+    # The block is as wide as the scene's named places spread: the stops span most of it, not one corner.
+    for axis in ("x", "y"):
+        assert span(stops, axis) > span(places, axis) / 2
