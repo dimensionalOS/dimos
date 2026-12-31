@@ -345,6 +345,29 @@ def test_a_drive_allowed_no_force_leaves_its_joint_where_it_is(mujoco_usd, world
         backend.close()
 
 
+def test_a_cached_compiled_model_is_reused_without_recompiling(mujoco_usd, world, tmp_path, mocker):
+    mocker.patch("dimos.sim2.physics.mujoco._MODEL_CACHE", tmp_path / "sim2-mjb")
+    scene = UsdModel.from_layer(world.usd, world.source_path)
+    first = MujocoBackend()
+    first.configure_mounts([], {"*": 50})
+    first.load(scene, 2_000_000)
+    first_bodies, first_joints = first.body_ids, first.joint_ids
+    first.close()
+
+    mocker.patch(
+        "dimos.sim2.physics.mujoco.compile_world",
+        side_effect=AssertionError("a cache hit must not recompile the world"),
+    )
+    second = MujocoBackend()
+    second.configure_mounts([], {"*": 50})
+    second.load(scene, 2_000_000)
+    try:
+        assert second.body_ids == first_bodies
+        assert second.joint_ids == first_joints
+    finally:
+        second.close()
+
+
 def test_gravity_is_the_scenes(mujoco_usd, world):
     pxr = load_pxr()
     layer = layer_from(pxr, world.usd, "gravity test", world.source_path.parent)
