@@ -61,8 +61,7 @@ from dimos.utils.usd_utils.pxr import load_pxr
 
 pytestmark = pytest.mark.self_hosted
 
-# GR00T's commands last a full day, so a host stall never expires one mid-walk; the simulator's own
-# command horizon is raised to match, since a command's duration may not exceed it.
+# A day, so no host stall expires a GR00T command mid-walk; the simulator's command horizon matches.
 COMMAND_TTL_NS = 24 * 60 * 60 * NS_PER_SECOND
 # The simulator's physics step, which a sample's sequence counts.
 STEP_NS = SimConfig.model_fields["dt_ns"].default
