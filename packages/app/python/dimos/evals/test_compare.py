@@ -50,7 +50,7 @@ from dimos.evals.environments.lib.benchmark_scenes import GradeSpec, grade_from_
 from dimos.evals.environments.lib.recorded_poses import bodies_asked_for, checked_records
 from dimos.evals.runner import EvalRunner
 from dimos.evals.scorers import human, hung_tool, lifted, opened_door
-from dimos.evals.types import EvalCase, Outcome, RunningEnvironment, Trajectory
+from dimos.evals.types import EvalCase, OperatorAnswer, Outcome, RunningEnvironment, Trajectory
 from dimos.memory.codecs.lz4 import Lz4Codec
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -169,6 +169,7 @@ def record(tmp_path: Path) -> Callable[..., Path]:
         drop_m: float = 0.0,
         creep_m_s: float = 0.0,
         seen: Callable[[str, float], bool | None] | None = None,  # None if no tracker runs
+        duplicate: tuple[str, float] | None = None,
         moves_at: float = 5.0,
         seconds: int = 8,
         pose_codec: str | None = None,
@@ -216,6 +217,8 @@ def record(tmp_path: Path) -> Callable[..., Path]:
                                 ts=stamp(now),
                             )
                         )
+                        if duplicate == (body, now):
+                            transforms.append(transforms[-1])
                 if there is not None:
                     poses.append(TFMessage(*transforms), ts=stamp(now))
                 for camera, (shade, kind) in (cameras or {}).items():
@@ -638,9 +641,37 @@ def test_a_gone_recording_cannot_confirm_a_miss_or_a_fix(evaluate, record) -> No
         _edit(before, graded_bodies=[])  # an unrelated scorer
         assert told(after, before)[1] == "could not be measured: 1"
 
-    # A real miss does not establish a regression without a readable baseline.
+    # The scorer saved a pass before that recording was deleted. The new miss has readings.
     broken = evaluate(wrench=(hung_tool, record(_wrench(0.018))))
-    assert told(after, broken)[1] == "could not be measured: 1"
+    lines = told(after, broken)
+    assert lines[1] == "broke: 1" and f"Earlier run: its recording is gone: {passed}" in lines
+
+
+@pytest.mark.parametrize("grade", [OperatorAnswer.NO, 0.4])
+def test_a_saved_loss_does_not_become_a_fix_on_reversal(
+    evaluate, record, grade: OperatorAnswer | float
+) -> None:
+    up, down = record(_cube(0.08)), record(_cube(0.02))
+    if grade == OperatorAnswer.NO:
+        before = evaluate(a=(lambda outcome: OperatorAnswer.WITHOUT_HELP, up))
+        after = evaluate(a=(lambda outcome: grade, down))
+        with closing(sqlite3.connect(up)) as store, store:
+            store.execute("UPDATE _streams SET config = replace(config, 'dimos.', 'old.')")
+    else:
+        before, after = evaluate(a=(lift, up)), evaluate(a=(lift, down))
+    down.unlink()
+    loss = compare_runs(before, after)
+    assert "broke: 1" in loss and "its recording is gone" in loss
+    if grade == OperatorAnswer.NO:
+        assert "cannot be read" in loss and "missed, the operator said" in loss
+        up.unlink()
+        assert "broke: 1" in compare_runs(before, after)
+        _edit(after, operator_answer=OperatorAnswer.UNKNOWN)
+        assert "could not be measured: 1" in compare_runs(before, after)
+        _edit(after, operator_answer=grade)
+    else:
+        assert "missed (score 0.40)" in loss
+    assert "could not be measured: 1" in compare_runs(after, before)
 
 
 def test_errors_and_cases_that_ran_once_are_not_misses(evaluate, record) -> None:
@@ -660,10 +691,16 @@ def test_errors_and_cases_that_ran_once_are_not_misses(evaluate, record) -> None
     assert len(lines) == 2
 
 
-def test_a_recording_that_covers_other_cases_does_not_show_a_start(evaluate, record) -> None:
+@pytest.mark.parametrize("gap", [False, True])
+def test_a_recording_that_covers_other_cases_does_not_show_a_start(
+    evaluate, record, gap: bool
+) -> None:
     """An attached simulator keeps one recording for every case run on it."""
     attached = partial(evaluate, False, True)
-    before, after = (attached(cube=(lift, record(_cube(rise)))) for rise in (0.06, 0.0))
+    before = attached(cube=(lift, record(_cube(0.06))))
+    after = attached(
+        cube=(lift, record(_cube(0.0), way=lambda t: math.nan if gap and t == 1 else 0.0))
+    )
     assert json.loads((after / "results.jsonl").read_text()).get("lift") is None
     lines = told(before, after)
     assert lines[1] == "broke: 1"
@@ -1054,7 +1091,8 @@ def test_a_pass_that_came_after_the_robot_stopped_is_not_credited(evaluate, reco
     assert "SOMETHING MOVED AFTER THE ROBOT STOPPED" in lines
     assert "Earlier run: no object positions recorded (body_poses)" in lines
     _edit(pushed, graded_bodies=["stand_root"])  # what the score does not use may move
-    assert "different graded objects" in compare_runs(missed, pushed)
+    report = compare_runs(missed, pushed)
+    assert "fixed: 1" in report and f"{pushed.name} graded stand_root" in report
     _edit(missed, graded_bodies=["stand_root"])
     assert told(missed, pushed)[1] == "fixed: 1"
 

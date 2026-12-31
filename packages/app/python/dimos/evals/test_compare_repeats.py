@@ -389,6 +389,101 @@ def test_a_decodable_but_invalid_sample_is_not_a_start(
     assert f"Left out: {bad.name}," in compare_repeats([good], [bad])
 
 
+@pytest.mark.parametrize("damage", ["duplicate", "invalid", "late", "gone"])
+def test_a_bad_tray_reading_counts_only_if_graded(evaluate, record, damage: str) -> None:
+    tray = {"tray": _cube(0.09, 0.7)["cube"]}
+    up, down = (record(_cube(rise) | tray) for rise in (0.08, 0.0))
+    if damage == "duplicate":
+        path = record(_cube(0.0) | tray, duplicate=("tray", 3.6))
+    elif damage == "invalid":
+        path = record(_cube(0.0) | {"tray": _cube(math.nan)["cube"]})
+    elif damage == "late":
+        path = record(_cube(0.0) | tray, seen=lambda body, now: body == "cube" or now >= 5)
+    else:
+        path = record(_cube(0.0))
+    before = [evaluate(pick=(lift, up)) for _ in range(3)]
+    misses = [path] * 3 if damage in ("invalid", "gone") else [down, down, path]
+    after = [evaluate(pick=(lift, run)) for run in misses]
+    assert "broke: 1" in compare_runs(before[0], after[-1])
+    report = _saved_report(before, after)
+    assert "? Worse by more than chance. 3 of 3 passed before, 0 of 3 after." in report
+    assert "Left out" not in report
+    if damage != "duplicate":
+        assert "tray" in report and "not measured" in report
+    assert "? Better by more than chance. 0 of 3 passed before, 3 of 3 after." in compare_repeats(
+        after, before
+    )
+    assert "fixed: 1" in compare_runs(after[-1], before[0])
+    _edit(after[-1], graded_bodies=["cube", "tray"])
+    if damage == "duplicate":
+        assert "broke: 1" in compare_runs(before[0], after[-1])
+        assert "? Worse by more than chance." in compare_repeats(before, after)
+        # One disagreeing copy, even well before motion, invalidates the graded reading.
+        tray_pose = Transform(child_frame_id="tray", ts=1.0)
+        conflict = Transform(Vector3(0, 0, 1e-8), child_frame_id="tray", ts=1.0)
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute(
+                "UPDATE body_poses_blob SET data=? WHERE id=11",
+                (TFMessage(tray_pose, tray_pose, conflict).lcm_encode(),),
+            )
+    assert "could not be measured: 1" in compare_runs(before[0], after[-1])
+    assert "at least three runs" in compare_repeats(before, after)
+
+
+@pytest.mark.parametrize("grade", ["operator", "text", "timeout"])
+def test_a_miss_before_any_body_lookup_counts(evaluate, record, grade: str) -> None:
+    operator = grade == "operator"
+    up = record(_cube(0.08) | {"tray": _cube(0.0, 0.7)["cube"]})
+    down = record(_cube(0.0) | {"tray": _cube(math.nan, 0.7)["cube"]})
+
+    def yes(outcome: Any) -> OperatorAnswer | float:
+        return OperatorAnswer.WITHOUT_HELP if operator else 1.0
+
+    def no(outcome: Any) -> OperatorAnswer | float:
+        return OperatorAnswer.NO if operator else 0.0
+
+    before = [evaluate(a=(lift if grade == "timeout" else yes, up)) for _ in range(3)]
+    after = [evaluate(a=(no, down)) for _ in range(3)]
+    if grade == "timeout":
+        for run in after:
+            _edit(run, ended_by="timeout")
+    pair = compare_runs(before[0], after[0])
+    report = _saved_report(before, after)
+    assert "broke: 1" in pair and "tray" in pair
+    assert "? Worse by more than chance. 3 of 3 passed before, 0 of 3 after." in report
+    assert "tray" in report
+    if grade == "timeout":
+        assert f"{after[0].name} graded no objects" in pair
+        assert report.count("graded no objects") == 1
+        path = after[-1] / "results.jsonl"
+        row = json.loads(path.read_text())
+        del row["graded_bodies"]
+        path.write_text(json.dumps(row))
+        legacy = compare_runs(before[0], after[-1])
+        assert "graded no objects" not in legacy and "could not be measured: 1" in legacy
+
+
+@pytest.mark.parametrize("stream", ["body_poses", JOINTS])
+def test_a_single_early_gap_has_good_readings_on_both_sides(evaluate, record, stream: str) -> None:
+    up = record(_cube(0.08))
+    down = record(_cube(0.0), joints=lambda t: [min(max(t - 4, 0), 2), 0.0])
+    before = [evaluate(a=(lift, up)) for _ in range(3)]
+    after = [evaluate(a=(lift, down)) for _ in range(3)]
+    pose = TFMessage(Transform(Vector3(0, 0, math.nan), child_frame_id="cube"))
+    joint = JointState(name=["arm/joint1", "arm/joint2"], position=[0.0])
+    payload = (joint if stream == JOINTS else pose).lcm_encode()
+    with closing(sqlite3.connect(down)) as db, db:
+        update = f"UPDATE {stream}_blob SET data=? WHERE id=?"
+        original = db.execute(f"SELECT data FROM {stream}_blob WHERE id=11").fetchone()[0]
+        assert db.execute(update, (payload, 11)).rowcount == 1
+        db.commit()
+        assert "broke: 1" in compare_runs(before[0], after[0])
+        assert "? Worse by more than chance." in _saved_report(before, after)
+        db.execute(update, (original, 11))
+        assert db.execute(update, (payload, 40)).rowcount == 1
+    assert "could not be measured: 1" in compare_runs(before[0], after[0])
+
+
 @pytest.mark.parametrize("eager", [False, True], ids=["lazy", "eager"])
 @pytest.mark.parametrize(
     ("stream", "damage"),
@@ -685,22 +780,73 @@ def test_a_missing_stand_does_not_hide_a_regression(evaluate, record, count: int
     assert f"Left out: {after[-1].name}, not measured, no reading of stand_root (hang)." in said
 
     after[0] = evaluate(hang=(lifted("stand_root", by_m=0.05), hung), pick=(lift, down))
-    assert "different graded objects for hang" in compare_repeats(before, after)
+    said = compare_repeats(before, after)
+    assert "? Worse by more than chance." in said and f"{after[0].name} graded stand_root" in said
+    assert f"{after[-1].name} graded" not in said
 
 
 @pytest.mark.parametrize("count", [1, 3], ids=["pair", "repeats"])
-@pytest.mark.parametrize(("body", "by_m"), [("cube", 0.02), ("cup", 0.05)])
-def test_a_different_lift_is_not_an_improvement(
-    evaluate, record, count: int, body: str, by_m: float
+@pytest.mark.parametrize("missing", [False, True])
+def test_a_short_circuit_keeps_both_results(
+    evaluate, record, count: int, tmp_path: Path, missing: bool
+) -> None:
+    tray = lifted("tray", by_m=0.05)
+
+    def run(rise: float) -> Path:
+        objects = _cube(rise)
+        if rise or not missing:
+            objects["tray"] = _cube(0.09, 0.7)["cube"]
+        path = record(objects)
+        return evaluate(
+            pick=(lambda result: lift(result) and tray(result), path), other=(lift, path)
+        )
+
+    before, after = ([run(rise) for _ in range(count)] for rise in (0.08, 0.0))
+    # Two benchmarks gave their runs the same folder name.
+    (tmp_path / "later").mkdir()
+    after[-1] = after[-1].rename(tmp_path / "later" / before[-1].name)
+    both = f"{', '.join(map(str, before))} graded cube and tray"
+    cube = f"{', '.join(map(str, after))} graded cube"
+    loss, gain = _saved_report(before, after), _saved_report(after, before)
+    assert ("broke: 2" if count == 1 else "Worse by more than chance. 6 of 6") in loss
+    assert ("fixed: 2" if count == 1 else "Better by more than chance. 0 of 6") in gain
+    assert loss.count(f"For pick, {both}, while {cube}.") == 1
+    assert gain.count(f"For pick, {cube}, while {both}.") == 1
+
+
+@pytest.mark.parametrize("count", [1, 3], ids=["pair", "repeats"])
+def test_only_different_targets_for_the_same_body_rule_out_a_case(
+    evaluate, record, count: int
 ) -> None:
     path = record(_cube(0.03) | {"cup": _cube(0.08, 0.6)["cube"]})
+    easier = lifted("cube", by_m=0.02)
     before = [evaluate(a=(lift, path)) for _ in range(count)]
-    after = [evaluate(a=(lifted(body, by_m=by_m), path)) for _ in range(count)]
-    reason = "lift target" if body == "cube" else "graded object"
+    after = [evaluate(a=(easier, path)) for _ in range(count)]
     for one, other in ((before, after), (after, before)):
         said = compare_runs(one[0], other[0]) if count == 1 else compare_repeats(one, other)
-        assert "Cannot tell" in said and reason in said
+        assert "Cannot tell" in said and "lift target" in said
         assert not any(word in said.lower() for word in ("fixed", "broke", "better", "worse"))
+    cup = lifted("cup", by_m=0.06)
+    before = [evaluate(a=(easier, path), b=(lift, path)) for _ in range(count)]
+    after = [evaluate(a=(lift, path), b=(cup, path)) for _ in range(count)]
+    report = _saved_report(before, after)
+    first = report.splitlines()[0]
+    assert "Left out a" in first and "lift target" in first and "Nothing broke" not in first
+    assert "For b," in report
+    assert ("fixed: 1" if count == 1 else "Better by more than chance. 0 of 3") in report
+    reverse = compare_runs(after[0], before[0]) if count == 1 else compare_repeats(after, before)
+    assert "Left out a" in reverse.splitlines()[0]
+    assert ("broke: 1" if count == 1 else "Worse by more than chance. 3 of 3") in reverse
+
+
+def test_only_roundoff_in_a_lift_target_is_immaterial(evaluate, record) -> None:
+    up, down = record(_cube(0.08)), record(_cube(0.0))
+    before = [evaluate(a=(lift, up)) for _ in range(3)]
+    for target, same in ((0.97 - 0.92, True), (0.05 + 1e-11, False)):
+        after = [evaluate(a=(lifted("cube", by_m=target), down)) for _ in range(3)]
+        pair, repeats = compare_runs(before[0], after[0]), compare_repeats(before, after)
+        assert ("broke: 1" in pair) == same and ("? Worse by more than chance." in repeats) == same
+        assert ("Left out a" in repeats.splitlines()[0]) != same
 
 
 def test_a_different_suite_preempts_results_and_settings(runs) -> None:
@@ -743,6 +889,29 @@ def test_replacing_labels_changes_the_suite_even_at_the_same_path(runs, tmp_path
     for report in (_saved_report(before, after), compare_runs(before[1], after[0])):
         assert "Cannot tell" in report and "different suites" in report
         assert "fixed" not in report and "better" not in report.lower()
+
+
+def test_moving_vqa_requires_the_whole_dataset_to_match(runs) -> None:
+    before, after = runs("p p p"), runs("m m m")
+    files = {"cases.jsonl": "q", "labels.jsonl": "a", "assets/photo": "p"}
+
+    def save(run: Path, folder: str, hashes: dict[str, str]) -> None:
+        source = {"kind": "vqa_dataset", "path": folder, "fingerprints": hashes}
+        (run / "manifest.json").write_text(json.dumps({"source": source}))
+
+    for run in before + after:
+        save(run, "old" if run in before else "new", files | {"assets/.DS_Store": run.name})
+    assert "broke: 1" in compare_runs(before[0], after[0])
+    assert "? Worse by more than chance." in _saved_report(before, after)
+    for changed in (
+        {},
+        {"other": "q"},
+        {"cases.jsonl": "q"},
+        *(files | {key: "x"} for key in files),
+    ):
+        save(after[0], "new", changed)
+        assert "different suites" in compare_runs(before[0], after[0])
+        assert "different suites" in compare_repeats(before, after)
 
 
 @pytest.mark.parametrize("agent", [{"kwargs": None}, ["bad"]])
