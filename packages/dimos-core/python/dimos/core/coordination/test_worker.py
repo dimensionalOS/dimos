@@ -14,7 +14,6 @@
 
 from contextlib import nullcontext
 import multiprocessing
-import sys
 import threading
 import time
 from typing import TYPE_CHECKING
@@ -167,10 +166,17 @@ def test_worker_spawned_during_shutdown_is_reaped_before_deployment(
         manager.stop()
 
 
+class SpawnedModule(SimpleModule):
+    spawn_worker = True
+
+
 def test_worker_start_method(create_worker_manager):
     manager = create_worker_manager(n_workers=1)
-    module = manager.deploy(SimpleModule, global_config, {})
-    assert module.start_method() == ("spawn" if sys.platform == "darwin" else "forkserver")
+    pooled = manager.deploy(SimpleModule, global_config, {})
+    spawned = manager.deploy(SpawnedModule, global_config, {})
+    assert pooled.start_method() == "forkserver"
+    assert spawned.start_method() == "spawn"
+    assert len(manager.workers) == 2
 
 
 def test_worker_manager_basic(create_worker_manager):
