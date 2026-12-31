@@ -20,15 +20,18 @@ import json
 from pathlib import Path
 import shutil
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from dimos.core.global_config import GlobalConfig
 from dimos.core.native_module import prebuilt_native_dir
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.sensors.camera.config import LOOK_NAMESPACE, CameraConfig
+from dimos.sim2.sensors.camera.renderers import usdcam as usdcam_mod
 from dimos.sim2.sensors.camera.renderers.usdcam import UsdcamRenderer, _matrix
 from dimos.sim2.state import BODY_WIDTH, body_names, body_rows, hashed_id, named_world_state
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
@@ -426,6 +429,42 @@ def test_a_scene_whose_assets_sit_beside_it_on_a_relative_path_still_finds_them(
     # Its camera is in the referenced file, so it is found only if the reference still resolves.
     make().load(scene, (COLOR,))
     assert requests()[-1]["usd"]
+
+
+def test_built_worker_skips_an_existing_binary(tmp_path, mocker):
+    binary = tmp_path / "target" / "release" / usdcam_mod._WORKER
+    binary.parent.mkdir(parents=True)
+    binary.touch()
+    sentinel = tmp_path / "build_ran"
+    mocker.patch.object(usdcam_mod, "get_project_root", return_value=tmp_path)
+    mocker.patch.object(usdcam_mod, "global_config", GlobalConfig(build_native=False))
+    run = mocker.patch.object(usdcam_mod.subprocess, "run")
+    usdcam_mod._built_worker.cache_clear()
+    assert usdcam_mod._built_worker(f"touch {sentinel}") == str(binary)
+    run.assert_not_called()
+    assert not sentinel.exists()
+
+
+def test_built_worker_native_forces_a_rebuild(tmp_path, mocker):
+    binary = tmp_path / "target" / "release" / usdcam_mod._WORKER
+    binary.parent.mkdir(parents=True)
+    binary.touch()
+    rebuilt = tmp_path / "rebuilt_worker"
+    stdout = json.dumps(
+        {
+            "reason": "compiler-artifact",
+            "target": {"name": usdcam_mod._WORKER},
+            "executable": str(rebuilt),
+        }
+    )
+    mocker.patch.object(usdcam_mod, "get_project_root", return_value=tmp_path)
+    mocker.patch.object(usdcam_mod, "global_config", GlobalConfig(build_native=True))
+    run = mocker.patch.object(
+        usdcam_mod.subprocess, "run", return_value=SimpleNamespace(stdout=stdout)
+    )
+    usdcam_mod._built_worker.cache_clear()
+    assert usdcam_mod._built_worker(f"touch {binary}") == str(rebuilt)
+    run.assert_called_once()
 
 
 def test_an_install_without_a_prebuilt_worker_reports_usdcam_unavailable(tmp_path, monkeypatch):

@@ -37,7 +37,8 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
-from dimos.core.native_module import prebuilt_native_dir
+from dimos.core.global_config import global_config
+from dimos.core.native_module import prebuilt_native_dir, skip_build
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.constants import RGB_BYTES, STARTUP_LOG_DECIMALS
@@ -501,6 +502,9 @@ def _built_worker(build_command: str) -> str:
             f"{_WORKER} is not built: give UsdcamRenderer(executable=...) or run it in a checkout with "
             f"{command[0]} ({build_command})"
         )
+    target = get_project_root() / "target" / "release" / _WORKER
+    if skip_build(target, build_native=global_config.build_native):
+        return str(target)
     built = subprocess.run(
         command, cwd=get_project_root(), stdout=subprocess.PIPE, check=True, text=True
     )
