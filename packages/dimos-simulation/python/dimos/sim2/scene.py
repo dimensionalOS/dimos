@@ -21,7 +21,6 @@ from typing import Any
 
 from dimos.hardware.hardware_module import Mount, Mounts
 from dimos.robot.assets.model import UsdModel
-from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.frames import SPAWN_API, applies_api
 from dimos.utils.usd_utils.lfs import pull_lfs_files, pull_usd_assets
 from dimos.utils.usd_utils.pxr import (
@@ -31,9 +30,6 @@ from dimos.utils.usd_utils.pxr import (
     layer_from,
     load_pxr,
 )
-
-logger = setup_logger()
-
 
 # Spawn points: a scene's ``DimosSpawnAPI`` prims (schema/generatedSchema.usda), each a pose plus the guide-purpose volume it accepts.
 

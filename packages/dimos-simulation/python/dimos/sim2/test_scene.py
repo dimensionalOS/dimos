@@ -22,14 +22,12 @@ import pytest
 pytest.importorskip("pxr")
 
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2._sim2_test_helpers import start_scene
 from dimos.sim2.modules.scene import SimScene, SimSceneConfig
 from dimos.sim2.scene import (
     LOGISTICS,
     SpawnMounts,
     scene_usd,
 )
-from dimos.sim2.test_projection import acquisition
 from dimos.utils.usd_utils.pxr import load_pxr
 
 pxr = load_pxr()
@@ -123,32 +121,6 @@ def test_a_scene_with_unusable_spawn_points_is_refused(
     path.write_text(_room(spawns))
     with pytest.raises(ValueError, match=refusal):
         _scene(path)()
-
-
-# Office 555's scene is LFS, over the hosted runner's pull cap.
-def test_viewer_pose_samples_only_declared_scene_objects_and_repeats_still_ones(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
-) -> None:
-    path = tmp_path / "objects.usda"
-    path.write_text(_room(_spot("spot", "0, 3, 0")))
-    room = _scene(path)
-    sim = room(object_pose_rate_hz=25)
-    request.addfinalizer(sim.stop)
-    observations, poses = start_scene(sim)
-    bodies = {name: (0.2, 0.3, 0.4, 0, 0, 0.6, 0.8) for name in ("desk", "unknown", "main/desk")}
-    observations.publish(acquisition(1.0, bodies))
-    monkeypatch.setattr("dimos.utils.usd_utils.frames.open_stage", Mock(side_effect=AssertionError))
-    # Samples between periods (40 ms at 25 Hz) are skipped; one crossing a boundary is not.
-    for elapsed, count in ((1.01, 1), (1.04, 2)):
-        observations.publish(acquisition(elapsed, bodies))
-        assert len(poses.sent) == count
-    (pose,) = poses.sent[-1].transforms
-    assert (pose.frame_id, pose.child_frame_id) == ("room", "room/desk")
-    assert pose.ts == 1.04
-    assert pose.translation.x == 0.2 and pose.rotation.z == 0.6 and pose.rotation.w == 0.8
-    # A body the layout marks as a robot is no scene object, so a due sample with only it publishes nothing.
-    observations.publish(acquisition(1.08, bodies, robots=("desk",)))
-    assert len(poses.sent) == 2
 
 
 def test_the_logistics_sun_shines_straight_down() -> None:

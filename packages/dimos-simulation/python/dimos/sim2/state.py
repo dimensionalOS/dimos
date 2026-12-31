@@ -30,7 +30,6 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, Field
 
-from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.raw.world_msgs.BodyState import BodyState
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.JointState import JointState
@@ -41,7 +40,7 @@ from dimos.msgs.world_msgs.WorldState import (
     Records,
     WorldState,
 )
-from dimos.sim2.cbor import NamedCbor, RememberedObservations, validate_cbor_entries
+from dimos.sim2.cbor import RememberedObservations, validate_cbor_entries
 
 # The row slices are re-exported here, beside the rows they index.
 from dimos.sim2.constants import (
@@ -55,7 +54,6 @@ from dimos.sim2.constants import (
     POSITION as POSITION,
     UNIT_QUATERNION_TOLERANCE,
     WORLD_ID,
-    WORLD_PATH,
 )
 
 Rows: TypeAlias = NDArray[np.float64]
@@ -68,12 +66,6 @@ JOINT_WIDTH = len(JOINT_FIELDS)
 def measured_ns(state: WorldState | SimActions) -> int:
     """The Unix time ``state`` was measured or sent, in nanoseconds."""
     return int(state.timestamp.sec) * NS_PER_SECOND + int(state.timestamp.nsec)
-
-
-def unix_time(ns: int) -> Time:
-    """``ns`` Unix nanoseconds as a std_msgs.Time."""
-    sec, nsec = divmod(ns, NS_PER_SECOND)
-    return Time(sec=sec, nsec=nsec)
 
 
 def records(dtype: np.dtype, ids: Sequence[int], values: np.ndarray) -> np.ndarray:
@@ -148,8 +140,6 @@ class StateCacheConfig(BaseModel):
 
     # Entity paths remembered decoded: raise it above the entity count of the largest scene read, or paths are decoded again every packet.
     entity_paths: int = Field(default=65536, ge=0)
-    # Producers whose path naming is remembered: a world has one physics producer, plus a few on a handoff; raise it if more share a topic.
-    namings: int = Field(default=8, ge=0)
     # Valid CBOR observations remembered: raise it if a world sends more distinct small observations a packet than this.
     observations: int = Field(default=32, ge=0)
     # CBOR observations larger than this many bytes are checked every time; with observations, it bounds the memory (2 MiB by default).
@@ -162,7 +152,6 @@ class StateCaches:
     def __init__(self, config: StateCacheConfig | None = None) -> None:
         sizes = config or StateCacheConfig()
         self.path = lru_cache(maxsize=sizes.entity_paths)(_path)
-        self.naming = lru_cache(maxsize=sizes.namings)(_naming)
         self.observations = RememberedObservations(sizes.observations, sizes.observation_bytes)
 
 
@@ -198,25 +187,6 @@ def body_names(state: WorldState) -> list[str]:
 def joint_names(state: WorldState) -> list[str]:
     """The path of each joint row, in order."""
     return _named(joint_ids(state), entity_paths(state))
-
-
-def naming(
-    paths: tuple[str, ...], caches: StateCaches | None = None
-) -> tuple[dict[str, int], tuple[CborObservation, ...]]:
-    """A producer's ids for ``paths`` (1, 2, ... in order) and the "path" observations naming them."""
-    return _naming(paths) if caches is None else caches.naming(paths)
-
-
-def _naming(paths: tuple[str, ...]) -> tuple[dict[str, int], tuple[CborObservation, ...]]:
-    ids = {path: entity for entity, path in enumerate(paths, start=WORLD_ID + 1)}
-    if len(ids) != len(paths):
-        raise ValueError("duplicate entity path")
-    return ids, tuple(_path_row(entity, path) for path, entity in ids.items())
-
-
-def _path_row(entity: int, path: str) -> CborObservation:
-    raw = cbor2.dumps(path)
-    return CborObservation(entity_id=entity, key=PATH, value=raw, value_length=len(raw))
 
 
 def validate_state(state: WorldState, caches: StateCaches | None = None) -> None:
@@ -273,85 +243,6 @@ def world_state(
         joints=Records[JointState](records(JOINT_DTYPE, joint_entities, joints), JointState),
         cbor_observations_length=len(properties),
         cbor_observations=properties,
-    )
-
-
-def named_world_state(
-    latest: WorldState,
-    bodies: Sequence[str],
-    body_values: Rows,
-    joints: Sequence[str] = (),
-    joint_values: Rows | None = None,
-    properties: Iterable[NamedCbor] = (),
-    *,
-    entities: Sequence[str] | None = None,
-    caches: StateCaches | None = None,
-) -> WorldState:
-    """A complete packet stamped as ``latest``, its rows and properties given by path ("world" for the world); the ids are a producer's for ``entities`` (default: the bodies, then the joints)."""
-    ids, paths = naming(tuple((*bodies, *joints) if entities is None else entities), caches)
-    ids = {WORLD_PATH: WORLD_ID, **ids}
-    try:
-        rows = [
-            CborObservation(
-                entity_id=ids[prop.entity_id],
-                key=prop.key,
-                value_length=prop.value_length,
-                value=prop.value,
-            )
-            for prop in properties
-        ]
-        return world_state(
-            latest,
-            [ids[body] for body in bodies],
-            body_values,
-            [ids[joint] for joint in joints],
-            np.zeros((0, JOINT_WIDTH)) if joint_values is None else joint_values,
-            [*paths, *rows],
-        )
-    except KeyError as exc:
-        raise ValueError(f"not one of the producer's entities: {exc.args[0]}") from exc
-
-
-def changes_from(previous: WorldState | None, current: WorldState) -> WorldState:
-    """Diff complete samples exactly, including acceleration-only and effort-only changes."""
-    if current.incremental or (previous is not None and previous.incremental):
-        raise ValueError("changes require complete inputs")
-    bodies_now, joints_now = body_ids(current), joint_ids(current)
-    if (
-        previous is None
-        # Sims are namespaced by topic, so two sims never share one model_revision.
-        or previous.model_revision != current.model_revision
-        or body_ids(previous) != bodies_now
-        or joint_ids(previous) != joints_now
-        or [(prop.entity_id, prop.key) for prop in previous.cbor_observations]
-        != [(prop.entity_id, prop.key) for prop in current.cbor_observations]
-        or previous.sequence >= current.sequence
-    ):
-        return current
-    bodies = body_rows(current)
-    joints = joint_rows(current)
-    changed_bodies = np.flatnonzero(np.any(body_rows(previous) != bodies, axis=1))
-    changed_joints = np.flatnonzero(np.any(joint_rows(previous) != joints, axis=1))
-    # By encoded bytes, as a contact reading repeats over physics steps: no decoding, no precision lost.
-    properties = [
-        new
-        for old, new in zip(previous.cbor_observations, current.cbor_observations, strict=True)
-        if old.value != new.value
-    ]
-    if (
-        changed_bodies.size == len(bodies)
-        and changed_joints.size == len(joints)
-        and len(properties) == len(current.cbor_observations)
-    ):
-        return current
-    return world_state(
-        current,
-        [bodies_now[row] for row in changed_bodies],
-        bodies[changed_bodies],
-        [joints_now[row] for row in changed_joints],
-        joints[changed_joints],
-        properties,
-        base=previous.sequence,
     )
 
 
