@@ -27,7 +27,6 @@ from dimos.core.core import rpc
 from dimos.core.stream import In, Out
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.sim2.description import sensor_model
@@ -36,6 +35,7 @@ from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.projection import public_measurement
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.sampling import Acquisition, same_acquisition
+from dimos.sim2.state import wall_time_ns
 
 
 @dataclass(frozen=True, config=ConfigDict(extra="forbid"))
@@ -76,7 +76,7 @@ class SimImuModule(SimHardwareModule):
         self._sampling = Acquisition(self.config.sensor.hz)
         self._publication_rate = PublicationRate(self, "imu", self.config.sensor.hz)
         self._last: Imu | None = None
-        self._last_header: SampleHeader | None = None
+        self._last_sample: WorldState | None = None
         self._gravity_world: NDArray[np.float64] | None = None
         c = self.config.sensor
         if (
@@ -97,9 +97,9 @@ class SimImuModule(SimHardwareModule):
         c = replace(self.config.sensor, frame_id=self.tf_frames[self.config.sensor.frame_id])
         if self._gravity_world is None:
             raise ValueError("IMU must be built before acquisition")
-        if self._last is not None and same_acquisition(truth.header, self._last_header):
+        if self._last is not None and same_acquisition(truth, self._last_sample):
             return self._last
-        if not self._sampling.due(truth.header):
+        if not self._sampling.due(truth):
             return None
         self._entities.learn(truth)
         frame = self._entities.by_path.get(c.frame_id)
@@ -113,7 +113,7 @@ class SimImuModule(SimHardwareModule):
         gyro = rotation.T @ [omega.x, omega.y, omega.z]
         a = body.acceleration.linear
         accel = rotation.T @ (np.array([a.x, a.y, a.z]) - self._gravity_world)
-        rng = np.random.default_rng([c.seed, truth.header.sequence, truth.header.time_ns])
+        rng = np.random.default_rng([c.seed, truth.sequence, wall_time_ns(truth)])
         gyro += np.asarray(c.gyro_bias) + rng.normal(0, c.gyro_std, 3)
         accel += np.asarray(c.accel_bias) + rng.normal(0, c.accel_std, 3)
         sample = Imu(
@@ -124,10 +124,10 @@ class SimImuModule(SimHardwareModule):
             orientation_covariance=([-1.0] + [0.0] * 8) if c.orientation == "none" else [0.0] * 9,
             angular_velocity_covariance=(np.eye(3) * c.gyro_std**2).ravel().tolist(),
             linear_acceleration_covariance=(np.eye(3) * c.accel_std**2).ravel().tolist(),
-            ts=truth.header.time_ns / 1e9,
+            ts=wall_time_ns(truth) / 1e9,
         )
         self._last = sample
-        self._last_header = truth.header
+        self._last_sample = truth
         return self._last
 
     async def handle_observations(self, truth: WorldState) -> None:

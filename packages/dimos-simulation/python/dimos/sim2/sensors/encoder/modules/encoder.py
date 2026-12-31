@@ -21,13 +21,12 @@ import numpy as np
 
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.sim2.projection import public_measurement
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.sampling import Acquisition, same_acquisition
-from dimos.sim2.state import EntityIds
+from dimos.sim2.state import EntityIds, wall_time_ns
 
 
 @dataclass(frozen=True)
@@ -59,7 +58,7 @@ class SimJointEncoderModule(Module):
         self._entities = EntityIds()
         self._publication_rate = PublicationRate(self, "joint_state", c.hz)
         self._last: JointState | None = None
-        self._last_header: SampleHeader | None = None
+        self._last_sample: WorldState | None = None
         if (
             (c.joints is not None and (not c.joints or len(set(c.joints)) != len(c.joints)))
             or not np.isfinite((c.offset, c.resolution, c.noise_std)).all()
@@ -69,9 +68,9 @@ class SimJointEncoderModule(Module):
 
     def measure(self, truth: WorldState) -> JointState | None:
         c = self.config.sensor
-        if self._last is not None and same_acquisition(truth.header, self._last_header):
+        if self._last is not None and same_acquisition(truth, self._last_sample):
             return self._last
-        if not self._sampling.due(truth.header):
+        if not self._sampling.due(truth):
             return None
         self._entities.learn(truth)
         if c.joints is None:
@@ -83,9 +82,7 @@ class SimJointEncoderModule(Module):
             joints = [by_id[self._entities.by_path[name]] for name in names]
         position = np.array([j.position for j in joints]) + c.offset
         # Give encoders a distinct stream from the IMU at the same seed and tick.
-        seed = np.random.SeedSequence(
-            [c.seed, truth.header.sequence, truth.header.time_ns], spawn_key=(1,)
-        )
+        seed = np.random.SeedSequence([c.seed, truth.sequence, wall_time_ns(truth)], spawn_key=(1,))
         rng = np.random.default_rng(seed)
         position += rng.normal(0, c.noise_std, len(joints))
         if c.resolution:
@@ -96,10 +93,10 @@ class SimJointEncoderModule(Module):
             position=position.tolist(),
             velocity=[j.velocity for j in joints],
             effort=[],
-            ts=truth.header.time_ns / 1e9,
+            ts=wall_time_ns(truth) / 1e9,
         )
         self._last = sample
-        self._last_header = truth.header
+        self._last_sample = truth
         return self._last
 
     async def handle_observations(self, truth: WorldState) -> None:

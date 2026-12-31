@@ -20,7 +20,7 @@ from dimos.msgs.raw.sensor_msgs.JointState import JointState as WireJointState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.sim2.sensors.encoder.modules.encoder import EncoderConfig, SimJointEncoderModule
-from dimos.sim2.state import entity_paths
+from dimos.sim2.state import entity_paths, wall_time_ns
 
 pytestmark = pytest.mark.self_hosted  # Joint truth is acquired from a real USD physics scene.
 
@@ -101,9 +101,7 @@ def test_encoder_noise_is_independent_of_the_imu_stream(poses):
     try:
         truth = poses()
         sample = encoder.measure(truth)
-        gyro_noise = np.random.default_rng(
-            [0, truth.header.sequence, truth.header.time_ns]
-        ).normal()
+        gyro_noise = np.random.default_rng([0, truth.sequence, wall_time_ns(truth)]).normal()
         assert sample.position[0] - truth.joints[0].position != pytest.approx(gyro_noise)
     finally:
         encoder.dispose()

@@ -1,12 +1,12 @@
 package world_msgs;
 
-// Ground truth at one instant. Entity IDs are stable for a given source_id and model_revision.
+// Ground truth at one instant. Entity IDs are stable for a given model_revision.
 struct WorldState {
-    // Unix time when the state was measured
+    // Unix time when the state was measured; also its sim time, as the sim runs on wall time
     std_msgs.Time timestamp;
-    // time_ns is the simulation time of the same measurement
-    SampleHeader header;
-    // First 8 bytes of the SHA-256 of the producer's scene text, as a big-endian signed int64
+    // Counts the states sent on this topic
+    int64_t sequence;
+    // First 8 bytes of the SHA-256 of the scene's text, as a big-endian signed int64
     int64_t model_revision;
     // True for a delta, false for a complete snapshot
     boolean incremental;
