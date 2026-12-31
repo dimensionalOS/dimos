@@ -20,6 +20,8 @@ AIRY_IMU_HZ = 200.0
 YESENSE_HZ = 200.0
 # MuJoCo refuses a mesh of fewer points.
 MESH_MIN_POINTS = 4
+# The files SQLite keeps beside a database, named by appending these to its path.
+SQLITE_SIDECARS = ("-wal", "-shm", "-journal")
 
 # The largest denominator a video frame rate is given with: rates are whole or NTSC-style n/1001 (29.97 = 30000/1001).
 VIDEO_RATE_DENOMINATOR = 1001
