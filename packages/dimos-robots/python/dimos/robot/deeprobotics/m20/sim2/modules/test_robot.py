@@ -24,7 +24,6 @@ from dimos.hardware.hardware_module import hardware_frame_ids
 from dimos.robot.deeprobotics.m20 import constants
 from dimos.robot.deeprobotics.m20.sim2.modules.robot import (
     CAMERA_OPTICAL,
-    M20_LOOK,
     M20_MOUNTS,
     M20Body,
     M20BodyConfig,
@@ -40,6 +39,9 @@ from dimos.utils.usd_utils.pxr import load_pxr, open_stage
 # Read off the field, not a built config: building one makes its USD, at collection.
 SETTLE_M = M20BodyConfig.model_fields["settle_m"].default
 STAND_HEIGHT = M20_STAND_HEIGHT + SETTLE_M
+
+# The material the textured look adds (visuals.usda in the archive).
+M20_LOOK = "M20Look"
 
 
 def test_the_body_stands_with_a_mount_per_device():

@@ -34,7 +34,7 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.deeprobotics.m20.sim2.constants import AIRY_IMU_HZ
-from dimos.sim2.constants import NS_PER_SECOND
+from dimos.sim2.constants import NS_PER_SECOND, ORIENTATION_NOT_PROVIDED
 from dimos.sim2.description import sensor_gravity
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
@@ -138,6 +138,6 @@ class M20AirySim(SimLidarDevice):
             orientation=Quaternion(0.0, 0.0, 0.0, 1.0),
             frame_id=frame,
             # The Airy's IMU has no attitude estimate.
-            orientation_covariance=[-1.0] + [0.0] * 8,
+            orientation_covariance=[ORIENTATION_NOT_PROVIDED] + [0.0] * (len(gyro) ** 2 - 1),
             ts=measured_ns(truth) / NS_PER_SECOND,
         )

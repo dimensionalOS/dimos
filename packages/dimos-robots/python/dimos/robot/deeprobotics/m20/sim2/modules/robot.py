@@ -40,8 +40,6 @@ from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 # The real M20's USD, which its controller serves.
 M20_USD = Path(str(files("dimos.robot.deeprobotics.m20") / "assets" / "m20.usda"))
-# The material its textured look adds (visuals.usda in the archive).
-M20_LOOK = "M20Look"
 # Its top prim and body link (the controller's base_link).
 M20_TOP = "M20"
 M20_BODY = f"{M20_TOP}/{constants.BASE_FRAME}"
