@@ -17,3 +17,4 @@
 pub mod acquisition;
 pub mod encoder;
 pub mod pose;
+pub mod render;

@@ -3539,6 +3539,7 @@ dependencies = [
  "dimos-sim2-world",
  "ffmpeg-next",
  "serde",
+ "serde_json",
  "tokio",
  "tracing",
  "usdcam",

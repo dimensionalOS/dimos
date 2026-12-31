@@ -14,7 +14,6 @@
 
 //! `sim2_camera`: one camera's sim2 twin as a native module, WorldState in and H.264 out, drawn with `usdcam` directly in-process (no PyO3, one camera per process).
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use dimos_module::lcm_msgs::foxglove_msgs::CompressedVideo;
@@ -24,13 +23,10 @@ use dimos_module::lcm_msgs::world_msgs::WorldState;
 use dimos_module::{native_config, run_with_transport, Input, Module, Output};
 use dimos_sim2_camera::acquisition::Acquisition;
 use dimos_sim2_camera::encoder::{Frame as EncFrame, H264Settings, H264Stream};
-use dimos_sim2_camera::pose::{
-    eye_and_optical_axes, homogeneous, quaternion_to_matrix, view_pose, Mount,
-};
+use dimos_sim2_camera::pose::Mount;
+use dimos_sim2_camera::render::{self, CameraSetup};
 use dimos_sim2_world::WorldMirror;
-use usdcam::glam::{Mat3, Vec3};
-use usdcam::render::Renderer;
-use usdcam::{Agx, DistortionModel, Lens, Look, Pinhole, Style};
+use usdcam::{DistortionModel, Lens, Pinhole};
 
 // Nanoseconds per second: the unit every WorldState and message stamp here uses.
 const NS_PER_SECOND: i64 = 1_000_000_000;
@@ -59,6 +55,10 @@ struct Config {
     mount_offset: [f64; 16],
     /// usdcam's cache cap, GB; 0 keeps usdcam's own default: raise it for a cache that keeps getting evicted and rebuilt.
     cache_max_gb: f64,
+    /// ROS's CameraInfo name for this lens's distortion ("plumb_bob" or "equidistant"/fisheye); unknown names draw a plain pinhole.
+    distortion_model: String,
+    /// This lens's distortion coefficients, in `distortion_model`'s order; empty draws a plain pinhole.
+    distortion: Vec<f64>,
     /// Forces one H.264 encoder by name; empty tries NVENC, then VideoToolbox, then libx264, whichever opens first.
     h264_encoder: String,
     /// 0 scales the real Rockchip encoder's bitrate to this stream's size and rate.
@@ -125,24 +125,6 @@ fn mount_of(config: &Config) -> Mount {
         body: (config.mount_body >= 0).then_some(config.mount_body as usize),
         offset: mount_offset_matrix(&config.mount_offset),
     }
-}
-
-/// Every moving body's world pose in `bodies`' order; `None` if WorldState does not yet name one of them.
-fn body_poses(state: &WorldState, bodies: &[String]) -> Option<Vec<[[f64; 4]; 4]>> {
-    bodies
-        .iter()
-        .map(|path| {
-            dimos_sim2_world::body_pose(state, path)
-                .ok()
-                .flatten()
-                .map(|row| {
-                    homogeneous(
-                        quaternion_to_matrix([row[3], row[4], row[5], row[6]]),
-                        [row[0], row[1], row[2]],
-                    )
-                })
-        })
-        .collect()
 }
 
 impl Sim2Camera {
@@ -238,6 +220,8 @@ fn clone_config(config: &Config) -> Config {
         mount_body: config.mount_body,
         mount_offset: config.mount_offset,
         cache_max_gb: config.cache_max_gb,
+        distortion_model: config.distortion_model.clone(),
+        distortion: config.distortion.clone(),
         h264_encoder: config.h264_encoder.clone(),
         h264_bitrate_bps: config.h264_bitrate_bps,
         h264_gop: config.h264_gop,
@@ -257,30 +241,12 @@ fn render_worker(
     results: tokio::sync::mpsc::Sender<Produced>,
 ) -> Result<(), String> {
     ffmpeg_next::init().map_err(|e| e.to_string())?;
-    let hidden: std::collections::BTreeSet<usize> =
-        config.hidden.iter().map(|&i| i as usize).collect();
-    let moving: std::collections::BTreeSet<usize> = (0..config.bodies.len()).collect();
-    let body_of = |path: &str| {
-        config
-            .bodies
-            .iter()
-            .position(|known| known == path)
-            .map(|index| (index, true))
+    let setup = CameraSetup {
+        usd: config.usd.clone(),
+        bodies: config.bodies.clone(),
+        hidden: config.hidden.iter().map(|&i| i as usize).collect(),
+        cache_max_gb: config.cache_max_gb,
     };
-    if config.cache_max_gb > 0.0 {
-        std::env::set_var("USDCAM_CACHE_MAX_GB", config.cache_max_gb.to_string());
-    }
-    let look = Look::default();
-    let style = Style::default();
-    let scene = usdcam::cache::load(
-        &config.usd,
-        &body_of,
-        &config.bodies.join("\n"),
-        look.textures,
-        look.sun_strength,
-        &style,
-    )
-    .map_err(|e| format!("usdcam scene load: {e}"))?;
     let lens = Lens {
         pinhole: Pinhole {
             width: config.width as u32,
@@ -290,14 +256,10 @@ fn render_worker(
             cx: config.cx as f32,
             cy: config.cy as f32,
         },
-        // Plain zeros: draws the pinhole of the camera's intrinsics, matching Python's draws_distortion=False default.
-        distortion: vec![0.0; 5],
-        model: DistortionModel::Standard,
+        distortion: config.distortion.clone(),
+        model: DistortionModel::from_ros(&config.distortion_model),
     };
-    let agx = Agx::builtin();
-    let options = look.options(&scene, lens.pinhole, &style);
-    let mut renderer = Renderer::new(&scene, &moving, &hidden, &agx, options)
-        .map_err(|e| format!("usdcam renderer: {e}"))?;
+    let mut renderer = render::load(&setup, &lens)?;
     let mount = mount_of(&config);
     let settings = H264Settings {
         encoder: config.h264_encoder.clone(),
@@ -320,40 +282,12 @@ fn render_worker(
         else {
             continue;
         };
-        let Some(poses) = body_poses(&state, &config.bodies) else {
+        let Some(poses) = render::body_poses(&state, &config.bodies) else {
             continue; // a body WorldState does not yet name: wait for a complete sample.
         };
-        let Some(view) = view_pose(&mount, &poses) else {
-            continue;
-        };
-        let (eye, axes) = eye_and_optical_axes(&view);
-        let optical = Mat3::from_cols(
-            Vec3::from(axes[0]),
-            Vec3::from(axes[1]),
-            Vec3::from(axes[2]),
-        );
-        let body_transforms: HashMap<usize, usdcam::glam::Mat4> = poses
-            .iter()
-            .enumerate()
-            .map(|(index, pose)| {
-                let rotation = usdcam::glam::Quat::from_mat3(&row_major_to_mat3(pose));
-                let position = Vec3::new(pose[0][3] as f32, pose[1][3] as f32, pose[2][3] as f32);
-                (
-                    index,
-                    usdcam::glam::Mat4::from_rotation_translation(rotation, position),
-                )
-            })
-            .collect();
-        Renderer::render_all_into(
-            &mut [&mut renderer],
-            &[(Vec3::from(eye), optical)],
-            &body_transforms,
-            std::slice::from_mut(&mut image),
-        )
-        .map_err(|e| format!("usdcam draw: {e}"))?;
-        renderer
-            .flush_into(&mut image)
-            .map_err(|e| format!("usdcam flush: {e}"))?;
+        if !render::render_rgb(&mut renderer, &mount, &poses, &mut image)? {
+            continue; // the mount names a body body_poses does not have.
+        }
         let stamp_ns = dimos_sim2_world::measured_ns(&state);
         let frame = EncFrame {
             rgb: &image,
@@ -386,8 +320,12 @@ fn render_worker(
             },
             height: config.height as i32,
             width: config.width as i32,
-            distortion_model: "plumb_bob".into(),
-            D: vec![0.0; 5],
+            distortion_model: if config.distortion_model.is_empty() {
+                "plumb_bob".into()
+            } else {
+                config.distortion_model.clone()
+            },
+            D: config.distortion.clone(),
             K: [
                 config.fx, 0.0, config.cx, 0.0, config.fy, config.cy, 0.0, 0.0, 1.0,
             ],
@@ -404,14 +342,6 @@ fn render_worker(
         }
     }
     Ok(())
-}
-
-fn row_major_to_mat3(pose: &[[f64; 4]; 4]) -> usdcam::glam::Mat3 {
-    usdcam::glam::Mat3::from_cols(
-        Vec3::new(pose[0][0] as f32, pose[1][0] as f32, pose[2][0] as f32),
-        Vec3::new(pose[0][1] as f32, pose[1][1] as f32, pose[2][1] as f32),
-        Vec3::new(pose[0][2] as f32, pose[1][2] as f32, pose[2][2] as f32),
-    )
 }
 
 fn nanos_to_time(ns: i64) -> dimos_module::lcm_msgs::std_msgs::Time {

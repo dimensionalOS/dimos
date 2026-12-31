@@ -1,0 +1,53 @@
+{
+  "frame_id": "test_camera_optical",
+  "width": 64,
+  "height": 48,
+  "fx": 50.0,
+  "fy": 50.0,
+  "cx": 32.0,
+  "cy": 24.0,
+  "bodies": [
+    "world/world/door_mount",
+    "world/world/door_mount/door/base",
+    "world/world/door_mount/door/base/panel",
+    "world/world/door_mount/door/base/panel/imu",
+    "world/world/box_mount",
+    "world/world/box_mount/box/box",
+    "world/world/right_mount",
+    "world/world/right_mount/cartesian_pusher/base_link",
+    "world/world/right_mount/cartesian_pusher/base_link/carriage",
+    "world/world/right_mount/cartesian_pusher/base_link/carriage/tool",
+    "world/world/right_mount/cartesian_pusher/base_link/carriage/tool/camera",
+    "world/world/right_mount/cartesian_pusher/base_link/carriage/tool/lidar",
+    "world/world/right_mount/cartesian_pusher/base_link/carriage/tool/imu",
+    "world/world/left_mount",
+    "world/world/left_mount/cartesian_pusher/base_link",
+    "world/world/left_mount/cartesian_pusher/base_link/carriage",
+    "world/world/left_mount/cartesian_pusher/base_link/carriage/tool",
+    "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/camera",
+    "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/lidar",
+    "world/world/left_mount/cartesian_pusher/base_link/carriage/tool/imu"
+  ],
+  "hidden": [
+    10
+  ],
+  "mount_body": 10,
+  "mount_offset": [
+    1.0,
+    0.0,
+    4.930380657631324e-32,
+    7.7715611723761e-17,
+    0.0,
+    -1.0,
+    -4.70405409072959e-16,
+    -1.8388068845354155e-16,
+    0.0,
+    3.5668270762265147e-16,
+    -0.9999999999999999,
+    2.220446049250313e-16,
+    0.0,
+    0.0,
+    0.0,
+    1.0
+  ]
+}
