@@ -45,6 +45,8 @@ ANGULAR_ACCELERATION = slice(16, 19)
 WORLD_ID = 0
 # The path a producer gives the world itself, also the root tf frame its bodies are placed in.
 WORLD_PATH = "world"
+# ROS's mark for an IMU with no orientation estimate: the orientation covariance's first element.
+ORIENTATION_NOT_PROVIDED = -1.0
 # Earth's standard gravity in world axes (z up), m/s².
 STANDARD_GRAVITY = (0.0, 0.0, -9.81)
 # The density UsdPhysics gives a rigid body that authors no mass, kg/m³.
