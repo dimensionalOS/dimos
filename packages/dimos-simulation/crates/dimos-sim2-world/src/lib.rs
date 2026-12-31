@@ -12,14 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A Rust port of `dimos.sim2.state` (packages/dimos-simulation/python/dimos/sim2/state.py):
-//! one state format for independent acquisitions and bandwidth-limited readers.
-//!
-//! A sensor that subscribes to the full `observations` stream never needs this crate. A
-//! reader of the smaller `changes` stream keeps a [`WorldMirror`], which folds that ordered
-//! subscription into the latest complete [`WorldState`]. Entities are the ids a producer
-//! assigns (0 is the world); every complete packet names each one with a "path"
-//! `CborObservation`, which the mirror keeps across change packets.
+//! A Rust port of dimos.sim2.state: a reader of the bandwidth-limited changes stream keeps a WorldMirror, folding it into the latest complete WorldState.
 
 use std::collections::BTreeMap;
 use std::io::Cursor;
@@ -28,8 +21,7 @@ use dimos_module::lcm_msgs::geometry_msgs::{Accel, Point, Pose, Quaternion, Twis
 use dimos_module::lcm_msgs::std_msgs::Time;
 use dimos_module::lcm_msgs::world_msgs::{BodyState, CborObservation, JointState, WorldState};
 
-/// A body row: position, xyzw orientation, then linear and angular velocity and
-/// acceleration in world axes (packages/dimos-simulation/python/dimos/sim2/constants.py's layout).
+/// A body row: position, xyzw orientation, then linear/angular velocity and acceleration, world axes.
 pub type BodyRow = [f64; BODY_WIDTH];
 /// A joint row: position, velocity, effort.
 pub type JointRow = [f64; JOINT_WIDTH];
@@ -47,8 +39,7 @@ const NS_PER_SECOND: i64 = 1_000_000_000;
 /// How far an orientation quaternion's length may be from 1: 16 float32 rounding steps.
 const UNIT_QUATERNION_TOLERANCE: f64 = 16.0 * f32::EPSILON as f64;
 
-/// A CBOR property or command addressed by entity path ("world" for the world), as
-/// [`named_world_state`] takes it (dimos.sim2.cbor.NamedCbor).
+/// A CBOR property addressed by entity path ("world" for the world), as named_world_state takes it.
 pub struct NamedCbor {
     pub entity_path: String,
     pub key: String,
@@ -223,8 +214,7 @@ pub fn joint_names(state: &WorldState) -> Result<Vec<String>, String> {
     named(&joint_ids(state), &entity_paths(state)?)
 }
 
-/// A rigid body's pose (x, y, z, qx, qy, qz, qw) by its tf path, for a sensor that casts
-/// rays or draws pixels from it (shared by the lidar and camera NativeModules).
+/// A rigid body's pose (x, y, z, qx, qy, qz, qw) by its tf path, shared by the lidar and camera NativeModules.
 pub fn body_pose(state: &WorldState, path: &str) -> Result<Option<[f64; 7]>, String> {
     let names = body_names(state)?;
     let rows = body_rows(state);
@@ -237,8 +227,7 @@ pub fn body_pose(state: &WorldState, path: &str) -> Result<Option<[f64; 7]>, Str
 /// Each named entity's path and the producer's id for it, in first-seen order.
 pub type NamedIds = Vec<(String, i64)>;
 
-/// A producer's ids for `paths` (1, 2, ... in order, last occurrence of a duplicate wins,
-/// as a python dict's assignment would) and the "path" observations naming them.
+/// A producer's ids for `paths` (1, 2, ... in order) and the "path" observations naming them.
 pub fn naming(paths: &[String]) -> Result<(NamedIds, Vec<CborObservation>), String> {
     let mut ids: Vec<(String, i64)> = Vec::new();
     let mut index: BTreeMap<String, usize> = BTreeMap::new();
@@ -296,8 +285,7 @@ pub fn world_state(
     }
 }
 
-/// A complete packet stamped as `latest`, its rows and properties given by path ("world" for
-/// the world); the ids are a producer's for `entities` (default: the bodies, then the joints).
+/// A complete packet stamped as `latest`, its rows and properties given by path ("world" for the world).
 pub fn named_world_state(
     latest: &WorldState,
     bodies: &[&str],
@@ -515,12 +503,7 @@ fn replace_rows<const N: usize>(
     Ok(result)
 }
 
-/// Fold one ordered changes subscription. Only complete current state is exposed.
-///
-/// A gap invalidates the baseline even when all row ids are known. With no snapshot
-/// callback, or on a failed recovery, wait for a compatible full packet. Duplicates and
-/// messages overtaken by a snapshot produce no acquisition. A restarted simulator numbers
-/// its packets again: call [`WorldMirror::restart`] when its run starts.
+/// Folds one ordered changes subscription into the latest complete state; a gap drops the baseline until a full packet or snapshot recovers it.
 pub struct WorldMirror {
     snapshot: Option<Box<dyn Fn() -> WorldState + Send>>,
     pub current: Option<WorldState>,

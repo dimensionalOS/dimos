@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A port of packages/dimos-simulation/python/dimos/sim2/test_state.py: loss and layout
-//! changes on the real generated wire representation, exercised through WorldMirror.
+//! A port of sim2/test_state.py: loss and layout changes on the real wire representation, exercised through WorldMirror.
 
 use dimos_module::lcm_msgs::world_msgs::{CborObservation, WorldState};
 use dimos_sim2_world::{
