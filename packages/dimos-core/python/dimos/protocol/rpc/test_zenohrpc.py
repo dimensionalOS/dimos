@@ -15,9 +15,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
 import threading
+from typing import Any
 
 import pytest
 
@@ -147,3 +149,161 @@ def _check_existing_client() -> None:
         cleanup.callback(beta_client.stop)
         with pytest.raises(TimeoutError):
             beta_client.call_sync("Coordinator/ping", ([], {}), rpc_timeout=0.2)
+
+
+def test_serve_rpc_unsubscribe_is_idempotent(session_pool: ZenohSessionPool) -> None:
+    rpc = ZenohRPC(session_pool=session_pool, domain="unsub-idempotent")
+    rpc.start()
+    try:
+        unsub = rpc.serve_rpc(lambda: "ok", "Demo/ping")
+        unsub()
+        unsub()
+        assert rpc._queryables == []
+    finally:
+        rpc.stop()
+
+
+def test_serve_rpc_unsubscribe_after_stop_is_noop(session_pool: ZenohSessionPool) -> None:
+    rpc = ZenohRPC(session_pool=session_pool, domain="unsub-after-stop")
+    rpc.start()
+    unsub = rpc.serve_rpc(lambda: "ok", "Demo/ping")
+    rpc.stop()
+    unsub()
+    assert rpc._queryables == []
+
+
+def test_serve_rpc_concurrent_unsubscribe(session_pool: ZenohSessionPool) -> None:
+    rpc = ZenohRPC(session_pool=session_pool, domain="unsub-concurrent")
+    rpc.start()
+    try:
+        unsub = rpc.serve_rpc(lambda: "ok", "Demo/ping")
+        n_threads = 8
+        barrier = threading.Barrier(n_threads, timeout=5.0)
+
+        def race() -> None:
+            barrier.wait()
+            unsub()
+
+        submitted = False
+        with ThreadPoolExecutor(max_workers=n_threads) as pool:
+            try:
+                futures = [pool.submit(race) for _ in range(n_threads)]
+                submitted = True
+            finally:
+                if not submitted:
+                    barrier.abort()
+            for future in futures:
+                future.result(timeout=5.0)
+
+        assert rpc._queryables == []
+    finally:
+        rpc.stop()
+
+
+def test_serve_rpc_after_stop_does_not_leak_queryable(session_pool: ZenohSessionPool) -> None:
+    server = ZenohRPC(session_pool=session_pool, domain="serve-after-stop")
+    client = ZenohRPC(session_pool=session_pool, domain="serve-after-stop")
+    server.start()
+    client.start()
+    try:
+        server.stop()
+        unsub = server.serve_rpc(lambda: "leaked", "Demo/ping")
+        assert server._queryables == []
+        unsub()
+
+        with pytest.raises(TimeoutError):
+            client.call_sync("Demo/ping", ([], {}), rpc_timeout=0.2)
+    finally:
+        client.stop()
+
+
+def test_serve_rpc_racing_with_stop_undeclares_queryable(
+    session_pool: ZenohSessionPool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = ZenohRPC(session_pool=session_pool, domain="serve-stop-race")
+    client = ZenohRPC(session_pool=session_pool, domain="serve-stop-race")
+    server.start()
+    client.start()
+    try:
+        real_session = server.session
+
+        class RacingSession:
+            def declare_queryable(self, *args: Any, **kwargs: Any) -> Any:
+                queryable = real_session.declare_queryable(*args, **kwargs)
+                server.stop()
+                return queryable
+
+        monkeypatch.setattr(server, "_session", RacingSession())
+        unsub = server.serve_rpc(lambda: "raced", "Demo/ping")
+        assert server._queryables == []
+        unsub()
+
+        with pytest.raises(TimeoutError):
+            client.call_sync("Demo/ping", ([], {}), rpc_timeout=0.2)
+    finally:
+        server.stop()
+        client.stop()
+
+
+def test_serve_rpc_racing_with_stop_and_restart_undeclares_stale_queryable(
+    session_pool: ZenohSessionPool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = ZenohRPC(session_pool=session_pool, domain="serve-restart-race")
+    client = ZenohRPC(session_pool=session_pool, domain="serve-restart-race")
+    server.start()
+    client.start()
+    try:
+        real_session = server.session
+
+        class RestartingSession:
+            def declare_queryable(self, *args: Any, **kwargs: Any) -> Any:
+                queryable = real_session.declare_queryable(*args, **kwargs)
+                server.stop()
+                server.start()
+                return queryable
+
+        monkeypatch.setattr(server, "_session", RestartingSession())
+        stale_unsub = server.serve_rpc(lambda: "stale", "Demo/ping")
+        assert server._queryables == []
+        stale_unsub()
+
+        fresh_unsub = server.serve_rpc(lambda: "fresh", "Demo/ping")
+        try:
+            result, call_unsub = client.call_sync("Demo/ping", ([], {}), rpc_timeout=2.0)
+            call_unsub()
+            assert result == "fresh"
+        finally:
+            fresh_unsub()
+    finally:
+        server.stop()
+        client.stop()
+
+
+def test_on_query_drops_query_when_stopping(
+    session_pool: ZenohSessionPool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = ZenohRPC(session_pool=session_pool, domain="drop-when-stopping")
+    server.start()
+    captured: list[object] = []
+    real_session = server.session
+
+    class CapturingSession:
+        def declare_queryable(self, key: str, callback: Any, **kwargs: Any) -> Any:
+            captured.append(callback)
+            return real_session.declare_queryable(key, callback, **kwargs)
+
+    monkeypatch.setattr(server, "_session", CapturingSession())
+    server.serve_rpc(lambda: "ok", "Demo/ping")
+    server.stop()
+
+    dropped = False
+
+    class FakeQuery:
+        def drop(self) -> None:
+            nonlocal dropped
+            dropped = True
+
+    on_query = captured[0]
+    assert callable(on_query)
+    on_query(FakeQuery())
+    assert dropped is True
