@@ -14,6 +14,10 @@
 
 { pkgs, ... }:
 {
+  tests = {
+    # It renders with usdcam on a GPU, which the build sandbox has none of; cargo test still runs it.
+    skip = [ "the_native_frame_matches_the_python_renderers_frame_for_a_static_world_state" ];
+  };
   crateOverrides = {
     # usdcam's ISPC-compiled intel_tex_2 needs libstdc++, which Rust's Linux link omits unless asked (macOS links libc++).
     dimos-sim2-camera =
