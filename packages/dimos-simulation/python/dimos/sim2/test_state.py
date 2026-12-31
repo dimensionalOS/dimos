@@ -26,7 +26,6 @@ from dimos.sim2.state import (
     body_names,
     body_rows,
     changes_from,
-    hashed_id,
     joint_ids,
     joint_names,
     joint_rows,
@@ -44,7 +43,7 @@ def frame(sequence: int, x: float = 0, *, acceleration: float = 0, effort: float
     template = WorldState(
         sequence=sequence,
         timestamp=unix_time(1_750_000_000_000_000_001 + sequence),
-        model_revision=hashed_id("kitchen"),
+        model_revision=1,
     )
     return named_world_state(
         template,
@@ -145,7 +144,7 @@ def test_incompatible_layout_or_model_revision_forces_a_complete_frame() -> None
     second = with_body_ids(second, body_ids(second)[::-1])
     assert not changes_from(first, second).incremental
     second = frame(7)
-    second.model_revision = hashed_id("table")
+    second.model_revision = 2
     assert not changes_from(first, second).incremental
 
 
