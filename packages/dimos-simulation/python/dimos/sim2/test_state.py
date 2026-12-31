@@ -271,3 +271,35 @@ def test_a_complete_packet_without_a_rows_path_is_rejected() -> None:
     sample.cbor_observations_length = len(sample.cbor_observations)
     with pytest.raises(ValueError, match="path"):
         WorldMirror().apply(sample)
+
+
+def test_generated_rows_read_the_same_as_wire_rows() -> None:
+    sample = frame(4, 0.5, acceleration=2, effort=3)
+    built = WorldState(
+        timestamp=sample.timestamp,
+        sequence=sample.sequence,
+        model_revision=1,
+        bodies_length=2,
+        bodies=list(sample.bodies),
+        joints_length=1,
+        joints=list(sample.joints),
+        cbor_observations_length=len(sample.cbor_observations),
+        cbor_observations=sample.cbor_observations,
+    )
+    assert body_ids(built) == [TIN, CART] and joint_ids(built) == [JOINT]
+    np.testing.assert_array_equal(body_rows(built), body_rows(sample))
+    np.testing.assert_array_equal(joint_rows(built), joint_rows(sample))
+    assert WorldMirror().apply(built) is built
+
+
+@pytest.mark.parametrize("snapshot", ["revision", "other base", "change"])
+def test_a_snapshot_that_cannot_be_the_base_leaves_no_baseline(snapshot: str) -> None:
+    taken = frame(4)
+    if snapshot == "revision":
+        taken = frame(3)
+        taken.model_revision = 2
+    if snapshot == "change":
+        taken = changes_from(frame(1), frame(4, 0.1))
+    mirror = WorldMirror(lambda: wire(taken))
+    assert mirror.apply(wire(changes_from(frame(3), frame(5, 0.2)))) is None
+    assert mirror.current is None
