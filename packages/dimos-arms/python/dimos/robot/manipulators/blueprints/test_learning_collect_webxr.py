@@ -23,18 +23,24 @@ pytest.importorskip("dimos.registry.teleop", reason="dimos-teleop is not install
 from dimos.control.contract.keys import SEPARATOR
 from dimos.core.coordination.blueprint_config.errors import BlueprintConfigError
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
-from dimos.core.coordination.blueprints import Blueprint
+from dimos.core.coordination.blueprints import Blueprint, autoconnect
+from dimos.core.global_config import global_config
+from dimos.core.module import Module, ModuleConfig
+from dimos.core.stream import IO
 from dimos.imitation.collection.episode_monitor import (
     EpisodeMonitorModule,
     EpisodeMonitorModuleConfig,
 )
 from dimos.imitation.collection.recorder import CollectionModule
+from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.get_all_blueprints import get_by_name
+from dimos.robot.manipulators.blueprints import learning_collect_webxr as collection
 from dimos.robot.manipulators.blueprints.learning_collect_webxr import (
     learning_collect_webxr_piper,
     learning_collect_webxr_xarm7,
 )
+from dimos.robot.manipulators.common.mock import coordinator_mock
 from dimos.teleop.webxr.extensions import ArmTeleopModule
 
 AGGREGATE = "coordinator_joint_state"
@@ -155,6 +161,38 @@ def test_collection_rejects_camera_dimensions_that_disagree_with_saved_schema(
     parser = BlueprintConfigParser(blueprint)
     with pytest.raises(BlueprintConfigError, match=dimension):
         parser.parse([*required, f"--RealSenseCamera.{dimension}", value], environ={})
+
+
+class DuplexCameraConfig(ModuleConfig):
+    width: int = 4
+    height: int = 2
+
+
+class DuplexCamera(Module):
+    config: DuplexCameraConfig
+    sensor_image: IO[Image]
+
+
+class DuplexBytes(Module):
+    color_image: IO[bytes]
+
+
+def test_collection_records_a_camera_that_publishes_on_a_bidirectional_port(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # as in simulation: the teleop stack brings the camera, no RealSense is added
+    monkeypatch.setattr(global_config, "simulation", "mujoco")
+    teleop = autoconnect(
+        coordinator_mock, DuplexBytes.blueprint(), DuplexCamera.blueprint()
+    ).remappings([(DuplexCamera, "sensor_image", "color_image")])
+
+    recorder, *_ = collection._collection_components("demo", teleop, task="Teleoperate")
+
+    schema = recorder.active_blueprints[0].kwargs["recording_schema"]
+    assert schema.observation["camera"].shape == (2, 4, 3)
+    disconnected = teleop.remappings([(DuplexCamera, "sensor_image", "aux")])
+    with pytest.raises(ValueError, match="color_image"):
+        collection._collection_components("demo", disconnected, task="Teleoperate")
 
 
 @pytest.mark.parametrize("name", ["collection-recorder", "collection-module"])
