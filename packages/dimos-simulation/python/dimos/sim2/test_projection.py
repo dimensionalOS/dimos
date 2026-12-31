@@ -20,7 +20,6 @@ from typing import Any
 
 import numpy as np
 
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2._sim2_test_helpers import device_entity
 from dimos.sim2.constants import NS_PER_SECOND
@@ -46,11 +45,7 @@ def acquisition(
         assert len(pose) in (7, 13, 19)
         rows.extend([*pose, *([0.0] * (19 - len(pose)))])
     template = WorldState(
-        header=SampleHeader(
-            source_id=hashed_id("fixture"),
-            sequence=stamp_ns,
-            time_ns=stamp_ns,
-        ),
+        sequence=stamp_ns,
         timestamp=unix_time(stamp_ns),
         model_revision=hashed_id("model"),
     )

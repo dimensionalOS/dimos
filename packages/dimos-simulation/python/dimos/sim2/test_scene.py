@@ -37,7 +37,6 @@ from dimos.sim2.scene import (
     scene_usd,
     spawn_volume_paths,
 )
-from dimos.sim2.state import unix_time
 from dimos.sim2.test_projection import acquisition
 from dimos.utils.usd_utils.frames import usd_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace
@@ -386,15 +385,13 @@ def test_viewer_pose_samples_only_declared_scene_objects_and_repeats_still_ones(
     bodies = {name: (0.2, 0.3, 0.4, 0, 0, 0.6, 0.8) for name in ("desk", "unknown", "main/desk")}
     observations.publish(acquisition(1.0, bodies))
     monkeypatch.setattr("dimos.utils.usd_utils.frames.open_stage", Mock(side_effect=AssertionError))
-    # A host clock correction must not move the 25 Hz sampling boundary.
-    for elapsed, wall_ns, count in ((1.01, 1_170_000_000, 1), (1.04, 950_000_000, 2)):
-        frame = acquisition(elapsed, bodies)
-        frame.timestamp = unix_time(wall_ns)
-        observations.publish(frame)
+    # Samples between periods (40 ms at 25 Hz) are skipped; one crossing a boundary is not.
+    for elapsed, count in ((1.01, 1), (1.04, 2)):
+        observations.publish(acquisition(elapsed, bodies))
         assert len(poses.sent) == count
     (pose,) = poses.sent[-1].transforms
     assert (pose.frame_id, pose.child_frame_id) == ("room", "room/desk")
-    assert pose.ts == 0.95
+    assert pose.ts == 1.04
     assert pose.translation.x == 0.2 and pose.rotation.z == 0.6 and pose.rotation.w == 0.8
     # A body the layout marks as a robot is no scene object, so a due sample with only it publishes nothing.
     observations.publish(acquisition(1.08, bodies, robots=("desk",)))
