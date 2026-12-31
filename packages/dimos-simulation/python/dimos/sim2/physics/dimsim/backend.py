@@ -36,6 +36,7 @@ from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
+from dimos.sim2.constants import WORLD_PATH
 from dimos.sim2.description import scene_gravity
 from dimos.sim2.mujoco.names import short_names
 from dimos.sim2.physics.dimsim.scene import PURPOSES, authored_mass, stage_bodies
@@ -48,7 +49,6 @@ from dimos.sim2.state import (
     LINEAR_VELOCITY,
     ORIENTATION,
     POSITION,
-    WORLD_PATH,
     Rows,
 )
 from dimos.utils.deno import ensure_deno
@@ -101,6 +101,12 @@ class DimSimBackend:
             and pxr.UsdGeom.GetStageMetersPerUnit(self._stage) != 1
         ):
             raise ValueError("DimSim reads USD in meters; author metersPerUnit = 1")
+        # Its robot controller stands up along +z and turns about z (a stage that says nothing is z up, as sim2's world is).
+        if (
+            self._stage.HasAuthoredMetadata("upAxis")
+            and pxr.UsdGeom.GetStageUpAxis(self._stage) != pxr.UsdGeom.Tokens.z
+        ):
+            raise ValueError('DimSim reads USD with z up; author upAxis = "Z"')
         self._frames = {path: name for name, path in world_frame_prims(self._stage).items()}
         self._initial = {
             self._name(prim): _pose(pxr, prim)

@@ -26,13 +26,12 @@ from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig,
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.msgs.world_msgs.WorldState import WorldState
-from dimos.sim2.constants import NS_PER_SECOND
+from dimos.sim2.constants import NS_PER_SECOND, WORLD_PATH
 from dimos.sim2.description import joint_paths
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import (
     ORIENTATION,
     POSITION,
-    WORLD_PATH,
     body_names,
     body_rows,
     joint_names,
