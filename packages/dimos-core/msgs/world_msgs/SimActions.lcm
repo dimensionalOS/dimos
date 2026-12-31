@@ -1,10 +1,12 @@
 package world_msgs;
 
-// Joint targets and simulator-specific commands on the simulation clock.
+// Joint targets and simulator-specific commands, with when they apply.
 struct SimActions {
-    // time_ns is the observation time. source_id and sequence identify the action producer's sample.
-    SampleHeader header;
-    // Scheduled start in simulation nanoseconds
+    // Unix time when the actions were sent
+    std_msgs.Time timestamp;
+    // Who sent them: the first 8 bytes of the SHA-256 of the sender's UTF-8 name, as a big-endian signed int64
+    int64_t source_id;
+    // When the targets start applying, sim time in nanoseconds (the sim runs on wall time, so this is Unix time)
     int64_t apply_at_ns;
     // How long the targets apply, in nanoseconds from apply_at_ns
     int64_t duration_ns;

@@ -21,7 +21,6 @@ import math
 from typing import Any
 
 from dimos.msgs.raw.world_msgs.JointState import JointState
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.projection import LAYOUT, DeviceState, JointTargets, property_row
@@ -33,7 +32,6 @@ from dimos.sim2.state import (
     entity_id,
     model_revision,
     path_observations,
-    source_id,
     timestamp,
     wall_time_ns,
 )
@@ -64,8 +62,8 @@ def acquisition(
         property_row(entity_id(owner), k, v) for (owner, k), v in (properties or {}).items()
     )
     sample = WorldState(
-        header=SampleHeader(source_id=source_id("fixture"), sequence=stamp_ns, time_ns=stamp_ns),
         timestamp=timestamp(stamp_ns),
+        sequence=stamp_ns,
         model_revision=model_revision("model"),
         bodies_length=len(rows),
         bodies=rows,
@@ -105,7 +103,7 @@ def test_mounted_device_keeps_sim_clock_and_commands_named_rows() -> None:
     assert names == ["finger"] and values.tolist() == [[0.02, 0.0, 0.0]]
     cmd = seen.action(JointTargets(name, ("finger",), position=(0.04,)))
     message = SimActions.lcm_decode(cmd.lcm_encode())
-    assert message.header.time_ns == message.apply_at_ns == last.header.time_ns
+    assert message.apply_at_ns == wall_time_ns(last)
     assert message.duration_ns == 100_000_000
     (joint,) = message.joint_commands
     assert joint.joint_id == 17

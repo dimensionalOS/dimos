@@ -7,6 +7,6 @@ struct BodyState {
     geometry_msgs.Pose pose;
     // m/s and rad/s
     geometry_msgs.Twist velocity;
-    // Kinematic acceleration in m/s^2 and rad/s^2. Linear is zero at rest and g in free fall.
+    // m/s^2 and rad/s^2, without gravity: linear is 0 at rest and (0, 0, -9.81) in free fall
     geometry_msgs.Accel acceleration;
 }
