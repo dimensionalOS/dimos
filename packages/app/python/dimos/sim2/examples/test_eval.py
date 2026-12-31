@@ -24,7 +24,6 @@ import uuid
 import zlib
 
 import numpy as np
-import pytest
 
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.evals.agents.base import EvalSubject
@@ -47,8 +46,6 @@ from dimos.sim2.state import entity_paths, measured_ns
 
 if TYPE_CHECKING:
     from dimos.core.rpc_client import ModuleProxy
-
-pytestmark = pytest.mark.self_hosted
 
 # The physics step; an observation's sequence counts these, so it is the observation's sim time.
 _PHYSICS_STEP_NS = SimConfig.model_fields["dt_ns"].default
