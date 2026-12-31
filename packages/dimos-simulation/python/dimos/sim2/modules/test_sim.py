@@ -20,6 +20,7 @@ import threading
 import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
+import zlib
 
 import cbor2
 import pytest
@@ -30,18 +31,16 @@ from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.cbor import NamedCbor
-from dimos.sim2.constants import NS_PER_SECOND
+from dimos.sim2.constants import NS_PER_SECOND, WORLD_ID
 from dimos.sim2.modules.sim import SimConfig, SimModule
 from dimos.sim2.pacing import Waker, WallClock
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.state import (
     PATH,
     POSITION,
-    WORLD_ID,
     body_ids,
     body_names,
     body_rows,
-    hashed_id,
     joint_names,
     joint_rows,
     measured_ns,
@@ -160,7 +159,7 @@ def test_independent_controllers_in_one_burst_reach_physics(make_sim, until, com
     for name in joint_names(observation):
         if name.endswith("/slide_x"):
             action = command(observation, names=(name,))
-            action.source_id = hashed_id(name)
+            action.source_id = zlib.crc32(name.encode())
             sim.submit(action)
     until(handled(sim, 2))
     assert sim.status()["accepted_commands"] == 2
@@ -195,7 +194,7 @@ def test_source_limit_preserves_existing_controllers_and_replay_protection(
     until(handled(sim, 1))
     assert sim.status()["accepted_commands"] == 1
     second = command(sim.inspect())
-    second.source_id = hashed_id("another-controller")
+    second.source_id = zlib.crc32(b"another-controller")
     sim.submit(second)
     sim.submit(first)
     sim.submit(command(sim.inspect()))
@@ -640,7 +639,7 @@ def test_invalid_action_is_rejected_before_it_can_reserve_a_future_slot(
     # The one free slot takes the first valid future action; only the second finds it taken.
     for planner in range(2):
         later = command(first)
-        later.source_id = hashed_id(f"planner-{planner}")
+        later.source_id = zlib.crc32(f"planner-{planner}".encode())
         later.apply_at_ns += command_horizon_ns // 2
         sim.submit(later)
     until(handled(sim, 2))
@@ -658,7 +657,7 @@ def test_an_immediate_command_runs_while_future_commands_fill_the_queue(
     first = sim.inspect()
     for planner in range(3):
         later = command(first)
-        later.source_id = hashed_id(f"planner-{planner}")
+        later.source_id = zlib.crc32(f"planner-{planner}".encode())
         later.apply_at_ns += command_horizon_ns // 2
         sim.submit(later)
     sim.submit(command(first))
