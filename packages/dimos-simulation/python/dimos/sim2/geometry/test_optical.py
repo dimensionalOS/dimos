@@ -63,6 +63,30 @@ def test_cast_group_selects_visuals_or_colliders(
         assert (distance > 0) == expect_hit
 
 
+def test_collider_cast_sees_ground_heightfield_tiles(mujoco_usd: None) -> None:
+    """ColliderPolicy's ground tiles are a custom USD convention MuJoCo's reader skips; build_optical_scene must add them itself, as compile_world does for physics."""
+    from dimos.sim2.heightfield import author_heightfield
+    from dimos.utils.usd_utils.pxr import load_pxr
+
+    pxr = load_pxr()
+    stage = pxr.Usd.Stage.CreateInMemory()
+    world = pxr.UsdGeom.Xform.Define(stage, "/world")
+    stage.SetDefaultPrim(world.GetPrim())
+    author_heightfield(stage, "/world/ground", (0.0, 0.0), 1.0, np.zeros((3, 3)), 1.0)
+    scene = UsdModel.from_layer(str(stage.GetRootLayer().ExportToString()))
+
+    model = build_optical_scene(scene, cast_group=COLLISION_GROUP).compile()
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    shown = np.zeros(len(mujoco.MjvOption().geomgroup), dtype=np.uint8)
+    shown[COLLISION_GROUP] = 1
+    hit = np.empty(1, dtype=np.int32)
+    distance = mujoco.mj_ray(
+        model, data, np.array([0.0, 0.0, 1.0]), np.array([0.0, 0.0, -1.0]), shown, 1, -1, hit
+    )
+    assert distance > 0
+
+
 def test_the_optical_scene_omits_spawn_guides(mujoco_usd: None) -> None:
     model = build_optical_scene(UsdModel.from_file(LOGISTICS)).compile()
     data = mujoco.MjData(model)
