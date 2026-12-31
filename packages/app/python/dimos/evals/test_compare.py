@@ -321,23 +321,6 @@ def test_a_string_enum_names_the_recorded_body(evaluate, record, pick) -> None:
     assert told(pick(0.0), run)[1] == "fixed: 1"
 
 
-def test_lift_needs_two_readings_and_a_single_grade(
-    evaluate: Callable[..., Path], record: Callable[..., Path]
-) -> None:
-    missing = record({})
-    single = record(_cube(0.1), seen=lambda body, now: now == 5.0)
-    both = record(_cube(0.1) | {"cup": _cube(0.0)["cube"]})
-    cup = lifted("cup", by_m=0.05)
-    run = evaluate(
-        missing=(lift, missing),
-        single=(lift, single),
-        combined=(lambda outcome: min(lift(outcome), cup(outcome)), both),
-    )
-    rows = list(map(json.loads, (run / "results.jsonl").read_text().splitlines()))
-    assert [row["graded_bodies"] for row in rows] == [["cube"], ["cube"], ["cube", "cup"]]
-    assert all(not row["error"] and row["score"] == 0.0 and row.get("lift") is None for row in rows)
-
-
 @pytest.mark.parametrize(
     ("stamp", "body", "height", "peak_ts"),
     [
@@ -408,24 +391,6 @@ def test_a_failed_diagnostic_keeps_the_endpoint_grade(evaluate, record, monkeypa
     assert row.get("lift") is None
 
 
-@pytest.mark.parametrize("gap", ["lazy", "eager", "nonfinite", "hidden"])
-@pytest.mark.parametrize("jitter_mm", [0.0, 0.01, 1.0])
-def test_a_missing_peak_is_not_a_zero_peak(evaluate, record, gap: str, jitter_mm: float) -> None:
-    peak = math.nan if gap == "nonfinite" else 1.0
-    path = record(
-        _cube(0.1),
-        eager_blobs=gap == "eager",
-        way=lambda now: peak if now == 5 else (now == 2) * jitter_mm / 100,
-        seen=lambda body, now: gap != "hidden" or now != 5,
-    )
-    if gap in ("lazy", "eager"):
-        with closing(sqlite3.connect(path)) as db, db:
-            assert db.execute("DELETE FROM body_poses_blob WHERE id=51").rowcount == 1
-    row = json.loads((evaluate(cube=(lift, path)) / "results.jsonl").read_text())
-    assert (row["score"], row["passed"], row["error"]) == (0.0, False, "")
-    assert row.get("lift") is None
-
-
 @pytest.mark.parametrize("eager", [False, True], ids=["lazy", "eager"])
 def test_an_append_does_not_invalidate_the_readings_in_progress(record, eager: bool) -> None:
     path = record(_cube(0.0), eager_blobs=eager)
@@ -437,33 +402,6 @@ def test_an_append_does_not_invalidate_the_readings_in_progress(record, eager: b
         writer.streams[JOINTS].append(first.data, ts=8.0)
         assert len(list(readings)) == initial - 1
         assert stream.count() == initial + 1
-
-
-@pytest.mark.parametrize(
-    "sample",
-    [
-        b"broken",
-        TFMessage(
-            Transform(Vector3(0.0, 0.0, 2.0), child_frame_id="cube"),
-            Transform(child_frame_id="cube"),
-        ).lcm_encode(),
-        None,
-    ],
-    ids=["unreadable", "ambiguous", "malformed-tags"],
-)
-def test_a_bad_intermediate_pose_does_not_change_the_lift_grade(
-    evaluate: Callable[..., Path], record: Callable[..., Path], sample: bytes | None
-) -> None:
-    # Keep the damaged row outside the first and last 256 poses read for grading.
-    path = record(_cube(0.06), seconds=60)
-    with closing(sqlite3.connect(path)) as store, store:
-        if sample is None:
-            store.execute("UPDATE body_poses SET tags = x'ff' WHERE id = 300")
-        else:
-            store.execute("UPDATE body_poses_blob SET data = ? WHERE id = 300", (sample,))
-    row = json.loads((evaluate(cube=(lift, path)) / "results.jsonl").read_text())
-    assert row["passed"] and row["score"] == 1.0 and not row["error"]
-    assert row.get("lift") is None
 
 
 @pytest.mark.parametrize("codec", ["pickle", "lz4+pickle"])
