@@ -1095,9 +1095,8 @@ def test_a_stored_archive_another_user_owns_is_read_as_it_is(
     unpacked = tmp_path / "abc123"
     unpacked.mkdir(mode=0o755)
     (unpacked / "scene.usda").write_text("#usda 1.0\n")
-    chmod = mocker.spy(Path, "chmod")
     assert data._get_stored_data(Path("abc123/scene.usda"), None).read_text() == "#usda 1.0\n"
-    chmod.assert_not_called()
+    assert unpacked.stat().st_mode & 0o777 == 0o755
     fetch.assert_not_called()
 
 
