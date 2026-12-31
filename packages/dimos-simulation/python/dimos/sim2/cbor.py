@@ -15,7 +15,6 @@
 """Shared envelope validation for CBOR properties and backend-defined commands."""
 
 from collections.abc import Hashable, Sequence
-from dataclasses import dataclass
 from functools import lru_cache
 from io import BytesIO
 
@@ -23,19 +22,6 @@ import cbor2
 
 from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
-
-
-@dataclass(frozen=True)
-class NamedCbor:
-    """A CBOR property or command addressed by entity path ("world" for the world), as a physics backend reads and takes them."""
-
-    entity_id: str
-    key: str
-    value: bytes
-
-    @property
-    def value_length(self) -> int:
-        return len(self.value)
 
 
 class RememberedObservations:
