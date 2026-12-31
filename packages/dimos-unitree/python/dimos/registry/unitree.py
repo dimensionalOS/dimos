@@ -79,6 +79,7 @@ all_modules: dict[str, str] = {
     "g1-manipulation-module": "dimos.robot.unitree.g1.blueprints.basic.unitree_g1_teleop.G1ManipulationModule",
     "g1-replay": "dimos.robot.unitree.g1.g1_replay.G1Replay",
     "g1-sonic-coordinator": "dimos.robot.unitree.g1.modules.sonic_coordinator.G1SonicCoordinator",
+    "g1-sonic-motor-coordinator": "dimos.robot.unitree.g1.modules.sonic_coordinator.G1SonicMotorCoordinator",
     "g1-whole-body-connection": "dimos.robot.unitree.g1.effectors.low_level.groot_wholebody.G1WholeBodyConnection",
     "go2-audio-bridge-module": "dimos.robot.unitree.go2.modules.go2_audio_bridge.Go2AudioBridgeModule",
     "go2-base": "dimos.robot.unitree.go2.base.Go2Base",
