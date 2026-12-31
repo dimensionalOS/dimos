@@ -199,18 +199,16 @@ def spawn_frames_in_file(path: Path) -> list[str]:
 
 
 def spawn_volume_paths(layer: Path) -> set[str]:
-    """The prim paths of every spawn point's volume in a layer file, read without composing it; a renderer or physics engine leaves these out."""
+    """The prim paths of every spawn point's guide volume on the layer's composed stage, so referenced spawn points and inherited guide purpose count too; a renderer or physics engine leaves these out."""
     pxr = load_pxr()
-    opened = pxr.Sdf.Layer.FindOrOpen(str(layer))
-    if opened is None:
-        return set()
+    stage = pxr.Usd.Stage.Open(str(layer))
     return {
-        str(child.path)
-        for spec in _prim_specs(opened)
-        if _spec_is_spawn(spec)
-        for child in spec.nameChildren
-        if child.attributes.get("purpose") is not None
-        and child.attributes["purpose"].default == pxr.UsdGeom.Tokens.guide
+        str(child.GetPath())
+        for prim in stage.Traverse()
+        if is_spawn_point(prim)
+        for child in prim.GetChildren()
+        if child.IsA(pxr.UsdGeom.Gprim)
+        and pxr.UsdGeom.Imageable(child).ComputePurpose() == pxr.UsdGeom.Tokens.guide
     }
 
 
