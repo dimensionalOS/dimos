@@ -35,6 +35,7 @@ members = [
     "packages/dimos-simulation/crates/dimos-sim2-gpu-ray-scene",
     "packages/dimos-simulation/crates/dimos-sim2-ray-scene",
     "packages/dimos-simulation/crates/dimos-sim2-usdcam",
+    "packages/dimos-simulation/crates/dimos-sim2-world",
     "packages/dimos-unitree/crates/dimos-go2-dds",
     "packages/dimos-unitree/crates/dimos-go2-dds/vendor/cyclonedds-rs",
     "packages/dimos-unitree/crates/dimos-go2-dds/vendor/cyclonedds-sys",
