@@ -21,7 +21,7 @@ from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
-from dimos.sim2.cbor import validate_cbor_entries
+from dimos.sim2.cbor import RememberedObservations, validate_cbor_entries
 from dimos.sim2.state import hashed_id
 
 BOX, OTHER, ELBOW, TOOL = 4, 5, 6, 7
@@ -69,16 +69,17 @@ def test_duplicate_property_is_ambiguous(prop):
 
 
 def test_repeated_observations_still_check_ownership_lengths_and_contents(prop):
-    validate_cbor_entries([prop], {BOX})
-    validate_cbor_entries([prop], {BOX})
+    remembered = RememberedObservations(count=4, max_bytes=1024)
+    validate_cbor_entries([prop], {BOX}, remembered)
+    validate_cbor_entries([prop], {BOX}, remembered)
     with pytest.raises(ValueError, match="known entity"):
-        validate_cbor_entries([prop], {OTHER})
+        validate_cbor_entries([prop], {OTHER}, remembered)
     prop.value_length += 1
     with pytest.raises(ValueError, match="byte count"):
-        validate_cbor_entries([prop], {BOX})
+        validate_cbor_entries([prop], {BOX}, remembered)
     prop.value = bytes(prop.value) + b"\x00"
     with pytest.raises(ValueError, match="exactly one"):
-        validate_cbor_entries([prop], {BOX})
+        validate_cbor_entries([prop], {BOX}, remembered)
 
 
 def test_scheduled_action_round_trips_with_joint_ids_and_cbor() -> None:
