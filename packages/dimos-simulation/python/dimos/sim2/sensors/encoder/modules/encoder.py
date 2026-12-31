@@ -23,6 +23,7 @@ from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.world_msgs.WorldState import WorldState
+from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.measurement import public_measurement
 from dimos.sim2.sensors.sampling import Acquisition
@@ -98,7 +99,7 @@ class SimJointEncoderModule(Module):
             position=position.tolist(),
             velocity=rows[indices, 1].tolist(),
             effort=[],
-            ts=measured_ns(truth) / 1e9,
+            ts=measured_ns(truth) / NS_PER_SECOND,
         )
         self._last = sample
         self._last_acquisition = acquisition

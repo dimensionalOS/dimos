@@ -54,7 +54,6 @@ struct CachedRounded {
 
 #[derive(Deserialize)]
 struct CachedGeoms {
-    scene_revision: i64,
     excluded_bodies: Vec<String>,
     fixed_vertices: Vec<[f32; 3]>,
     fixed_faces: Vec<[u32; 3]>,
@@ -66,7 +65,6 @@ struct CachedGeoms {
 /// A loaded cache: the ray-cast scene plus how to pose its moving parts from a WorldState.
 pub struct LoadedScene {
     pub scene: Scene,
-    pub scene_revision: i64,
     /// The bodies the export left out of the scene (the lidar's own housing and robot).
     pub excluded_bodies: Vec<String>,
     /// Each ray-scene body row's WorldState path, in Scene::bodies order.
@@ -166,7 +164,6 @@ pub fn load(path: &str) -> Result<LoadedScene, String> {
             planes,
             rounded,
         },
-        scene_revision: cached.scene_revision,
         excluded_bodies: cached.excluded_bodies,
         body_paths,
         plane_bodies,

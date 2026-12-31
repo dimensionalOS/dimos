@@ -14,6 +14,7 @@
 
 //! sim2's lidar library: scan patterns, sampling, sweep scheduling/casting and PointCloud2 encoding, shared by the sim2_lidar NativeModule binary and its tests.
 
+pub mod constants;
 pub mod pattern;
 pub mod pointcloud;
 pub mod response;

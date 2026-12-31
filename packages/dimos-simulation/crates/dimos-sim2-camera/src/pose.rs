@@ -49,7 +49,8 @@ pub fn homogeneous(rotation: [[f64; 3]; 3], translation: [f64; 3]) -> Mat4 {
 }
 
 /// A body's world pose from its WorldState row: position (x, y, z) then orientation (qx, qy, qz, qw).
-pub fn body_pose(position: [f64; 3], orientation_xyzw: [f64; 4]) -> Mat4 {
+#[cfg(test)]
+fn body_pose(position: [f64; 3], orientation_xyzw: [f64; 4]) -> Mat4 {
     homogeneous(quaternion_to_matrix(orientation_xyzw), position)
 }
 

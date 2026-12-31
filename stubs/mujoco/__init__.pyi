@@ -6,9 +6,6 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-# MuJoCo 4 native Filament extension.
-mjrf: Any
-
 # --- model / data -----------------------------------------------------
 
 class MjModel:
@@ -59,24 +56,11 @@ class MjvOption:
 
 class MjvCamera:
     type: int
-    fixedcamid: int
     lookat: NDArray[np.float64]
     distance: float
     azimuth: float
     elevation: float
     def __init__(self) -> None: ...
-
-class MjvGLCamera:
-    pos: NDArray[np.float32]
-    forward: NDArray[np.float32]
-    up: NDArray[np.float32]
-    frustum_bottom: float
-    frustum_top: float
-    frustum_near: float
-    frustum_far: float
-    frustum_width: float
-    frustum_center: float
-    orthographic: int
 
 class MjvScene:
     flags: NDArray[np.uint8]
@@ -123,10 +107,7 @@ def mj_objectAcceleration(
 ) -> None: ...
 def mj_rnePostConstraint(m: MjModel, d: MjData) -> None: ...
 def mj_forward(model: MjModel, data: MjData) -> None: ...
-def mjv_camera2GLCamera(model: MjModel, data: MjData, camera: MjvCamera) -> MjvGLCamera: ...
 def mj_kinematics(model: MjModel, data: MjData) -> None: ...
-def mj_comPos(model: MjModel, data: MjData) -> None: ...
-def mj_camlight(model: MjModel, data: MjData) -> None: ...
 def mjv_initGeom(
     geom: Any,
     type: int,
@@ -175,7 +156,6 @@ class mjtObj:
     mjOBJ_TENDON: int
 
 class mjtCamera:
-    mjCAMERA_FIXED: int
     mjCAMERA_FREE: int
     mjCAMERA_TRACKING: int
 
@@ -196,11 +176,9 @@ class mjtGeom:
 
 class mjtTexture:
     mjTEXTURE_2D: int
-    mjTEXTURE_SKYBOX: int
 
 class mjtBuiltin:
     mjBUILTIN_CHECKER: int
-    mjBUILTIN_FLAT: int
 
 class mjtTextureRole:
     mjTEXROLE_RGB: int
@@ -208,7 +186,6 @@ class mjtTextureRole:
 class mjtLightType:
     mjLIGHT_DIRECTIONAL: int
     mjLIGHT_SPOT: int
-    mjLIGHT_IMAGE: int
     mjLIGHT_POINT: int
 
 class mjtJoint:

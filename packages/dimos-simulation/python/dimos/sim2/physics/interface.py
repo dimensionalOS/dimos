@@ -34,6 +34,7 @@ from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.state import (
     JOINT_WIDTH,
     Rows,
+    StateCaches,
     named_world_state,
     unix_time,
     validate_state,
@@ -73,9 +74,7 @@ class PhysicsBackend(Protocol):
 class MountedBackend(Protocol):
     """Backends with mounted, independently controlled articulated bodies."""
 
-    def configure_mounts(
-        self, devices: list[SimulatedRobot], object_contact_rates: Mapping[str, float]
-    ) -> None: ...
+    def configure_mounts(self, devices: list[SimulatedRobot]) -> None: ...
 
 
 def capture(
@@ -84,8 +83,9 @@ def capture(
     sequence: int,
     revision: int,
     joint_ids: tuple[str, ...] = (),
+    caches: StateCaches | None = None,
 ) -> WorldState:
-    """One detached full acquisition of ``backend``, stamped with the wall-clock time it was read."""
+    """One detached full acquisition of ``backend``, stamped with the wall-clock time it was read; ``caches`` is the producer's memo."""
     joint_names = joint_ids or backend.joint_ids
     bodies = backend.read_bodies()
     joints = backend.read_joints(joint_names)
@@ -97,8 +97,9 @@ def capture(
         np.column_stack((joints.position, joints.velocity, joints.effort)).reshape(-1, JOINT_WIDTH),
         backend.read_cbor_observations(wall_ns),
         entities=(*backend.body_ids, *backend.joint_ids),
+        caches=caches,
     )
-    validate_state(sample)
+    validate_state(sample, caches)
     return sample
 
 

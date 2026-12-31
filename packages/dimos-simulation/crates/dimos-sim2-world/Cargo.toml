@@ -8,6 +8,6 @@ license = "Apache-2.0"
 [dependencies]
 dimos-module = { workspace = true }
 ciborium = "0.2"
-sha2 = "0.10"
 
 [dev-dependencies]
+sha2 = "0.10"
