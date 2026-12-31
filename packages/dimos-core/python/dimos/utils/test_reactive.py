@@ -29,6 +29,7 @@ from reactivex.disposable import CompositeDisposable, Disposable
 from reactivex.scheduler import ThreadPoolScheduler
 from reactivex.subject import Subject
 
+from dimos.utils.callback_guard import CallbackCounts, CallbackGuard
 from dimos.utils.reactive import (
     _LatestBackpressureObserver,
     backpressure,
@@ -491,39 +492,51 @@ def test_backpressure_completion_stays_immediate_during_callback(backpressure_re
     assert received == [0]
 
 
-def test_backpressure_callback_exception_allows_later_recovery(
-    backpressure_resources, monkeypatch
-) -> None:
+def test_backpressure_worker_survives_callback_exception(backpressure_resources) -> None:
     resources = backpressure_resources
     source = resources.own(Subject())
     received = Queue()
-    failures = Queue()
-    release = resources.release_event()
-    monkeypatch.setattr(threading, "excepthook", lambda args: failures.put(str(args.exc_value)))
+    counts = CallbackCounts()
 
     def on_next(value):
         received.put((value, threading.current_thread()))
         if value == 0:
-            assert release.wait(5.0)
             raise RuntimeError("callback failed")
 
-    resources.own(backpressure(source, scheduler=resources.scheduler).subscribe(on_next))
+    resources.own(
+        backpressure(
+            source, scheduler=resources.scheduler, make_guard=lambda: CallbackGuard(counts)
+        ).subscribe(on_next)
+    )
     source.on_next(0)
     first_value, first_worker = received.get(timeout=2.0)
-    assert resources.submitted.get(timeout=2.0) == "next"
+    assert resources.waiting.get(timeout=2.0) == (first_worker, None)
     source.on_next(1)
-    assert resources.submitted.get(timeout=2.0) == "next"
-    release.set()
-    join_worker(first_worker)
-    assert failures.get(timeout=2.0) == "callback failed"
-    assert received.empty()
+    second_value, second_worker = received.get(timeout=2.0)
+    assert resources.waiting.get(timeout=2.0) == (first_worker, None)
 
-    source.on_next(2)
-    recovered_value, recovered_worker = received.get(timeout=2.0)
-    assert resources.waiting.get(timeout=2.0) == (recovered_worker, None)
+    assert (first_value, second_value) == (0, 1)
+    assert second_worker is first_worker
+    assert (counts.calls, counts.failures) == (2, 1)
 
-    assert (first_value, recovered_value) == (0, 2)
-    assert recovered_worker is not first_worker
+
+def test_backpressure_counts_source_error_without_handler(backpressure_resources) -> None:
+    resources = backpressure_resources
+    source = resources.own(Subject())
+    received = Queue()
+    counts = CallbackCounts()
+    resources.own(
+        backpressure(
+            source, scheduler=resources.scheduler, make_guard=lambda: CallbackGuard(counts)
+        ).subscribe(ThreadReportingSink(received).on_next)
+    )
+    source.on_next(1)
+    worker = received.get(timeout=2.0)
+
+    source.on_error(RuntimeError("source failed"))
+    join_worker(worker)
+
+    assert (counts.calls, counts.failures) == (2, 1)
 
 
 def test_getter_streaming_blocking() -> None:

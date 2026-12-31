@@ -22,6 +22,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from dimos.constants import HUNG_TEST_TIMEOUT
+from dimos.core.module_events import ModuleEventPublisher
 from dimos.memory.replay_module import ReplayModule, replay_module
 from dimos.memory.store.sqlite import SqliteStore
 
@@ -52,37 +53,44 @@ def recording(tmp_path: Path) -> str:
 
 @pytest.fixture
 def play(recording: str) -> Iterator[Any]:
-    """Start a replay of *recording*; every port's frames go to one (port, frame) list."""
+    """Build a replay of *recording* to start; every port's frames go to one (port, frame) list."""
     modules: list[ReplayModule] = []
 
-    def start(topics: str = "*", **config: Any) -> tuple[ReplayModule, list[tuple[str, float]]]:
+    def build(topics: str = "*", **config: Any) -> tuple[ReplayModule, list[tuple[str, float]]]:
         module = replay_module(recording, topics)(dataset=recording, topics=topics, **config)
         modules.append(module)
         published: list[tuple[str, float]] = []
         for name, port in module.outputs.items():
             port.subscribe(lambda frame, name=name: published.append((name, frame)))
-        module.start()
         return module, published
 
-    yield start
+    yield build
     for module in modules:
         module.stop()
 
 
 def test_streams_publish_in_recorded_order(play: Any) -> None:
     module, published = play(speed=10.0)
-    module.on_system_modules_ready([])
+    module.start()
     assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
 
     expected = sorted((ts, name) for name, stamps in _RECORDING.items() for ts in stamps)
     assert published == [(name, ts) for ts, name in expected]
 
 
-def test_nothing_publishes_before_the_clock_starts(play: Any) -> None:
-    module, published = play()
-    assert published == []
-    module.on_system_modules_ready([])
-    assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
+def test_the_clock_starts_once_every_module_of_the_deployment_has_started(play: Any) -> None:
+    module, published = play(deployed_modules=["camera_viewer"])
+    viewer = ModuleEventPublisher("camera_viewer", "camera_viewer", ["start"])
+    try:
+        module.start()
+        before_the_viewer_started = list(published)
+
+        viewer.publish("module_started")
+
+        assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
+    finally:
+        viewer.close()
+    assert before_the_viewer_started == []
     assert len(published) == sum(map(len, _RECORDING.values()))
 
 
@@ -91,7 +99,7 @@ def test_no_frame_publishes_before_its_recorded_offset(play: Any) -> None:
     arrivals: list[float] = []
     module.outputs["odom"].subscribe(lambda _frame: arrivals.append(time.monotonic()))
     started = time.monotonic()
-    module.on_system_modules_ready([])
+    module.start()
     assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
 
     # At half speed the 20 ms recorded gaps take 40 ms. Timers only ever wake late.
@@ -103,7 +111,7 @@ def test_slow_subscriber_drops_nothing_and_warns_once(play: Any, mocker: MockerF
     log = mocker.patch("dimos.memory.replay_module.logger")
     module, published = play(topics="odom", lag_warning=0.05)
     module.outputs["odom"].subscribe(lambda _frame: time.sleep(0.1))  # twice the lag warning
-    module.on_system_modules_ready([])
+    module.start()
     assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
 
     assert [frame for _, frame in published] == _RECORDING["odom"]
@@ -123,7 +131,7 @@ def test_loop_replays_in_order_after_the_gap(play: Any) -> None:
 
     module.outputs["odom"].subscribe(on_frame)
     started = time.monotonic()
-    module.on_system_modules_ready([])
+    module.start()
     assert second_pass.wait(HUNG_TEST_TIMEOUT)
 
     assert [frame for _, frame in published[:6]] == [*_RECORDING["odom"], *_RECORDING["odom"]]
@@ -140,24 +148,22 @@ def test_stop_from_a_callback_closes_the_recording(play: Any) -> None:
         stopped.set()
 
     module.outputs["odom"].subscribe(stop_on_frame)
-    module.on_system_modules_ready([])
+    module.start()
     assert stopped.wait(HUNG_TEST_TIMEOUT)
     assert published == [("odom", _RECORDING["odom"][0])]
     assert module._store is None
 
 
-def test_failing_subscriber_leaves_the_other_streams_playing(
-    play: Any, mocker: MockerFixture
-) -> None:
-    log = mocker.patch("dimos.memory.replay_module.logger")
+def test_failing_subscriber_leaves_the_other_streams_playing(play: Any) -> None:
     module, published = play(speed=10.0)
 
     def broken(_frame: float) -> None:
         raise RuntimeError("subscriber bug")
 
-    module.outputs["lidar"].subscribe(broken)
-    module.on_system_modules_ready([])
+    lidar = module.outputs["lidar"]
+    lidar.subscribe(broken)
+    module.start()
     assert module.replay_done.wait(HUNG_TEST_TIMEOUT)
 
     assert [frame for name, frame in published if name == "odom"] == _RECORDING["odom"]
-    assert log.exception.call_count == len(_RECORDING["lidar"])
+    assert lidar.callbacks.failures == len(_RECORDING["lidar"])

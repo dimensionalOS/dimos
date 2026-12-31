@@ -98,10 +98,6 @@ Any field you add to your config subclass automatically becomes a `--name value`
 ```python skip
 from pydantic import Field
 
-class LogFormat(enum.Enum):
-    TEXT = "text"
-    JSON = "json"
-
 class MyConfig(NativeModuleConfig):
     executable: str = "./build/my_module" # relative or absolute path to your executable
     host_ip: str = "192.168.1.5"     # becomes --host_ip 192.168.1.5
@@ -173,15 +169,17 @@ NativeModule pipes subprocess stdout and stderr through structlog:
 `log_format` defaults to `LogFormat.JSON`, for binaries that output structured JSON lines. Set `LogFormat.TEXT` for plain-text output:
 
 ```python skip
+from dimos.core.native_module import LogFormat, NativeModuleConfig
+
 class MyConfig(NativeModuleConfig):
     executable: str = "./build/my_module"
-    log_format: LogFormat = LogFormat.JSON
+    log_format: LogFormat = LogFormat.TEXT
 ```
 
-The module will parse each line as JSON and feed the key-value pairs into structlog. The `event` key becomes the log message:
+With `LogFormat.JSON`, the module uses `message` as the log text. In this example, `device` and `baud` become structured fields:
 
 ```json
-{"event": "sensor initialized", "device": "/dev/ttyUSB0", "baud": 115200}
+{"message": "sensor initialized", "device": "/dev/ttyUSB0", "baud": 115200}
 ```
 
 Malformed lines fall back to plain text logging.
@@ -277,7 +275,7 @@ At startup the process checks its methods against the wrapper's `@native_rpc` st
 
 ### Start and stop
 
-A process that serves RPCs also serves its module's `start` and `stop`, so Python never does. Methods named `start` and `stop` in the `#[rpc_methods]` block run when those are called. A module with no `@native_rpc` stubs sets `native_lifecycle = True` on the wrapper to get this:
+A process that serves RPCs also serves a start RPC, which the wrapper's `start` calls, and its module's `stop`. Methods named `start` and `stop` in the `#[rpc_methods]` block run when those are called. A module with no `@native_rpc` stubs sets `native_lifecycle = True` on the wrapper to get this:
 
 ```python skip
 class GainDemo(NativeModule):
@@ -298,7 +296,7 @@ impl GainDemo {
 }
 ```
 
-`build()` listens on `core/register` (`dimos/core/register` on zenoh), launches the process with that channel and the kind and name to register as, and waits until the process registers there. Every registration shares that channel, so it says what it registers: `{kind: "module", name: <instance name>, rpcs: [...]}`, the RPCs the process serves, and `build()` raises if they differ from the `@native_rpc` stubs. The coordinator's `start` call then reaches the process and runs the Rust `start`. It returns once that finishes, and raises its error. Input handlers and RPCs only run after it. `stop()` runs the Rust `stop`, and the process then exits on its own. It gets SIGTERM only if it hangs. Without a wrapper, `start` runs right after setup and `stop` runs on SIGTERM.
+`build()` listens on `core/register` (`dimos/core/register` on zenoh), launches the process with that channel and the kind and name to register as, and waits until the process registers there. Every registration shares that channel, so it says what it registers: `{kind: "module", name: <instance name>, rpcs: [...]}`, the RPCs the process serves, and `build()` raises if they differ from the `@native_rpc` stubs. The coordinator's `start` call then reaches the process through the wrapper and runs the Rust `start`. It returns once that finishes, and raises its error. Input handlers and RPCs only run after it. `stop()` runs the Rust `stop`, and the process then exits on its own. It gets SIGTERM only if it hangs. Without a wrapper, `start` runs right after setup and `stop` runs on SIGTERM.
 
 A runnable example is [rpc_counter.rs](/packages/dimos-core/crates/dimos-module/examples/rpc_counter.rs).
 

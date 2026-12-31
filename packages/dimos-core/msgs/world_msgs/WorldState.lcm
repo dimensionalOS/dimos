@@ -1,0 +1,22 @@
+package world_msgs;
+
+// Ground truth at one instant. Entity IDs are stable for a given model_revision.
+struct WorldState {
+    // Unix time when the state was measured; also its sim time, as the sim runs on wall time
+    std_msgs.Time timestamp;
+    // Counts the states sent on this topic
+    int64_t sequence;
+    // First 8 bytes of the SHA-256 of the scene's text, as a big-endian signed int64
+    int64_t model_revision;
+    // True for a delta, false for a complete snapshot
+    boolean incremental;
+    // Sequence this delta builds on
+    int64_t base_sequence;
+    int32_t bodies_length;
+    BodyState bodies[bodies_length];
+    int32_t joints_length;
+    JointState joints[joints_length];
+    // Entity 0 is the world. Complete snapshots include a "path" CBOR text string for each entity.
+    int32_t cbor_observations_length;
+    CborObservation cbor_observations[cbor_observations_length];
+}

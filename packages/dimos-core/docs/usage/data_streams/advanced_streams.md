@@ -125,27 +125,29 @@ class MLModel(Module):
 
 Sometimes you don't want a stream, you just want to call a function and get the latest value.
 
-If you are doing this periodically as a part of a processing loop, it is very likely that your code will be much cleaner and safer using actual reactivex pipeline. So bias towards checking our [reactivex quick guide](/packages/dimos-core/docs/usage/data_streams/reactivex.md) and [official docs](https://rxpy.readthedocs.io/)
+For a periodic control loop, let a timer drive the updates. Here the detector processes
+the sharpest image in each 200 ms window. After the first result, the loop receives the
+latest detection every 50 ms, including ticks between detections.
 
-(TODO we should actually make this example actually executable)
+```python no-result
+import reactivex as rx
+from reactivex import operators as ops
+from dimos.msgs.sensor_msgs.Image import sharpness_barrier
 
-```python skip
-    self.color_image.observable().pipe(
-        # takes the best image from a stream every 200ms,
-        # ensuring we are feeding our detector with highest quality frames
-        quality_barrier(lambda x: x["quality"], target_frequency=0.2),
-
-        # converts Image into Person detections
-        ops.map(detect_person),
-
-        # converts Detection2D to Twist pointing in the direction of a detection
-        ops.map(detection2d_to_twist),
-
-        # emits the latest value every 50ms making our control loop run at 20hz
-        # despite detections running at 200ms
-        ops.sample(0.05),
-    ).subscribe(self.twist.publish) # shoots off the Twist out of the module
+def control_updates(images, detect_person):
+    detections = images.pipe(sharpness_barrier(5.0), ops.map(detect_person))
+    return rx.interval(0.05).pipe(
+        ops.with_latest_from(detections),
+        ops.map(lambda tick_and_detection: tick_and_detection[1]),
+    )
 ```
+
+In a module's `start()`, pass `self.color_image.observable()` and your detector to
+`control_updates`. Register the subscription with `self.register_disposable` so the
+timer stops with the module. If the camera stalls, the timer keeps returning the last
+detection. A motion controller should check its timestamp before issuing a command.
+
+See the [ReactiveX quick guide](/packages/dimos-core/docs/usage/data_streams/reactivex.md) and [RxPY documentation](https://rxpy.readthedocs.io/).
 
 If you'd still like to switch to synchronous fetching, we provide two approaches, `getter_hot()` and `getter_cold()`
 

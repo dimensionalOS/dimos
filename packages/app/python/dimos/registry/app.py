@@ -26,6 +26,7 @@ all_blueprints: dict[str, str] = {
     "habitat-teleop": "dimos.simulation.habitat.blueprints:habitat_teleop",
     "habitat-typesafe": "dimos.simulation.habitat.blueprints:habitat_typesafe",
     "habitat-voxel": "dimos.simulation.habitat.blueprints:habitat_voxel",
+    "m20-graph-agent": "dimos.agents.blueprints.m20_graph_agent:m20_graph_agent",
     "spot": "dimos.experimental.robot.bosdyn.spot.blueprints.spot:spot",
     "spot-record": "dimos.experimental.robot.bosdyn.spot.blueprints.spot_record:spot_record",
     "spot-replay": "dimos.experimental.robot.bosdyn.spot.blueprints.spot_replay:spot_replay",
