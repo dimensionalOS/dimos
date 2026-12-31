@@ -26,7 +26,6 @@ from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.JointState import JointState
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.devices import SimulatedRobot
@@ -72,7 +71,7 @@ class MountedBackend(Protocol):
 
 def capture(
     backend: PhysicsBackend,
-    header: SampleHeader,
+    sequence: int,
     revision: int,
     joint_ids: tuple[str, ...] = (),
     *,
@@ -90,7 +89,7 @@ def capture(
     )
     sample = WorldState(
         timestamp=timestamp(acquired_at_wall_ns),
-        header=header,
+        sequence=sequence,
         model_revision=revision,
         bodies_length=len(bodies),
         bodies=bodies,
