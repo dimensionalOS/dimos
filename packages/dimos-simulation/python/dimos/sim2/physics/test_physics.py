@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2._sim2_test_helpers import device_entity
+from dimos.sim2._sim2_test_helpers import device_entity, toy_on_logistics_spot
 from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.physics.mujoco import MujocoBackend, usd_without_static_looks
 from dimos.sim2.projection import DeviceState
@@ -319,21 +319,6 @@ def Xform "w"
     assert active == {"/w", "/w/wall", "/w/box", "/w/box/paint"}
 
 
-def test_measuring_contacts_keeps_the_scenes_starting_pose(mujoco_usd, world):
-    hinge = "world/world/door_mount/door/joints/hinge"
-    backend = MujocoBackend()
-    backend.configure_mounts([], {"*": 50})
-    backend.load(
-        UsdModel.from_layer(usd_with_drive(world.usd, hinge, 40, 2, 0.25), world.source_path),
-        2_000_000,
-    )
-    try:
-        (compiled,) = [name for name in backend.joint_ids if name.endswith("hinge")]
-        assert backend.read_joints((compiled,)).position == pytest.approx([0.25])
-    finally:
-        backend.close()
-
-
 def test_a_drive_allowed_no_force_leaves_its_joint_where_it_is(mujoco_usd, world):
     hinge = "world/world/door_mount/door/joints/hinge"
     usd = usd_with_drive(world.usd, hinge, 40, 2, 0.25, max_force=0)
@@ -345,11 +330,12 @@ def test_a_drive_allowed_no_force_leaves_its_joint_where_it_is(mujoco_usd, world
         backend.close()
 
 
-def test_a_cached_compiled_model_is_reused_without_recompiling(mujoco_usd, world, tmp_path, mocker):
+def test_a_cached_compiled_model_is_reused_without_recompiling(mujoco_usd, tmp_path, mocker):
     mocker.patch("dimos.sim2.physics.mujoco._MODEL_CACHE", tmp_path / "sim2-mjb")
-    scene = UsdModel.from_layer(world.usd, world.source_path)
+    # Only a world with a robot mounted compiles through the cache.
+    scene, robot = toy_on_logistics_spot()
     first = MujocoBackend()
-    first.configure_mounts([], {"*": 50})
+    first.configure_mounts([robot])
     first.load(scene, 2_000_000)
     first_bodies, first_joints = first.body_ids, first.joint_ids
     first.close()
@@ -363,7 +349,7 @@ def test_a_cached_compiled_model_is_reused_without_recompiling(mujoco_usd, world
         side_effect=AssertionError("a cache hit must not read the USD (pxr) for gravity"),
     )
     second = MujocoBackend()
-    second.configure_mounts([], {"*": 50})
+    second.configure_mounts([robot])
     second.load(scene, 2_000_000)
     try:
         assert second.body_ids == first_bodies

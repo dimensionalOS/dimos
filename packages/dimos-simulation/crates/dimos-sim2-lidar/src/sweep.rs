@@ -76,8 +76,6 @@ pub struct LidarSweep {
     sampling: Acquisition,
     history: VecDeque<(i64, WorldState)>,
     step_ns: i64,
-    /// Sweeps dropped for a gap in the pose history: surfaced in statistics().
-    pub gaps: u64,
 }
 
 impl LidarSweep {
@@ -96,7 +94,6 @@ impl LidarSweep {
             sampling,
             history: VecDeque::new(),
             step_ns,
-            gaps: 0,
         })
     }
 
@@ -131,14 +128,13 @@ impl LidarSweep {
         // A late sample cannot move the scan boundary, or consecutive sweeps would overlap and leave gaps.
         let start = self.sampling.next_ns - 2 * self.sampling.period_ns;
         if start < self.history.front().expect("just pushed").0 {
-            self.gaps += 1;
             return Ok(None);
         }
         Ok(Some(start))
     }
 
-    /// The latest sample at or before `stamp` (simulation ns); None, counted as a gap, when there is none recent enough.
-    fn held(&mut self, stamp: i64) -> Option<&WorldState> {
+    /// The latest sample at or before `stamp` (simulation ns); None when there is none recent enough.
+    fn held(&self, stamp: i64) -> Option<&WorldState> {
         let found = self
             .history
             .iter()
@@ -146,21 +142,14 @@ impl LidarSweep {
             .find(|held| held.0 <= stamp)
             .map(|held| (held.0, stamp - held.0 > self.config.max_pose_gap_ns));
         match found {
-            Some((_, true)) | None => {
-                self.gaps += 1;
-                None
-            }
+            Some((_, true)) | None => None,
             Some((sim_ns, false)) => self.history.iter().find(|h| h.0 == sim_ns).map(|h| &h.1),
         }
     }
 
     /// Map simulation firing times onto the wall clock through the pose history bracketing this sweep.
-    fn timing(&mut self, start_ns: i64, offsets_ns: &[i64]) -> Option<(f64, Vec<u32>)> {
-        let result = scan_timing(&self.history, start_ns, offsets_ns, self.sampling.period_ns);
-        if result.is_none() {
-            self.gaps += 1;
-        }
-        result
+    fn timing(&self, start_ns: i64, offsets_ns: &[i64]) -> Option<(f64, Vec<u32>)> {
+        scan_timing(&self.history, start_ns, offsets_ns, self.sampling.period_ns)
     }
 
     /// The sweep from `start` (simulation ns): its raw cloud, and world-frame truth when publish_truth is set; None on a pose gap.

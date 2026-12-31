@@ -17,9 +17,13 @@
 use std::path::PathBuf;
 
 use dimos_module::lcm_msgs::world_msgs::WorldState;
-use dimos_sim2_camera::encoder::{decode_to_rgb, Frame, H264Settings, H264Stream};
+use dimos_sim2_camera::encoder::{Frame, H264Settings, H264Stream};
 use dimos_sim2_camera::pose::Mount;
 use dimos_sim2_camera::render::{self, CameraSetup};
+use ffmpeg_next::codec::{self, Id};
+use ffmpeg_next::format::Pixel;
+use ffmpeg_next::software::scaling;
+use ffmpeg_next::{decoder, frame, Packet};
 use serde::Deserialize;
 use usdcam::{DistortionModel, Lens, Pinhole};
 
@@ -42,6 +46,57 @@ fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
         .join(name)
+}
+
+/// Every `width` x `height` RGB24 frame decoded from `packets`, in order: the parity test's check of what a viewer sees.
+fn decode_to_rgb(packets: &[Vec<u8>], width: u32, height: u32) -> Result<Vec<Vec<u8>>, String> {
+    let codec = decoder::find(Id::H264).ok_or("no H.264 decoder in this FFmpeg build")?;
+    let context = codec::Context::new_with_codec(codec);
+    let mut video = context.decoder().video().map_err(|e| e.to_string())?;
+    let mut scaler: Option<scaling::Context> = None;
+    let mut frames = Vec::new();
+    let mut decoded = frame::Video::empty();
+    let mut drain = |video: &mut decoder::Video, frames: &mut Vec<Vec<u8>>| -> Result<(), String> {
+        while video.receive_frame(&mut decoded).is_ok() {
+            if scaler.is_none() {
+                scaler = Some(
+                    scaling::Context::get(
+                        decoded.format(),
+                        decoded.width(),
+                        decoded.height(),
+                        Pixel::RGB24,
+                        width,
+                        height,
+                        scaling::Flags::BILINEAR,
+                    )
+                    .map_err(|e| e.to_string())?,
+                );
+            }
+            let mut rgb = frame::Video::new(Pixel::RGB24, width, height);
+            scaler
+                .as_mut()
+                .expect("set just above")
+                .run(&decoded, &mut rgb)
+                .map_err(|e| e.to_string())?;
+            let stride = rgb.stride(0);
+            let row_bytes = width as usize * 3;
+            let mut packed = Vec::with_capacity(row_bytes * height as usize);
+            for row in rgb.data(0).chunks(stride).take(height as usize) {
+                packed.extend_from_slice(&row[..row_bytes]);
+            }
+            frames.push(packed);
+        }
+        Ok(())
+    };
+    for data in packets {
+        video
+            .send_packet(&Packet::copy(data))
+            .map_err(|e| e.to_string())?;
+        drain(&mut video, &mut frames)?;
+    }
+    video.send_eof().map_err(|e| e.to_string())?;
+    drain(&mut video, &mut frames)?;
+    Ok(frames)
 }
 
 fn mean_abs_diff(a: &[u8], b: &[u8]) -> f64 {
@@ -117,7 +172,13 @@ fn the_native_frame_matches_the_python_renderers_frame_for_a_static_world_state(
     let mut stream = H264Stream::new(
         H264Settings {
             encoder: "libx264".into(),
-            ..Default::default()
+            bitrate_bps: 0,
+            peak_bitrate_ratio: 1.25,
+            gop: 0,
+            threads: 0,
+            preset: "veryfast".into(),
+            nvenc_preset: "p1".into(),
+            low_latency: true,
         },
         30.0,
     );

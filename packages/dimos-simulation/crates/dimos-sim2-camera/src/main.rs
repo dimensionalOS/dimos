@@ -61,7 +61,7 @@ struct Config {
     distortion: Vec<f64>,
     /// Forces one H.264 encoder by name; empty tries NVENC, then VideoToolbox, then libx264, whichever opens first.
     h264_encoder: String,
-    /// 0 scales the real Rockchip encoder's bitrate to this stream's size and rate.
+    /// 0 leaves the bitrate to the encoder's own rate control; a robot's blueprint sets its real encoder's.
     h264_bitrate_bps: i64,
     /// 0 means one keyframe a second.
     h264_gop: i64,

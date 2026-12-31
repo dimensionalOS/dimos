@@ -191,7 +191,7 @@ def test_one_mounted_velocity_command_works_through_both_engines(
         request.getfixturevalue("mujoco_usd")
         engine = MujocoBackend()
         engine.configure_mounts(
-            [SimulatedRobot(BOT, UsdModel.from_file(FIXTURES / "planar_bot.usda"))], {}
+            [SimulatedRobot(BOT, UsdModel.from_file(FIXTURES / "planar_bot.usda"))]
         )
     else:
         engine = DimSimBackend(robots=(BOT,))

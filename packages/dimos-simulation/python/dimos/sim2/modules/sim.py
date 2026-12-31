@@ -54,6 +54,8 @@ from dimos.sim2.publication import PublicationRate, PublicationRateConfig
 from dimos.sim2.state import (
     WORLD_ID,
     WORLD_PATH,
+    StateCacheConfig,
+    StateCaches,
     changes_from,
     measured_ns,
     naming,
@@ -104,8 +106,8 @@ class SimConfig(SceneConfig):
     publication: PublicationRateConfig = PublicationRateConfig()
     # Publish only these joints (by path) instead of all; for a scene without mounted robots.
     joint_ids: tuple[str, ...] = ()
-    # Contact samples per second for scene objects, by name pattern; set it to measure what touches a prop.
-    object_contact_rates: dict[str, float] = {}
+    # What the world remembers between the packets it produces (see StateCacheConfig for when to raise each).
+    state_caches: StateCacheConfig = StateCacheConfig()
 
 
 def _settle(future: Future[Any], error: Exception) -> None:
@@ -138,6 +140,7 @@ class SimModule(Module):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._backend = self.config.backend()
+        self._caches = StateCaches(self.config.state_caches)
         self._composed: Future[None] = Future()
         self._first_sample = threading.Event()
         self._physics: threading.Thread | None = None
@@ -239,13 +242,13 @@ class SimModule(Module):
             self._events.publish("module_crashed", error=error)
 
     def _configure_backend(self, devices: list[SimulatedRobot]) -> None:
-        if not devices and not self.config.object_contact_rates:
+        if not devices:
             return
         if not isinstance(self._backend, MountedBackend):
             raise ValueError("Selected physics backend does not provide mounted body control")
-        if devices and self.config.joint_ids:
+        if self.config.joint_ids:
             raise ValueError("Mounted devices require the complete joint set")
-        self._backend.configure_mounts(devices, self.config.object_contact_rates)
+        self._backend.configure_mounts(devices)
 
     @rpc
     def get_world_usd(self) -> str:
@@ -356,7 +359,7 @@ class SimModule(Module):
         )
         if not set(config.joint_ids) <= set(self._backend.joint_ids):
             raise ValueError("unknown exported joint")
-        ids, _ = naming((*self._backend.body_ids, *self._backend.joint_ids))
+        ids, _ = naming((*self._backend.body_ids, *self._backend.joint_ids), self._caches)
         self._paths = {WORLD_ID: WORLD_PATH, **{entity: path for path, entity in ids.items()}}
         self._joint_paths = {ids[path]: path for path in self._backend.joint_ids}
         self._tick()
@@ -372,6 +375,7 @@ class SimModule(Module):
             self._sim_ns // self.config.dt_ns,
             self._model_revision,
             self.config.joint_ids,
+            self._caches,
         )
 
     def _apply_commands(self, now_ns: int) -> None:

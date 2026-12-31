@@ -14,7 +14,7 @@
 
 //! Scan patterns ported from dimos.sim2.sensors.lidar.config.UniformScan, dimos.sim2.sensors.lidar.airy.AiryScan / dimos.simulation.sensors.airy.pattern and dimos.sim2.sensors.lidar.mid360.Mid360Scan / dimos.simulation.sensors.mid360.pattern.
 
-const NS_PER_SECOND: i64 = 1_000_000_000;
+use crate::constants::NS_PER_SECOND;
 
 /// A ray's unit sensor-axis direction, its firing offset (ns) within the sweep, and its laser channel.
 pub struct Rays {
@@ -63,33 +63,6 @@ impl ScanPattern for UniformScan {
     }
 }
 
-// dimos.simulation.sensors.airy.pattern's beam table, two M20 Airy units.
-const BEAMS: usize = 96;
-const AZIMUTH_STEPS: i64 = 900;
-const FRAME_RATE: f64 = 10.0;
-#[rustfmt::skip]
-const ELEVATION_DEG: [f64; BEAMS] = [
-    -0.11, 0.83, 1.82, 2.72, 3.795, 4.795, 5.76, 6.6, 7.68, 8.64, 9.57, 10.455,
-    11.465, 12.39, 13.345, 14.21, 15.225, 16.155, 17.08, 18.005, 18.99, 19.9, 20.825, 21.735,
-    22.675, 23.6, 24.53, 25.34, 26.365, 27.28, 28.195, 29.065, 30.05, 30.945, 31.85, 32.755,
-    33.7, 34.6, 35.505, 36.385, 37.36, 38.245, 39.16, 40.045, 41.035, 41.88, 42.8, 43.705,
-    44.61, 45.5, 46.4, 47.29, 48.285, 49.135, 50.05, 50.96, 51.98, 52.785, 53.685, 54.6,
-    55.615, 56.455, 57.39, 58.285, 59.3, 60.13, 61.045, 61.965, 63.045, 63.81, 64.735, 65.65,
-    66.615, 67.48, 68.415, 69.345, 70.375, 71.22, 72.15, 73.135, 74.225, 75.025, 75.96, 76.91,
-    78.005, 78.83, 79.765, 80.74, 81.775, 82.65, 83.59, 84.6, 85.725, 86.525, 87.57, 88.475,
-];
-#[rustfmt::skip]
-const AZIMUTH_OFFSET_DEG: [f64; BEAMS] = [
-    -1.63, -1.67, -1.69, -1.72, -1.74, -1.77, -1.79, -1.82, -1.84, -1.87, -1.89, -1.91,
-    1.3, 1.3, 1.31, 1.32, 1.33, 1.34, 1.34, 1.36, 1.37, 1.38, 1.39, 1.41,
-    -1.81, -1.83, -1.86, -1.87, -1.9, -1.92, -1.94, -1.96, -1.99, -2.01, -2.03, -2.05,
-    1.59, 1.6, 1.62, 1.63, 1.64, 1.66, 1.68, 1.7, 1.72, 1.74, 1.77, 1.8,
-    -2.47, -2.49, -2.52, -2.55, -2.57, -2.6, -2.63, -2.65, -2.68, -2.81, -2.93, -2.97,
-    2.14, 2.17, 2.22, 2.26, 2.3, 2.34, 2.39, 2.45, 2.51, 2.58, 2.64, 2.72,
-    -5.05, -5.61, -5.79, -5.99, -6.2, -6.45, -6.71, -7.01, -7.35, -7.75, -8.19, -8.7,
-    4.73, 5.09, 5.52, 6.05, 6.71, 7.58, 8.71, 10.38, 12.93, 15.49, 23.52, 35.04,
-];
-
 fn floor_div(a: i128, b: i128) -> i128 {
     a.div_euclid(b)
 }
@@ -103,28 +76,52 @@ fn ceil_div(a: i128, b: i128) -> i128 {
     }
 }
 
-fn airy_direction(global_index: i64) -> [f64; 3] {
-    let beam = global_index.rem_euclid(BEAMS as i64) as usize;
-    let step = global_index.div_euclid(BEAMS as i64);
-    let azimuth = std::f64::consts::TAU * (step as f64) / AZIMUTH_STEPS as f64
-        + AZIMUTH_OFFSET_DEG[beam].to_radians();
-    let elevation = ELEVATION_DEG[beam].to_radians();
-    [
-        elevation.cos() * azimuth.cos(),
-        -elevation.cos() * azimuth.sin(),
-        elevation.sin(),
-    ]
-}
-
 /// The Airy's beams over a span of a sweep: every beam at every keep_every-th azimuth step, the kept steps shifted by one each sweep.
 pub struct AiryScan {
     pub keep_every: i64,
+    /// Each beam's elevation and azimuth offset (radians): the beam table dimos.simulation.sensors.airy.pattern holds, sent by the Python module.
+    pub elevation: Vec<f64>,
+    pub azimuth_offset: Vec<f64>,
+    /// Azimuth steps a turn, and turns a second.
+    pub azimuth_steps: i64,
+    pub frame_rate: f64,
 }
 
 impl AiryScan {
+    /// This scan, or why its beam table cannot fire.
+    pub fn validated(self) -> Result<AiryScan, String> {
+        if self.elevation.is_empty() || self.elevation.len() != self.azimuth_offset.len() {
+            return Err("the Airy needs one elevation and one azimuth offset per beam".into());
+        }
+        if self.elevation.len() > usize::from(u8::MAX) + 1 {
+            return Err("the Airy's beams are numbered by a u8 line".into());
+        }
+        if self.azimuth_steps <= 0 || !(self.frame_rate.is_finite() && self.frame_rate > 0.0) {
+            return Err("the Airy needs positive azimuth steps and frame rate".into());
+        }
+        if self.keep_every <= 0 {
+            return Err("keep_every must be positive".into());
+        }
+        Ok(self)
+    }
+
+    fn direction(&self, global_index: i64) -> [f64; 3] {
+        let beams = self.elevation.len() as i64;
+        let beam = global_index.rem_euclid(beams) as usize;
+        let step = global_index.div_euclid(beams);
+        let azimuth = std::f64::consts::TAU * (step as f64) / self.azimuth_steps as f64
+            + self.azimuth_offset[beam];
+        let elevation = self.elevation[beam];
+        [
+            elevation.cos() * azimuth.cos(),
+            -elevation.cos() * azimuth.sin(),
+            elevation.sin(),
+        ]
+    }
+
     /// The kept azimuth steps (global indices) over a span, and each one's offset from its start (ns).
     fn steps(&self, start_ns: i64, duration_ns: i64) -> (Vec<i64>, Vec<i64>) {
-        let rate = (AZIMUTH_STEPS as f64 * FRAME_RATE).round() as i64;
+        let rate = (self.azimuth_steps as f64 * self.frame_rate).round() as i64;
         let first = ceil_div(start_ns as i128 * rate as i128, NS_PER_SECOND as i128) as i64;
         let stop = ceil_div(
             (start_ns + duration_ns) as i128 * rate as i128,
@@ -134,8 +131,8 @@ impl AiryScan {
         let mut steps = Vec::new();
         let mut offsets = Vec::new();
         for step in first..stop {
-            let sweep = step.div_euclid(AZIMUTH_STEPS);
-            let local = step.rem_euclid(AZIMUTH_STEPS);
+            let sweep = step.div_euclid(self.azimuth_steps);
+            let local = step.rem_euclid(self.azimuth_steps);
             if (local + sweep).rem_euclid(self.keep_every) != 0 {
                 continue;
             }
@@ -150,12 +147,13 @@ impl AiryScan {
 impl ScanPattern for AiryScan {
     fn rays(&self, start_ns: i64, duration_ns: i64) -> Rays {
         let (steps, step_offsets) = self.steps(start_ns, duration_ns);
-        let mut directions = Vec::with_capacity(steps.len() * BEAMS);
-        let mut offsets_ns = Vec::with_capacity(steps.len() * BEAMS);
-        let mut lines = Vec::with_capacity(steps.len() * BEAMS);
+        let beams = self.elevation.len();
+        let mut directions = Vec::with_capacity(steps.len() * beams);
+        let mut offsets_ns = Vec::with_capacity(steps.len() * beams);
+        let mut lines = Vec::with_capacity(steps.len() * beams);
         for (step, &offset) in steps.iter().zip(&step_offsets) {
-            for beam in 0..BEAMS {
-                directions.push(airy_direction(step * BEAMS as i64 + beam as i64));
+            for beam in 0..beams {
+                directions.push(self.direction(step * beams as i64 + beam as i64));
                 offsets_ns.push(offset);
                 lines.push(beam as u8);
             }
@@ -255,6 +253,33 @@ impl ScanPattern for Mid360Scan {
 mod tests {
     use super::*;
 
+    /// The Airy's beam table as sim2's lidar module sends it (tests/fixtures/airy_beams.json, from airy_pattern_fields()).
+    fn airy(keep_every: i64) -> AiryScan {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/airy_beams.json"
+        );
+        let beams: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let angles = |key: &str| -> Vec<f64> {
+            beams[key]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_f64().unwrap())
+                .collect()
+        };
+        AiryScan {
+            keep_every,
+            elevation: angles("airy_elevation"),
+            azimuth_offset: angles("airy_azimuth_offset"),
+            azimuth_steps: beams["airy_azimuth_steps"].as_i64().unwrap(),
+            frame_rate: beams["airy_frame_rate"].as_f64().unwrap(),
+        }
+        .validated()
+        .unwrap()
+    }
+
     #[test]
     fn uniform_scan_fills_a_whole_turn_with_unit_directions() {
         let pattern = UniformScan::default();
@@ -269,9 +294,13 @@ mod tests {
 
     #[test]
     fn airy_scan_keeps_every_nth_step_and_fires_all_beams() {
-        let pattern = AiryScan { keep_every: 1 };
-        let rays = pattern.rays(0, 100_000_000); // one whole sweep at 10 Hz
-        assert_eq!(rays.directions.len(), 900 * BEAMS);
+        let pattern = airy(1);
+        let sweep_ns = (NS_PER_SECOND as f64 / pattern.frame_rate).round() as i64;
+        let rays = pattern.rays(0, sweep_ns);
+        assert_eq!(
+            rays.directions.len(),
+            pattern.azimuth_steps as usize * pattern.elevation.len()
+        );
         for d in &rays.directions {
             let norm = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
             assert!((norm - 1.0).abs() < 1e-9);
@@ -282,20 +311,21 @@ mod tests {
     fn decimated_sweeps_rotate_until_every_azimuth_is_cast() {
         // Every 20th of 900 steps once cast the same rays each sweep; the kept steps now move each sweep, whatever divides 900.
         for keep_every in [2, 4, 5, 19, 20, 30] {
-            let pattern = AiryScan { keep_every };
+            let pattern = airy(keep_every);
+            let azimuth_steps = pattern.azimuth_steps;
             let sweeps: Vec<Vec<i64>> = (0..keep_every)
                 .map(|sweep| {
                     let (steps, _) = pattern.steps(sweep * 100_000_000, 100_000_000);
-                    steps.iter().map(|s| s.rem_euclid(AZIMUTH_STEPS)).collect()
+                    steps.iter().map(|s| s.rem_euclid(azimuth_steps)).collect()
                 })
                 .collect();
             assert_ne!(sweeps[0], sweeps[1]);
-            let most = (AZIMUTH_STEPS + keep_every - 1) / keep_every;
+            let most = (azimuth_steps + keep_every - 1) / keep_every;
             assert!(sweeps.iter().all(|s| s.len() as i64 <= most));
             let mut seen: Vec<i64> = sweeps.concat();
             seen.sort_unstable();
             seen.dedup();
-            assert_eq!(seen.len(), AZIMUTH_STEPS as usize);
+            assert_eq!(seen.len(), azimuth_steps as usize);
         }
     }
 }
