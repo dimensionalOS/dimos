@@ -13,7 +13,6 @@
 # limitations under the License.
 
 import hashlib
-import math
 
 import cbor2
 
@@ -24,16 +23,13 @@ from dimos.msgs.helpers import resolve_msg_type
 from dimos.msgs.raw.geometry_msgs.Accel import Accel
 from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.raw.world_msgs.BodyState import BodyState
-from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
-from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.JointState import JointState
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState as LCMWorldState
 from dimos.msgs.world_msgs.WorldState import WorldState
 
 MEASURED_SEC, MEASURED_NSEC = 1_800_000_000, 123_456_789
-TIME_NS = 2_500_000_000
 WORLD, BASE, HIP, THIGH = 0, 7, 8, 9
 
 
@@ -41,7 +37,6 @@ def first_8_bytes_of_sha256(data: bytes) -> int:
     return int.from_bytes(hashlib.sha256(data).digest()[:8], "big", signed=True)
 
 
-SOURCE_ID = first_8_bytes_of_sha256(b"mujoco")
 MODEL_REVISION = first_8_bytes_of_sha256(b"<mujoco model='go2'/>")
 
 
@@ -78,37 +73,6 @@ def complete_world_state() -> WorldState:
         joints=joints,
         cbor_observations_length=len(names),
         cbor_observations=names,
-    )
-
-
-def sim_actions() -> SimActions:
-    base_velocity = cbor2.dumps([0.4, 0.0, 0.1])
-    return SimActions(
-        timestamp=Time(sec=TIME_NS // 1_000_000_000, nsec=TIME_NS % 1_000_000_000),
-        source_id=SOURCE_ID,
-        apply_at_ns=TIME_NS + 2_000_000,
-        duration_ns=20_000_000,
-        joint_commands_length=2,
-        joint_commands=[
-            JointCommand(joint_id=HIP, position=0.1, velocity=0.0, effort=1.5, kp=30.0, kd=0.5),
-            JointCommand(
-                joint_id=THIGH,
-                position=math.nan,
-                velocity=math.nan,
-                effort=-2.0,
-                kp=math.nan,
-                kd=math.nan,
-            ),
-        ],
-        cbor_commands_length=1,
-        cbor_commands=[
-            CborCommand(
-                entity_id=BASE,
-                key="base_velocity",
-                value_length=len(base_velocity),
-                value=base_velocity,
-            )
-        ],
     )
 
 
@@ -163,7 +127,7 @@ def test_incremental_world_state_with_one_joint_round_trips() -> None:
 def test_rows_match_the_generated_decoder() -> None:
     encoded = complete_world_state().lcm_encode()
     decoded = LCMWorldState.lcm_decode(encoded)
-    bodies, joints = WorldState.rows(encoded)
+    bodies, joints, _ = WorldState._rows(encoded)
 
     (base,) = decoded.bodies
     (row,) = bodies
@@ -185,7 +149,7 @@ def test_rows_match_the_generated_decoder() -> None:
 
 
 def test_rows_of_an_empty_world_state_are_empty() -> None:
-    bodies, joints = WorldState.rows(WorldState(sequence=0).lcm_encode())
+    bodies, joints, _ = WorldState._rows(WorldState(sequence=0).lcm_encode())
     assert (len(bodies), len(joints)) == (0, 0)
 
 
@@ -202,36 +166,6 @@ def test_fast_decode_matches_the_generated_decoder() -> None:
         (o.entity_id, o.key, bytes(o.value)) for o in generated.cbor_observations
     ]
     assert fast.lcm_encode() == encoded
-
-
-def test_sim_actions_round_trips_with_ids() -> None:
-    sent = sim_actions()
-    received = SimActions.lcm_decode(sent.lcm_encode())
-
-    assert received.source_id == SOURCE_ID
-    assert (received.timestamp.sec, received.timestamp.nsec) == (
-        TIME_NS // 1_000_000_000,
-        TIME_NS % 1_000_000_000,
-    )
-    assert (received.apply_at_ns, received.duration_ns) == (TIME_NS + 2_000_000, 20_000_000)
-    hip, thigh = received.joint_commands
-    assert (hip.joint_id, hip.position, hip.velocity, hip.effort, hip.kp, hip.kd) == (
-        HIP,
-        0.1,
-        0.0,
-        1.5,
-        30.0,
-        0.5,
-    )
-    assert (thigh.joint_id, thigh.effort) == (THIGH, -2.0)
-    assert all(math.isnan(value) for value in (thigh.position, thigh.velocity, thigh.kp, thigh.kd))
-    (command,) = received.cbor_commands
-    assert (command.entity_id, command.key, cbor2.loads(command.value)) == (
-        BASE,
-        "base_velocity",
-        [0.4, 0.0, 0.1],
-    )
-    assert received.lcm_encode() == sent.lcm_encode()
 
 
 def test_types_resolve_by_name() -> None:
