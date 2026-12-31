@@ -222,6 +222,8 @@ def main() -> None:
             "the one AicLoop mounts the M20 at: move the spawn, keep its path"
         )
     low, high = m20_spawn_volume(args.spawn_margin)
+    if AIC_LOOP.colliders is None:
+        parser.error("AIC_LOOP has no collider policy to coarsen the ground of")
     how = replace(
         along_walk(AIC_LOOP, args.walk.expanduser() if args.walk else get_data(AIC_WALK)),
         spawns=(replace(spawn, low=low, high=high),),
