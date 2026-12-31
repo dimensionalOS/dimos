@@ -30,7 +30,6 @@ import numpy as np
 from numpy.typing import NDArray
 
 from dimos.msgs.world_msgs.WorldState import WorldState
-from dimos.sim2.cbor import NamedCbor
 from dimos.sim2.constants import ORIENTATION, POSITION, WORLD_ID, WORLD_PATH
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import (
@@ -48,11 +47,6 @@ WORLD = 0
 ROBOT = "robot"
 # A cbor list with one [name, body row index, is robot] per body.
 LAYOUT = "hardware_layout"
-
-
-def property_row(entity: str, key: str, value: Any) -> NamedCbor:
-    """A backend's property of the entity at path ``entity`` ("world" for the world)."""
-    return NamedCbor(entity, key, cbor2.dumps(value))
 
 
 @dataclass
