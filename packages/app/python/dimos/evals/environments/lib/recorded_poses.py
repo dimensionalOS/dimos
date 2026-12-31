@@ -17,9 +17,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 import math
+import pickle
 import sqlite3
 import struct
 from typing import TYPE_CHECKING, Any, cast
@@ -105,14 +107,27 @@ def _body_transforms(
         raise LookupError(f"No pose for body {body!r}; is it in tracked_bodies?")
 
 
+@contextmanager
+def check_recording_data() -> Iterator[None]:
+    """Treat missing blobs and truncated LCM, pickle or LZ4 messages as unreadable data."""
+    try:
+        yield
+    except (KeyError, struct.error, EOFError, pickle.UnpicklingError, RuntimeError) as error:
+        # lz4.frame reports frame errors as plain RuntimeError.
+        if isinstance(error, RuntimeError) and "LZ4F_" not in str(error):
+            raise
+        raise ValueError("missing or truncated recording data") from error
+
+
 def lift_rise(recording: Store, body: str, by_m: float, grade: Callable[[Outcome], float]) -> float:
     """Final rise for scoring. Only a direct lift grade can describe the whole case."""
     reading = lift_reading.get()
     if reading is not None and reading.grade is grade:
         try:
-            rise, reading.lift = _measure_lift(recording, body, by_m)
-        except (KeyError, ValueError, struct.error, RuntimeError, sqlite3.DatabaseError):
-            # A damaged or ambiguous middle row need not affect the endpoints.
+            with check_recording_data():
+                rise, reading.lift = _measure_lift(recording, body, by_m)
+        except (sqlite3.DatabaseError, ImportError, AttributeError, ValueError):
+            # An unreadable or ambiguous middle row need not affect the endpoints.
             # Fall back to the original lookups, preserving their errors too.
             reading.lift = None
         else:

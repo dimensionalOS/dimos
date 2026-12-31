@@ -70,8 +70,9 @@ def _saved_report(before: list[Path], after: list[Path]) -> str:
     assert result.exit_code == 0, result.stderr or result.exception
     (path,) = after[-1].parent.glob("compare/*.json")
     saved = json.loads(path.read_text())
-    assert saved["report"] == result.stdout.rstrip()
-    lines = result.stdout.splitlines()
+    report = result.stdout.rstrip().replace(str(Path.home()), "~")
+    assert saved["report"] == report
+    lines = report.splitlines()
     assert saved["answer"] == (" ".join(lines[:2]) if lines[0].startswith("BEFORE") else lines[0])
     return result.stdout
 
@@ -279,12 +280,15 @@ def test_a_lift_needs_a_matching_baseline(lifts, evaluate, record, extra: str) -
     assert "0 of 4 passed before, 5 of 5 after" in said and f"Left out: {run.name}," in said
 
 
-@pytest.mark.parametrize("damage", ["truncated", "missing"])
+@pytest.mark.parametrize(
+    ("damage", "codec"),
+    [("truncated", "lcm"), ("missing", "lcm"), ("truncated", "pickle"), ("truncated", "lz4+lcm")],
+)
 def test_an_unknown_answer_only_supplies_a_readable_start(
-    lifts, evaluate, record, damage: str
+    lifts, evaluate, record, damage: str, codec: str
 ) -> None:
     before, after = lifts
-    path = record(_cube(0.0))
+    path = record(_cube(0.0), pose_codec=codec)
     before.append(evaluate(a=(lambda outcome: OperatorAnswer.UNKNOWN, path)))
     assert "? Better by more than chance." in _saved_report(before, after)
     # Leave the index intact but truncate or displace one pose blob.
@@ -417,6 +421,21 @@ def test_a_recurring_tray_matters_even_without_a_majority(
     assert UNCERTAIN in said and "few runs show where tray started" in said
 
 
+@pytest.mark.parametrize("starts", [0, 1])
+def test_a_tray_does_not_show_where_the_cube_started(evaluate, record, starts: int) -> None:
+    def run(index: int) -> Path:
+        answer = OperatorAnswer.NO if index < 3 else OperatorAnswer.WITHOUT_HELP
+        bodies = _cube(0.0 if index < 3 else 0.06) | {"tray": _cube(0.0, 0.8)["cube"][:1] * 2}
+        path = record(bodies, seen=lambda body, now: body == "tray" or index < starts or now >= 5)
+        return evaluate(a=(lambda outcome: answer, path))
+
+    cases = [run(index) for index in range(6)]
+    said = _saved_report(cases[:3], cases[3:])
+    assert f"{UNCERTAIN} 0 of 3 passed before, 3 of 3 after." in said
+    assert "few runs show where cube started" in said
+    assert "started in different places" not in said
+
+
 def test_an_inconsistent_tray_does_not_hide_a_moved_cube(evaluate, record) -> None:
     def place(rise: float, tray: float, cube: float = 0.45) -> Path:
         bodies = {"tray": _cube(0.0, tray)["cube"][:1] * 2} | _cube(rise, cube)
@@ -495,6 +514,28 @@ def test_settings_across_a_missing_manifest(runs, missing: int) -> None:
             _save(run, grip_force=10 if index < missing else 30)
     said = _saved_report(before, after)
     assert "grip_force 10 -> 30" in said and "Changed: nothing" not in said
+
+
+def test_an_interior_dirty_manifest_warns_even_with_identical_settings(runs) -> None:
+    before, after = runs("m m m"), runs("p p p")
+    _save(before[1], dirty=True)
+    said = _saved_report(before, after)
+    assert said.count("Code had uncommitted changes, which are not compared.") == 1
+    assert "Only the setup" not in said
+    assert "? Better by more than chance. 0 of 3 passed before, 3 of 3 after." in said
+
+
+@pytest.mark.parametrize("dirty", [(3,), (1, 3, 4)])
+def test_dirty_code_across_a_gap_and_an_earlier_difference_warns_once(runs, dirty) -> None:
+    before, after = runs("m " * 5), runs("p " * 5)
+    _save(before[0], offset=5)
+    (before[2] / "manifest.json").rename(before[2] / "missing.json")
+    for index in dirty:
+        _save(before[index], dirty=True)
+    said = _saved_report(before, after)
+    assert "offset 5 -> None" in said and f"No manifest.json in {before[2].name}." in said
+    assert said.count("Code had uncommitted changes, which are not compared.") == 1
+    assert "Changed: nothing" not in said
 
 
 def test_a_stopped_run_can_still_show_when_it_began(runs) -> None:

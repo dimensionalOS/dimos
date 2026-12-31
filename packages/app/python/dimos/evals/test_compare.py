@@ -32,6 +32,7 @@ import sqlite3
 from typing import Any
 
 import cv2
+import lz4.frame
 import numpy as np
 import pytest
 from typer.testing import CliRunner
@@ -168,6 +169,7 @@ def record(tmp_path: Path) -> Callable[..., Path]:
         seen: Callable[[str, float], bool | None] | None = None,  # None if no tracker runs
         moves_at: float = 5.0,
         seconds: int = 8,
+        pose_codec: str | None = None,
         joints: Callable[[float], list[float] | None] | None = None,
         speeds: Callable[[float], list[float]] = lambda now: [],  # a real xArm7 reports none
         way: Callable[[float], float] | None = None,
@@ -178,7 +180,7 @@ def record(tmp_path: Path) -> Callable[..., Path]:
         path = tmp_path / "recordings" / str(len(list(tmp_path.glob("recordings/*")))) / "memory.db"
         with SqliteStore(path=path) as store:
             states = store.stream("coordinator_joint_state", JointState)
-            poses = store.stream("body_poses", TFMessage)
+            poses = store.stream("body_poses", TFMessage, codec=pose_codec)
             for tick in range(seconds * 10):
                 now = tick / 10
                 angle, speed = _turns(now), 0.5 if 4.0 < now < 6.0 else 0.0
@@ -377,6 +379,39 @@ def test_a_bad_intermediate_pose_does_not_change_the_lift_grade(
     row = json.loads((evaluate(cube=(lift, path)) / "results.jsonl").read_text())
     assert row["passed"] and row["score"] == 1.0 and not row["error"]
     assert row.get("lift") is None
+
+
+@pytest.mark.parametrize("codec", ["pickle", "lz4+pickle"])
+@pytest.mark.parametrize("damage", ["truncated", "missing-module", "missing-class"])
+@pytest.mark.parametrize(("sample", "passed"), [(1, False), (300, True), (600, False)])
+def test_an_unreadable_pickle_keeps_the_endpoint_grade(
+    evaluate, record, sample, passed, damage: str, codec: str
+) -> None:
+    path = record(_cube(0.06), seconds=60, pose_codec=codec)
+    with closing(sqlite3.connect(path)) as db, db:
+        data = db.execute("SELECT data FROM body_poses_blob WHERE id=?", (sample,)).fetchone()[0]
+        if codec == "lz4+pickle":
+            data = lz4.frame.decompress(data)
+        # Keep the pickled names the same length. TFMessage names both the module and the class.
+        if damage == "truncated":
+            data = data[:12]
+        elif damage == "missing-module":
+            data = data.replace(b"tf2_msgs", b"old_msgs")
+        else:
+            data = b"OldTFPose".join(data.rsplit(b"TFMessage", 1))
+        if codec == "lz4+pickle":
+            data = lz4.frame.compress(data)
+        update = "UPDATE body_poses_blob SET data=? WHERE id=?"
+        assert db.execute(update, (data, sample)).rowcount == 1
+
+    # Only the direct grade records a peak. Both must use the same endpoints.
+    run = evaluate(endpoints=(lambda outcome: lift(outcome), path), direct=(lift, path))
+    endpoints, direct = map(json.loads, (run / "results.jsonl").read_text().splitlines())
+    assert (endpoints["score"], endpoints["passed"]) == (float(passed), passed)
+    assert bool(endpoints["error"]) is not passed
+    for key in ("score", "passed", "error"):
+        assert direct[key] == endpoints[key]
+    assert direct.get("lift") is None
 
 
 def told(before: Path, after: Path) -> list[str]:

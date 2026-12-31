@@ -34,14 +34,13 @@ from pathlib import Path
 import random
 import re
 import sqlite3
-import struct
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
 from dimos.constants import STATE_DIR
-from dimos.evals.environments.lib.recorded_poses import is_finite_pose
+from dimos.evals.environments.lib.recorded_poses import check_recording_data, is_finite_pose
 from dimos.evals.environments.live import LiveEnvironmentConfig
 from dimos.evals.types import OperatorAnswer
 from dimos.memory.store.sqlite import SqliteStore
@@ -67,6 +66,7 @@ NO_CASE = (
 )
 SIDES = "the start, BEFORE on the left and AFTER on the right"
 UNSAVED = "could not be saved in"
+DIRTY = "Code had uncommitted changes, which are not compared."
 SPLITS = 200_000  # ways to sort several runs into before and after; all of them up to 10 of each
 
 
@@ -321,7 +321,8 @@ def _usual_start(sides: list[_Side]) -> tuple[dict[str, Transform], str]:
         return {}, STILL if len(active) < len(sides) else ""
     usual: dict[str, Transform] = {}
     doubts = []
-    for body in dict.fromkeys(chain(*starts, *(side.graded for side in active))):
+    seen = Counter(body for side in active for body in side.seen)
+    for body in dict.fromkeys(chain(*starts, *(side.graded for side in active), sorted(seen))):
         places = [{body: start[body]} for start in starts if body in start]
         alike = [sum(not _shifts(place, other) for other in places) for place in places]
         if 2 * max(alike, default=0) > len(active):  # an unknown start is not at this place
@@ -336,7 +337,7 @@ def _usual_start(sides: list[_Side]) -> tuple[dict[str, Transform], str]:
             )[1]
         elif 2 * len(places) > len(active):
             doubts.append(f"{body} started in different places")
-        elif len(places) > 1 or any(body in side.graded for side in active):
+        elif seen[body] > 1 or any(body in side.graded for side in active):
             # Only a one-off extra can be ignored when the setup is uncertain.
             doubts.append(f"few runs show where {body} started")
     if not usual and not doubts:
@@ -408,18 +409,22 @@ def _repeat_changes(before: list[Path], after: list[Path], names: dict[Path, str
     lines = []
     if missing:
         lines.append(f"No manifest.json in {_names([names[run] for run in missing])}.")
+    # A dirty run may come after the first difference, or have no neighbor at all.
+    manifests = (json.loads((run / "manifest.json").read_text()) for run in earlier + later)
+    if any((manifest.get("code") or {}).get("dirty") for manifest in manifests):
+        lines.append(DIRTY)
     for when, repeats in (("Before", earlier), ("After", later)):
         for one, other in pairwise(repeats):
-            if " -> " in (text := _changes(one, other)):
+            if text := _changes(one, other, diff_only=True):
                 both, what = f"{names[one]} and {names[other]}", text.removeprefix("Changed: ")
                 lines.append(f"{when} the change, {both} differ too: {what}")
                 break
-    if earlier and later and (changed := _changes(earlier[-1], later[0], report_same=not lines)):
+    if earlier and later and (changed := _changes(earlier[-1], later[0], diff_only=bool(lines))):
         lines.insert(0, changed)
     return "\n".join(lines)
 
 
-def _changes(*runs: Path, report_same: bool = True) -> str:
+def _changes(*runs: Path, diff_only: bool = False) -> str:
     """What the two manifests say was changed."""
     if missing := [run.name for run in runs if not (run / "manifest.json").exists()]:
         return f"Changed: unknown, no manifest.json in {_names(missing)}."
@@ -442,14 +447,13 @@ def _changes(*runs: Path, report_same: bool = True) -> str:
             cut = max(len(shared) - 20, *(shared.rfind(mark) + 1 for mark in "/:,{[("))
             changed.append(f"{key} {one[cut:].strip():.40} -> {other[cut:].strip():.40}")
     changed[4:] = [f"{len(changed) - 4} more in manifest.json"] * (len(changed) > 4)
-    warning = "Code had uncommitted changes, which are not compared." if dirty else ""
-    if not changed and not report_same:
-        return warning
+    if diff_only:
+        return f"Changed: {', '.join(changed)}." if changed else ""
     text = (
         f"Changed: {', '.join(changed) or 'nothing in the saved agent, its settings or the code'}."
     )
-    if warning:
-        return f"{text} {warning}"
+    if dirty:
+        return f"{text} {DIRTY}"
     why = " Only the setup, an unsaved change or chance can explain a new result."
     return text if changed else text + why
 
@@ -534,15 +538,15 @@ def _side(row: dict[str, Any], *, repeated: bool = False) -> _Side:
 
 def _read(store: SqliteStore, row: dict[str, Any], side: _Side, photos: bool) -> list[str]:
     """Add what the recording shows, and return why the score may not rest on it."""
-    try:
+    with check_recording_data():
         records, states = (
             list(store.streams[name]) if name in store.streams else []
             for name in ("body_poses", JOINTS)
         )
         for record in chain(records, states):
-            _ = record.data  # SQLite may defer decoding the blob until first access.
-    except (KeyError, struct.error) as error:
-        raise ValueError("missing or truncated recording data") from error
+            # SQLite may defer decoding the blob until first access.
+            if record.data is None:
+                raise ValueError("missing recording payload")
     clock = _clock(records)
     ticks: Times | None = _clock(states)
     if records and _set_back(states) and not _set_back(records):
