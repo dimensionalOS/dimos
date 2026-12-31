@@ -12,12 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The host's NVIDIA Vulkan driver for a nix-built binary, which cannot find it: nix's glibc ignores ld.so.cache.
-
-The host's linker cache (``ldconfig -p``) says where each driver library is. The binary gets a directory of links to
-only those libraries and what they link, minus the C runtime it brings itself, never the host's whole library directory
-(whose libraries would shadow the binary's own).
-"""
+"""The host's NVIDIA Vulkan driver for a nix-built binary (whose glibc ignores ld.so.cache): only the driver's libraries, found through ldconfig -p, linked into one directory."""
 
 from __future__ import annotations
 
