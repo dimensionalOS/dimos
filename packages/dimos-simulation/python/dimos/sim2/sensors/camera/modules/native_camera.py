@@ -55,8 +55,6 @@ class NativeCameraConfig(NativeModuleConfig):
     executable: str = "result/bin/sim2_camera"
     build_command: str | None = "nix build -L -f ../../../../native/rust dimos-sim2-camera"
     stdin_config: bool = True
-    # The host's NVIDIA Vulkan driver, which the nix-built binary cannot find on its own.
-    extra_env: dict[str, str] = Field(default_factory=host_vulkan_env)
 
     # frame_id is a module base field, which a native config sends only when it opts in.
     base_fields: frozenset[str] = frozenset({"frame_id"})
@@ -106,6 +104,10 @@ class NativeCamera(NativeModule):
     observations: In[WorldState]
     color_image: Out[CompressedVideo]
     camera_info: Out[CameraInfo]
+
+    def _spawn_env(self) -> dict[str, str]:
+        # The host's NVIDIA Vulkan driver, which the nix-built binary cannot find on its own: only the camera process gets it, as nix itself (the build) breaks on the host's libraries.
+        return {**super()._spawn_env(), **host_vulkan_env()}
 
     @rpc
     def start(self) -> None:

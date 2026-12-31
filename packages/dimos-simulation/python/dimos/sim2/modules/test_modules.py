@@ -23,8 +23,8 @@ pytest.importorskip("pxr")
 from dimos.core.coordination.module_coordinator import _connect_module_refs
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2._sim2_test_helpers import start_scene
+from dimos.sim2.constants import LAYOUT
 from dimos.sim2.modules.scene import Logistics, SimScene, SimSceneConfig
-from dimos.sim2.projection import LAYOUT
 from dimos.sim2.scene import SpawnMounts, scene_usd
 from dimos.sim2.test_projection import acquisition
 
