@@ -43,13 +43,17 @@ def run_with_pause(sim, command, mocker):
     clock.time_ns.return_value = ORIGIN
     frames = []
     expirations = []
+    seen_expired = 0
 
     def wait(delay):
+        nonlocal seen_expired
         state = sim._observations.get_nowait()
         frames.append(WorldState.lcm_decode(state.lcm_encode()))
-        if sim.status()["expired_targets"]:
+        expired = sim.status()["expired_targets"]
+        if expired > seen_expired:
             expirations.append(wall_time_ns(state))
-        if wall_time_ns(state) - ORIGIN >= 100 * MS or len(frames) >= 51:
+        seen_expired = expired
+        if len(frames) >= 51:
             sim._done.set()
         # The wakeup after the 40 ms observation arrives 160 ms late.
         elapsed = round(delay * 1e9) + (160 * MS if len(frames) == 21 else 0)
@@ -67,7 +71,7 @@ def run_with_pause(sim, command, mocker):
     assert expirations == [ORIGIN + 100 * MS]
     assert [wall_time_ns(s) - ORIGIN for s in frames] == list(range(0, 101 * MS, 2 * MS))
     assert wall_time_ns(frames[0]) == ORIGIN
-    # The simulation's own clock is deterministic: a real host pause never shifts it.
+    # One late step, alone, never resyncs the clock: only a sustained lag does.
     assert wall_time_ns(frames[21]) - wall_time_ns(frames[20]) == 2 * MS
     return frames
 

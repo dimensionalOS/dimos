@@ -106,8 +106,7 @@ def test_separate_sensor_modules_run_with_standard_timestamps(deployed_world, co
         sample = samples.get(timeout=5)
     assert sample.linear_acceleration.z == pytest.approx(1.62, abs=1e-8)
     before = sim.inspect()
-    h = before.header
-    sim.submit(command(h, positions=(0.65,)))
+    sim.submit(command(before, positions=(0.65,)))
     wait_until(
         lambda: poses_by_id(sim.inspect())["world/world/box_mount/box/box"].position.x > 0.1,
         timeout=5,
