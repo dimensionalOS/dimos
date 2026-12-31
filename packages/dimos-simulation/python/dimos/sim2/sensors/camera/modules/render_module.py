@@ -261,9 +261,7 @@ class CameraRenderModule(_PoseSensorModule):
             rate.received()
         if not latest:
             return
-        due = tuple(
-            name for name, schedule in self._sampling.items() if schedule.due(sample.header)
-        )
+        due = tuple(name for name, schedule in self._sampling.items() if schedule.due(sample))
         if not due:
             return
         stamp = measured_ns(sample) / NS_PER_SECOND
