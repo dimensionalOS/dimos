@@ -22,6 +22,8 @@ curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/in
 
 If you prefer to read the script before running it, it lives at [scripts/install.sh](https://github.com/dimensionalOS/dimos/blob/main/scripts/install.sh) in the repository.
 
+In **Library** mode, select **Unitree (Go2, G1, B1)** when the installer asks which robot platforms you’ll use. The replay needs the Go2 software, not a physical robot. **Developer** mode already includes it.
+
 When the installer finishes, follow its activation command and continue to [Run your first replay](#run-your-first-replay). Python is installed automatically if needed.
 
 See [installation](/docs/installation/index.md) for library and developer modes and platform support. [What to install](/docs/installation/packages.md) says what the AppImage, a checkout and the `dimos-*` packages each give you.

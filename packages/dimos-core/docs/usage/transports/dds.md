@@ -1,18 +1,20 @@
-# Installing DDS Transport Libs on Ubuntu
+# Installing the DDS transport
 
-The `dds` extra of `dimos-core` provides DDS (Data Distribution Service) transport support via [Eclipse Cyclone DDS](https://cyclonedds.io/docs/cyclonedds-python/latest/). On x86_64 Linux, macOS and Windows with Python 3.13 or older it installs from wheels that bundle the CycloneDDS C library, so nothing else is needed there:
+The `dds` extra of `dimos-core` provides Data Distribution Service (DDS) transport via [Eclipse Cyclone DDS](https://cyclonedds.io/docs/cyclonedds-python/latest/). For Python 3.10 through 3.14, the `cyclonedds` wheels bundle the C library on Linux x86_64, macOS (Intel and Apple silicon) and Windows x86_64.
+
+In a checkout, the default `uv sync` installs DDS for tests on those platforms. To add it to a `dimos-core` environment, use the `dds` extra.
 
 ```bash
 uv sync --package dimos-core --extra dds --inexact
 ```
 
-## Linux arm64 and Python 3.14
+## Linux arm64
 
-There are no wheels for Linux arm64 or for Python 3.14 (the version `.python-version` selects), so the Python package builds C extensions against the CycloneDDS C library, and it needs the same release as the locked `cyclonedds` (11.1.0). Ubuntu's apt package (0.10) and nixpkgs (11.0.1) don't build with it, so build the C library from source:
+CycloneDDS does not publish Linux arm64 wheels. The Python package builds its C extensions against a local CycloneDDS installation. Ubuntu's `cyclonedds-dev` package is too old, so build the C library from the same release as the `cyclonedds` package in `uv.lock`.
 
 ```bash
 sudo apt install -y build-essential cmake git
-git clone --depth 1 -b 11.1.0 https://github.com/eclipse-cyclonedds/cyclonedds cyclonedds-src
+git clone --depth 1 -b 11.1.1 https://github.com/eclipse-cyclonedds/cyclonedds cyclonedds-src
 cmake -S cyclonedds-src -B cyclonedds-src/build -DCMAKE_INSTALL_PREFIX="$PWD/cyclonedds-11" \
     -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DENABLE_SSL=OFF -DENABLE_SECURITY=OFF
 cmake --build cyclonedds-src/build --target install -j"$(nproc)"

@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, fields
+import enum
 import json
 import os
 from pathlib import Path
@@ -31,6 +32,7 @@ from dimos.core.config_secrets import SECRET_CONFIG_FIELDS, config_field_name, w
 from dimos.core.coordination.process_lifecycle import (
     is_pid_alive as is_pid_alive,
     kill_run_processes,
+    process_identity,
 )
 from dimos.core.domain_id import default_domain_id, resolve_workspace_dir
 from dimos.utils.logging_config import setup_logger
@@ -41,6 +43,16 @@ if TYPE_CHECKING:
 logger = setup_logger()
 
 REGISTRY_DIR = STATE_DIR / "runs"
+
+
+class ProcessState(enum.Enum):
+    """What is known about the process that a run entry names."""
+
+    RUNNING = "running"
+    # No process has the PID, or one that is proven not to be the run.
+    GONE = "gone"
+    # A process has the PID, and nothing proves that it is the run. Never signalled, never swept.
+    UNVERIFIED = "unverified"
 
 
 def _without_secret_options(argv: list[str]) -> list[str]:
@@ -74,6 +86,8 @@ class RunEntry:
     domain_id: str | None = None
     cwd: str | None = None
     domain_pinned_by_blueprint: bool = False
+    # process_identity() of pid. None in an entry written before the field existed.
+    pid_identity: str | None = None
 
     def __post_init__(self) -> None:
         self.config_overrides = without_secret_values(self.config_overrides)
@@ -109,14 +123,41 @@ class RunEntry:
         """Delete this entry from disk."""
         self.registry_path.unlink(missing_ok=True)
 
+    def process_state(self) -> ProcessState:
+        """Whether the process that this entry was written for is running.
+
+        After a reboot the PID can belong to another process, which is not the run.
+        """
+        if not is_pid_alive(self.pid):
+            return ProcessState.GONE
+        if self.pid_identity is None:
+            # A wall clock adjustment or a reboot can make a reused PID look old enough.
+            return ProcessState.UNVERIFIED
+        identity = process_identity(self.pid)
+        if identity == self.pid_identity:
+            return ProcessState.RUNNING
+        if identity is not None:
+            return ProcessState.GONE
+        # Not read: the process ended just now, or the system does not show it.
+        return ProcessState.UNVERIFIED if is_pid_alive(self.pid) else ProcessState.GONE
+
+    def is_alive(self) -> bool:
+        """False only when the run is known to be gone."""
+        return self.process_state() is not ProcessState.GONE
+
     @classmethod
     def load(cls, path: Path) -> RunEntry:
         """Load a RunEntry from a JSON file. Unknown keys are dropped so
         registry files written by older dimos versions still load.
         """
         data = json.loads(path.read_text())
-        valid = {f.name for f in fields(cls)}
-        return cls(**{k: v for k, v in data.items() if k in valid})
+        valid = {entry_field.name for entry_field in fields(cls)}
+        entry = cls(**{key: value for key, value in data.items() if key in valid})
+        if type(entry.pid) is not int or entry.pid <= 0:
+            raise ValueError(f"Not a PID: {entry.pid!r}")
+        if entry.pid_identity is not None and not isinstance(entry.pid_identity, str):
+            raise ValueError(f"Not a process identity: {entry.pid_identity!r}")
+        return entry
 
 
 def generate_run_id(blueprint: str) -> str:
@@ -205,26 +246,46 @@ def list_runs(
     domain_id: str | None = None,
     include_legacy: bool = False,
 ) -> list[RunEntry]:
-    """List registered runs, optionally filtering to alive processes and/or *domain_id*."""
+    """List registered runs, optionally filtering to alive processes and/or *domain_id*.
+
+    Removes nothing. The entry of a dead run stays until cleanup_stale() has
+    killed what the run left behind. A run whose process cannot be verified
+    counts as alive.
+    """
     REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
     entries: list[RunEntry] = []
     for registry_path in sorted(REGISTRY_DIR.glob("*.json")):
         try:
             entry = RunEntry.load(registry_path)
-        except FileNotFoundError:
-            continue
         except Exception:
-            logger.warning("Corrupt registry entry, removing", path=str(registry_path))
-            registry_path.unlink(missing_ok=True)
+            # Gone, or corrupt. cleanup_stale() removes a corrupt one.
             continue
 
-        if alive_only and not is_pid_alive(entry.pid):
-            logger.info("Cleaning stale run entry", run_id=entry.run_id, pid=entry.pid)
-            entry.remove()
+        if alive_only and not entry.is_alive():
             continue
         if _matches_domain(entry, domain_id, include_legacy=include_legacy):
             entries.append(entry)
     return entries
+
+
+def _remove_dead(entry: RunEntry) -> None:
+    """Remove the entry of a dead run, after killing the processes that outlived it.
+
+    Only for an entry whose main process is dead. A live run is never swept, so
+    concurrent `dimos run` invocations are safe.
+    """
+    try:
+        killed = kill_run_processes(entry.run_id)
+        if killed:
+            logger.info(
+                "Swept descendants of stale run",
+                run_id=entry.run_id,
+                pid=entry.pid,
+                killed=killed,
+            )
+    except Exception:
+        logger.error("Error sweeping stale run", run_id=entry.run_id, exc_info=True)
+    entry.remove()
 
 
 def cleanup_stale() -> int:
@@ -232,8 +293,7 @@ def cleanup_stale() -> int:
 
     Before removing each stale entry, sweeps any descendants that outlived their
     main process (e.g., because main was SIGKILL'd and the watchdog also died).
-    Sweep runs strictly on entries whose main PID is dead. A live run is never
-    swept, so concurrent `dimos run` invocations are safe.
+    An entry whose process cannot be verified is kept, and its run is not swept.
     """
 
     REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
@@ -241,24 +301,16 @@ def cleanup_stale() -> int:
     for registry_path in list(REGISTRY_DIR.glob("*.json")):
         try:
             entry = RunEntry.load(registry_path)
-            if not is_pid_alive(entry.pid):
-                try:
-                    killed = kill_run_processes(entry.run_id)
-                    if killed:
-                        logger.info(
-                            "Swept descendants of stale run",
-                            run_id=entry.run_id,
-                            pid=entry.pid,
-                            killed=killed,
-                        )
-                except Exception:
-                    logger.error("Error sweeping stale run", run_id=entry.run_id, exc_info=True)
-                entry.remove()
-                removed += 1
         except FileNotFoundError:
             continue
         except Exception:
+            # Not swept: nothing says that its run is dead.
+            logger.warning("Corrupt registry entry, removing", path=str(registry_path))
             registry_path.unlink(missing_ok=True)
+            removed += 1
+            continue
+        if not entry.is_alive():
+            _remove_dead(entry)
             removed += 1
     return removed
 
@@ -312,31 +364,49 @@ def stop_entry(entry: RunEntry, force: bool = False) -> tuple[str, bool]:
     """Stop a DimOS instance by registry entry.
 
     Returns (message, success) for the CLI to display.
+
+    Every signal follows a check that the PID belongs to the run. A process
+    that cannot be verified is not signalled, and its entry stays.
     """
     sig = signal.SIGKILL if force else signal.SIGTERM
     sig_name = "SIGKILL" if force else "SIGTERM"
+    unverified = (
+        f"Cannot verify that PID {entry.pid} is run {entry.run_id}, so it was not signalled. "
+        f"If the run is gone, delete {entry.registry_path}"
+    )
 
-    try:
-        os.kill(entry.pid, sig)
-    except ProcessLookupError:
-        entry.remove()
+    state = entry.process_state()
+    if state is ProcessState.UNVERIFIED:
+        return (unverified, False)
+    if state is ProcessState.RUNNING:
+        try:
+            os.kill(entry.pid, sig)
+        except ProcessLookupError:
+            state = ProcessState.GONE
+        except PermissionError:
+            return (f"Not permitted to signal PID {entry.pid}, the run is still up", False)
+    if state is ProcessState.GONE:
+        _remove_dead(entry)
         return ("Process already dead, cleaning registry", True)
 
+    # From here the watchdog of the run kills what the run leaves behind.
     if not force:
         deadline = time.monotonic() + RUN_SHUTDOWN_TIMEOUT
-        while is_pid_alive(entry.pid):
+        while (state := entry.process_state()) is not ProcessState.GONE:
             remaining = deadline - time.monotonic()
             if remaining > 0:
                 time.sleep(min(0.1, remaining))
                 continue
 
+            if state is ProcessState.UNVERIFIED:
+                return (unverified, False)
             try:
                 os.kill(entry.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
             else:
                 for _ in range(20):
-                    if not is_pid_alive(entry.pid):
+                    if not entry.is_alive():
                         break
                     time.sleep(0.1)
             entry.remove()
