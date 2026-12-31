@@ -17,6 +17,7 @@
 from typing import Protocol
 
 from dimos.msgs.world_msgs.WorldState import WorldState
+from dimos.sim2.devices import SimulatedRobot
 from dimos.spec.utils import Spec
 
 
@@ -32,3 +33,9 @@ class SimulatedWorldSpec(Spec, Protocol):
 
     def get_world_usd(self) -> str: ...
     def snapshot(self) -> WorldState: ...
+
+
+class SimulatedRobotSpec(HardwareSpec, Protocol):
+    """Hardware the world moves: its body is an entity of the world, its joints the world's to drive."""
+
+    def simulated_robot(self) -> SimulatedRobot: ...

@@ -22,6 +22,14 @@ UNIT_QUATERNION_TOLERANCE = 16 * float(np.finfo(np.float32).eps)
 SPAWN_FIT_SLACK = float(np.finfo(np.float32).eps)
 # Nanoseconds in a second, a unit.
 NS_PER_SECOND = 1_000_000_000
+# macOS <sys/event.h> kqueue timer flags (Python's select module has neither): the timer's data is in nanoseconds.
+KQ_NOTE_NSECONDS = 0x4
+# macOS <sys/event.h>: the timer is never coalesced with others.
+KQ_NOTE_CRITICAL = 0x20
+# The longest one kqueue timer can wait: its nanoseconds must fit the kevent's signed 64-bit data field.
+KQ_MAX_TIMER_S = (2**63 - 1) // NS_PER_SECOND
+# Decimal places a startup timing log rounds seconds to: millisecond resolution is plenty to see where load time goes.
+STARTUP_LOG_DECIMALS = 3
 # Bytes of a header or entity id: an int64.
 ID_BYTES = np.dtype(np.int64).itemsize
 # Hex digits of a layer's sha256 that name its cache file: an id's 64 bits (two digits a byte), so two different layers never share one.
