@@ -83,8 +83,8 @@ class MappingConfig:
     spacing_m: float = 1.0
     # The Airys' height over the ground, the M20 standing.
     height_m: float = M20_STAND_HEIGHT + constants.FRONT_LIDAR_XYZ_M[2]
-    # The Airy's own azimuth resolution (deg): 360° over its azimuth steps.
-    step_deg: float = field(default_factory=lambda: 360.0 / AZIMUTH_STEPS)
+    # The Airy's own azimuth resolution (deg): one turn over its azimuth steps.
+    step_deg: float = field(default_factory=lambda: np.degrees(2 * np.pi / AZIMUTH_STEPS))
     elevation_deg: tuple[float, float] = field(default_factory=airy_elevation_deg)
     range_m: float = AIRY_DIM_RANGE_M
     # One point kept per voxel of the nav stack's map, on its grid: 0.1 m points binned into its 0.08 m cells left empty columns and doubled cells on slopes, which the MLS planner read as edges.
@@ -116,7 +116,7 @@ def map_scene(
     caster: Raycaster, viewpoints: NDArray[np.float64], mapping: MappingConfig
 ) -> NDArray[np.float32]:
     """The points rays from ``viewpoints`` hit in the scene ``caster`` holds, one per voxel."""
-    azimuth = np.radians(np.arange(0.0, 360.0, mapping.step_deg))
+    azimuth = np.arange(0.0, 2 * np.pi, np.radians(mapping.step_deg))
     elevation = np.radians(np.arange(*mapping.elevation_deg, mapping.step_deg))
     az, el = (grid.ravel() for grid in np.meshgrid(azimuth, elevation))
     directions = np.column_stack((np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)))

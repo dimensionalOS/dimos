@@ -102,7 +102,7 @@ def _load_cached_model(key: str) -> tuple[mujoco.MjModel, dict[str, Any]] | None
     if not (mjb.exists() and sidecar.exists()):
         return None
     try:
-        model = mujoco.MjModel.from_binary_path(str(mjb))  # type: ignore[attr-defined]
+        model = mujoco.MjModel.from_binary_path(str(mjb))
         named = json.loads(sidecar.read_text())
         for field_name in _CACHED_FIELDS:
             if field_name not in named:
