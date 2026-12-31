@@ -30,6 +30,8 @@ KQ_NOTE_CRITICAL = 0x20
 KQ_MAX_TIMER_S = (2**63 - 1) // NS_PER_SECOND
 # Decimal places a startup timing log rounds seconds to: millisecond resolution is plenty to see where load time goes.
 STARTUP_LOG_DECIMALS = 3
+# Decimals a warning or a refusal shows a measured rate, time or size to.
+REPORT_DECIMALS = 2
 # Bytes of a header or entity id: an int64.
 ID_BYTES = np.dtype(np.int64).itemsize
 # Hex digits of a layer's sha256 that name its cache file: an id's 64 bits (two digits a byte), so two different layers never share one.
@@ -49,3 +51,7 @@ WORLD_PATH = "world"
 STANDARD_GRAVITY = (0.0, 0.0, -9.81)
 # The density UsdPhysics gives a rigid body that authors no mass, kg/m³.
 USD_PHYSICS_DEFAULT_DENSITY = 1000.0
+# MuJoCo's quaternions are wxyz; a WorldState row's are xyzw.
+XYZW_FROM_WXYZ = [1, 2, 3, 0]
+# mj_objectVelocity and mj_objectAcceleration give angular then linear; a WorldState row has linear then angular.
+LINEAR_THEN_ANGULAR = [3, 4, 5, 0, 1, 2]

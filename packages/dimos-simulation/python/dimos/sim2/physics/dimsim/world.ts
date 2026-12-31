@@ -70,11 +70,11 @@ const STILL = [0, 0, 0, 0, 0, 0]
 
 const floats = (b64: string) => {
     const raw = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
-    return new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4)
+    return new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength / Float32Array.BYTES_PER_ELEMENT)
 }
 const uints = (b64: string) => {
     const raw = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
-    return new Uint32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4)
+    return new Uint32Array(raw.buffer, raw.byteOffset, raw.byteLength / Uint32Array.BYTES_PER_ELEMENT)
 }
 const quat = (q: Q) => ({ x: q[0], y: q[1], z: q[2], w: q[3] })
 const multiply = (a: any, b: any) => ({

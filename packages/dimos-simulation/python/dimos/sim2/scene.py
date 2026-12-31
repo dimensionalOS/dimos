@@ -25,7 +25,7 @@ from typing import Any
 from dimos.constants import CACHE_DIR
 from dimos.hardware.hardware_module import Mount, Mounts
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.constants import LAYER_FILE_HASH_DIGITS, SPAWN_FIT_SLACK
+from dimos.sim2.constants import LAYER_FILE_HASH_DIGITS, REPORT_DECIMALS, SPAWN_FIT_SLACK
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.frames import SPAWN_API, applies_api
@@ -270,7 +270,7 @@ def _bound(pxr: Pxr, usd: str) -> tuple[tuple[float, ...], tuple[float, ...]] | 
 
 
 def _box(low: Iterable[float], high: Iterable[float]) -> str:
-    return "x".join(f"{b - a:.2f}" for a, b in zip(low, high, strict=True)) + " m"
+    return "x".join(f"{b - a:.{REPORT_DECIMALS}f}" for a, b in zip(low, high, strict=True)) + " m"
 
 
 def _prim_specs(layer: Layer) -> Iterable[Any]:
@@ -288,7 +288,11 @@ def _spec_is_spawn(spec: Any) -> bool:
 
 # Registers DimosSpawnAPI for prim.HasAPI() before any stage opens, where usd-core exists (no wheel for 3.10 on linux-aarch64).
 if importlib.util.find_spec("pxr") is not None:
-    load_pxr().Plug.Registry().RegisterPlugins(str(_SCHEMA))
+    load_pxr()
+    # After load_pxr(), which loads USD in the order every package needs.
+    from pxr import Plug
+
+    Plug.Registry().RegisterPlugins(str(_SCHEMA))
 
 
 # The scene a simulated world is built on: the one unmounted HardwareModule, a USD whose spawn points are its mounts.
