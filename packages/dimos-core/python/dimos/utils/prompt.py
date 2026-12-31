@@ -21,7 +21,10 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from threading import Lock
 from typing import Any
+
+_ask_lock = Lock()
 
 
 def confirm(message: str, *, default: bool = True) -> bool:
@@ -73,10 +76,11 @@ def _discard_typeahead() -> bool:
 
 def ask(question: str) -> str:
     """Read a fresh reply. Reject a line that began before the question was visible."""
-    print(question, end="", flush=True)
-    partial = sys.stdin.isatty() and _discard_typeahead()
-    reply = input()
-    return "" if partial else reply
+    with _ask_lock:
+        print(question, end="", flush=True)
+        partial = sys.stdin.isatty() and _discard_typeahead()
+        reply = input()
+        return "" if partial else reply
 
 
 def sudo_run(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
