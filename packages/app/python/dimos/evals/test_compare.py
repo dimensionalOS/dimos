@@ -32,7 +32,6 @@ import sqlite3
 from typing import Any
 
 import cv2
-import lz4.frame
 import numpy as np
 import pytest
 from typer.testing import CliRunner
@@ -50,6 +49,7 @@ from dimos.evals.environments.lib.recorded_poses import bodies_asked_for
 from dimos.evals.runner import EvalRunner
 from dimos.evals.scorers import human, hung_tool, lifted, opened_door
 from dimos.evals.types import EvalCase, Outcome, RunningEnvironment, Trajectory
+from dimos.memory.codecs.lz4 import Lz4Codec
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -387,11 +387,20 @@ def test_a_bad_intermediate_pose_does_not_change_the_lift_grade(
 def test_an_unreadable_pickle_keeps_the_endpoint_grade(
     evaluate, record, sample, passed, damage: str, codec: str
 ) -> None:
+    class RawBytes:
+        """Leave the pickle serialized so we can damage it inside a valid LZ4 frame."""
+
+        def encode(self, value: bytes) -> bytes:
+            return value
+
+        def decode(self, data: bytes) -> bytes:
+            return data
+
+    compression = Lz4Codec(RawBytes()) if codec == "lz4+pickle" else RawBytes()
     path = record(_cube(0.06), seconds=60, pose_codec=codec)
     with closing(sqlite3.connect(path)) as db, db:
         data = db.execute("SELECT data FROM body_poses_blob WHERE id=?", (sample,)).fetchone()[0]
-        if codec == "lz4+pickle":
-            data = lz4.frame.decompress(data)
+        data = compression.decode(data)
         # Keep the pickled names the same length. TFMessage names both the module and the class.
         if damage == "truncated":
             data = data[:12]
@@ -399,10 +408,8 @@ def test_an_unreadable_pickle_keeps_the_endpoint_grade(
             data = data.replace(b"tf2_msgs", b"old_msgs")
         else:
             data = b"OldTFPose".join(data.rsplit(b"TFMessage", 1))
-        if codec == "lz4+pickle":
-            data = lz4.frame.compress(data)
         update = "UPDATE body_poses_blob SET data=? WHERE id=?"
-        assert db.execute(update, (data, sample)).rowcount == 1
+        assert db.execute(update, (compression.encode(data), sample)).rowcount == 1
 
     # Only the direct grade records a peak. Both must use the same endpoints.
     run = evaluate(endpoints=(lambda outcome: lift(outcome), path), direct=(lift, path))
