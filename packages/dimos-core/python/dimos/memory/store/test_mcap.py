@@ -14,21 +14,24 @@
 
 from __future__ import annotations
 
-from math import inf
+from math import inf, nextafter
 from pathlib import Path
+import tracemalloc
 from typing import Any
 
 import cv2
 import numpy as np
 import pytest
 
+from dimos.memory.cli.dataset import open_store
 from dimos.memory.codecs.jpeg import JpegCodec
 from dimos.memory.codecs.json import JsonCodec
 from dimos.memory.codecs.lcm import LcmCodec
 from dimos.memory.codecs.lz4 import Lz4Codec
-from dimos.memory.store.mcap import InvalidMcapError, McapStore
+from dimos.memory.store.mcap import InvalidMcapError, McapStore, _message_indexes
 from dimos.memory.stream import Stream
 from dimos.memory.type.observation import Observation
+from dimos.memory.utils.time_window import RecordingWindow
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.std_msgs.String import String as LcmString
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
@@ -41,6 +44,7 @@ from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 
 mcap_writer = pytest.importorskip("mcap.writer", reason="mcap not installed")
 mcap_reader = pytest.importorskip("mcap.reader", reason="mcap not installed")
+mcap_stream = pytest.importorskip("mcap.stream_reader", reason="mcap not installed")
 
 
 @pytest.mark.parametrize("explicit", [False, True])
@@ -724,10 +728,13 @@ def test_size_leaves_out_a_channel_record_between_messages(tmp_path: Path) -> No
         assert store.stream("second").size_bytes() == 3
 
 
-def _write_ticks(path: Path, times: list[tuple[int, int]], metadata: dict[str, str]) -> None:
+def _write_ticks(
+    path: Path, times: list[tuple[int, int]], metadata: dict[str, str], *, indexed: bool = True
+) -> None:
     """A codecless ``ticks`` channel with one message per (log time, publish time), in ns."""
     with path.open("wb") as output:
-        writer = mcap_writer.Writer(output)
+        indexes = mcap_writer.IndexType.ALL if indexed else mcap_writer.IndexType.NONE
+        writer = mcap_writer.Writer(output, index_types=indexes)
         writer.start(profile="dimos", library="test")
         channel_id = writer.register_channel(
             topic="ticks", message_encoding="raw", schema_id=0, metadata=metadata
@@ -739,11 +746,407 @@ def _write_ticks(path: Path, times: list[tuple[int, int]], metadata: dict[str, s
         writer.finish()
 
 
-def test_time_bound_stops_the_read_of_a_log_time_channel(
+def test_truncated_message_index(tmp_path: Path, mocker: Any) -> None:
+    path = tmp_path / "ticks.mcap"
+    _write_ticks(path, [(1, 1)], {})
+    with path.open("r+b") as source:
+        chunk = mcap_reader.make_reader(source).get_summary().chunk_indexes[0]
+        start = min(chunk.message_index_offsets.values())
+        source.truncate(start + chunk.message_index_length - 1)
+        read = mocker.spy(source, "read")
+        with pytest.raises(InvalidMcapError, match="message index"):
+            list(_message_indexes(source, chunk))
+        read.assert_not_called()
+
+
+@pytest.mark.parametrize("epoch", [100, 1_780_000_000])
+@pytest.mark.parametrize("publish", [False, True], ids=["log", "publish"])
+@pytest.mark.parametrize("indexed", [True, False], ids=["indexed", "unindexed"])
+def test_adjacent_windows_keep_exact_mcap_boundaries(
+    tmp_path: Path, epoch: int, publish: bool, indexed: bool
+) -> None:
+    path = tmp_path / "windows.mcap"
+    metadata = {"dimos.observation_time": "publish_time"} if publish else {}
+    times = [epoch * 10**9 + ns for ns in (0, 125_000_000, 250_000_000, 1_500_000_000)]
+    pairs = (
+        [(log_time_ns, time_ns) for log_time_ns, time_ns in enumerate(times)]
+        if publish
+        else [(time_ns, publish_time_ns) for publish_time_ns, time_ns in enumerate(times)]
+    )
+    _write_ticks(path, pairs, metadata, indexed=indexed)
+
+    with McapStore(path=str(path)) as store:
+        ticks: Stream[bytes] = store.stream("ticks")
+        earlier = RecordingWindow.from_store(store, 0.0, 0.25).apply(ticks)
+        later = RecordingWindow.from_store(store, 0.25, 1.25).apply(ticks)
+        assert [obs.id for obs in earlier.order_by("id", desc=True)] == [1, 0]
+        assert [obs.id for obs in later] == [2]
+
+
+def test_publish_sort_keeps_rounded_ties_and_neighboring_floats(tmp_path: Path) -> None:
+    path = tmp_path / "neighbors.mcap"
+    boundary_ns = 1_780_000_000_250_000_000
+    # The first two publish times round to the same float, so log order breaks the tie.
+    times = [
+        (log_time_ns, boundary_ns + offset) for log_time_ns, offset in enumerate((1, 0, -238, 238))
+    ]
+    _write_ticks(path, times, {"dimos.observation_time": "publish_time"})
+
+    with McapStore(path=str(path)) as store:
+        ticks: Stream[bytes] = store.stream("ticks")
+        boundary = 1_780_000_000.25
+        assert [(obs.id, obs.ts) for obs in ticks.order_by("ts")] == [
+            (2, nextafter(boundary, -inf)),
+            (0, boundary),
+            (1, boundary),
+            (3, nextafter(boundary, inf)),
+        ]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"use_chunking": False},
+        {"index_types": mcap_writer.IndexType.CHUNK},
+        {"index_types": mcap_writer.IndexType.MESSAGE},
+    ],
+)
+def test_ticks_without_message_indexes(tmp_path: Path, options: dict[str, Any]) -> None:
+    path = tmp_path / "ticks.mcap"
+    with path.open("wb") as output:
+        writer = mcap_writer.Writer(output, chunk_size=100, **options)
+        writer.start(profile="dimos", library="test")
+        ticks_ch = writer.register_channel(topic="ticks", message_encoding="raw", schema_id=0)
+        other_ch = writer.register_channel(topic="other", message_encoding="raw", schema_id=0)
+        for channel_id, second, payload in (
+            (ticks_ch, 6, b"6a"),
+            (other_ch, 2, b"other"),
+            (ticks_ch, 1, b"1a"),
+            (ticks_ch, 6, b"6b"),
+            (ticks_ch, 1, b"1b"),
+            (ticks_ch, 2, b"2a"),
+            (ticks_ch, 2, b"2b"),
+        ):
+            writer.add_message(
+                channel_id=channel_id, log_time=second * 10**9, publish_time=0, data=payload
+            )
+        writer.finish()
+
+    with McapStore(path=str(path)) as store:
+        ticks = store.stream("ticks")
+        expected_rev = [
+            (5, 6.0, b"6b"),
+            (4, 6.0, b"6a"),
+            (3, 2.0, b"2b"),
+            (2, 2.0, b"2a"),
+            (1, 1.0, b"1b"),
+            (0, 1.0, b"1a"),
+        ]
+        assert [
+            (obs.id, obs.ts, obs.data) for obs in ticks.order_by("id", desc=True)
+        ] == expected_rev
+        first, last = ticks.first(), ticks.last()
+        assert (first.id, first.ts, first.data) == (0, 1.0, b"1a")
+        assert (last.id, last.ts, last.data) == (5, 6.0, b"6b")
+        assert [
+            (obs.id, obs.ts, obs.data) for obs in ticks.order_by("id", desc=True).offset(2).limit(2)
+        ] == expected_rev[2:4]
+        assert ticks.limit(0).to_list() == []
+        newest = ticks.before(4).last()
+        assert (newest.id, newest.ts, newest.data) == (3, 2.0, b"2b")
+        matches = ticks.filter(lambda obs: obs.data.endswith(b"b")).offset(1).limit(1)
+        assert [(obs.id, obs.data) for obs in matches] == [(3, b"2b")]
+        assert ticks.size_bytes() == 12
+
+
+@pytest.mark.parametrize("indexed", [True, False])
+def test_publish_time_ties_keep_log_order(tmp_path: Path, indexed: bool) -> None:
+    path = tmp_path / "publish.mcap"
+    with path.open("wb") as output:
+        indexes = mcap_writer.IndexType.ALL if indexed else mcap_writer.IndexType.CHUNK
+        writer = mcap_writer.Writer(output, index_types=indexes, chunk_size=80)
+        writer.start(profile="dimos", library="test")
+        channel = writer.register_channel(
+            topic="pub",
+            message_encoding="raw",
+            schema_id=0,
+            metadata={"dimos.observation_time": "publish_time"},
+        )
+        for log_s, pub_s, data in ((3, 2, b"a"), (1, 5, b"b"), (2, 2, b"c"), (4, 1, b"b")):
+            writer.add_message(channel, log_s * 10**9, data, pub_s * 10**9)
+        writer.finish()
+
+    with McapStore(path=str(path)) as store:
+        pub = store.stream("pub")
+        for desc in (False, True):
+            middle = pub.order_by("ts", desc=desc).offset(1).limit(2)
+            assert [(obs.id, obs.ts, obs.data) for obs in middle] == [
+                (1, 2.0, b"c"),
+                (2, 2.0, b"a"),
+            ]
+        last = pub.last()
+        assert (last.id, last.ts, last.data) == (0, 5.0, b"b")
+
+        def first_per_payload(offset: int, limit: int) -> list[int]:
+            seen: set[bytes] = set()
+
+            def unseen(obs: Observation[bytes]) -> bool:
+                if obs.data in seen:
+                    return False
+                seen.add(obs.data)
+                return True
+
+            page = pub.filter(unseen).order_by("ts").offset(offset).limit(limit)
+            return [obs.id for obs in page]
+
+        assert first_per_payload(0, 3) == [1, 2, 0]
+        assert [first_per_payload(index, 1)[0] for index in range(3)] == [1, 2, 0]
+
+
+@pytest.mark.parametrize(
+    ("options", "query"),
+    [
+        ({"use_chunking": False}, "offset"),
+        ({"index_types": mcap_writer.IndexType.CHUNK}, "predicate"),
+        ({"index_types": mcap_writer.IndexType.MESSAGE}, "window"),
+        ({}, "publish"),
+        ({}, "overlap"),
+    ],
+)
+def test_one_row_does_not_retain_the_recording(
+    tmp_path: Path, options: dict[str, Any], query: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "frames.mcap"
+    total, width = 96, 32 * 1024
+    metadata = {"dimos.observation_time": "publish_time"} if query == "publish" else {}
+    with path.open("wb") as output:
+        writer = mcap_writer.Writer(output, chunk_size=4 * width, **options)
+        writer.start()
+        channel = writer.register_channel("frames", "raw", 0, metadata=metadata)
+        for index in range(total):
+            # Interleave four rows per chunk so a naive replay reopens every chunk per row.
+            log_time = index // 4 + index % 4 * (total // 4) if query == "overlap" else index
+            writer.add_message(channel, log_time, bytes([index]) * width, total - index)
+        writer.finish()
+
+    reads = 0
+    read = mcap_reader.Message.read
+
+    def counted(source: Any, length: int) -> Any:
+        nonlocal reads
+        reads += 1
+        return read(source, length)
+
+    monkeypatch.setattr(mcap_reader.Message, "read", staticmethod(counted))
+    with McapStore(path=str(path)) as store:
+        frames = store.stream("frames")
+        if query in ("predicate", "overlap"):
+            page = frames.filter(lambda obs: obs.data[0] == total - 1)
+        elif query == "window":
+            page = frames.after((total - 2) / 1e9)
+        elif query == "publish":
+            page = frames.order_by("ts", desc=True).offset(total - 1)
+        else:
+            page = frames.offset(total - 1)
+        tracemalloc.start()
+        try:
+            result = page.first()
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+    assert (result.id, result.data) == (total - 1, bytes([total - 1]) * width)
+    assert peak < total * width // 2, peak
+    assert reads <= 3 * total
+
+
+def test_paused_publish_time_readers_release_unrelated_payloads(tmp_path: Path) -> None:
+    path = tmp_path / "mixed.mcap"
+    topics = ("left", "right")
+    frame_size = 2 * 1024 * 1024
+    with path.open("wb") as output:
+        writer = mcap_writer.Writer(output, chunk_size=2 * frame_size)
+        writer.start()
+        image = writer.register_channel("image", "raw", 0)
+        writer.add_message(image, 5 * 10**9, bytes(frame_size), 0)
+        for topic in topics:
+            channel = writer.register_channel(
+                topic, "raw", 0, metadata={"dimos.observation_time": "publish_time"}
+            )
+            writer.add_message(channel, 6 * 10**9, topic.encode(), 10**9)
+        writer.finish()
+
+    with McapStore(path=str(path)) as store:
+        readers = [iter(store.stream(topic).before(2).order_by("ts")) for topic in topics]
+        tracemalloc.start()
+        try:
+            assert [next(reader).data for reader in readers] == [b"left", b"right"]
+            live = tracemalloc.get_traced_memory()[0]
+        finally:
+            tracemalloc.stop()
+            for reader in readers:
+                reader.close()
+        assert live < frame_size, live
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {},
+        {"index_types": mcap_writer.IndexType.CHUNK},
+        {"use_chunking": False, "enable_data_crcs": True},
+        {"enable_crcs": False, "enable_data_crcs": True},
+    ],
+)
+def test_first_rejects_crc_damaged_payload(
+    tmp_path: Path, options: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "damaged.mcap"
+    payload = b"recorded frame"
+    with path.open("wb") as output:
+        writer = mcap_writer.Writer(output, compression=mcap_writer.CompressionType.NONE, **options)
+        writer.start()
+        channel = writer.register_channel("frames", "raw", 0)
+        writer.add_message(channel, 1, payload, 1)
+        writer.add_message(channel, 2, b"later", 2)
+        writer.finish()
+    # Count full data checks separately from summary and chunk checks.
+    with path.open("rb") as source:
+        data_crc = next(
+            record.data_section_crc
+            for record in mcap_stream.StreamReader(source, emit_chunks=True).records
+            if isinstance(record, mcap_stream.DataEnd)
+        )
+    passes = 0
+    checksum = mcap_stream.ReadDataStream.checksum
+
+    def counted(stream: Any) -> int:
+        nonlocal passes
+        actual = checksum(stream)
+        if data_crc and actual == data_crc:
+            passes += 1
+        return actual
+
+    monkeypatch.setattr(mcap_stream.ReadDataStream, "checksum", counted)
+    with open_store(path) as store:
+        assert passes == int(options.get("enable_data_crcs", False))
+        assert store.stream("frames").first().data == payload
+        assert store.stream("frames").size_bytes() == len(payload) + len(b"later")
+        assert passes == int(options.get("enable_data_crcs", False))
+    recording = path.read_bytes()
+    assert recording.count(payload) == 1
+    path.write_bytes(recording.replace(payload, b"Recorded frame"))
+    with pytest.raises(InvalidMcapError, match="(?i)crc"), McapStore(path=str(path)) as store:
+        store.stream("frames").first()
+
+
+@pytest.mark.parametrize(
+    "options", [{}, {"use_chunking": False}, {"index_types": mcap_writer.IndexType.CHUNK}]
+)
+def test_reverse_predicate_and_replaced_recording(tmp_path: Path, options: dict[str, Any]) -> None:
+    path = tmp_path / "left.mcap"
+    replacement = tmp_path / "right.mcap"
+    for target in (path, replacement):
+        with target.open("wb") as output:
+            writer = mcap_writer.Writer(output, **options)
+            writer.start()
+            channel = writer.register_channel(target.stem, "raw", 0)
+            for second in (1, 5):
+                writer.add_message(channel, second * 10**9, target.stem.encode(), 0)
+            writer.finish()
+
+    with McapStore(path=str(path)) as store:
+        stream = store.stream("left")
+        seen: set[bytes] = set()
+
+        def unseen(obs: Observation[bytes]) -> bool:
+            if obs.data in seen:
+                return False
+            seen.add(obs.data)
+            return True
+
+        assert stream.filter(unseen).before(4.0).last().id == 0
+        seen.clear()
+        assert stream.filter(unseen).last().id == 0
+        replacement.replace(path)
+        with pytest.raises(InvalidMcapError, match="changed"):
+            stream.first()
+
+
+def test_gap_filter_can_keep_the_frame_before_the_gap(tmp_path: Path) -> None:
+    path = tmp_path / "gap.mcap"
+    with path.open("wb") as output:
+        writer = mcap_writer.Writer(output, use_chunking=False)
+        writer.start()
+        channel = writer.register_channel("frames", "raw", 0)
+        writer.add_message(channel, 10**9, b"before", 0)
+        writer.add_message(channel, 5 * 10**9, b"after", 0)
+        writer.finish()
+    previous: list[Observation[bytes]] = []
+
+    def follows_gap(obs: Observation[bytes]) -> bool:
+        if previous and obs.ts - previous[0].ts > 2:
+            return True
+        previous[:] = [obs]
+        return False
+
+    with McapStore(path=str(path)) as store:
+        after = store.stream("frames").filter(follows_gap).first()
+        assert after.data == b"after"
+        assert previous[0].data == b"before"
+
+
+def test_changed_summary_topic_fails_crc(tmp_path: Path) -> None:
+    path = tmp_path / "summary.mcap"
+    _write_ticks(path, [(1, 1)], {})
+    before, topic, after = path.read_bytes().rpartition(b"ticks")
+    assert topic
+    path.write_bytes(before + b"tocks" + after)
+    with pytest.raises(InvalidMcapError, match="(?i)crc"):
+        McapStore(path=str(path))
+
+
+def test_relative_recording_stays_bound_to_its_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    other = tmp_path / "other"
+    other.mkdir()
+    _write_ticks(tmp_path / "ticks.mcap", [(10**9, 0)], {})
+    _write_ticks(other / "ticks.mcap", [(2 * 10**9, 0)], {})
+    frames = other / "frames"
+    frames.mkdir()
+    (tmp_path / "current").symlink_to(frames, target_is_directory=True)
+    monkeypatch.chdir(tmp_path)
+    with McapStore(path="ticks.mcap") as store, McapStore(path="current/../ticks.mcap") as linked:
+        monkeypatch.chdir(other)
+        assert store.stream("ticks").first().ts == 1.0
+        assert linked.stream("ticks").first().ts == 2.0
+
+
+@pytest.mark.parametrize("topic", ["ticks", "silent", "ordered"])
+def test_time_bound_stops_the_read_of_a_log_time_channel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, topic: str
+) -> None:
     path = tmp_path / "long.mcap"
-    _write_ticks(path, [(second * 10**9, second * 10**9) for second in range(50)], {})
+    with path.open("wb") as output:
+        writer = mcap_writer.Writer(output, chunk_size=1024)
+        writer.start()
+        channel = writer.register_channel("ordered" if topic == "ordered" else "ticks", "raw", 0)
+        writer.register_channel("silent", "raw", 0)
+        # The unordered recording has overlapping chunks [5, 11] and [10, 14].
+        seconds = range(50) if topic == "ordered" else (*range(10), 11, 10, *range(12, 50))
+        for second in seconds:
+            data = bytes(1024) if second in (4, 11, 14, 44, 47) else b"tick"
+            writer.add_message(channel, second * 10**9, data, second * 10**9)
+        writer.finish()
+
+    expanded: list[int] = []
+    expand = mcap_stream.get_chunk_data_stream
+
+    def counted(chunk: Any, *args: Any, **kwargs: Any) -> Any:
+        expanded.append(chunk.message_start_time)
+        return expand(chunk, *args, **kwargs)
+
+    monkeypatch.setattr(mcap_stream, "get_chunk_data_stream", counted)
     read: list[int] = []  # log time of every message the mcap reader hands out
     iter_messages = mcap_reader.SeekingReader.iter_messages
 
@@ -755,30 +1158,49 @@ def test_time_bound_stops_the_read_of_a_log_time_channel(
     monkeypatch.setattr(mcap_reader.SeekingReader, "iter_messages", recording)
 
     with McapStore(path=str(path)) as store:
-        ticks: Stream[bytes] = store.stream("ticks")
+        ticks: Stream[bytes] = store.stream(topic)
+        if topic == "silent":
+            with pytest.raises(LookupError):
+                ticks.first()
+            assert expanded == []
+            return
+
+        newest = ticks.time_range(-inf, 46.0).last()
+        assert (newest.id, newest.ts) == (46, 46.0)
+        assert expanded == [45 * 10**9]
+        if topic == "ordered":
+            return
+        expanded.clear()
+
         window = [(obs.id, obs.ts) for obs in ticks.time_range(-inf, 3.0)]
         assert window == [(0, 0.0), (1, 1.0), (2, 2.0), (3, 3.0)]
         assert [obs.ts for obs in ticks.before(3.0)] == [0.0, 1.0, 2.0]
+        assert expanded == [0, 0]
         assert max(read) == 3 * 10**9
 
-        # A reversed read is not cut short, so ids still count back from the last message.
+        # Reverse reads keep the original log ids, even when the window includes an overlap.
         newest = ticks.time_range(-inf, 3.0).last()
         assert (newest.id, newest.ts) == (3, 3.0)
+        expanded.clear()
+        newest = ticks.before(12.0).last()
+        assert (newest.id, newest.ts) == (11, 11.0)
+        assert expanded == [5 * 10**9]
 
 
 def test_time_bound_keeps_matches_that_round_onto_it(tmp_path: Path) -> None:
     path = tmp_path / "epoch.mcap"
     base = 1_780_097_576_471_363_500
     _write_ticks(path, [(base + step * 50, 0) for step in range(-8, 9)], {})
-    bound = base / 1e9
+    bound = 1_780_097_576.4713635
 
     with McapStore(path=str(path)) as store:
         ticks: Stream[bytes] = store.stream("ticks")
-        # A float second holds about 238 ns at this scale: ids 9 to 12 were logged up to
-        # 200 ns after the bound and still carry its timestamp.
+        # The bound is about 44 ns above base, with floats about 238 ns apart.
+        # Offsets -50 through +150 ns round to it, but +200 ns rounds above it.
         whole = [obs.id for obs in ticks if obs.ts <= bound]
-        assert whole == list(range(13))
+        assert whole == list(range(12))
         assert [obs.id for obs in ticks.time_range(-inf, bound)] == whole
+        assert [obs.id for obs in ticks.time_range(bound, bound)] == list(range(7, 12))
 
 
 def test_time_bound_reads_a_publish_time_channel_whole(tmp_path: Path) -> None:
@@ -793,3 +1215,35 @@ def test_time_bound_reads_a_publish_time_channel_whole(tmp_path: Path) -> None:
     with McapStore(path=str(path)) as store:
         ticks: Stream[bytes] = store.stream("ticks")
         assert [obs.ts for obs in ticks.time_range(-inf, 3.0)] == [1.0, 2.0]
+
+
+@pytest.mark.parametrize("publish", [False, True], ids=["log", "publish"])
+@pytest.mark.parametrize("indexed", [True, False], ids=["indexed", "unindexed"])
+def test_stream_with_ticks_keeps_exact_epoch_bounds_and_log_order(
+    tmp_path: Path, publish: bool, indexed: bool
+) -> None:
+    path = tmp_path / "ticks_ns.mcap"
+    boundary_ns = 1_780_000_000_250_000_000
+    metadata = {"dimos.observation_time": "publish_time"} if publish else {}
+    offsets = (0, 1, -1, 0) if publish else (-1, 0, 0, 1)
+    pairs = (
+        [(index, boundary_ns + offset) for index, offset in enumerate(offsets)]
+        if publish
+        else [(boundary_ns + offset, 0) for offset in offsets]
+    )
+    _write_ticks(path, pairs, metadata, indexed=indexed)
+
+    with McapStore(path=str(path)) as store:
+        exact = [
+            (tick, obs.id)
+            for tick, obs in store._stream_with_ticks("ticks", boundary_ns, boundary_ns)
+        ]
+        up_to = [
+            (tick, obs.id) for tick, obs in store._stream_with_ticks("ticks", None, boundary_ns)
+        ]
+        if publish:
+            assert exact == [(boundary_ns, 0), (boundary_ns, 3)]
+            assert up_to == [(boundary_ns, 0), (boundary_ns - 1, 2), (boundary_ns, 3)]
+        else:
+            assert exact == [(boundary_ns, 1), (boundary_ns, 2)]
+            assert up_to == [(boundary_ns - 1, 0), (boundary_ns, 1), (boundary_ns, 2)]
