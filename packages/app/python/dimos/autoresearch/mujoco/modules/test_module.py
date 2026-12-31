@@ -584,7 +584,15 @@ def _restarted(
     """A module of a new stack on ``first``'s session folder, after ``first``'s process died."""
     first.stop()
     settings = first.config.model_dump(
-        include={"session_dir", "task", "judge_body", "place_body", "placement_bounds", "judge"}
+        include={
+            "session_dir",
+            "task",
+            "judge_body",
+            "place_body",
+            "placement_bounds",
+            "program_timeout_s",
+            "judge",
+        }
     )
     module = AutoresearchModule(**{**settings, "backend_factory": FAKE_BACKEND, **changes})
     for name in ("_sim", "_arm", "_control", "_box_filter", "_episodes", "_scene", "_mcp_server"):
@@ -630,13 +638,24 @@ def test_a_new_stack_resumes_at_the_first_unfinished_trial(
         module.stop()
 
 
+@pytest.mark.parametrize(
+    ("changes", "mismatch"),
+    [
+        ({"task": "stack the cubes", "judge": "place"}, "task, success_rule"),
+        ({"placement_bounds": BOUNDS.model_copy(update={"x": (0.20, 0.30)})}, "placement_bounds"),
+        ({"program_timeout_s": 120.0}, "program_timeout_s"),
+    ],
+)
 def test_a_session_of_another_experiment_is_not_resumed(
-    autoresearch: Autoresearch, mocker: pytest_mock.MockerFixture
+    autoresearch: Autoresearch,
+    mocker: pytest_mock.MockerFixture,
+    changes: dict[str, Any],
+    mismatch: str,
 ) -> None:
     saved = autoresearch.session.info()
-    module = _restarted(autoresearch.module, mocker, task="stack the cubes", judge="place")
+    module = _restarted(autoresearch.module, mocker, **changes)
     try:
-        with pytest.raises(ValueError, match="another task, success_rule"):
+        with pytest.raises(ValueError, match=f"another {mismatch}"):
             module.start()
     finally:
         mocker.patch.object(module, "_stop_actor")

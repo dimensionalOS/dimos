@@ -222,6 +222,8 @@ class AutoresearchModule(Module):
                     success_rule=self._success_rule(),
                     dimos_commit=_dimos_commit(),
                     scene_source=self.config.scene_source,
+                    placement_bounds=self.config.placement_bounds.model_dump(mode="json"),
+                    program_timeout_s=self.config.program_timeout_s,
                 ),
             )
         )
@@ -270,13 +272,19 @@ class AutoresearchModule(Module):
             return Session.create(directory, info)
         session = Session(directory)
         saved = session.info()
-        # The saved scores only mean something for the same task, scene and judge.
+        # Keep completed trials comparable with the ones we are about to run.
         changed = [
             name for name in ("experiment", "task") if getattr(saved, name) != getattr(info, name)
         ]
         changed += [
             name
-            for name in ("blueprint", "success_rule", "scene_source")
+            for name in (
+                "blueprint",
+                "success_rule",
+                "scene_source",
+                "placement_bounds",
+                "program_timeout_s",
+            )
             if saved.settings.get(name) != info.settings[name]
         ]
         if changed:
