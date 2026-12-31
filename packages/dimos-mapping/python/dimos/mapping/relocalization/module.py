@@ -232,17 +232,22 @@ class PremapModule(Module):
             self._load_premap(map_file)
             logger.info(f"Relocalization module started: map_file={map_file!r}")
             if self.config.live_cloud != "none":
-                assert self.premap is not None
-                # Premap preprocessing is the dominant cost, paid once here.
-                self._relocalizer = CloudRelocalizer(self.premap.pointcloud, self.config.relocalize)
+                self._build_relocalizer()
         except Exception as e:
             logger.exception("Relocalization: failed to load the premap")
             self._premap_error = e
         finally:
             self._premap_ready.set()
 
+    def _build_relocalizer(self) -> None:
+        assert self.premap is not None
+        # Premap preprocessing is the dominant cost, paid once here.
+        self._relocalizer = CloudRelocalizer(self.premap.pointcloud, self.config.relocalize)
+
     def _start_matching(self) -> None:
-        """Wires the live-cloud subscription; ``_relocalize`` waits for the premap to load."""
+        """Wires the live-cloud subscription; builds the relocalizer now if the premap is already loaded, else ``_relocalize`` waits for it."""
+        if self.premap is not None and self._relocalizer is None:
+            self._build_relocalizer()
         interval = self.config.match_interval_s
         throttle = [ops.throttle_first(interval)] if interval > 0 else []
         self.register_disposable(
