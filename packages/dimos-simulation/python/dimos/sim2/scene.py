@@ -15,7 +15,6 @@
 """The scene loader: a scene USD and its spawn points (DimosSpawnAPI prims)."""
 
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
 import importlib.util
 from pathlib import Path
 from typing import Any
@@ -41,20 +40,13 @@ logger = setup_logger()
 _SCHEMA = Path(__file__).parent / "schema"
 
 
-@dataclass(frozen=True)
-class SpawnPoint:
-    """A spawn point: its frame (its prim path without the leading "/")."""
-
-    frame: str
-
-
 def is_spawn_point(prim: Prim) -> bool:
     """Whether ``prim`` applies DimosSpawnAPI, whether or not the schema was registered in time."""
     return applies_api(prim, SPAWN_API)
 
 
-def spawn_points(stage: Stage) -> list[SpawnPoint]:
-    """Every spawn point of ``stage``; each must have a guide child bounding what it accepts."""
+def spawn_points(stage: Stage) -> list[str]:
+    """The frame of every spawn point of ``stage``; each must have a guide child bounding what it accepts."""
     pxr = load_pxr()
     points = []
     for prim in stage.Traverse():
@@ -71,12 +63,12 @@ def spawn_points(stage: Stage) -> list[SpawnPoint]:
                 f"the spawn point {prim.GetPath()} has no volume: give it a guide-purpose "
                 f"Cube, Sphere, Cylinder or Capsule child bounding what it accepts"
             )
-        points.append(SpawnPoint(str(prim.GetPath())[1:]))
+        points.append(str(prim.GetPath())[1:])
     return points
 
 
-def scene_spawn_points(usd: str, root: Path | str | None = None) -> list[SpawnPoint]:
-    """A scene's spawn points; a scene with none is refused."""
+def scene_spawn_points(usd: str, root: Path | str | None = None) -> list[str]:
+    """A scene's spawn point frames; a scene with none is refused."""
     pxr = load_pxr()
     stage = pxr.Usd.Stage.Open(layer_from(pxr, usd, "a scene", root))
     points = spawn_points(stage)
