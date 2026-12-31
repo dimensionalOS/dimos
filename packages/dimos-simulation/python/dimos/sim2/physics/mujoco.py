@@ -21,16 +21,20 @@ massless sensor frames.
 
 from collections import Counter
 from collections.abc import Mapping
+import json
+from pathlib import Path
+import tempfile
 
 import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from dimos.constants import CACHE_DIR
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
-from dimos.sim2.description import scene_gravity
+from dimos.sim2.description import scene_gravity, scene_revision
 from dimos.sim2.devices import SimulatedRobot, validate
 from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.mujoco.mounts import SCALAR_JOINTS, Mounts
@@ -48,8 +52,11 @@ from dimos.sim2.state import (
     POSITION,
     Rows,
 )
+from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.frames import world_frame_prims
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr, open_stage
+
+logger = setup_logger()
 
 
 def usd_without_static_looks(usd: str) -> str:
@@ -70,6 +77,46 @@ def usd_without_static_looks(usd: str) -> str:
     for prim in looks:
         prim.SetActive(False)
     return str(layer.ExportToString()) if looks else usd
+
+
+# A scene's compiled MjModel depends only on its content, so it is cached under the scene's own revision.
+_MODEL_CACHE = CACHE_DIR / "sim2-mjb"
+
+
+def _model_cache_paths(scene: UsdModel) -> tuple[Path, Path]:
+    key = f"{scene_revision(scene) & 0xFFFFFFFFFFFFFFFF:016x}"
+    return _MODEL_CACHE / f"{key}.mjb", _MODEL_CACHE / f"{key}.json"
+
+
+def _load_cached_model(
+    scene: UsdModel,
+) -> tuple[mujoco.MjModel, dict[str, str], dict[str, str]] | None:
+    mjb, sidecar = _model_cache_paths(scene)
+    if not (mjb.exists() and sidecar.exists()):
+        return None
+    try:
+        model = mujoco.MjModel.from_binary_path(str(mjb))
+        named = json.loads(sidecar.read_text())
+        return model, named["body_frames"], named["renamed"]
+    except (ValueError, OSError, KeyError, json.JSONDecodeError) as error:
+        logger.warning(
+            "Cached compiled model unreadable, rebuilding", path=str(mjb), error=str(error)
+        )
+        return None
+
+
+def _save_cached_model(
+    scene: UsdModel, model: mujoco.MjModel, body_frames: dict[str, str], renamed: dict[str, str]
+) -> None:
+    mjb, sidecar = _model_cache_paths(scene)
+    mjb.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=mjb.parent) as staging:
+        partial_mjb = Path(staging) / mjb.name
+        mujoco.mj_saveModel(model, str(partial_mjb), None)
+        partial_mjb.replace(mjb)
+        partial_json = Path(staging) / sidecar.name
+        partial_json.write_text(json.dumps({"body_frames": body_frames, "renamed": renamed}))
+        partial_json.replace(sidecar)
 
 
 class MujocoBackend:
@@ -103,21 +150,26 @@ class MujocoBackend:
         prims = world_frame_prims(open_stage(scene.usd, root=scene.asset_root))
         frames = {path.lstrip("/"): name for name, path in prims.items()}
         if mounted:
-            layer = usd_layer(
-                scene, transform=lambda usd: usd_without_static_looks(usd_with_mjc_servos(usd))
-            )
-            spec = compile_world(layer, self._devices, body_frames=body_frames, renamed=renamed)
-            # The scene's own joints keep the names the plain scene gives them, so contact sampling never renames one.
-            scene_joints = {
-                joint.name: frames.get(joint.name.lstrip("/"), joint.name.lstrip("/"))
-                for joint in spec.joints
-                if joint.name.startswith("/")
-            }
-            for joint in spec.joints:
-                joint.name = scene_joints.get(joint.name, joint.name)
-            follow(spec, scene_joints)
-            renamed.update(scene_joints)
-            self.model = spec.compile()
+            cached = _load_cached_model(scene)
+            if cached is not None:
+                self.model, body_frames, renamed = cached
+            else:
+                layer = usd_layer(
+                    scene, transform=lambda usd: usd_without_static_looks(usd_with_mjc_servos(usd))
+                )
+                spec = compile_world(layer, self._devices, body_frames=body_frames, renamed=renamed)
+                # The scene's own joints keep the names the plain scene gives them, so contact sampling never renames one.
+                scene_joints = {
+                    joint.name: frames.get(joint.name.lstrip("/"), joint.name.lstrip("/"))
+                    for joint in spec.joints
+                    if joint.name.startswith("/")
+                }
+                for joint in spec.joints:
+                    joint.name = scene_joints.get(joint.name, joint.name)
+                follow(spec, scene_joints)
+                renamed.update(scene_joints)
+                self.model = spec.compile()
+                _save_cached_model(scene, self.model, body_frames, renamed)
             self.model.opt.timestep = dt_ns / 1e9
             self.model.opt.gravity[:] = gravity_world
         else:
