@@ -158,7 +158,7 @@ jobs:
           # outlive its modules. The other platforms don't need this check: the Mac builds
           # what it can't download, and no test uses the arm modules.
           if [ -n "$linux" ]; then
-            if ! gh run download "$linux" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/marker" \
+            if ! timeout 60 gh run download "$linux" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/marker" \
                 --name "cachix-published-Linux-X64-${INPUTS_HASH}" ||
               ! lost=$(timeout 120 python3 .github/scripts/cachix_lost.py "$RUNNER_TEMP/marker/links.txt"); then
               echo "::warning::Could not check whether Cachix still has the Linux modules, so CI goes by the marker"

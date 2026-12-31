@@ -65,6 +65,10 @@ class TestCachixLost(unittest.TestCase):
             with self.subTest(problem=problem), patch("cachix_lost.urlopen", side_effect=problem):
                 with self.assertRaises(OSError):
                     lost([MODULE])
+        # Cachix doesn't have it, and cache.nixos.org can't be asked.
+        with patch("cachix_lost.urlopen", side_effect=[answer(404), *[answer(503)] * 3]):
+            with self.assertRaises(OSError):
+                lost([MODULE])
 
 
 if __name__ == "__main__":
