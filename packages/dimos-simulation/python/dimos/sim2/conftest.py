@@ -30,7 +30,6 @@ from reactivex.testing import TestScheduler
 
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
@@ -38,7 +37,7 @@ from dimos.sim2.description import scene_revision
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.interface import capture
 from dimos.sim2.physics.mujoco import MujocoBackend
-from dimos.sim2.state import entity_id, source_id
+from dimos.sim2.state import entity_id, source_id, wall_time_ns
 
 
 @pytest.fixture
@@ -78,10 +77,7 @@ def poses(backend, world):
     revision = scene_revision(world)
 
     def sample(time_ns=0, sequence=0):
-        header = SampleHeader(
-            time_ns=time_ns, source_id=source_id("sim/observations"), sequence=sequence
-        )
-        return capture(backend, header, revision, acquired_at_wall_ns=time_ns)
+        return capture(backend, sequence, revision, acquired_at_wall_ns=time_ns)
 
     return sample
 
@@ -173,7 +169,7 @@ def motor_commands():
 @pytest.fixture
 def command(motor_commands):
     def make(
-        header,
+        sample,
         names=("world/world/left_mount/cartesian_pusher/joints/slide_x",),
         positions=(0.2,),
         ttl=2.0,
@@ -183,12 +179,9 @@ def command(motor_commands):
         effort=0.0,
     ):
         return SimActions(
-            header=SampleHeader(
-                time_ns=header.time_ns,
-                source_id=source_id("test"),
-                sequence=header.sequence,
-            ),
-            apply_at_ns=header.time_ns,
+            timestamp=sample.timestamp,
+            source_id=source_id("test"),
+            apply_at_ns=wall_time_ns(sample),
             duration_ns=round(ttl * 1e9),
             joint_commands_length=len(names),
             joint_commands=motor_commands(

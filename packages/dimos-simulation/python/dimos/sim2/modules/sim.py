@@ -29,7 +29,6 @@ from reactivex.disposable import Disposable
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
@@ -44,7 +43,7 @@ from dimos.sim2.devices import meeting
 from dimos.sim2.physics.interface import MountedBackend, PhysicsBackend, capture
 from dimos.sim2.protocols.devices import SimulatedRobotSpec
 from dimos.sim2.publication import PublicationRate
-from dimos.sim2.state import WORLD, changes_from, entity_id, source_id
+from dimos.sim2.state import WORLD, changes_from, entity_id, wall_time_ns
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -89,6 +88,7 @@ class SimModule(Module):
         self._composed: Future[None] = Future()
         self._first_sample = threading.Event()
         self._threads: list[threading.Thread] = []
+        # Set to a wall-clock anchor in _load(); the sim's clock runs on wall time.
         self._time_ns = 0
         self._observations: Queue[WorldState] = Queue(4)
         self._published: WorldState | None = None
@@ -111,7 +111,7 @@ class SimModule(Module):
             "dropped_observations": 0,
             "real_time_factor": 0.0,
         }
-        self._sequences: dict[int, int] = {}
+        self._last_sent_ns: dict[int, int] = {}
         self._expires: dict[str, int] = {}
         self._next_sample_ns = 0
         self._next_warning = 0.0
@@ -238,6 +238,8 @@ class SimModule(Module):
             raise ValueError("physics dt must be in (0, 20 ms]")
         if not math.isfinite(c.observation_hz) or not 0 < c.observation_hz <= 1e9 / c.dt_ns:
             raise ValueError("truth rate must be positive and no faster than physics")
+        # Quantized to dt_ns, so published and export-rate stamps keep exact multiples.
+        self._time_ns = time.time_ns() // c.dt_ns * c.dt_ns
         self._model_revision = scene_revision(self._scene)
         self._backend.load(self._scene, c.dt_ns, c.gravity_world)
         if not set(c.joint_ids) <= set(self._backend.joint_ids):
@@ -247,20 +249,14 @@ class SimModule(Module):
         self._set_status(status="running")
         self._ready.set_result(None)
 
-    def _header(self, source: str) -> SampleHeader:
-        return SampleHeader(
-            time_ns=self._time_ns,
-            source_id=source_id(source),
-            sequence=self._time_ns // self.config.dt_ns,
-        )
-
     def _inspect(self) -> WorldState:
         """Capture one complete acquisition on the physics owner thread."""
         return capture(
             self._backend,
-            self._header("sim/observations"),
+            self._time_ns // self.config.dt_ns,
             self._model_revision,
             self.config.joint_ids,
+            acquired_at_wall_ns=self._time_ns,
         )
 
     def _apply_commands(self) -> None:
@@ -273,16 +269,16 @@ class SimModule(Module):
         pending, self._pending = self._pending, []
         for command in pending:
             try:
-                h = command.header
-                if not 0 <= h.time_ns <= command.apply_at_ns or command.duration_ns <= 0:
+                sent_ns = wall_time_ns(command)
+                if not 0 <= sent_ns <= command.apply_at_ns or command.duration_ns <= 0:
                     raise ValueError("invalid action schedule")
-                # Evicting a source would allow replay of its earlier sequences.
+                # Evicting a source would allow replay of its earlier commands.
                 if (
-                    h.source_id not in self._sequences
-                    and len(self._sequences) >= self.config.max_command_sources
+                    command.source_id not in self._last_sent_ns
+                    and len(self._last_sent_ns) >= self.config.max_command_sources
                 ):
                     raise ValueError("command source limit reached")
-                if h.sequence <= self._sequences.get(h.source_id, -1):
+                if sent_ns <= self._last_sent_ns.get(command.source_id, -1):
                     raise ValueError("duplicate or out-of-order command")
                 if command.apply_at_ns > self._time_ns:
                     if command.apply_at_ns - self._time_ns > MAX_ACTION_LOOKAHEAD_NS:
@@ -305,7 +301,7 @@ class SimModule(Module):
                 self._backend.apply_action(command.joint_commands, command.cbor_commands)
                 for joint in command.joint_commands:
                     self._expires[self._joint_paths[joint.joint_id]] = expires_ns
-                self._sequences[h.source_id] = h.sequence
+                self._last_sent_ns[command.source_id] = sent_ns
                 with self._status_lock:
                     self._status["accepted_commands"] += 1
                     self._status["late_commands"] += int(command.apply_at_ns < self._time_ns)
