@@ -22,6 +22,8 @@ all_blueprints: dict[str, str] = {
     "demo-gps-nav": "dimos.agents.skills.demo_gps_nav:demo_gps_nav",
     "demo-mcp-stress-test": "dimos.agents.blueprints.demo_mcp_stress_test:demo_mcp_stress_test",
     "demo-skill": "dimos.agents.skills.demo_skill:demo_skill",
+    "video-memory-from-recording": "dimos.agents.video_memory.blueprints.video_only_memory_agent:video_memory_from_recording",
+    "video-only-memory-agent": "dimos.agents.video_memory.blueprints.video_only_memory_agent:video_only_memory_agent",
 }
 
 
@@ -49,6 +51,9 @@ all_modules: dict[str, str] = {
     "teleop-skills": "dimos.agents.skills.teleop_skills.TeleopSkills",
     "type-safe-agent": "dimos.agents.typesafe.agent.TypeSafeAgent",
     "type-safe-navigation-agent": "dimos.agents.typesafe.navigation.TypeSafeNavigationAgent",
+    "video-memory-builder": "dimos.agents.video_memory.modules.builder.VideoMemoryBuilder",
+    "video-memory-skill-container": "dimos.agents.video_memory.modules.skills.VideoMemorySkillContainer",
+    "video-recording-source": "dimos.agents.video_memory.modules.recording_source.VideoRecordingSource",
     "vlm-agent": "dimos.agents.vlm_agent.VLMAgent",
     "voice-input": "dimos.agents.voice_input.VoiceInput",
 }
