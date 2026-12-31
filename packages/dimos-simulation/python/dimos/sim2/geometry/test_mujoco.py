@@ -162,7 +162,6 @@ def test_an_offline_world_opened_by_a_relative_path_keeps_its_referenced_geometr
     assert backend.model.ngeom >= 1
 
 
-@pytest.mark.self_hosted
 @pytest.mark.parametrize("kinematic", [False, True], ids=["physics", "sensors"])
 def test_referenced_and_inherited_spawn_guides_are_left_out(mujoco_usd, tmp_path, kinematic):
     # A spawn point from a referenced layer, and one whose volume takes guide purpose from its spawn point.

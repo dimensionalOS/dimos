@@ -26,10 +26,13 @@ import dimos.sim2.description
 from dimos.sim2.description import scene_revision
 from dimos.sim2.geometry.optical import build_optical_scene
 from dimos.sim2.geometry.query import MujocoGeometry
-from dimos.sim2.sensors.lidar.scene_export import export_scene_cache, scene_geoms, take_world_meshes
-from dimos.simulation.sim_world.body import SCENE_VISUAL_GROUP
-
-pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.
+from dimos.sim2.sensors.lidar.scene_export import (
+    UncastableSceneError,
+    export_scene_cache,
+    scene_geoms,
+    take_world_meshes,
+)
+from dimos.simulation.sim_world.body import COLLISION_GROUP, SCENE_VISUAL_GROUP
 
 
 @pytest.fixture
@@ -68,3 +71,88 @@ def test_exported_cache_matches_what_the_raycaster_itself_builds(pushers_world, 
     again = tmp_path / "again.json"
     export_scene_cache(pushers_world, (), cast_group=SCENE_VISUAL_GROUP, output=again)
     assert output.read_bytes() == again.read_bytes()
+
+
+# A unit right triangle, as a world mesh asset.
+_TRIANGLE = 'vertex="0 0 0  1 0 0  0 1 0" face="0 1 2"'
+
+
+def _compiled(xml: str) -> tuple[mujoco.MjModel, mujoco.MjData]:
+    model = mujoco.MjModel.from_xml_string(xml)
+    data = mujoco.MjData(model)
+    mujoco.mj_kinematics(model, data)
+    return model, data
+
+
+def test_world_meshes_are_taken_placed_and_leave_a_hidden_stand_in() -> None:
+    spec = mujoco.MjSpec.from_string(f"""<mujoco>
+<asset>
+  <mesh name="placed" {_TRIANGLE} scale="2 2 2"/>
+  <mesh name="hidden" {_TRIANGLE}/>
+  <mesh name="shared" {_TRIANGLE}/>
+</asset>
+<worldbody>
+  <geom name="placed" type="mesh" mesh="placed" pos="0 0 1" group="{SCENE_VISUAL_GROUP}"/>
+  <geom name="hidden" type="mesh" mesh="hidden" group="{COLLISION_GROUP}"/>
+  <geom name="shared_a" type="mesh" mesh="shared" group="{SCENE_VISUAL_GROUP}"/>
+  <geom name="shared_b" type="mesh" mesh="shared" pos="1 0 0" group="{SCENE_VISUAL_GROUP}"/>
+</worldbody>
+</mujoco>""")
+    vertices, faces = take_world_meshes(spec, SCENE_VISUAL_GROUP)
+    # Only the placed mesh is cast: scaled by its mesh, then moved by its geom.
+    assert vertices.tolist() == [[0, 0, 1], [2, 0, 1], [0, 2, 1]]
+    assert faces.tolist() == [[0, 1, 2]]
+    for name in ("placed", "hidden"):
+        geom = spec.geom(name)
+        assert (geom.group, geom.contype, geom.conaffinity) == (COLLISION_GROUP, 0, 0)
+        assert len(spec.mesh(name).uservert) == 12
+    # A mesh two geoms use stays as it is.
+    assert len(spec.mesh("shared").userface) == 3
+    assert spec.geom("shared_a").group == SCENE_VISUAL_GROUP
+
+
+def test_scene_geoms_join_static_triangles_and_keep_moving_ones_per_body() -> None:
+    model, data = _compiled("""<mujoco>
+<asset>
+  <mesh name="wedge" vertex="0 0 0  1 0 0  0 1 0  0 0 1" face="0 2 1  0 1 3  0 3 2  1 2 3"/>
+  <hfield name="ground" nrow="2" ncol="3" size="1 1 0.5 0.1" elevation="0 0 0  1 1 1"/>
+</asset>
+<worldbody>
+  <geom name="wall" type="box" size="1 1 1" pos="5 0 0"/>
+  <geom name="ground" type="hfield" hfield="ground"/>
+  <geom name="floor" type="plane" size="1 1 1"/>
+  <body name="cart" pos="0 0 2">
+    <freejoint/>
+    <geom name="wedge" type="mesh" mesh="wedge"/>
+    <geom name="ball" type="sphere" size="0.1"/>
+  </body>
+</worldbody>
+</mujoco>""")
+    extra = (np.zeros((3, 3), dtype=np.float32), np.array([[0, 1, 2]], dtype=np.uint32))
+    geoms = scene_geoms(model, data, groups=(0,), world_triangles=extra)
+    # The extra triangle, the box's 12, then the heightfield's top: 2 cells of 2 triangles.
+    assert len(geoms.fixed_faces) == 1 + 12 + 4
+    assert geoms.fixed_faces.max() == len(geoms.fixed_vertices) - 1
+    # Its top surface: one row of the grid on the floor, the other raised to the full elevation.
+    assert sorted(geoms.fixed_vertices[-6:, 2].tolist()) == pytest.approx([0, 0, 0, 0.5, 0.5, 0.5])
+    assert geoms.bodies.tolist() == [model.body("cart").id]
+    ((vertices, faces),) = geoms.body_meshes
+    # The compiled tetrahedron, in its body's frame.
+    assert (len(vertices), len(faces)) == (4, 4)
+    assert geoms.planes.tolist() == [model.geom("floor").id]
+    assert geoms.rounded.tolist() == [model.geom("ball").id]
+
+
+def test_a_heightfield_on_a_moving_body_cannot_be_cast() -> None:
+    model, data = _compiled("""<mujoco>
+<asset><hfield name="ground" nrow="2" ncol="2" size="1 1 0.5 0.1"/></asset>
+<worldbody>
+  <body name="cart">
+    <freejoint/>
+    <geom type="hfield" hfield="ground"/>
+    <geom type="box" size="0.1 0.1 0.1"/>
+  </body>
+</worldbody>
+</mujoco>""")
+    with pytest.raises(UncastableSceneError, match="heightfield on a moving body"):
+        scene_geoms(model, data, groups=(0,))
