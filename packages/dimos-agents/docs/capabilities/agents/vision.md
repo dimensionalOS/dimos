@@ -25,4 +25,6 @@ Cockpit's default agent uses OpenAI's `gpt-5.6-luna` and requires `OPENAI_API_KE
 
 The Ollama blueprint above omits `VoiceInput`. Both blueprints include `SpeakSkill`. When called, `speak(text)` sends that text to OpenAI for speech synthesis. Without `OPENAI_API_KEY`, `SpeakSkill` disables speech.
 
-Both also include `follow_person`. For initial detection, it sends the current camera frame and the description to Alibaba's hosted `qwen-vl-max`, even when chat runs locally. This request requires `ALIBABA_API_KEY`. Only a non-`None` value for `initial_bbox` skips this initial request. Supply the bounding box directly or include `"initial_bbox": "$bbox"` in the `look_out_for` continuation's `args`. Passing the detected label, `initial_image`, or both without `initial_bbox` still triggers the request.
+Both also include `follow_person`. By default, it sends the current camera frame and the description to Alibaba's hosted `qwen-vl-max` for initial detection, even when chat runs locally. This request requires `ALIBABA_API_KEY`. Passing a non-`None` `initial_bbox` skips this request. A label or `initial_image` alone does not.
+
+When `look_out_for` calls `follow_person`, pass the box and its matching frame together in the continuation's `args`: `{"query": "$label", "initial_bbox": "$bbox", "initial_image": "$image"}`. Without `initial_image`, the tracker applies the box to the latest frame, where a different person may now be in that position.
