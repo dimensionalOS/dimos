@@ -355,8 +355,12 @@ def test_a_cached_compiled_model_is_reused_without_recompiling(mujoco_usd, world
     first.close()
 
     mocker.patch(
-        "dimos.sim2.physics.mujoco.compile_world",
+        "dimos.sim2.mujoco.world.compile_world",
         side_effect=AssertionError("a cache hit must not recompile the world"),
+    )
+    mocker.patch(
+        "dimos.sim2.description.scene_gravity",
+        side_effect=AssertionError("a cache hit must not read the USD (pxr) for gravity"),
     )
     second = MujocoBackend()
     second.configure_mounts([], {"*": 50})
