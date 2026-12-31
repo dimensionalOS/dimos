@@ -54,6 +54,10 @@ from dimos.utils.testing.waiting import wait_until
 
 pytestmark = pytest.mark.self_hosted
 
+# GR00T's commands last a full day, so a host stall never expires one mid-walk; the simulator's own
+# command horizon is raised to match, since a command's duration may not exceed it.
+COMMAND_TTL_NS = 24 * 60 * 60 * 1_000_000_000
+
 
 @pytest.fixture
 def deployed_g1_start():
@@ -67,7 +71,12 @@ def deployed_g1(tmp_path, monkeypatch, deployed_g1_start):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     blueprint = unitree_g1_sim2.global_config(zenoh_domain="sim2-g1-" + uuid.uuid4().hex).solidify()
     # Exercise the CLI configuration round-trip, including sensor factories.
-    parsed = BlueprintConfigParser(blueprint).parse()
+    parsed = BlueprintConfigParser(blueprint).parse(
+        overrides={
+            "g1policymodule": {"command_ttl_ns": COMMAND_TTL_NS},
+            "simmodule": {"max_command_horizon_ns": COMMAND_TTL_NS},
+        }
+    )
     deployment = ModuleCoordinator.build(blueprint, parsed_config=parsed)
     try:
         yield deployment
@@ -158,7 +167,7 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
         }
         assert wall_time_ns(action) == action.apply_at_ns <= wall_time_ns(latest)
         assert wall_time_ns(action) % config.period_ns == 0
-        assert action.duration_ns == config.command_ttl_ns
+        assert action.duration_ns == COMMAND_TTL_NS
     buffer = MultiTBuffer()
     buffer.receive_transform(*transforms)
     assert buffer.get(TORSO, raw.frame_id, time_point=raw.ts, time_tolerance=0.1) is not None
