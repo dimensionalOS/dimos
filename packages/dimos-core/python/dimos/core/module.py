@@ -159,9 +159,7 @@ class ModuleBase(Configurable, CompositeResource):
     # each other for CPU and the GIL.
     dedicated_worker: ClassVar[bool] = False
 
-    # When True, this module gets its own worker started with `spawn` instead of
-    # `forkserver`. On macOS a forkserver child can lose its XPC connection to the
-    # Metal compiler, so modules that compile Metal shaders set this.
+    # When True, this module gets its own worker started with `spawn` instead of `forkserver`.
     spawn_worker: ClassVar[bool] = False
 
     # When True, the worker imports the input types' decode dependencies right

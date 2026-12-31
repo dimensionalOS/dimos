@@ -156,6 +156,8 @@ class HeavyModule(Module):
 
 If declaring dedicated modules would push the pool past half-dedicated, the coordinator auto-grows it so non-dedicated workers always at least match the dedicated count.
 
+Set `spawn_worker = True` to give a module its own worker started with `spawn` instead of `forkserver`. On macOS a forkserver child can lose its connection to the Metal shader compiler, so modules that compile Metal shaders need this.
+
 ## Sync input handlers
 
 If you don't need an asyncio loop, subscribe to your `In[T]` streams from `start()` and register the unsubscribe with `register_disposable` so cleanup happens automatically at `stop()`.
