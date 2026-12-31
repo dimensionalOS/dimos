@@ -20,14 +20,9 @@ use dimos_sim2_world::{
     unix_time, world_state, BodyRow, JointRow, NamedCbor, WorldMirror, BODY_WIDTH,
 };
 
-/// A name as a numeric id: the first 8 bytes of its UTF-8 sha256, as a big-endian signed int64.
-fn hashed_id(text: &str) -> i64 {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(text.as_bytes());
-    let mut bytes = [0u8; 8];
-    bytes.copy_from_slice(&digest[..8]);
-    i64::from_be_bytes(bytes)
-}
+/// Two scenes' model revisions: any nonzero ids that differ.
+const KITCHEN: i64 = 1;
+const TABLE: i64 = 2;
 
 /// The path of each joint row, in order.
 fn joint_names(state: &WorldState) -> Result<Vec<String>, String> {
@@ -128,7 +123,7 @@ fn frame_full(sequence: i64, x: f64, acceleration: f64, effort: f64) -> WorldSta
     let template = WorldState {
         sequence,
         timestamp: unix_time(1_750_000_000_000_000_001 + sequence),
-        model_revision: hashed_id("kitchen"),
+        model_revision: KITCHEN,
         ..Default::default()
     };
     // tin: x, identity orientation, zero velocities, acceleration on linear.x; cart: identity pose at rest.
@@ -273,7 +268,7 @@ fn incompatible_layout_or_model_revision_forces_a_complete_frame() {
     assert!(!changes_from(Some(&first), &second).unwrap().incremental);
 
     let mut second = frame(7, 0.0);
-    second.model_revision = hashed_id("table");
+    second.model_revision = TABLE;
     assert!(!changes_from(Some(&first), &second).unwrap().incremental);
 }
 
@@ -455,7 +450,7 @@ fn producer_properties_use_the_wire_order_actually_named_cbor_helper() {
     let template = WorldState {
         sequence: 1,
         timestamp: unix_time(1_750_000_000_000_000_001),
-        model_revision: hashed_id("kitchen"),
+        model_revision: KITCHEN,
         ..Default::default()
     };
     let state = named_world_state(

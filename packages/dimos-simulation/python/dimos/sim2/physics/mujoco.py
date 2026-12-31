@@ -302,7 +302,8 @@ class MujocoBackend:
         if any(set(row) != set(names) for row in rows.values()):
             raise ValueError("motor interfaces must address the same joint set")
         values = np.asarray([[rows[interface][name] for interface in interfaces] for name in names])
-        if not np.isfinite(values).all() or np.any(values[:, 2:4] < 0):
+        gains = [interfaces.index("kp"), interfaces.index("kd")]
+        if not np.isfinite(values).all() or np.any(values[:, gains] < 0):
             raise ValueError("targets must be finite with nonnegative gains")
         ids = []
         for name, row in zip(names, values, strict=True):
@@ -323,7 +324,7 @@ class MujocoBackend:
                 # USD keeps limits as 32-bit floats, so allow one 32-bit step of round-off past them.
                 if abs(position - bounded) > np.spacing(np.float32(np.abs(joint.range).max())):
                     raise ValueError(f"target outside joint limits: {name}")
-                row[0] = bounded
+                row[interfaces.index("position")] = bounded
             aid = self._drives[name]
             gear = self.model.actuator_gear[aid, 0]
             if (

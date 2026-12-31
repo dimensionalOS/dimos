@@ -31,12 +31,10 @@ from numpy.typing import NDArray
 
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.cbor import NamedCbor
-from dimos.sim2.constants import ORIENTATION, POSITION
+from dimos.sim2.constants import ORIENTATION, POSITION, WORLD_ID, WORLD_PATH
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import (
     PATH,
-    WORLD_ID,
-    WORLD_PATH,
     StateCacheConfig,
     StateCaches,
     WorldMirror,

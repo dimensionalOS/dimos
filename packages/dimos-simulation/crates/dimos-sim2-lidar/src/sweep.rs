@@ -23,6 +23,7 @@ use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use sim2_ray_scene::scene::Poses;
 
+use crate::constants::{NS_PER_SECOND, POSE_HISTORY_SWEEPS, SEED_MIXER};
 use crate::pattern::ScanPattern;
 use crate::pointcloud;
 use crate::response::ResponseModel;
@@ -117,8 +118,9 @@ impl LidarSweep {
             }
         }
         self.history.push_back((sim_ns, sample.clone()));
-        // Two sweeps of poses bound the history, whatever the observation rate.
-        let cutoff = sim_ns - (2e9 / self.config.scan_hz).round() as i64;
+        // POSE_HISTORY_SWEEPS sweeps of poses bound the history, whatever the observation rate.
+        let cutoff = sim_ns
+            - (POSE_HISTORY_SWEEPS * NS_PER_SECOND as f64 / self.config.scan_hz).round() as i64;
         while self.history.len() > 2 && self.history[1].0 < cutoff {
             self.history.pop_front();
         }
@@ -162,7 +164,7 @@ impl LidarSweep {
         if rays.offsets_ns.is_empty() {
             return Ok(None);
         }
-        let interval = (1e9 / self.config.motion_hz).round() as i64;
+        let interval = (NS_PER_SECOND as f64 / self.config.motion_hz).round() as i64;
         let mut order: Vec<usize> = (0..rays.offsets_ns.len()).collect();
         order.sort_by_key(|&i| rays.offsets_ns[i] / interval);
 
@@ -223,7 +225,7 @@ impl LidarSweep {
                 .scene
                 .cast(&poses, origin, &world_dirs, self.config.max_range);
             // One RNG per bucket (seed, stamp), so a bucket's noise is reproducible.
-            let mix = (seed as u64).wrapping_mul(0x9E3779B97F4A7C15) ^ (stamp as u64);
+            let mix = (seed as u64).wrapping_mul(SEED_MIXER) ^ (stamp as u64);
             let mut rng = ChaCha8Rng::seed_from_u64(mix);
             for (k, &idx) in indices.iter().enumerate() {
                 let (distance, normal) = hits[k];
@@ -339,7 +341,7 @@ fn scan_timing(
         }
         relative.push(value as u32);
     }
-    Some((origin as f64 / 1e9, relative))
+    Some((origin as f64 / NS_PER_SECOND as f64, relative))
 }
 
 #[cfg(test)]
@@ -395,7 +397,7 @@ mod tests {
             if let Some(start) = sweep.due(&sample(at / 2, ORIGIN + at * MS)).unwrap() {
                 starts.push(start);
                 let (stamp, offsets) = sweep.timing(start, &[0, 99 * MS]).unwrap();
-                assert_eq!(stamp, (ORIGIN + start) as f64 / 1e9);
+                assert_eq!(stamp, (ORIGIN + start) as f64 / NS_PER_SECOND as f64);
                 assert_eq!(offsets, [0, 99 * MS as u32]);
             }
         }
@@ -407,7 +409,7 @@ mod tests {
         let window = scan_window(&[0, 20, 190, 200]);
         let (start, offsets) =
             scan_timing(&window, 5 * MS, &ms(&[0, 5, 10, 15, 20]), 20 * MS).unwrap();
-        assert_eq!(start, (ORIGIN + 10 * MS) as f64 / 1e9);
+        assert_eq!(start, (ORIGIN + 10 * MS) as f64 / NS_PER_SECOND as f64);
         let expected: Vec<u32> = ms(&[0, 10, 95, 180, 185])
             .iter()
             .map(|&v| v as u32)
@@ -423,7 +425,7 @@ mod tests {
             let offsets = ms(&[0, 5, 10]);
             assert!(scan_timing(&window, 0, &offsets, 10 * MS).is_none());
             let (start, relative) = scan_timing(&window, 20 * MS, &offsets, 10 * MS).unwrap();
-            assert_eq!(start, (ORIGIN + 5010 * MS) as f64 / 1e9);
+            assert_eq!(start, (ORIGIN + 5010 * MS) as f64 / NS_PER_SECOND as f64);
             let expected: Vec<u32> = offsets.iter().map(|&v| v as u32).collect();
             assert_eq!(relative, expected);
         }

@@ -104,12 +104,6 @@ struct Sim2Camera {
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
-impl Default for Sim2Camera {
-    fn default() -> Self {
-        unreachable!("dimos_module::Module construction fills every #[input]/#[output]/#[config] field; this default is for the plain fields only, never called on its own")
-    }
-}
-
 fn mount_offset_matrix(flat: &[f64; 16]) -> [[f64; 4]; 4] {
     std::array::from_fn(|row| std::array::from_fn(|col| flat[row * 4 + col]))
 }
