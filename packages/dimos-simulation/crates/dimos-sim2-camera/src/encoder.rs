@@ -223,7 +223,9 @@ impl H264Stream {
         let Some((_, _, mut video)) = self.codec.take() else {
             return Vec::new();
         };
-        let _ = video.send_eof();
+        if let Err(error) = video.send_eof() {
+            tracing::warn!("H.264 encoder refused end of stream: {error}");
+        }
         Self::packets(&mut video, &mut self.pending)
     }
 
@@ -297,8 +299,7 @@ pub fn has_any_h264_encoder() -> bool {
     encoder::find(Id::H264).is_some() || !available_encoders().is_empty()
 }
 
-/// Every `width` x `height` RGB24 frame decoded from `packets`, in order: the parity test's own check on what a
-/// real viewer would see, not the hot path.
+/// Every `width` x `height` RGB24 frame decoded from `packets`, in order: the parity test's check of what a viewer sees.
 pub fn decode_to_rgb(packets: &[Vec<u8>], width: u32, height: u32) -> Result<Vec<Vec<u8>>, String> {
     let codec = decoder::find(Id::H264).ok_or("no H.264 decoder in this FFmpeg build")?;
     let context = codec::Context::new_with_codec(codec);

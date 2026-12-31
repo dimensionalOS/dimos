@@ -77,7 +77,7 @@ struct Config {
 /// What the render worker hands back to the async side to publish.
 enum Produced {
     Video(CompressedVideo),
-    Info(CameraInfo),
+    Info(Box<CameraInfo>),
 }
 
 /// The latest mirrored WorldState, written by the async handler and read by the render worker thread.
@@ -111,13 +111,7 @@ impl Default for Sim2Camera {
 }
 
 fn mount_offset_matrix(flat: &[f64; 16]) -> [[f64; 4]; 4] {
-    let mut m = [[0.0; 4]; 4];
-    for row in 0..4 {
-        for col in 0..4 {
-            m[row][col] = flat[row * 4 + col];
-        }
-    }
-    m
+    std::array::from_fn(|row| std::array::from_fn(|col| flat[row * 4 + col]))
 }
 
 fn mount_of(config: &Config) -> Mount {
@@ -150,7 +144,7 @@ impl Sim2Camera {
             while let Some(produced) = results_rx.recv().await {
                 let result = match produced {
                     Produced::Video(packet) => color_image.publish(&packet).await,
-                    Produced::Info(info) => camera_info.publish(&info).await,
+                    Produced::Info(info) => camera_info.publish(&*info).await,
                 };
                 if let Err(error) = result {
                     tracing::warn!("camera frame not sent: {error}");
@@ -198,7 +192,9 @@ impl Sim2Camera {
         // Dropping the sender ends the worker's blocking recv loop.
         self.wake = None;
         if let Some(handle) = self.worker.take() {
-            let _ = handle.join();
+            if handle.join().is_err() {
+                tracing::error!("camera render worker panicked");
+            }
         }
     }
 }
@@ -337,7 +333,10 @@ fn render_worker(
             binning_y: 0,
             roi: Default::default(),
         };
-        if results.blocking_send(Produced::Info(info)).is_err() {
+        if results
+            .blocking_send(Produced::Info(Box::new(info)))
+            .is_err()
+        {
             return Ok(());
         }
     }
