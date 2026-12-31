@@ -849,8 +849,7 @@ def test_a_flood_of_commands_is_rejected_at_the_door(mocker):
 
 def test_a_warning_logs_again_only_when_its_reason_changes(started, mocker, command):
     warning = mocker.patch("dimos.sim2.modules.sim.logger.warning")
-    # Unpaced fixed steps: a request is served at the top of every step, right before that step takes the commands.
-    # No real-time report within the test, so a loaded machine's slow steps add no warning of their own.
+    # Unpaced steps serve each request right before the step takes its commands; a day-long report window adds no slow-step warning.
     module = started(wall_time=False, pace_to_wall_time=False, real_time_window_s=24 * 60 * 60)
     warned = mocker.spy(module, "_warn")
     good = command(module.inspect())
