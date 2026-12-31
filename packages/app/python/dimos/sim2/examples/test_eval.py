@@ -69,6 +69,8 @@ _GOAL_HALF_WIDTH_Y = 0.2
 _GOAL_Z = (0.03, 0.08)
 # The last stretch of simulated time the box must stay in the goal (s).
 _SETTLED_WINDOW_S = 0.5
+# The most simulated time settle() watches after the pushes (s): long enough for the box to come to rest, then stay put for _SETTLED_WINDOW_S.
+_SETTLE_WATCH_S = 1.0
 
 
 class PushEvalConfig(EnvironmentConfig):
@@ -186,7 +188,7 @@ class PushEnvironment(Environment):
         sim = self._sim
         # One wall deadline bounds the wait even if physics stalls; an infinite budget waits for the target sim time.
         deadline = math.inf if math.isinf(budget_s) else monotonic() + budget_s
-        duration = round(min(budget_s, 1.0) * NS_PER_SECOND)
+        duration = round(min(budget_s, _SETTLE_WATCH_S) * NS_PER_SECOND)
         observed = len(self._rows)
         try:
             start = sim.inspect.call_with_timeout(_remaining(deadline)).sequence

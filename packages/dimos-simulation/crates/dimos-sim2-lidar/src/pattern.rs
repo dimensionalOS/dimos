@@ -33,15 +33,6 @@ pub struct UniformScan {
     pub elevations: Vec<f64>,
 }
 
-impl Default for UniformScan {
-    fn default() -> Self {
-        UniformScan {
-            rays_per_scan: 720,
-            elevations: vec![-0.65, -0.3, 0.0, 0.15],
-        }
-    }
-}
-
 impl ScanPattern for UniformScan {
     fn rays(&self, _start_ns: i64, duration_ns: i64) -> Rays {
         let n = self.rays_per_scan;
@@ -253,6 +244,9 @@ impl ScanPattern for Mid360Scan {
 mod tests {
     use super::*;
 
+    // Half-degree rays, the Python UniformScan's default.
+    const UNIFORM_RAYS_PER_SCAN: usize = 720;
+
     /// The Airy's beam table as sim2's lidar module sends it (tests/fixtures/airy_beams.json, from airy_pattern_fields()).
     fn airy(keep_every: i64) -> AiryScan {
         let path = concat!(
@@ -282,14 +276,20 @@ mod tests {
 
     #[test]
     fn uniform_scan_fills_a_whole_turn_with_unit_directions() {
-        let pattern = UniformScan::default();
+        let pattern = UniformScan {
+            rays_per_scan: UNIFORM_RAYS_PER_SCAN,
+            elevations: vec![-0.65, -0.3, 0.0, 0.15],
+        };
         let rays = pattern.rays(0, 100_000_000);
-        assert_eq!(rays.directions.len(), 720);
+        assert_eq!(rays.directions.len(), UNIFORM_RAYS_PER_SCAN);
         for d in &rays.directions {
             let norm = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
             assert!((norm - 1.0).abs() < 1e-9);
         }
-        assert_eq!(*rays.offsets_ns.last().unwrap(), 719 * 100_000_000 / 720);
+        assert_eq!(
+            *rays.offsets_ns.last().unwrap(),
+            (UNIFORM_RAYS_PER_SCAN as i64 - 1) * 100_000_000 / UNIFORM_RAYS_PER_SCAN as i64
+        );
     }
 
     #[test]

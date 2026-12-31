@@ -19,13 +19,47 @@ use dimos_module::lcm_msgs::std_msgs::{Header, Time};
 
 use crate::constants::NS_PER_SECOND;
 
-fn field(name: &str, offset: i32, datatype: u8) -> PointField {
-    PointField {
-        name: name.to_string(),
-        offset,
-        datatype,
-        count: 1,
+/// Bytes one value of a PointField datatype takes.
+fn datatype_size(datatype: i8) -> usize {
+    match datatype {
+        PointField::INT8 | PointField::UINT8 => std::mem::size_of::<u8>(),
+        PointField::INT16 | PointField::UINT16 => std::mem::size_of::<u16>(),
+        PointField::INT32 | PointField::UINT32 | PointField::FLOAT32 => std::mem::size_of::<u32>(),
+        PointField::FLOAT64 => std::mem::size_of::<f64>(),
+        _ => panic!("unknown PointField datatype {datatype}"),
     }
+}
+
+/// The fields packed back to back in this order, as from_numpy packs a structured array, and the point step they add up to.
+fn packed(layout: &[(&str, i8)]) -> (Vec<PointField>, usize) {
+    let mut offset = 0;
+    let fields = layout
+        .iter()
+        .map(|&(name, datatype)| {
+            let field = PointField {
+                name: name.to_string(),
+                offset: offset as i32,
+                datatype: datatype as u8,
+                count: 1,
+            };
+            offset += datatype_size(datatype);
+            field
+        })
+        .collect();
+    (fields, offset)
+}
+
+/// Where field ``name`` starts in a point.
+fn offset_of(fields: &[PointField], name: &str) -> usize {
+    fields
+        .iter()
+        .find(|field| field.name == name)
+        .map(|field| field.offset as usize)
+        .expect("every written field is in the layout")
+}
+
+fn put(point: &mut [u8], at: usize, bytes: &[u8]) {
+    point[at..at + bytes.len()].copy_from_slice(bytes);
 }
 
 /// x, y, z, intensity (always 0), offset_time, tag (always 0), line: the raw sensor-frame cloud's layout.
@@ -36,26 +70,28 @@ pub fn raw_cloud(
     frame_id: &str,
     stamp_s: f64,
 ) -> PointCloud2 {
-    let fields = vec![
-        field("x", 0, PointField::FLOAT32 as u8),
-        field("y", 4, PointField::FLOAT32 as u8),
-        field("z", 8, PointField::FLOAT32 as u8),
-        field("intensity", 12, PointField::FLOAT32 as u8),
-        field("offset_time", 16, PointField::UINT32 as u8),
-        field("tag", 20, PointField::UINT8 as u8),
-        field("line", 21, PointField::UINT8 as u8),
-    ];
-    // The last field (line, one byte) ends the point.
-    let point_step = fields.last().map_or(0, |f| f.offset as usize + 1);
+    let (fields, point_step) = packed(&[
+        ("x", PointField::FLOAT32),
+        ("y", PointField::FLOAT32),
+        ("z", PointField::FLOAT32),
+        ("intensity", PointField::FLOAT32),
+        ("offset_time", PointField::UINT32),
+        ("tag", PointField::UINT8),
+        ("line", PointField::UINT8),
+    ]);
+    let x = offset_of(&fields, "x");
+    let y = offset_of(&fields, "y");
+    let z = offset_of(&fields, "z");
+    let offset_time = offset_of(&fields, "offset_time");
+    let line = offset_of(&fields, "line");
     let mut data = vec![0u8; points.len() * point_step];
-    for (i, point) in points.iter().enumerate() {
-        let base = i * point_step;
-        data[base..base + 4].copy_from_slice(&point[0].to_le_bytes());
-        data[base + 4..base + 8].copy_from_slice(&point[1].to_le_bytes());
-        data[base + 8..base + 12].copy_from_slice(&point[2].to_le_bytes());
-        // intensity (base+12..16) and tag (base+20) stay 0, as no simulated return has them.
-        data[base + 16..base + 20].copy_from_slice(&offsets_ns[i].to_le_bytes());
-        data[base + 21] = lines[i];
+    for (i, point) in data.chunks_exact_mut(point_step).enumerate() {
+        put(point, x, &points[i][0].to_le_bytes());
+        put(point, y, &points[i][1].to_le_bytes());
+        put(point, z, &points[i][2].to_le_bytes());
+        // intensity and tag stay 0, as no simulated return has them.
+        put(point, offset_time, &offsets_ns[i].to_le_bytes());
+        put(point, line, &[lines[i]]);
     }
     assemble(
         fields,
@@ -74,22 +110,23 @@ pub fn world_cloud(
     frame_id: &str,
     stamp_s: f64,
 ) -> PointCloud2 {
-    let fields = vec![
-        field("x", 0, PointField::FLOAT32 as u8),
-        field("y", 4, PointField::FLOAT32 as u8),
-        field("z", 8, PointField::FLOAT32 as u8),
-        field("intensity", 12, PointField::FLOAT32 as u8),
-        field("offset_time", 16, PointField::UINT32 as u8),
-    ];
-    // The last field (offset_time, four bytes) ends the point.
-    let point_step = fields.last().map_or(0, |f| f.offset as usize + 4);
+    let (fields, point_step) = packed(&[
+        ("x", PointField::FLOAT32),
+        ("y", PointField::FLOAT32),
+        ("z", PointField::FLOAT32),
+        ("intensity", PointField::FLOAT32),
+        ("offset_time", PointField::UINT32),
+    ]);
+    let x = offset_of(&fields, "x");
+    let y = offset_of(&fields, "y");
+    let z = offset_of(&fields, "z");
+    let offset_time = offset_of(&fields, "offset_time");
     let mut data = vec![0u8; points.len() * point_step];
-    for (i, point) in points.iter().enumerate() {
-        let base = i * point_step;
-        data[base..base + 4].copy_from_slice(&point[0].to_le_bytes());
-        data[base + 4..base + 8].copy_from_slice(&point[1].to_le_bytes());
-        data[base + 8..base + 12].copy_from_slice(&point[2].to_le_bytes());
-        data[base + 16..base + 20].copy_from_slice(&offsets_ns[i].to_le_bytes());
+    for (i, point) in data.chunks_exact_mut(point_step).enumerate() {
+        put(point, x, &points[i][0].to_le_bytes());
+        put(point, y, &points[i][1].to_le_bytes());
+        put(point, z, &points[i][2].to_le_bytes());
+        put(point, offset_time, &offsets_ns[i].to_le_bytes());
     }
     assemble(
         fields,

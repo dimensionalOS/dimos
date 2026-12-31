@@ -58,7 +58,6 @@ const Y_TO_Z = { x: Math.SQRT1_2, y: 0, z: 0, w: Math.SQRT1_2 }
 
 await RAPIER.init()
 let world: any = null // made by the init request
-let time = 0
 const named = new Map<string, any>() // entity -> rigid body
 const robots = new Map<
     string,
@@ -316,7 +315,7 @@ function state(awakeOnly: boolean): unknown {
     for (const name of nowAwake) {
         awake.add(name)
     }
-    return { time, entities }
+    return { entities }
 }
 
 function handle(request: any): unknown {
@@ -331,7 +330,6 @@ function handle(request: any): unknown {
             robots.clear()
             motions.clear()
             awake.clear()
-            time = 0
             for (const body of request.bodies) {
                 addBody(body, request.meshes ?? {})
             }
@@ -369,7 +367,6 @@ function handle(request: any): unknown {
             moveRobots(world.timestep)
             world.step()
             measureMotions(world.timestep)
-            time += world.timestep
             return state(true)
         }
         default:
