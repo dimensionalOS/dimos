@@ -28,6 +28,7 @@ from pathlib import Path
 import subprocess
 from typing import Any
 
+import cbor2
 import numpy as np
 from pydantic import BaseModel, Field
 from scipy.spatial.transform import Rotation
@@ -40,7 +41,7 @@ from dimos.sim2.constants import WORLD_PATH
 from dimos.sim2.description import scene_gravity
 from dimos.sim2.mujoco.names import short_names
 from dimos.sim2.physics.dimsim.scene import PURPOSES, authored_mass, stage_bodies
-from dimos.sim2.projection import LAYOUT, property_row
+from dimos.sim2.projection import LAYOUT
 from dimos.sim2.state import (
     ANGULAR_ACCELERATION,
     ANGULAR_VELOCITY,
@@ -125,16 +126,14 @@ class DimSimBackend:
         self.driven_joint_ids = self.joint_ids
         self.root_ids = tuple(b["name"] for b in bodies if "mass" in b)
         short = short_names(self.root_ids)
-        self._layout = property_row(
-            WORLD_PATH,
-            LAYOUT,
-            [[name, self.body_ids.index(servo.tip), True] for name, servo in self._servos.items()]
-            + [
-                [short[name], self.body_ids.index(name), False]
-                for name in self.root_ids
-                if short[name] not in self._servos
-            ],
-        )
+        layout = [
+            [name, self.body_ids.index(servo.tip), True] for name, servo in self._servos.items()
+        ] + [
+            [short[name], self.body_ids.index(name), False]
+            for name in self.root_ids
+            if short[name] not in self._servos
+        ]
+        self._layout = NamedCbor(WORLD_PATH, LAYOUT, cbor2.dumps(layout))
         self._init = dict(
             op="init",
             timestep=dt_ns / 1e9,
