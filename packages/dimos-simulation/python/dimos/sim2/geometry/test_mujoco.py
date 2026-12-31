@@ -22,6 +22,7 @@ from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.geometry.optical import build_optical_scene
+from dimos.sim2.modules.sim import SimConfig
 from dimos.sim2.physics.mujoco import MujocoBackend
 
 _ARM = """#usda 1.0
@@ -194,7 +195,11 @@ def Xform "world" {
 }
 """)
     model = UsdModel.from_file(source)
-    spec = build_optical_scene(model) if kinematic else build_scene(model, 2_000_000)
+    spec = (
+        build_optical_scene(model)
+        if kinematic
+        else build_scene(model, SimConfig.model_fields["dt_ns"].default)
+    )
     names = [geom.name for geom in spec.geoms]
     assert len(names) == 1
     assert names[0].endswith("/floor")
