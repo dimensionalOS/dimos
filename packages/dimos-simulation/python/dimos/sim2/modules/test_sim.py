@@ -852,6 +852,7 @@ def test_a_warning_logs_again_only_when_its_reason_changes(started, mocker, comm
     # Unpaced fixed steps: a request is served at the top of every step, right before that step takes the commands.
     # No real-time report within the test, so a loaded machine's slow steps add no warning of their own.
     module = started(wall_time=False, pace_to_wall_time=False, real_time_window_s=24 * 60 * 60)
+    warned = mocker.spy(module, "_warn")
     good = command(module.inspect())
     empty = command(module.inspect())
     # Each submitted action needs its own send time; a repeat looks like a replay.
@@ -872,7 +873,14 @@ def test_a_warning_logs_again_only_when_its_reason_changes(started, mocker, comm
         "empty action",
         "duplicate or out-of-order command",
     ]
-    assert module.status()["repeated_warnings"] == 2
+    # The rejections' two repeats; a loaded machine's unpaced steps may also outrun publication and repeat that warning.
+    rejections = [
+        call.args[1]
+        for call in warned.call_args_list
+        if call.args[0] == "Simulation command rejected"
+    ]
+    assert sum(previous == reason for previous, reason in pairwise(rejections)) == 2
+    assert module.status()["repeated_warnings"] >= 2
 
 
 def test_a_scene_that_fails_to_load_fails_startup_instead_of_leaving_callers_waiting(
