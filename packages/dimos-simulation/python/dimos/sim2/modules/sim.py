@@ -29,7 +29,6 @@ from reactivex.disposable import Disposable
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.core.stream import In, Out
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.std_msgs.Int32 import Int32
 from dimos.msgs.world_msgs.WorldState import WorldState
@@ -55,7 +54,7 @@ from dimos.sim2.state import (
     WORLD_ID,
     WORLD_PATH,
     changes_from,
-    hashed_id,
+    measured_ns,
     naming,
 )
 from dimos.utils.logging_config import setup_logger
@@ -162,7 +161,7 @@ class SimModule(Module):
             "real_time_factor": 0.0,
             "repeated_warnings": 0,
         }
-        self._sequences: dict[str, int] = {}
+        self._last_sent_ns: dict[int, int] = {}
         self._expires: dict[str, int] = {}
         self._next_sample_ns = 0
         # Each warning's last logged key: a warning logs again only when its key changes.
@@ -336,12 +335,13 @@ class SimModule(Module):
     def _inspect(self) -> WorldState:
         """Capture one complete acquisition on the physics owner thread, stamped with the wall clock as it is read."""
         self._tick()
-        header = SampleHeader(
-            time_ns=self._time_ns,
-            source_id=hashed_id("sim/observations"),
-            sequence=self._sim_ns // self.config.dt_ns,
+        return capture(
+            self._backend,
+            self._time_ns,
+            self._sim_ns // self.config.dt_ns,
+            self._model_revision,
+            self.config.joint_ids,
         )
-        return capture(self._backend, header, self._model_revision, self.config.joint_ids)
 
     def _apply_commands(self, now_ns: int) -> None:
         while True:
@@ -353,19 +353,19 @@ class SimModule(Module):
         horizon = self.config.max_command_horizon_ns
         for command in pending:
             try:
-                header = command.header
-                if not header.source_id or header.time_ns < 0:
+                sent_ns = measured_ns(command)
+                if not command.source_id or sent_ns < 0:
                     raise ValueError("invalid action source or timestamp")
                 if command.apply_at_ns < 0 or command.duration_ns <= 0:
                     raise ValueError("invalid action schedule")
                 valid_until_ns = command.apply_at_ns + command.duration_ns
-                # Evicting a source would allow replay of its earlier sequences.
+                # Evicting a source would allow replay of its earlier commands.
                 if (
-                    header.source_id not in self._sequences
-                    and len(self._sequences) >= self.config.max_command_sources
+                    command.source_id not in self._last_sent_ns
+                    and len(self._last_sent_ns) >= self.config.max_command_sources
                 ):
                     raise ValueError("command source limit reached")
-                if header.sequence <= self._sequences.get(header.source_id, -1):
+                if sent_ns <= self._last_sent_ns.get(command.source_id, -1):
                     raise ValueError("duplicate or out-of-order command")
                 if command.apply_at_ns > now_ns:
                     if command.apply_at_ns - now_ns > horizon:
@@ -390,7 +390,7 @@ class SimModule(Module):
                 # Backend validates the whole action before changing any native state.
                 self._backend.apply_action(joint_commands, cbor_commands)
                 self._expires.update((name, valid_until_ns) for name in names)
-                self._sequences[header.source_id] = header.sequence
+                self._last_sent_ns[command.source_id] = sent_ns
                 with self._status_lock:
                     self._status["accepted_commands"] += 1
                     self._status["late_commands"] += int(command.apply_at_ns < now_ns)

@@ -34,6 +34,7 @@ from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.raw.world_msgs.BodyState import BodyState
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.JointState import JointState
+from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import (
     BODY_DTYPE,
     JOINT_DTYPE,
@@ -76,8 +77,8 @@ def hashed_id(text: str) -> int:
     return int.from_bytes(sha256(text.encode()).digest()[:ID_BYTES], "big", signed=True)
 
 
-def measured_ns(state: WorldState) -> int:
-    """The Unix time ``state`` was measured, in nanoseconds."""
+def measured_ns(state: WorldState | SimActions) -> int:
+    """The Unix time ``state`` was measured or sent, in nanoseconds."""
     return int(state.timestamp.sec) * NS_PER_SECOND + int(state.timestamp.nsec)
 
 

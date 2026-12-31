@@ -44,6 +44,7 @@ from dimos.sim2.state import (
     joint_names,
     joint_rows,
     measured_ns,
+    unix_time,
 )
 
 SLIDE = "world/world/left_mount/cartesian_pusher/joints/slide_x"
@@ -80,7 +81,7 @@ def until(ticks):
 def after(ticks):
     def wait(sample: WorldState, steps: int) -> WorldState:
         """The first published observation at least ``steps`` physics steps after ``sample``."""
-        while (state := ticks.get()).header.sequence < sample.header.sequence + steps:
+        while (state := ticks.get()).sequence < sample.sequence + steps:
             pass
         return state
 
@@ -156,7 +157,7 @@ def test_independent_controllers_in_one_burst_reach_physics(make_sim, until, com
     for name in joint_names(observation):
         if name.endswith("/slide_x"):
             action = command(observation, names=(name,))
-            action.header.source_id = hashed_id(name)
+            action.source_id = hashed_id(name)
             sim.submit(action)
     until(handled(sim, 2))
     assert sim.status()["accepted_commands"] == 2
@@ -176,7 +177,7 @@ def test_delayed_valid_action_applies_without_rewinding_or_waiting(make_sim, unt
 
 def test_nondivisible_export_rate_has_no_rounding_drift(make_sim, ticks):
     make_sim(observation_hz=200)
-    steps = [ticks.get().header.sequence for _ in range(20)]
+    steps = [ticks.get().sequence for _ in range(20)]
     assert all(b > a for a, b in pairwise(steps))
     # Each sample is the first 2 ms step at or after a 5 ms mark, however many the publisher dropped.
     assert all(step * 2 % 5 in (0, 1) for step in steps)
@@ -191,7 +192,7 @@ def test_source_limit_preserves_existing_controllers_and_replay_protection(
     until(handled(sim, 1))
     assert sim.status()["accepted_commands"] == 1
     second = command(sim.inspect())
-    second.header.source_id = hashed_id("another-controller")
+    second.source_id = hashed_id("another-controller")
     sim.submit(second)
     sim.submit(first)
     sim.submit(command(sim.inspect()))
@@ -202,7 +203,7 @@ def test_source_limit_preserves_existing_controllers_and_replay_protection(
 
 def test_duplicate_commands_are_rejected(make_sim, until, command):
     sim = make_sim()
-    good = command(sim.inspect().header)
+    good = command(sim.inspect())
     sim.submit(good)
     sim.submit(good)
     until(handled(sim, 2))
@@ -217,7 +218,7 @@ def test_future_action_waits_for_its_time_without_stalling_physics(make_sim, unt
     action.apply_at_ns += 500_000_000
     sim.submit(action)
     # Physics keeps publishing while the action waits, and nothing moves before its time.
-    while (state := ticks.get()).header.time_ns < action.apply_at_ns:
+    while measured_ns(state := ticks.get()) < action.apply_at_ns:
         assert slide(state) == pytest.approx(0)
     until(handled(sim, 1))
     assert sim.status()["accepted_commands"] == 1
@@ -267,7 +268,7 @@ def test_place_is_atomic_and_does_not_restart_time(make_sim):
         )
     placed = sim.place("world/world/box_mount/box/box", (0.2, 0.2, 0.4, 0, 0, 0, 1))
     assert position(placed, "world/world/box_mount/box/box") == pytest.approx((0.2, 0.2, 0.4))
-    assert placed.header.time_ns >= before.header.time_ns
+    assert measured_ns(placed) >= measured_ns(before)
 
 
 def test_placement_reaches_observers_without_a_controller(make_sim) -> None:
@@ -279,9 +280,9 @@ def test_placement_reaches_observers_without_a_controller(make_sim) -> None:
     placed = sim.place(box, (0.2, 0.2, 0.4, 0, 0, 0, 1))
     # Skip samples still in transit from before the placement.
     after = samples.get()
-    while after.header.sequence <= placed.header.sequence:
+    while after.sequence <= placed.sequence:
         after = samples.get()
-    assert after.header.time_ns > placed.header.time_ns
+    assert measured_ns(after) > measured_ns(placed)
     assert position(after, box)[:2] == pytest.approx((0.2, 0.2))
     assert sim.status()["accepted_commands"] == 0
 
@@ -344,8 +345,8 @@ class CommandMujocoBackend(MujocoBackend):
 
 @pytest.fixture
 def cbor_action(command):
-    def make(header, *, with_joints=False):
-        action = command(header)
+    def make(sample, *, with_joints=False):
+        action = command(sample)
         if not with_joints:
             action.joint_commands = []
             action.joint_commands_length = 0
@@ -370,7 +371,7 @@ def test_a_cbor_action_executes_once_while_physics_keeps_advancing(make_sim, unt
     until(handled(sim, 2))
     assert sim.status()["rejected_commands"] == 1
     state = sim.inspect()
-    assert state.header.time_ns > first.header.time_ns
+    assert measured_ns(state) > measured_ns(first)
     assert cbor2.loads(bytes(extensions(state)[0].value)) == 1
 
 
@@ -424,13 +425,13 @@ def test_incremental_delivery_preserves_independent_full_samples(make_sim):
     assert sum(not p.incremental for p in packets) >= 2
     for previous, current in pairwise(packets):
         if current.incremental:
-            assert current.base_sequence == previous.header.sequence
+            assert current.base_sequence == previous.sequence
     for _ in range(10):
         current = full.get()
         assert not current.incremental and "world/world/box_mount/box/box" in body_names(current)
     snapshot = sim.snapshot()
     assert not snapshot.incremental
-    assert snapshot.header.sequence >= packets[-1].header.sequence
+    assert snapshot.sequence >= packets[-1].sequence
 
 
 @pytest.mark.parametrize(
@@ -444,9 +445,9 @@ def test_invalid_action_is_rejected_before_it_can_reserve_a_future_slot(
     action = command(first)
     action.apply_at_ns += command_horizon_ns // 2
     if damage == "missing_source":
-        action.header.source_id = 0
+        action.source_id = 0
     if damage == "negative_time":
-        action.header.time_ns = -1
+        action.timestamp = unix_time(-1)
     if damage == "negative_start":
         action.apply_at_ns = -1
     if damage == "empty_window":
@@ -455,7 +456,7 @@ def test_invalid_action_is_rejected_before_it_can_reserve_a_future_slot(
     # The one free slot takes the first valid future action; only the second finds it taken.
     for planner in range(2):
         later = command(first)
-        later.header.source_id = hashed_id(f"planner-{planner}")
+        later.source_id = hashed_id(f"planner-{planner}")
         later.apply_at_ns += command_horizon_ns // 2
         sim.submit(later)
     until(handled(sim, 2))
@@ -473,7 +474,7 @@ def test_an_immediate_command_runs_while_future_commands_fill_the_queue(
     first = sim.inspect()
     for planner in range(3):
         later = command(first)
-        later.header.source_id = hashed_id(f"planner-{planner}")
+        later.source_id = hashed_id(f"planner-{planner}")
         later.apply_at_ns += command_horizon_ns // 2
         sim.submit(later)
     sim.submit(command(first))
@@ -665,7 +666,8 @@ def test_a_warning_logs_again_only_when_its_reason_changes(started, mocker, comm
     module = started(real_time_window_s=24 * 60 * 60)
     good = command(module.inspect())
     empty = command(module.inspect())
-    empty.header.sequence = good.header.sequence + 1
+    # Each submitted action needs its own send time; a repeat looks like a replay.
+    empty.timestamp = unix_time(measured_ns(good) + 1)
     empty.joint_commands, empty.joint_commands_length = [], 0
     for action in (good, good, good, empty, good, good):
         module.submit(action)
