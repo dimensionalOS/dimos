@@ -28,8 +28,6 @@ KQ_NOTE_NSECONDS = 0x4
 KQ_NOTE_CRITICAL = 0x20
 # The longest one kqueue timer can wait: its nanoseconds must fit the kevent's signed 64-bit data field.
 KQ_MAX_TIMER_S = (2**63 - 1) // NS_PER_SECOND
-# Bytes per pixel of the 8-bit RGB images the usdcam worker writes.
-RGB_BYTES = 3
 # Decimal places a startup timing log rounds seconds to: millisecond resolution is plenty to see where load time goes.
 STARTUP_LOG_DECIMALS = 3
 # Bytes of a header or entity id: an int64.

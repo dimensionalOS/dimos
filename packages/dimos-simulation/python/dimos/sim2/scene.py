@@ -137,11 +137,6 @@ class SpawnPoint:
     high: tuple[float, float, float]
 
 
-def register_spawn_schema() -> None:
-    """Register DimosSpawnAPI with USD, so ``prim.HasAPI("DimosSpawnAPI")`` works; it has to run before the process opens its first stage."""
-    load_pxr().Plug.Registry().RegisterPlugins(str(_SCHEMA))
-
-
 def is_spawn_point(prim: Prim) -> bool:
     """Whether ``prim`` applies DimosSpawnAPI, whether or not the schema was registered in time."""
     return applies_api(prim, SPAWN_API)
@@ -169,9 +164,12 @@ def spawn_points(stage: Stage) -> list[SpawnPoint]:
         box = pxr.Gf.Range3d()
         for volume in volumes:
             box.UnionWith(cache.ComputeRelativeBound(volume, prim).ComputeAlignedRange())
+        low, high = box.GetMin(), box.GetMax()
         points.append(
             SpawnPoint(
-                str(prim.GetPath())[1:], _float_triple(box.GetMin()), _float_triple(box.GetMax())
+                str(prim.GetPath())[1:],
+                (float(low[0]), float(low[1]), float(low[2])),
+                (float(high[0]), float(high[1]), float(high[2])),
             )
         )
     return points
@@ -273,10 +271,6 @@ def _bound(pxr: Pxr, usd: str) -> tuple[tuple[float, ...], tuple[float, ...]] | 
     return tuple(box.GetMin()), tuple(box.GetMax())
 
 
-def _float_triple(vector: Any) -> tuple[float, float, float]:
-    return float(vector[0]), float(vector[1]), float(vector[2])
-
-
 def _box(low: Iterable[float], high: Iterable[float]) -> str:
     return "x".join(f"{b - a:.2f}" for a, b in zip(low, high, strict=True)) + " m"
 
@@ -295,8 +289,9 @@ def _spec_is_spawn(spec: Any) -> bool:
 
 
 # No usd-core wheel is available for Python 3.10 on linux-aarch64.
+# Registers DimosSpawnAPI so ``prim.HasAPI("DimosSpawnAPI")`` works; it has to run before the process opens its first stage.
 if importlib.util.find_spec("pxr") is not None:
-    register_spawn_schema()
+    load_pxr().Plug.Registry().RegisterPlugins(str(_SCHEMA))
 
 
 # The scene a simulated world is built on: the one unmounted HardwareModule, a USD whose spawn points are its mounts.
