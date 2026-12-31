@@ -158,6 +158,8 @@ def test_blueprint_uses_coordinator_and_the_same_connection_ports(
     monkeypatch, mocker, simulation, backend
 ):
     monkeypatch.setattr(global_config, "simulation", simulation)
+    mocker.patch("os.cpu_count", return_value=8)
+    monkeypatch.setattr("sys.platform", "linux")
     monkeypatch.setattr(global_config, "transport", "zenoh")
     monkeypatch.setattr(global_config, "scene_package", None)
     mocker.patch("dimos.utils.data.get_data", side_effect=AssertionError("unexpected asset load"))
@@ -187,7 +189,11 @@ def test_blueprint_uses_coordinator_and_the_same_connection_ports(
         }
         assert atom.kwargs["tasks"][0].params["walk_arm_guard"]
         body = next(atom for atom in bp.active_blueprints if atom.module.__name__ == backend)
-        assert body.kwargs["feedback_rate_hz"] == 100
+        connection = G1WholeBodyConnectionConfig(**body.kwargs)
+        assert connection.feedback_rate_hz == 100
+        assert connection.publish_rate_hz == 500
+        assert (connection.feedback_cpu, connection.writer_cpu) == (6, 7)
+        assert atom.kwargs["control_cpu"] == (4, 5)
         assert body.kwargs["joint_commands"] == atom.kwargs["connections"][0].joint_commands
     assert bp.transport_map[("cmd_vel", Twist)].topic.queue_capacity == 1
 

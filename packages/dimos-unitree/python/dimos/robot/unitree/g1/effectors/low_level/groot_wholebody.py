@@ -21,10 +21,12 @@ make_humanoid_joints("g1") (left leg -> right leg -> waist -> left arm -> right 
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from functools import partial
 import hashlib
 import math
+import os
 import threading
 from threading import Thread
 import time
@@ -32,6 +34,8 @@ from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal
 
 from pydantic import Field
 from reactivex.disposable import Disposable
+
+from dimos.utils.generic import high_rate_worker_gc, pin_worker, set_worker_nice
 
 if TYPE_CHECKING:
     from unitree_sdk2py.core.channel import ChannelPublisher, ChannelSubscriber
@@ -112,6 +116,8 @@ class G1WholeBodyConnectionConfig(ConnectionConfig):
     feedback_timeout_s: float = Field(default=FEEDBACK_TIMEOUT_SECONDS, gt=0.0, allow_inf_nan=False)
     joint_velocity_limit: float = Field(default=JOINT_VELOCITY_LIMIT, gt=0.0, allow_inf_nan=False)
     network_interface: str = Field(default="")
+    feedback_cpu: int | None = None
+    writer_cpu: int | None = None
     release_sport_mode: bool = True
     record_motor_writes: bool = False
     record_motor_telemetry: bool = False
@@ -378,7 +384,14 @@ class G1WholeBodyConnection(ConnectionModule):
         else:
             self.command(values)
 
+    async def main(self) -> AsyncIterator[None]:
+        with high_rate_worker_gc():
+            yield
+
     def connect(self) -> None:
+        if self.config.feedback_cpu is not None:
+            pin_worker(self.config.feedback_cpu)
+            set_worker_nice(-10)
         if self._fault_reason is not None:
             raise G1ControlError("G1 damping stop is latched; restart the stack")
         self._stop_event.clear()
@@ -468,6 +481,10 @@ class G1WholeBodyConnection(ConnectionModule):
             target=self._command_loop, name="g1-command-writer", daemon=True
         )
         self._command_thread.start()
+        if self.config.writer_cpu is not None:
+            tid = self._command_thread.native_id
+            assert tid is not None
+            os.sched_setaffinity(tid, {self.config.writer_cpu})  # type: ignore[attr-defined]  # Linux
 
     def _start_feedback(self) -> None:
         self._publish_thread = Thread(

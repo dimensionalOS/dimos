@@ -14,10 +14,11 @@
 
 """The G1 SONIC coordinator: standard task routing and latched-stop publication."""
 
+from collections.abc import AsyncIterator
 from typing import ClassVar
 
 from dimos.control.components import TaskName
-from dimos.control.coordinator import ControlCoordinator, TaskConfig
+from dimos.control.coordinator import ControlCoordinator, ControlCoordinatorConfig, TaskConfig
 from dimos.control.task import ControlTask
 from dimos.control.tasks.g1_sonic_wbc_task.g1_sonic_wbc_task import G1SonicWBCTask
 from dimos.core.core import rpc
@@ -26,16 +27,40 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.sensor_msgs.MotorCommandArray import MotorCommandArray
 from dimos.msgs.std_msgs.String import String
+from dimos.utils.generic import high_rate_worker_gc, pin_worker, set_worker_nice
+
+
+class G1SonicCoordinatorConfig(ControlCoordinatorConfig):
+    control_cpu: int | tuple[int, ...] | None = None
 
 
 class _G1SonicCoordinator(ControlCoordinator):
     """Run SONIC on the coordinator tick; connections own real/sim IO and watchdogs."""
 
+    config: G1SonicCoordinatorConfig
     dedicated_worker: ClassVar[bool] = True
     g1_joint_state: In[JointState]
     g1_imu: In[Imu]
     g1_fault: In[String]
     _sonic_task: G1SonicWBCTask | None = None
+
+    @rpc
+    def start(self) -> None:
+        if self.config.control_cpu is not None:
+            pin_worker(self.config.control_cpu)
+            set_worker_nice(-10)
+        super().start()
+        if self.config.control_cpu is not None:
+            # Re-apply after TickLoop and policy worker threads start.
+            pin_worker(self.config.control_cpu)
+
+    async def main(self) -> AsyncIterator[None]:
+        if self.config.control_cpu is not None:
+            pin_worker(self.config.control_cpu)
+            set_worker_nice(-10)
+        # A full collection in this dedicated worker can span a 50 Hz tick.
+        with high_rate_worker_gc():
+            yield
 
     def _create_task_from_config(self, cfg: TaskConfig) -> ControlTask:
         task = super()._create_task_from_config(cfg)

@@ -35,6 +35,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import platform
+import sys
 from typing import Any, cast
 
 from dimos.control.components import make_humanoid_joints
@@ -115,6 +116,8 @@ _connection_kwargs = {
     "kd": tuple(SONIC_KD),
     "deadman_timeout_s": COMMAND_TIMEOUT_SECONDS,
 }
+
+_onboard = not global_config.simulation and sys.platform == "linux" and (os.cpu_count() or 0) >= 8
 
 if global_config.simulation and global_config.simulation != "mujoco":
     raise ValueError("unitree-g1-sonic-wbc only supports --simulation mujoco")
@@ -205,6 +208,8 @@ else:
         joint_commands=_declaration.joint_commands,
         network_interface="eth0",
         feedback_rate_hz=100.0,
+        feedback_cpu=6 if _onboard else None,
+        writer_cpu=7 if _onboard else None,
     )
     _connection_type = G1WholeBodyConnection
     _tick_rate = 50.0
@@ -246,6 +251,7 @@ _command_type = JointState if _simulation else MotorCommandArray
 _coordinator = _coordinator_type.blueprint(
     instance_name="ControlCoordinator",
     tick_rate=_tick_rate,
+    control_cpu=(4, 5) if _onboard else None,
     reading_timeout_s=COMMAND_TIMEOUT_SECONDS,
     connections=[
         ConnectionConfig(**_declaration.model_dump(include=set(ConnectionConfig.model_fields)))

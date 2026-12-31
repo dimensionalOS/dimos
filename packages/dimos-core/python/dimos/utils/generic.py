@@ -12,7 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterator
+from contextlib import contextmanager, suppress
+import gc
 import hashlib
 from ipaddress import ip_address
 import json
@@ -24,6 +26,46 @@ from typing import Any, Generic, TypeVar, overload
 import uuid
 
 import psutil
+
+
+def pin_worker(cpu: int | Collection[int]) -> None:
+    """Bind this dedicated Linux worker, including already running threads."""
+    cpus = {cpu} if isinstance(cpu, int) else set(cpu)
+    if not cpus or not hasattr(os, "sched_setaffinity"):
+        return
+    for thread in psutil.Process().threads():
+        with suppress(ProcessLookupError):  # A short-lived executor thread may have exited.
+            os.sched_setaffinity(thread.id, cpus)  # type: ignore[attr-defined]  # Linux
+
+
+def set_worker_nice(nice: int) -> None:
+    """Best-effort Linux scheduling priority adjustment for a dedicated worker."""
+    if not hasattr(os, "setpriority"):
+        return
+    with suppress(PermissionError, OSError):
+        os.setpriority(os.PRIO_PROCESS, 0, nice)
+
+
+@contextmanager
+def high_rate_worker_gc() -> Iterator[None]:
+    """Give transient message bursts more room in a dedicated Python worker.
+
+    This affects the whole interpreter. Use only in an isolated process.
+    With the CPython 700 allocation default, full collections interrupted
+    500 Hz simulation and high-rate recording for tens of milliseconds.
+    A tenfold young-generation budget keeps collection enabled and avoids
+    changing custom thresholds or how often older generations are visited
+    relative to the young generation.
+    """
+    threshold = gc.get_threshold()[0]
+    if threshold != 700:
+        yield
+        return
+    gc.set_threshold(7000)
+    try:
+        yield
+    finally:
+        gc.set_threshold(threshold)
 
 
 def get_local_ips(*, family: socket.AddressFamily = socket.AF_INET) -> list[tuple[str, str]]:
