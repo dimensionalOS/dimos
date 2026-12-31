@@ -22,6 +22,7 @@ from dimos.mapping.voxels.module import VoxelGridMapper
 from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.modules.sim2_policy import G1PolicyConfig, G1PolicyModule
 from dimos.robot.unitree.g1.modules.sim2_scene import TORSO, G1Desk
+from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.config import CameraConfig
@@ -35,7 +36,7 @@ from dimos.utils.data import LfsPath
 
 IMU = ImuConfig("imu", orientation="ideal")
 # Joint states at GR00T's rate, one per policy period.
-ENCODERS = EncoderConfig(joints=None, hz=1e9 / G1PolicyConfig().period_ns)
+ENCODERS = EncoderConfig(joints=None, hz=NS_PER_SECOND / G1PolicyConfig().period_ns)
 # The desk scene authors its camera mount with optical axes.
 CAMERA = CameraConfig("camera_optical", mount_axes="ros")
 LIDAR_MODEL = UsdModel.from_file(Path(__file__).parents[2] / "assets/mid360.usda")
@@ -46,7 +47,6 @@ LIDAR = LidarConfig(
         LfsPath("ffcf65673d32a4bdaa42db93e4de67bf/mid360_pattern/fourier.npz"),
         downsample=10,
     ),
-    min_range=0.16,
     response=Mid360Returns,
     # The vendor head mesh seals the optical window, so optical queries skip that link (collisions keep it).
     excluded_bodies=(
