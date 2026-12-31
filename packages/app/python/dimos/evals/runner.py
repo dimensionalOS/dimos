@@ -242,11 +242,11 @@ class EvalRunner(Configurable):
                 result = self._result(
                     case, t0, trajectory, agent_duration_s=agent_duration_s, score=grade
                 )
-                missing = tuple(body for body, found in graded_bodies.items() if not found)
+                missing_bodies = tuple(body for body, found in graded_bodies.items() if not found)
                 return replace(
                     result,
                     graded_bodies=tuple(graded_bodies),
-                    missing_bodies=missing if result.attached else (),
+                    missing_bodies=missing_bodies if result.attached else (),
                     lift=reading.lift if reading else None,
                 )
             unknown = grade == OperatorAnswer.UNKNOWN
@@ -282,7 +282,7 @@ class EvalRunner(Configurable):
         result = EvalResult(
             case_id=case.id,
             score=score,
-            passed=bool(score >= case.threshold) and not error,
+            passed=score >= float(case.threshold) and not error,
             duration_s=time.monotonic() - t0,
             agent_duration_s=agent_duration_s,
             settled_s=self._settled_s,

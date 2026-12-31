@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass
 import math
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from dimos.evals.types import Lift
 
@@ -68,30 +68,38 @@ def last_pose(odometry: Stream[Any]) -> Any:
 
 def last_body_transform(recording: Store, body: str) -> Transform:
     """The newest ``world -> body`` transform in the recording."""
-    return _body_transform(recording, body, newest=True)
+    return body_transforms(recording, body)[0]
 
 
 def first_body_transform(recording: Store, body: str) -> Transform:
     """The oldest ``world -> body`` transform in the recording."""
-    return _body_transform(recording, body, newest=False)
+    return body_transforms(recording, body, newest=False)[0]
 
 
-def _body_transform(recording: Store, body: str, *, newest: bool) -> Transform:
-    asked = bodies_asked_for.get(None) if isinstance(body, str) else None
+def body_transforms(recording: Store, *bodies: str, newest: bool = True) -> tuple[Transform, ...]:
+    """Return the requested transforms in order from one complete, finite observation."""
+    asked = bodies_asked_for.get(None)
     if asked is not None:
-        asked.setdefault(body, False)
+        for body in bodies:
+            if isinstance(body, str):
+                asked.setdefault(body, False)
     if "body_poses" not in recording.streams:
         raise LookupError("No body_poses recorded")
     # In the order they were saved. If the clock is set back during a run, the timestamps are not.
     for record in recording.streams.body_poses.order_by("id", desc=newest):
+        frame: dict[str, Transform] = {}
         for transform in record.data.transforms:
-            if transform.child_frame_id == body and is_finite_pose(
-                transform.translation, transform.rotation
-            ):
-                if asked is not None:
-                    asked[body] = True
-                return cast("Transform", transform)
-    raise LookupError(f"No pose for body {body!r}; is it in tracked_bodies?")
+            name = transform.child_frame_id
+            if name not in bodies or not is_finite_pose(transform.translation, transform.rotation):
+                continue
+            if asked is not None and name in asked:
+                asked[name] = True
+            frame.setdefault(name, transform)
+            if all(body in frame for body in bodies):
+                return tuple(frame[body] for body in bodies)
+    if len(bodies) == 1:
+        raise LookupError(f"No pose for body {bodies[0]!r}; is it in tracked_bodies?")
+    raise LookupError(f"No joint observation of {bodies!r}")
 
 
 def checked_records(stream: Stream[Any]) -> Iterator[Observation[Any]]:
