@@ -30,14 +30,13 @@ from dimos.evals.environments.base import Environment, EnvironmentConfig
 from dimos.evals.runner import EvalRunner
 from dimos.evals.types import EvalCase, Outcome, RunningEnvironment, Trajectory
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.robot.assets.model import UsdModel
 import dimos.sim2.description
 from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
-from dimos.sim2.state import EntityIds, source_id
+from dimos.sim2.state import EntityIds, source_id, wall_time_ns
 from dimos.utils.testing.waiting import wait_until
 
 if TYPE_CHECKING:
@@ -107,16 +106,12 @@ class PushEnvironment(Environment):
         sim = self._sim
         world = sim.inspect()
         self._entities.learn(world)
-        sample = world.header
-        end_ns = sample.time_ns + 100_000_000
+        end_ns = wall_time_ns(world) + 100_000_000
         sim.submit(
             SimActions(
-                header=SampleHeader(
-                    time_ns=sample.time_ns,
-                    source_id=source_id("eval"),
-                    sequence=sample.sequence,
-                ),
-                apply_at_ns=sample.time_ns,
+                timestamp=world.timestamp,
+                source_id=source_id("eval"),
+                apply_at_ns=wall_time_ns(world),
                 duration_ns=200_000_000,
                 joint_commands_length=1,
                 joint_commands=[
@@ -150,7 +145,7 @@ class PushEnvironment(Environment):
         )
         snapshot = sim.inspect.call_with_timeout(_remaining(deadline))
         pose = poses_by_id(snapshot)["world/world/box_mount/box/box"].position
-        self._rows.append([snapshot.header.time_ns / 1e9, pose.x, pose.y, pose.z])
+        self._rows.append([wall_time_ns(snapshot) / 1e9, pose.x, pose.y, pose.z])
 
     def settle(self, budget_s: float) -> None:
         if budget_s <= 0:
@@ -163,7 +158,7 @@ class PushEnvironment(Environment):
         deadline = monotonic() + budget_s
         duration = round(min(budget_s, 1.0) * 1e9)
         try:
-            start = sim.inspect.call_with_timeout(_remaining(deadline)).header.time_ns
+            start = wall_time_ns(sim.inspect.call_with_timeout(_remaining(deadline)))
             for elapsed in range(0, duration, 100_000_000):
                 end = start + min(elapsed + 100_000_000, duration)
                 self._observe_until(sim, end, deadline=deadline)
@@ -212,7 +207,8 @@ class ScriptedPusher(EvalSubject):
 def test_settling_never_renews_the_last_target(tmp_path, world, mocker):
     environment = PushEnvironment(world, oracle_path=tmp_path / "oracle.npz")
     sim = environment._sim = mocker.Mock()
-    sim.inspect.call_with_timeout.return_value.header.time_ns = 0
+    sim.inspect.call_with_timeout.return_value.timestamp.sec = 0
+    sim.inspect.call_with_timeout.return_value.timestamp.nsec = 0
     observe = mocker.patch.object(environment, "_observe_until")
     environment.settle(0.25)
     assert [call.args[1] for call in observe.call_args_list] == [
@@ -226,7 +222,8 @@ def test_settling_never_renews_the_last_target(tmp_path, world, mocker):
 def test_stalled_simulation_does_not_renew_the_settling_budget(tmp_path, world, mocker):
     environment = PushEnvironment(world, oracle_path=tmp_path / "oracle.npz")
     sim = environment._sim = mocker.Mock()
-    sim.inspect.call_with_timeout.return_value.header.time_ns = 0
+    sim.inspect.call_with_timeout.return_value.timestamp.sec = 0
+    sim.inspect.call_with_timeout.return_value.timestamp.nsec = 0
     sim.status.call_with_timeout.side_effect = TimeoutError
     mocker.patch(f"{__name__}.monotonic", side_effect=[0, 0, 0.05, 0.125, 0.25])
     environment.settle(0.25)
@@ -239,7 +236,8 @@ def test_stalled_simulation_does_not_renew_the_settling_budget(tmp_path, world, 
 def test_settling_propagates_physics_failures(tmp_path, world, mocker):
     environment = PushEnvironment(world, oracle_path=tmp_path / "oracle.npz")
     sim = environment._sim = mocker.Mock()
-    sim.inspect.call_with_timeout.return_value.header.time_ns = 0
+    sim.inspect.call_with_timeout.return_value.timestamp.sec = 0
+    sim.inspect.call_with_timeout.return_value.timestamp.nsec = 0
     sim.status.call_with_timeout.return_value = {
         "status": "fault",
         "time_ns": 0,

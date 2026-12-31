@@ -91,30 +91,31 @@ and submits per-joint targets through `SimActions`.
 
 ## Timing
 
-Every [WorldState](/packages/dimos-core/msgs/world_msgs/WorldState.lcm) carries
-two timestamps, even when a change packet has no rows.
+Every [WorldState](/packages/dimos-core/msgs/world_msgs/WorldState.lcm) carries one
+timestamp, even when a change packet has no rows.
 
-* `header.time_ns` advances by one fixed step per solve. It drives acquisition
-  rates, rolling scan geometry, policy ticks and `SimActions` deadlines.
-* `timestamp` is the Unix time (seconds and nanoseconds) when the physics owner
-  captured the state. Public IMU, encoder, camera and TF messages use that
-  stamp even if they leave different workers later. A camera checks image age
-  before and after rendering. Contacts measured on that step share the stamp.
+* `timestamp` is the Unix time (seconds and nanoseconds) the physics owner
+  captured the state. The sim runs on wall time, so this is also sim time: it
+  drives acquisition rates, rolling scan geometry, policy ticks and
+  `SimActions` deadlines, and it is the stamp public IMU, encoder, camera and
+  TF messages use, even if they leave different workers later. A camera
+  checks image age before and after rendering. Contacts measured on that step
+  share the stamp.
+* `sequence` counts the states sent on this topic.
 
-The host uses a monotonic timer to pace the loop. If the host wakes 160 ms late
-between the 40 ms and 42 ms steps, physics resumes at 42 ms. A target valid
-until 100 ms still has 58 ms of physics left. At 100 ms the simulator holds
-the measured joint position unless a new command has arrived. A slow policy
-can still miss its deadline while physics continues.
+The physics owner anchors its clock to the host's wall clock once, at load,
+then advances it deterministically by one fixed step per solve, so a real
+host pause never shifts it. If the host wakes 160 ms late between the 40 ms
+and 42 ms steps, physics still resumes at 42 ms. A target valid until 100 ms
+still has 58 ms of physics left. At 100 ms the simulator holds the measured
+joint position unless a new command has arrived. A slow policy can still
+miss its deadline while physics continues.
 
-For a controller that needs simulation time, set `publish_sim_time=True` on
-the IMU and encoder. In `sim2-basic` the mounted IMU publishes elapsed timestamps
-on `imu_mount/sim_imu` alongside `imu_mount/imu`. The unmounted encoder publishes
-`sim_joint_state` alongside `joint_state`. A different mount changes the IMU prefix.
+`publish_sim_time=True` on the IMU and encoder additionally publishes on
+`sim_imu`/`sim_joint_state`, on the same clock as the regular stream (there
+is only one clock now).
 
-A rolling scan uses the recorded wall time at its start. The public cloud's
-point offsets interpolate between acquisition stamps, so the scan and TF
-stay aligned when the simulator slows down. A backwards wall jump or an
+A rolling scan uses the recorded stamp at its start. A backwards jump or an
 offset exceeding the uint32 limit drops that scan and increments `gaps`.
 The next complete window can publish normally.
 
@@ -133,10 +134,11 @@ CBOR properties carry optional data such as hardware layouts and contacts.
   origin in world axes. Linear acceleration is zero at rest and equals
   gravity in free fall. An IMU subtracts gravity once to obtain specific force.
   A joint reports ground-truth position, velocity and actuator effort.
-* `header` identifies the producer, its sequence and simulation time in
-  nanoseconds. Sampling at a lower rate can skip physics steps. Entity IDs
-  stay stable within a source and model revision. Readers resolve paths from
-  the published table and use those IDs for commands.
+* `sequence` and `model_revision` identify the state: one sim publishes each
+  namespaced topic, so there is no separate producer ID. Sampling at a lower
+  rate can skip physics steps. Entity IDs stay stable within a model
+  revision. Readers resolve paths from the published table and use those
+  IDs for commands.
 * `publish_changes=True` additionally enables `changes` for subscribers that
   benefit from sparse updates. Subscribe only to that topic on a constrained
   link. It uses the same schema with an explicit base sequence. The publisher
@@ -175,8 +177,7 @@ streams on the target scene before adding incremental delivery.
 ## Commands and recovery
 
 Send a `world_msgs.SimActions` packet through the `actions` port or `submit` RPC.
-The producer sets its source ID and sequence. Its `header.time_ns` identifies
-the observation. The targets apply from `apply_at_ns` until the exclusive
+The sender sets its own `source_id` and the `timestamp` it sent at. The targets apply from `apply_at_ns` until the exclusive
 end `apply_at_ns + duration_ns`, all on the simulation clock. A late packet
 can use only the remaining time. One `JointCommand` per joint gives the
 target position, velocity, gains and feedforward effort. NaN marks unset

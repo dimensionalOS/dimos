@@ -61,7 +61,7 @@ class SimHardwareModule(HardwareModule):
         }
 
     async def handle_observations(self, sample: WorldState) -> None:
-        if not self._tf_acquisition.due(sample.header):
+        if not self._tf_acquisition.due(sample):
             return
         stamp = wall_time_ns(sample) / 1e9
         self._entities.learn(sample)

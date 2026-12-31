@@ -25,7 +25,6 @@ from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParse
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.hardware.hardware_module import Mounts
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.sim2.description import compose_scene, scene_revision
@@ -37,7 +36,7 @@ from dimos.sim2.sensors.lidar.modules.lidar import SimLidarDevice, SimLidarModul
 from dimos.sim2.sensors.lidar.modules.render_module import LidarRenderModule
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
-from dimos.sim2.state import entity_id, source_id
+from dimos.sim2.state import entity_id
 
 pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.
 
@@ -129,13 +128,7 @@ def test_a_sweep_due_behind_a_queue_waits_and_a_newer_one_replaces_it(world, pos
     assert [m.ts for m in lidar.messages] == [pytest.approx(0.1)]
 
 
-@pytest.mark.parametrize(
-    ("next_tick", "producer", "sequence"),
-    [(0, "sim/observations", 51), (51, "other-producer", 0)],
-)
-def test_queued_sweep_cannot_cross_a_world_reset_or_source_change(
-    world, poses, request, next_tick, producer, sequence
-):
+def test_queued_sweep_cannot_cross_a_world_reset(world, poses, request):
     render = LidarRenderModule(raycaster=MujocoRaycaster, lidars=("left",))
     request.addfinalizer(render.dispose)
     lidar = Recorder()
@@ -144,9 +137,9 @@ def test_queued_sweep_cannot_cross_a_world_reset_or_source_change(
     request.addfinalizer(render.close_sensor)
     for tick in range(51):
         render.acquire(moving(poses, tick), latest=False)
-    reset = moving(poses, next_tick)
-    reset.header.source_id = source_id(producer)
-    reset.header.sequence = sequence
+    # Time rewinds to tick 0 while the sequence keeps advancing, as a reset world would.
+    reset = moving(poses, 0)
+    reset.sequence = 51
     render.acquire(reset)
     assert not lidar.messages
 
@@ -250,13 +243,9 @@ def test_two_mounted_lidars_publish_their_own_sweeps_in_their_own_frames(lidars)
             observations.publish(
                 capture(
                     backend,
-                    SampleHeader(
-                        source_id=source_id("lidar-test"),
-                        time_ns=1_000_000_000 + tick * 5_000_000,
-                        sequence=tick,
-                    ),
+                    tick,
                     scene_revision(scene),
-                    acquired_at_wall_ns=3_000_000_000 + tick * 10_000_000,
+                    acquired_at_wall_ns=1_000_000_000 + tick * 5_000_000,
                 )
             )
         clouds = {side: queue.get(timeout=30) for side, queue in messages.items()}
@@ -267,7 +256,7 @@ def test_two_mounted_lidars_publish_their_own_sweeps_in_their_own_frames(lidars)
     assert frames["left"] != frames["right"]
     for side, cloud in clouds.items():
         assert cloud.frame_id == frames[side]
-        assert cloud.ts == pytest.approx(3.0)
+        assert cloud.ts == pytest.approx(1.0)
         assert len(cloud) > 30
         assert lidars.get_instance(f"{side}/{side}").statistics()["acquisitions"] == 1
     stats = render.statistics()

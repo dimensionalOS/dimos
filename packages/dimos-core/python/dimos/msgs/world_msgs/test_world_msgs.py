@@ -28,7 +28,6 @@ from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.JointState import JointState
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 
@@ -42,7 +41,6 @@ def first_8_bytes_of_sha256(data: bytes) -> int:
     return int.from_bytes(hashlib.sha256(data).digest()[:8], "big", signed=True)
 
 
-SOURCE_ID = first_8_bytes_of_sha256(b"mujoco")
 CONTROLLER_ID = first_8_bytes_of_sha256(b"controller")
 MODEL_REVISION = first_8_bytes_of_sha256(b"<mujoco model='go2'/>")
 
@@ -69,8 +67,8 @@ def complete_world_state() -> WorldState:
         observation(WORLD, "gravity", [0.0, 0.0, -9.81]),
     ]
     return WorldState(
-        header=SampleHeader(time_ns=TIME_NS, source_id=SOURCE_ID, sequence=42),
         timestamp=Time(sec=MEASURED_SEC, nsec=MEASURED_NSEC),
+        sequence=42,
         model_revision=MODEL_REVISION,
         incremental=False,
         base_sequence=0,
@@ -86,7 +84,8 @@ def complete_world_state() -> WorldState:
 def sim_actions() -> SimActions:
     base_velocity = cbor2.dumps([0.4, 0.0, 0.1])
     return SimActions(
-        header=SampleHeader(time_ns=TIME_NS, source_id=CONTROLLER_ID, sequence=7),
+        timestamp=Time(sec=MEASURED_SEC, nsec=MEASURED_NSEC),
+        source_id=CONTROLLER_ID,
         apply_at_ns=TIME_NS + STEP_NS,
         duration_ns=20_000_000,
         joint_commands_length=2,
@@ -117,9 +116,7 @@ def test_complete_world_state_round_trips_with_ids_and_names() -> None:
     sent = complete_world_state()
     received = WorldState.lcm_decode(sent.lcm_encode())
 
-    header = received.header
-    assert header.time_ns == TIME_NS
-    assert (header.source_id, header.sequence) == (SOURCE_ID, 42)
+    assert received.sequence == 42
     assert (received.timestamp.sec, received.timestamp.nsec) == (MEASURED_SEC, MEASURED_NSEC)
     assert (received.model_revision, received.incremental, received.base_sequence) == (
         MODEL_REVISION,
@@ -146,7 +143,7 @@ def test_complete_world_state_round_trips_with_ids_and_names() -> None:
 def test_incremental_world_state_with_one_joint_round_trips() -> None:
     change = WorldState(
         timestamp=Time(sec=MEASURED_SEC, nsec=MEASURED_NSEC + STEP_NS),
-        header=SampleHeader(time_ns=TIME_NS + STEP_NS, source_id=SOURCE_ID, sequence=43),
+        sequence=43,
         model_revision=MODEL_REVISION,
         incremental=True,
         base_sequence=42,
@@ -154,8 +151,7 @@ def test_incremental_world_state_with_one_joint_round_trips() -> None:
         joints=[JointState(entity_id=THIGH, position=-0.6, velocity=1.4, effort=-11.0)],
     )
     received = WorldState.lcm_decode(change.lcm_encode())
-    assert (received.header.source_id, received.model_revision) == (SOURCE_ID, MODEL_REVISION)
-    assert (received.header.time_ns, received.header.sequence) == (TIME_NS + STEP_NS, 43)
+    assert (received.sequence, received.model_revision) == (43, MODEL_REVISION)
     assert (received.timestamp.sec, received.timestamp.nsec) == (
         MEASURED_SEC,
         MEASURED_NSEC + STEP_NS,
@@ -175,8 +171,8 @@ def test_sim_actions_round_trips_with_ids() -> None:
     sent = sim_actions()
     received = SimActions.lcm_decode(sent.lcm_encode())
 
-    assert (received.header.source_id, received.header.sequence) == (CONTROLLER_ID, 7)
-    assert received.header.time_ns == TIME_NS
+    assert received.source_id == CONTROLLER_ID
+    assert (received.timestamp.sec, received.timestamp.nsec) == (MEASURED_SEC, MEASURED_NSEC)
     assert (received.apply_at_ns, received.duration_ns) == (TIME_NS + STEP_NS, 20_000_000)
     hip, thigh = received.joint_commands
     assert (hip.joint_id, hip.position, hip.velocity, hip.effort, hip.kp, hip.kd) == (
@@ -201,4 +197,3 @@ def test_sim_actions_round_trips_with_ids() -> None:
 def test_types_resolve_by_name() -> None:
     assert resolve_msg_type("world_msgs.WorldState") is WorldState
     assert resolve_msg_type("world_msgs.SimActions") is SimActions
-    assert resolve_msg_type("world_msgs.SampleHeader") is SampleHeader

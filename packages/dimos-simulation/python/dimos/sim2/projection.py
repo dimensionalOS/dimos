@@ -35,7 +35,6 @@ from numpy.typing import NDArray
 
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
-from dimos.msgs.raw.world_msgs.SampleHeader import SampleHeader
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.sensors.sampling import Acquisition
@@ -105,7 +104,6 @@ class DeviceState:
         self._owners: dict[int, int] = {}
         self._layout: bytes | None = None
         self._last: dict[tuple[int, str], bytes] = {}
-        self._sequence = 0
         self._source = uuid.uuid4().hex
 
     def subscribe(self, stream: Any, snapshot: Callable[[], WorldState]) -> Callable[[], None]:
@@ -168,7 +166,6 @@ class DeviceState:
             if (
                 previous is None
                 or layout != self._layout
-                or previous.header.source_id != packet.header.source_id
                 or previous.model_revision != packet.model_revision
                 or [b.entity_id for b in previous.bodies] != [b.entity_id for b in packet.bodies]
                 or [j.entity_id for j in previous.joints] != [j.entity_id for j in packet.joints]
@@ -177,7 +174,7 @@ class DeviceState:
             stamp = wall_time_ns(packet)
             self.time = stamp / 1e9
             self.ts = stamp
-            self.frame = packet.header.sequence + 1
+            self.frame = packet.sequence + 1
             rows = body_rows(packet)
             for i, index in self._body_indices.items():
                 entry = self.entities[i]
@@ -203,14 +200,10 @@ class DeviceState:
                 self.entities[idx].cbor[key] = value
                 self.received.append((idx, key, value))
             self._last = props
-            h = packet.header
             waiters = [
                 future
                 for future, timer in self._waiters.items()
-                if timer is None
-                or timer.is_rewind(h)
-                or h.source_id != timer.source_id
-                or h.time_ns >= timer.next_ns
+                if timer is None or timer.is_rewind(packet) or stamp >= timer.next_ns
             ]
             for future in waiters:
                 del self._waiters[future]
@@ -222,10 +215,10 @@ class DeviceState:
             listener(self)
 
     def due(self, timer: Acquisition) -> bool:
-        """Gate a frame listener on the same simulation header as asynchronous ticks."""
+        """Gate a frame listener on the same simulation clock as asynchronous ticks."""
         with self.lock:
             sample = self._mirrored.current
-            return sample is not None and timer.due(sample.header)
+            return sample is not None and timer.due(sample)
 
     def entity(self, path: str) -> Entity | None:
         with self.lock:
@@ -243,7 +236,7 @@ class DeviceState:
         while True:
             with self.lock:
                 sample = self._mirrored.current
-                if sample is not None and (timer is None or timer.due(sample.header)):
+                if sample is not None and (timer is None or timer.due(sample)):
                     return self.time
                 future: asyncio.Future[None] = loop.create_future()
                 self._waiters[future] = timer
@@ -269,19 +262,14 @@ class DeviceState:
             state = self._mirrored.current
             if state is None:
                 raise RuntimeError("joint commands need a complete acquisition")
-            h = state.header
-            self._sequence += 1
             indices = [
                 self._joint_indices[self.ids[f"{target.entity}/{name}"]] for name in target.names
             ]
             rows = interfaces(target, [state.joints[i].entity_id for i in indices])
             return SimActions(
-                header=SampleHeader(
-                    time_ns=h.time_ns,
-                    source_id=source_id(f"{target.entity}/{self._source}"),
-                    sequence=self._sequence,
-                ),
-                apply_at_ns=h.time_ns,
+                timestamp=state.timestamp,
+                source_id=source_id(f"{target.entity}/{self._source}"),
+                apply_at_ns=wall_time_ns(state),
                 duration_ns=duration_ns,
                 joint_commands_length=len(rows),
                 joint_commands=rows,
