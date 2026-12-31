@@ -68,6 +68,8 @@ class Simplification:
     keep_lights: bool = True
     # Visual meshes are merged per material and per square of this size (m), as a ray or a draw costs per mesh; 0 keeps them.
     merge_cell_m: float = 0.0
+    # How closely a kept corridor follows the recorded walk (m, one kept point at least this far from the last); 0 defaults to half a merge cell.
+    walk_spacing_m: float = 0.0
     # The colliders' simple shapes (see colliders.py); None keeps the scene's colliders as they are.
     colliders: ColliderPolicy | None = None
     # How deep a scene's objects are (path elements: /scene/group/object is 3). A guide "collider" (an editor's proxy) collides only when its object has no collider of its own; set it to a scene's object level, or 0 to always collide guides.
