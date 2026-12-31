@@ -21,20 +21,26 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+from unittest.mock import patch
 import warnings
 
+from mcap.reader import SeekingReader
+from mcap.writer import Writer
 import pytest
 from reactivex.scheduler import ThreadPoolScheduler
 
 from dimos.memory.buffer import KeepLast, Unbounded
+from dimos.memory.codecs.pickle import PickleCodec
 from dimos.memory.store.memory import MemoryStore
+from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.stream import Stream
 from dimos.memory.transform import FnTransformer, QualityWindow, Transformer
 from dimos.memory.type.observation import Observation
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
+    from pathlib import Path
 
 pytestmark = pytest.mark.self_hosted
 
@@ -1156,3 +1162,217 @@ class TestTimeWindowing:
         assert stream.from_timestamp(9999.0).to_time(30).to_list() == []
         assert make_stream(0).from_time(5).to_list() == []
         assert make_stream(0).to_time(5).to_list() == []
+
+
+def test_closest_keeps_clip_filters_when_new_observations_arrive(session) -> None:
+    camera = session.stream("camera", int)
+    for ts in (12, 11, 10):
+        camera.append(ts, ts=ts)
+    clip = camera.time_range(10, 12).before(12)
+    assert clip.closest(10.5, 2).ts == 10
+    with pytest.raises(LookupError):
+        clip.closest(12, 0)
+    with pytest.raises(LookupError):
+        clip.order_by("ts").limit(1).closest(11, 0)
+    assert clip.order_by("ts").offset(1).closest(11, 0).ts == 11
+    camera.append(99, ts=10.1)
+    assert clip.closest(10.1, 2).data == 99
+
+
+@pytest.mark.parametrize(
+    "view_fn",
+    [
+        pytest.param(lambda stream: stream, id="default"),
+        pytest.param(lambda stream: stream.order_by("id"), id="id_order"),
+        pytest.param(lambda stream: stream.limit(3), id="paginated"),
+    ],
+)
+def test_closest_decodes_only_the_winning_eager_blob(
+    sqlite_store: SqliteStore, view_fn: Callable[[Stream[bytes]], Stream[bytes]]
+) -> None:
+    camera = sqlite_store.stream("camera", bytes, eager_blobs=True)
+    for ts in (11, 14, 10):
+        camera.append(bytes([ts]), ts=float(ts))
+    with patch.object(
+        PickleCodec, "decode", autospec=True, side_effect=PickleCodec.decode
+    ) as decode:
+        assert view_fn(camera).closest(10.5, tolerance=5).data == bytes([10])
+        decode.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("target", "tolerance", "expected"),
+    [(10.0, 0.0, b"earlier"), (11.0, 1.0, b"earlier"), (11.25, 1.0, b"later")],
+)
+def test_sqlite_closest_only_considers_visible_eager_blobs(
+    sqlite_store: SqliteStore, target: float, tolerance: float, expected: bytes
+) -> None:
+    rows = sqlite_store.stream("mixed", object, eager_blobs=True)
+    rows.append(42, ts=10.0)
+    rows.append(b"later", ts=12.0)
+    rows.append(float("nan"), ts=11.0)  # SQLite stores NaN as NULL, still without a blob.
+    rows.append(b"earlier", ts=10.0)
+
+    assert [obs.data for obs in rows] == [b"later", b"earlier"]
+    assert rows.closest(target, tolerance).data == expected
+
+
+def test_closest_rejects_infinite_distances_after_paging(
+    session: MemoryStore | SqliteStore,
+) -> None:
+    rows = session.stream("samples", int)
+    rows.append(1, ts=float("inf"))
+    rows.append(2, ts=10.0)
+    filtered = rows.filter(lambda obs: obs.data > 0)
+    for view in (filtered.limit(1), rows.limit(1), rows.after(10.0)):
+        with pytest.raises(LookupError):
+            view.closest(10.0, float("inf"))
+    assert filtered.offset(1).closest(9.0, float("inf")).data == 2
+
+
+def test_mcap_closest_respects_page_and_stops_on_exact_match(tmp_path: Path) -> None:
+    from dimos.memory.store.mcap import McapStore
+    from dimos.msgs.sensor_msgs.Imu import Imu
+
+    path = tmp_path / "paged.mcap"
+    with path.open("wb") as output:
+        writer = Writer(output)
+        writer.start(profile="dimos")
+        channel = writer.register_channel(
+            "imu",
+            "lcm",
+            0,
+            {
+                "dimos.payload_type": "dimos.msgs.sensor_msgs.Imu.Imu",
+                "dimos.observation_time": "publish_time",
+            },
+        )
+        for idx, ts in enumerate((10.0, 12.0, 11.0)):
+            writer.add_message(
+                channel,
+                (idx + 1) * 10**9,
+                Imu(ts=ts, frame_id=f"f{idx}").lcm_encode(),
+                int(ts * 10**9),
+            )
+        writer.finish()
+
+    with McapStore(path=str(path)) as store:
+        stream = store.stream("imu")
+        visited = 0
+        iter_messages = SeekingReader.iter_messages
+
+        def count_rows(*args: Any, **kwargs: Any) -> Iterator[Any]:
+            nonlocal visited
+            for item in iter_messages(*args, **kwargs):
+                visited += 1
+                yield item
+
+        with patch.object(SeekingReader, "iter_messages", count_rows):
+            assert stream.closest(10.0, 0.0).data.frame_id == "f0"
+        assert visited == 1
+        with pytest.raises(LookupError):
+            stream.order_by("ts").limit(1).closest(11.0, 0.0)
+        assert stream.order_by("ts").offset(1).closest(11.0, 0.0).ts == 11.0
+        assert stream.order_by("ts").offset(1).limit(1).closest(11.0, 0.0).ts == 11.0
+
+
+@pytest.mark.parametrize("eager_blobs", [False, True])
+def test_sqlite_closest_preserves_indexed_descending_tie_page(tmp_path, eager_blobs: bool) -> None:
+    from dimos.msgs.geometry_msgs.Pose import Pose
+
+    db_file = tmp_path / f"indexed_{eager_blobs}.db"
+    with SqliteStore(path=str(db_file)) as writer:
+        rows = writer.stream("samples", bytes, eager_blobs=eager_blobs)
+        for ts, msg in [(10.0, b"older"), (11.0, b"left"), (11.0, b"right"), (9.0, b"start")]:
+            rows.append(msg, ts=ts, pose=Pose())
+        readings = writer.stream("reading", int)
+        for val, ts in [(80, 10.0), (70, 11.0), (20, 11.0), (10, 9.0)]:
+            readings.append(val, ts=ts)
+        conn = rows._source.metadata_store._conn
+        conn.execute('CREATE INDEX idx_samples_ts ON "samples"(ts)')
+        conn.execute('CREATE INDEX spatial_time ON "samples"(pose_x, ts)')
+        conn.execute('CREATE INDEX spatial ON "samples"(pose_x)')
+        conn.execute('CREATE INDEX by_value_time ON "reading"(value, ts)')
+        conn.commit()
+
+    with SqliteStore(path=str(db_file)) as reader:
+        rows = reader.stream("samples", bytes, eager_blobs=eager_blobs)
+        readings = reader.stream("reading", int)
+        for base in (rows.order_by("ts", desc=True), readings.order_by("ts", desc=True)):
+            for offset in (0, 1):
+                page = base.offset(offset).limit(1)
+                visible = [(obs.id, obs.ts, obs.data) for obs in page]
+                for target, tol in [(11.0, 0.0), (10.875, 0.25)]:
+                    hit = page.closest(target, tol)
+                    assert (hit.id, hit.ts, hit.data) == visible[0]
+        for offset in (0, 1, 2):
+            page = rows.order_by("pose_x").offset(offset).limit(1)
+            visible = [(obs.id, obs.ts, obs.data) for obs in page]
+            hit = page.closest(visible[0][1], 0.0)
+            assert (hit.id, hit.ts, hit.data) == visible[0]
+
+        db = rows._source.metadata_store._conn
+        for target, should_hit in [(11.0, True), (99.0, False)]:
+            traced: list[str] = []
+            db.set_trace_callback(traced.append)
+            try:
+                if should_hit:
+                    assert rows.closest(target, 0.0).data in (b"left", b"right")
+                else:
+                    with pytest.raises(LookupError):
+                        rows.closest(target, 0.0)
+            finally:
+                db.set_trace_callback(None)
+            sql = next(query for query in traced if query.lstrip().upper().startswith("SELECT"))
+            plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + sql)]
+            assert any("idx_samples_ts" in step for step in plan)
+
+
+@pytest.mark.parametrize("eager_blobs", [False, True])
+def test_sqlite_closest_preserves_mapped_observation_loading(tmp_path, eager_blobs: bool) -> None:
+    db_file = tmp_path / f"mapped_{eager_blobs}.db"
+    with SqliteStore(path=str(db_file)) as writer:
+        rows = writer.stream("reading", bytes, eager_blobs=eager_blobs)
+        for idx, ts in enumerate((10.0, 12.0, 11.0)):
+            rows.append(bytes([idx]), ts=ts, tags={"kind": "capture"})
+
+    with SqliteStore(path=str(db_file), must_exist=True) as reader:
+        rows = reader.stream("reading")
+        with patch.object(
+            PickleCodec, "decode", autospec=True, side_effect=PickleCodec.decode
+        ) as decode:
+            direct = rows.order_by("ts").offset(1).limit(1).closest(11.0, 0.0)
+            assert decode.call_count == int(eager_blobs)
+            assert direct.data == b"\x02"
+            assert decode.call_count == 1
+
+        for deferred_output in (False, True):
+            loaded: list[int] = []
+
+            def project(
+                row: Observation[bytes],
+                *,
+                _deferred: bool = deferred_output,
+                _loaded: list[int] = loaded,
+            ) -> Observation[float]:
+                def load_value() -> float:
+                    _loaded.append(row.id)
+                    return row.ts
+
+                loader_kw = {"_loader": load_value} if _deferred else {}
+                return Observation(id=row.id, ts=row.ts, tags={"frame": row.id}, **loader_kw)
+
+            view = rows.map(project).order_by("ts").offset(1).limit(1)
+            listed = [(obs.id, obs.ts, obs.tags) for obs in view]
+            assert listed == [(3, 11.0, {"frame": 3})] and loaded == []
+
+            for target, tol in [(11.0, 0.0), (11.125, 0.25)]:
+                loaded.clear()
+                hit = view.closest(target, tol)
+                assert (hit.id, hit.ts, hit.tags) == listed[0]
+                assert loaded == []
+                if deferred_output:
+                    assert hit.data == 11.0
+                    assert loaded == [3]
+                else:
+                    pytest.raises(LookupError, getattr, hit, "data")

@@ -143,6 +143,16 @@ def test_skills_name_the_package_of_a_model_that_is_missing(mocker, monkeypatch,
     embedder.stop.assert_called_once_with()
 
 
+def test_pair_geometry_retains_the_nearest_depth_frame(localizer):
+    localizer.start()
+    for ts in (10.0, 10.03):
+        depth = Image.from_numpy(np.ones((2, 2), np.uint16), format=ImageFormat.DEPTH16, ts=ts)
+        localizer.depth_image.subscribe.call_args.args[0](depth)
+    query = localizer._geometry_feed.last()
+    list(localizer._pair_geometry(iter([query])))
+    assert localizer._geometry_memory.first().ts == 10.03
+
+
 class _SameEmbedder:
     def embed(self, *images: Image) -> Embedding | list[Embedding]:
         vecs = [Embedding(np.array([1.0, 0.0], dtype=np.float32)) for _ in images]
