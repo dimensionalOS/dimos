@@ -27,7 +27,7 @@ from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3, VectorConvertable
 from dimos.msgs.helpers import needs_rerun
 from dimos.msgs.raw.geometry_msgs.PoseStamped import PoseStamped as LCMPoseStamped
-from dimos.types.timestamped import Timestamped, split_timestamp
+from dimos.types.timestamped import Timestamped
 
 # Types that can be converted to/from Pose
 PoseConvertable: TypeAlias = (
@@ -38,7 +38,8 @@ PoseConvertable: TypeAlias = (
 
 
 def sec_nsec(ts):  # type: ignore[no-untyped-def]
-    return list(split_timestamp(ts))
+    s = int(ts)
+    return [s, int((ts - s) * 1_000_000_000)]
 
 
 class XyzJson(TypedDict):
