@@ -336,8 +336,7 @@ def m20_sim2_in(
     """The M20's twins on ``spawn`` in ``scene`` with the robot's navigation stack, relocalization against ``premap`` and the patrol orchestrator, on the robot's frames: world (the planners' and the premap's), map (odometry, its start at the spawn point), the body under the spawn point's name. With ``cameras``, the camera twins are ``camera_config``'s (their size, rate and calibration), and the usdcam camera renderer draws ``camera_environment`` (the scene's textured original) in place of the scene's own."""
     base_frame = f"{spawn.name}/{constants.BASE_FRAME}"
     composed = autoconnect(
-        vis_module(viewer_backend=global_config.viewer),
-        scene,
+        # Physics and the cameras first, so they deploy and start before the rest of the blueprint.
         _SIM_WORLD,
         # The cameras draw the M20's textured look; without them its body needs none.
         ChoiceAtom(
@@ -351,6 +350,8 @@ def m20_sim2_in(
                 "off": m20_twins(spawn, battery),
             },
         ),
+        vis_module(viewer_backend=global_config.viewer),
+        scene,
         # the real blueprint's voxel map, planners and follower and their values, on the sim's body frame; the Airy twins cast only what the ray tracer keeps, so it thins no further
         _configured(
             real.m20_nav_stack(
