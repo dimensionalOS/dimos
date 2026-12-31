@@ -23,6 +23,8 @@ all_blueprints: dict[str, str] = {
 all_modules: dict[str, str] = {
     "cost-mapper": "dimos.mapping.costmapper.CostMapper",
     "dim-slam": "dimos.mapping.dim_slam.dim_slam.DimSlam",
+    "fiducial-relocalization": "dimos.mapping.relocalization.modules.fiducial_relocalization.FiducialRelocalization",
+    "lidar-relocalization": "dimos.mapping.relocalization.modules.lidar_relocalization.LidarRelocalization",
     "mesh-module": "dimos.mapping.experimental.mesh.MeshModule",
     "odometry-hist": "dimos.mapping.odometry_hist.OdometryHist",
     "point-cloud-box-filter": "dimos.mapping.pointclouds.box_filter.PointCloudBoxFilter",

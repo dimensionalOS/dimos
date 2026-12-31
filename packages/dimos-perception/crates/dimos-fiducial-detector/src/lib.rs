@@ -17,4 +17,5 @@
 pub mod detect;
 pub mod frames;
 pub mod module;
+pub mod premap;
 pub mod tracking;

@@ -69,6 +69,8 @@ from dimos.mapping.dim_slam.dim_slam import (
 from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
 from dimos.mapping.relocalization.cloud_relocalizer import MID360_NAV
 from dimos.mapping.relocalization.module import PremapModule
+from dimos.mapping.relocalization.modules.fiducial_relocalization import FiducialRelocalization
+from dimos.mapping.relocalization.modules.lidar_relocalization import LidarRelocalization
 from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.navigation.bench.driver import EpisodeDriver
 from dimos.navigation.embodiment.base import Embodiment
@@ -78,6 +80,7 @@ from dimos.navigation.local_planner.native import LocalPlannerNative
 from dimos.navigation.movement_manager.movement_manager import MovementManager
 from dimos.navigation.trajectory_follower.native import TrajectoryFollowerNative
 from dimos.orchestration.orchestrator import Orchestrator
+from dimos.perception.fiducial.detector import FiducialDetector
 from dimos.protocol.pubsub.impl.zenohpubsub import QOS_LATEST_WINS, Topic as ZenohTopic
 from dimos.robot.deeprobotics.m20 import constants
 from dimos.robot.deeprobotics.m20.camera import M20CameraRelay
@@ -160,20 +163,23 @@ def m20_relocalization(
     attempt_after_frames: list[str] | None = None,
     attempt_every_sweeps: int = 1,
 ) -> Blueprint:
-    """Continuous relocalization against the premap from the scans on `lidar` (each placed by tf at its stamp).
+    """Continuous relocalization against the premap from the scans on `lidar` (each placed by tf at its stamp), and the premap's tags when a detector publishes `detections`.
 
     It matches a live map built from the scans, or with `scan_window` the last that many scans."""
+    premap = PremapModule.blueprint(
+        world_frame=WORLD_FRAME,
+        map_frame="premap",
+        # odometry is in map, so a fix moves world -> map and leaves the live map and tag sightings kept there as they were
+        live_frame=MAP_FRAME,
+        new_map=True,
+    ).remappings([(PremapModule, "lidar", lidar)])
     shared = {
-        "world_frame": WORLD_FRAME,
-        "map_frame": "premap",
-        # body scans placed in map (odometry), so a world -> map jump leaves the kept scans as they were
+        "live_frame": MAP_FRAME,
         "live_cloud": "lidar",
         "relocalize_once": False,
-        "new_map": True,
     }
-    remappings = [(PremapModule, "lidar", lidar)]
     if scan_window is not None:
-        return PremapModule.blueprint(
+        matcher = LidarRelocalization.blueprint(
             **shared,
             relocalize=MID360_NAV.model_copy(
                 update={
@@ -183,27 +189,32 @@ def m20_relocalization(
                     "max_frames": scan_window,
                 }
             ),
-        ).remappings(remappings)
-    return PremapModule.blueprint(
-        **shared,
-        # 0.65: at 0.2 m voxels a right match scores ~0.5-0.7, a wrong one ~0.25-0.35; one core, as all cores starved GOS's planners
-        relocalize=MID360_NAV.model_copy(update={"fitness_threshold": 0.65, "threads": 1}),
-        # match the kept live map of the scans, not the preset's window of them
-        lidar_live_map=True,
-        # attempts are paced by attempt_every_sweeps (a count), not a timer
-        match_interval_s=0.0,
-        # a standing robot keeps ~6-7k live voxels at 0.2 m, so the first match waits for 2k, under the 20k default
-        min_local_points=2_000,
-        # coarse enough that a robot that roams the office keeps ~10k points, not ~500k (a global search in seconds, not minutes)
-        live_voxel_m=0.2,
-        match_radius_m=15.0,
-        # dimSLAM poses come about once a sweep: two sweeps of slack, so a cloud that lands before its own pose still finds the last one
-        scan_tf_tolerance_s=2 * constants.AIRY_SWEEP_S,
-        # a lost fix keeps refining by ICP and never falls back to a whole-premap search: that search pegged 4 GOS cores
-        global_after_refusals=0,
-        attempt_after_frames=attempt_after_frames or [],
-        attempt_every_sweeps=attempt_every_sweeps,
-    ).remappings(remappings)
+        )
+    else:
+        matcher = LidarRelocalization.blueprint(
+            **shared,
+            # 0.65: at 0.2 m voxels a right match scores ~0.5-0.7, a wrong one ~0.25-0.35, and one core, as all cores starved GOS's planners
+            relocalize=MID360_NAV.model_copy(update={"fitness_threshold": 0.65, "threads": 1}),
+            # match the kept live map of the scans, not the preset's window of them
+            lidar_live_map=True,
+            # attempts are paced by attempt_every_sweeps (a count), not a timer
+            match_interval_s=0.0,
+            # a standing robot keeps ~6-7k live voxels at 0.2 m, so the first match waits for 2k, under the 20k default
+            min_local_points=2_000,
+            # coarse enough that a robot that roams the office keeps ~10k points, not ~500k (a global search in seconds, not minutes)
+            live_voxel_m=0.2,
+            match_radius_m=15.0,
+            # dimSLAM poses come about once a sweep: two sweeps of slack, so a cloud that lands before its own pose still finds the last one
+            scan_tf_tolerance_s=2 * constants.AIRY_SWEEP_S,
+            # a lost fix keeps refining by ICP and never falls back to a whole-premap search: that search pegged 4 GOS cores
+            global_after_refusals=0,
+            attempt_after_frames=attempt_after_frames or [],
+            attempt_every_sweeps=attempt_every_sweeps,
+        )
+    tags = FiducialRelocalization.blueprint(live_frame=MAP_FRAME)
+    return autoconnect(
+        premap, matcher.remappings([(LidarRelocalization, "lidar", lidar)]), tags
+    ).solidify()
 
 
 # lidar-inertial only: no cameras or other odometry feed these, so they go to "_" topics, deliberately unwired
@@ -445,6 +456,24 @@ _m20_rust = autoconnect(
         lidar="deskewed_cloud",
         attempt_after_frames=[constants.FRONT_LIDAR_FRAME, constants.REAR_LIDAR_FRAME],
         attempt_every_sweeps=10,
+    ),
+    # tags seen by the front camera, sized by the premap's tag map or by tag_sizes_m while mapping
+    # Off by default: the cameras' CameraInfo is not calibrated and the decode's load on GOS is not measured
+    ChoiceAtom(
+        name="M20TagDetector",
+        default="off",
+        choices={
+            "on": FiducialDetector.blueprint(
+                tf_frames_local={"camera": constants.FRONT_CAMERA_OPTICAL_FRAME}
+            ).remappings(
+                [
+                    (FiducialDetector, "video", "front_camera"),
+                    (FiducialDetector, "camera_info", "front_camera_info"),
+                    (FiducialDetector, "image", "_image"),
+                ]
+            ),
+            "off": autoconnect(),
+        },
     ),
     _patrol(M20Controller),
 ).global_config(

@@ -25,7 +25,7 @@ def test_it_publishes_no_tf_edges() -> None:
         "tf_frames_local": {"camera": "optical"},
         "tf_frames_global": {"tag_7": "door"},
     }
-    config = FiducialDetectorConfig(tag_size_m=0.16, **kwargs)
+    config = FiducialDetectorConfig(tag_sizes_m={7: 0.16}, **kwargs)
     assert config.tf_edges == []
     atom = BlueprintAtom.create(FiducialDetector, {**kwargs, "instance_name": "front/fiducial"})
     assert FiducialDetector.edge_ids_of(atom) == set()
@@ -46,4 +46,4 @@ def test_it_publishes_no_tf_edges() -> None:
 )
 def test_frames_it_cannot_publish_are_refused(frames: dict) -> None:
     with pytest.raises(ValidationError):
-        FiducialDetectorConfig(tag_size_m=0.16, **frames)
+        FiducialDetectorConfig(**frames)

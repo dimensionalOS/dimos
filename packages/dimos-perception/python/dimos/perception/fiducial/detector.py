@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Any
 
-from pydantic import Field, model_validator
+from pydantic import Field, PositiveFloat, model_validator
 
 from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import In, Out
@@ -28,6 +28,7 @@ from dimos.core.tf_module import TfModuleConfig, native_tf_module
 from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.Image import Image
+from dimos.msgs.std_msgs.String import String
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 
 if TYPE_CHECKING:
@@ -40,8 +41,10 @@ class FiducialDetectorConfig(NativeModuleConfig, TfModuleConfig):
     build_command: str | None = "nix build -L -f ../../../../native/rust dimos-fiducial-detector"
     stdin_config: bool = True
 
-    # Side of the tags' black square
-    tag_size_m: float = Field(gt=0.0)
+    # Side (m) of the black square of each tag the premap does not hold, by tag id: the tags being mapped
+    tag_sizes_m: dict[int, PositiveFloat] = Field(default_factory=dict)
+    # Seconds between asks for the map source until it arrives
+    map_source_ask_s: float = Field(default=1.0, gt=0.0)
     # Frames searched whole per second while no tag is in view, by capture time
     search_rate_hz: float = Field(default=2.0, gt=0.0, le=1000.0)
     # Frames detected per second while tags are tracked, by capture time, each in a window around them
@@ -95,6 +98,8 @@ class FiducialDetector(NativeModule):
 
     Each detection's ``id`` is the tag id and ``bbox.center`` its pose in the ``camera`` frame (an optical frame).
     The tag's axes are x right, y up and z out of its face, seen from the front.
+    A tag is posed as a tag of its own size, which ``bbox.size`` carries: the premap's for a tag the premap
+    holds, the one in ``tag_sizes_m`` for any other. A tag with neither is not reported.
     ``results[0].pose`` carries the same pose with its covariance.
     Each detection's ``id`` is the tag's frame from its ``tag_<id>`` role in ``tf_frames_global``, ``tag_<id>`` without one.
     Nothing goes on tf: a tag seen by several cameras has one owner, whatever merges the sightings (e.g. GSC).
@@ -105,6 +110,9 @@ class FiducialDetector(NativeModule):
     image: In[Image]
     video: In[CompressedVideo]
     camera_info: In[CameraInfo]
+    # The path of the premap in use, empty when there is none: its tag map holds each tag's size
+    map_source: In[String]
+    map_source_request: Out[String]
     detections: Out[Detection3DArray]
 
     @classmethod

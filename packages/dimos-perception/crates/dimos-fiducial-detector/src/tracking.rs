@@ -153,6 +153,7 @@ mod tests {
     fn tag(id: u32, x: f64, y: f64) -> Observation {
         Observation {
             id,
+            size_m: 0.1,
             corners_px: [[x, y], [x + 40.0, y], [x + 40.0, y + 40.0], [x, y + 40.0]],
             camera_from_tag: Isometry3::identity(),
             covariance: None,
