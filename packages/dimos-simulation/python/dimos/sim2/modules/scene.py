@@ -31,6 +31,7 @@ from dimos.sim2.modules.sensor import SimSensor
 from dimos.sim2.projection import ROBOT, DeviceState
 from dimos.sim2.scene import LOGISTICS, SpawnMounts, scene_spawn_points, scene_usd
 from dimos.sim2.sensors.sampling import Acquisition
+from dimos.sim2.state import StateCacheConfig
 from dimos.utils.usd_utils.frames import usd_frame_pose
 
 
@@ -39,6 +40,8 @@ class SimSceneConfig(HardwareModuleConfig):
 
     # Optional viewer ground truth, on its own topic, never on a robot's tf.
     object_pose_rate_hz: float = Field(default=0, ge=0, allow_inf_nan=False)
+    # What its mirror of the world remembers between packets (see StateCacheConfig for when to raise each).
+    state_caches: StateCacheConfig = StateCacheConfig()
 
     @model_validator(mode="after")
     def _check_spawn_points(self) -> "SimSceneConfig":
@@ -57,7 +60,7 @@ class SimScene(SimSensor):
         enabled = self.config.object_pose_rate_hz and self.scene_object_poses.transport is not None
         # Resolve the cached USD frames before registering the observation callback.
         if enabled and self._object_frames[1]:
-            self._world = self.mirror_world()
+            self._world = self.mirror_world(self.config.state_caches)
             self._pose_timer = Acquisition(self.config.object_pose_rate_hz)
             self._world.on_frame(self._publish_scene_objects)
         yield
