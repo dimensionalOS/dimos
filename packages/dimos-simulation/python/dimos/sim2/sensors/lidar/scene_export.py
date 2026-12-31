@@ -27,10 +27,10 @@ from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.constants import XYZW_FROM_WXYZ
 from dimos.sim2.description import scene_revision
 from dimos.sim2.geometry.optical import build_optical_scene
 from dimos.sim2.geometry.query import MujocoGeometry
-from dimos.sim2.physics.mujoco import XYZW_FROM_WXYZ
 from dimos.sim2.sensors.lidar.constants import SPACE_DIMENSIONS, TRIANGLE_CORNERS
 from dimos.simulation.sim_world.body import COLLISION_GROUP, SCENE_VISUAL_GROUP
 from dimos.utils.logging_config import setup_logger
