@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from reactivex.disposable import Disposable
 
@@ -28,6 +28,7 @@ from dimos.agents.video_memory.config import (
     VideoMemoryLibraryConfig,
     load_library_config,
 )
+from dimos.agents.video_memory.embed import VectorEmbedder
 from dimos.agents.video_memory.frames import iter_frame_dir, iter_video_frames, should_sample
 from dimos.agents.video_memory.library import VideoMemoryLibrary, resolve_memory_dir
 from dimos.agents.video_memory.lookup import retrieve_for_question
@@ -55,6 +56,11 @@ class VideoMemoryBuilderConfig(ModuleConfig):
     fts_tokenize: str = DEFAULT_LIBRARY_CONFIG.fts_tokenize
     text_model: str = DEFAULT_LIBRARY_CONFIG.text_model
     image_model: str = DEFAULT_LIBRARY_CONFIG.image_model
+    text_max_length: int = DEFAULT_LIBRARY_CONFIG.text_max_length
+    image_query_max_length: int = DEFAULT_LIBRARY_CONFIG.image_query_max_length
+    vector_file: str = DEFAULT_LIBRARY_CONFIG.vector_file
+    embed_backend: Literal["auto", "local", "hash"] = DEFAULT_LIBRARY_CONFIG.embed_backend
+    hash_dim: int = DEFAULT_LIBRARY_CONFIG.hash_dim
     persist: bool = True
     memory_dir: str | None = None
     config_path: str | None = None
@@ -81,6 +87,11 @@ def library_config_from_module(config: VideoMemoryBuilderConfig) -> VideoMemoryL
         fts_tokenize=config.fts_tokenize,
         text_model=config.text_model,
         image_model=config.image_model,
+        text_max_length=config.text_max_length,
+        image_query_max_length=config.image_query_max_length,
+        vector_file=config.vector_file,
+        embed_backend=config.embed_backend,
+        hash_dim=config.hash_dim,
     )
 
 
@@ -104,6 +115,9 @@ class VideoMemoryBuilder(Module):
 
     def set_captioner(self, captioner: CaptionFn | None) -> None:
         self._library.set_captioner(captioner)
+
+    def set_embedder(self, embedder: VectorEmbedder | None) -> None:
+        self._library.set_embedder(embedder)
 
     @rpc
     def start(self) -> None:

@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, TypedDict
+from typing import Any, Protocol, TypedDict
 
 from dimos.agents.video_memory.config import VideoMemoryLibraryConfig
 
@@ -37,6 +37,30 @@ class SegmentWindow(TypedDict):
 
 
 CaptionFn = Callable[[SegmentWindow], dict[str, Any]]
+
+
+class SegmentCaptionModel(Protocol):
+    """Hosted or local caption model. This path does not call it by default."""
+
+    def describe(
+        self,
+        window: SegmentWindow,
+        jpeg_frames: list[bytes],
+        prompt: str,
+    ) -> dict[str, Any]: ...
+
+
+def captioner_from_model(
+    model: SegmentCaptionModel,
+    frames_for_window: Callable[[SegmentWindow], list[bytes]],
+    config: VideoMemoryLibraryConfig,
+) -> CaptionFn:
+    """Adapt a caption model to the injectable captioner. Does not call a paid API."""
+
+    def caption(window: SegmentWindow) -> dict[str, Any]:
+        return model.describe(window, frames_for_window(window), caption_prompt(config))
+
+    return caption
 
 
 def caption_prompt(config: VideoMemoryLibraryConfig) -> str:

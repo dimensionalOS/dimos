@@ -79,6 +79,8 @@ class VideoMemorySkillContainer(Module):
     def retrieve_and_look(self, question: str) -> LookFramesResult:
         """Retrieve candidate segments for a question and return their frames.
 
+        Lookup fuses keyword, text-vector, and image-vector ranks.
+
         Args:
             question: The user question about the recording.
         """

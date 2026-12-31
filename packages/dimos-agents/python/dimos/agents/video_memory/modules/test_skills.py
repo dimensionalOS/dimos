@@ -53,6 +53,7 @@ def skills(tmp_path: Path) -> Iterator[VideoMemorySkillContainer]:
         long_side=16,
         keyframe_group=1,
         keyframes_per_segment=1,
+        embed_backend="hash",
     )
     rgb = np.zeros((8, 8, 3), dtype=np.uint8)
     rgb[:, :] = (9, 8, 7)

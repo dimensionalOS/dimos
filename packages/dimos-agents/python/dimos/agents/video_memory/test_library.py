@@ -16,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
+from dimos.agents.video_memory.captions import SegmentWindow
 from dimos.agents.video_memory.config import VideoMemoryLibraryConfig
 from dimos.agents.video_memory.library import VideoMemoryLibrary
 from dimos.agents.video_memory.lookup import retrieve_for_question
@@ -28,8 +29,8 @@ def _image(ts: float, value: int) -> Image:
     return Image.from_numpy(rgb, format=ImageFormat.RGB, ts=ts)
 
 
-def _caption(window: dict[str, object]) -> dict[str, object]:
-    start_s = float(window["start_s"])  # type: ignore[arg-type]
+def _caption(window: SegmentWindow) -> dict[str, object]:
+    start_s = window["start_s"]
     name = "red mug" if start_s < 1.0 else "blue chair"
     return {
         "summary": f"{name} on the table",
@@ -46,6 +47,7 @@ def test_library_samples_segments_and_finds_a_captioned_object(tmp_path: Path) -
         keyframes_per_segment=2,
         retrieve_k=4,
         look_frames_max=2,
+        embed_backend="hash",
     )
     library = VideoMemoryLibrary(config, tmp_path, persist=True, captioner=_caption)
     for index in range(8):
@@ -77,6 +79,7 @@ def test_retrieve_uses_config_look_limit(tmp_path: Path) -> None:
         keyframes_per_segment=1,
         retrieve_k=3,
         look_frames_max=1,
+        embed_backend="hash",
     )
     library = VideoMemoryLibrary(config, tmp_path, persist=True, captioner=_caption)
     for index in range(4):
@@ -88,3 +91,6 @@ def test_retrieve_uses_config_look_limit(tmp_path: Path) -> None:
     assert len(payload["frames"]) == 1
     assert payload["frames"][0]["t"] == config.seconds(int(payload["frames"][0]["frame_id"]))
     assert payload["images"]
+    assert payload["backend"] == "hash"
+    assert payload["fused"]
+    assert payload["keyword"] or payload["text"] or payload["image"]

@@ -23,7 +23,8 @@ from dimos.agents.video_memory.library import VideoMemoryLibrary
 
 def retrieve_for_question(library: VideoMemoryLibrary, question: str) -> dict[str, Any]:
     config = library.config
-    hits = library.search(question, k=config.retrieve_k)
+    retrieved = library.retrieve(question, k=config.retrieve_k)
+    hits = retrieved["segments"]
     frame_ids: list[int] = []
     for hit in hits:
         for frame_id in hit.get("keyframes") or []:
@@ -42,6 +43,11 @@ def retrieve_for_question(library: VideoMemoryLibrary, question: str) -> dict[st
         "question": question,
         "retrieve_k": config.retrieve_k,
         "look_frames_max": config.look_frames_max,
+        "backend": retrieved.get("backend"),
+        "keyword": retrieved.get("keyword") or [],
+        "text": retrieved.get("text") or [],
+        "image": retrieved.get("image") or [],
+        "fused": retrieved.get("fused") or [],
         "segments": [
             {
                 "id": hit["id"],

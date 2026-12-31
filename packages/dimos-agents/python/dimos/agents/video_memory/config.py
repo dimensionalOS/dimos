@@ -19,7 +19,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, fields, replace
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 
 @dataclass(frozen=True)
@@ -43,6 +43,11 @@ class VideoMemoryLibraryConfig:
     fts_tokenize: str = "porter unicode61"
     text_model: str = "Qwen/Qwen3-Embedding-0.6B"
     image_model: str = "google/siglip-base-patch16-224"
+    text_max_length: int = 128
+    image_query_max_length: int = 64
+    vector_file: str = "vectors.npz"
+    embed_backend: Literal["auto", "local", "hash"] = "auto"
+    hash_dim: int = 64
 
     def __post_init__(self) -> None:
         if self.fps <= 0:
@@ -61,6 +66,14 @@ class VideoMemoryLibraryConfig:
             raise ValueError("summary_max_words must be positive")
         if self.times_unit != "seconds":
             raise ValueError("times_unit must be seconds")
+        if self.embed_backend not in {"auto", "local", "hash"}:
+            raise ValueError("embed_backend must be auto, local, or hash")
+        if self.hash_dim <= 0:
+            raise ValueError("hash_dim must be positive")
+        if self.text_max_length <= 0:
+            raise ValueError("text_max_length must be positive")
+        if self.image_query_max_length <= 0:
+            raise ValueError("image_query_max_length must be positive")
 
     @property
     def frame_interval_s(self) -> float:
@@ -115,6 +128,13 @@ def library_config_from_mapping(data: dict[str, Any]) -> VideoMemoryLibraryConfi
         "fts_tokenize": index.get("fts_tokenize", flat.get("fts_tokenize")),
         "text_model": index.get("text_model", flat.get("text_model")),
         "image_model": index.get("image_model", flat.get("image_model")),
+        "text_max_length": index.get("text_max_length", flat.get("text_max_length")),
+        "image_query_max_length": index.get(
+            "image_query_max_length", flat.get("image_query_max_length")
+        ),
+        "vector_file": index.get("vector_file", flat.get("vector_file")),
+        "embed_backend": index.get("embed_backend", flat.get("embed_backend")),
+        "hash_dim": index.get("hash_dim", flat.get("hash_dim")),
     }
     return DEFAULT_LIBRARY_CONFIG.with_overrides(**merged)
 
@@ -148,5 +168,9 @@ def library_note(
         "fts_tokenize": config.fts_tokenize,
         "text_model": config.text_model,
         "image_model": config.image_model,
-        "vectors": "not built in the videos-only first path",
+        "text_max_length": config.text_max_length,
+        "image_query_max_length": config.image_query_max_length,
+        "vector_file": config.vector_file,
+        "embed_backend": config.embed_backend,
+        "rrf_offset": config.rrf_offset,
     }

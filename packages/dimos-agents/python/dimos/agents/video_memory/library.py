@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""On-disk videos-only memory: frames, segments, and a keyword index."""
+"""On-disk videos-only memory: frames, segments, keyword index, and vectors."""
 
 from __future__ import annotations
 
@@ -24,6 +24,9 @@ import sqlite3
 import threading
 from typing import Any
 
+import numpy as np
+from numpy.typing import NDArray
+
 from dimos.agents.video_memory.captions import (
     CaptionFn,
     SegmentWindow,
@@ -31,7 +34,15 @@ from dimos.agents.video_memory.captions import (
     local_timestamp_caption,
 )
 from dimos.agents.video_memory.config import VideoMemoryLibraryConfig, library_note
+from dimos.agents.video_memory.embed import VectorEmbedder, load_embedder
 from dimos.agents.video_memory.frames import jpeg_bytes, pick_keyframe_index, sharpness
+from dimos.agents.video_memory.vectors import (
+    first_segments,
+    fuse_rankings,
+    load_vectors,
+    rank_by_query,
+    save_vectors,
+)
 from dimos.constants import STATE_DIR
 from dimos.msgs.sensor_msgs.Image import Image
 
@@ -62,12 +73,16 @@ class VideoMemoryLibrary:
         *,
         persist: bool = True,
         captioner: CaptionFn | None = None,
+        embedder: VectorEmbedder | None = None,
     ) -> None:
         self.config = config
         self.memory_dir = resolve_memory_dir(memory_dir)
         self.persist = persist
         self._captioner = captioner
-        self._lock = threading.Lock()
+        self._embedder_override = embedder
+        self._embedder: VectorEmbedder | None = None
+        self._vector_backend: str | None = None
+        self._lock = threading.RLock()
         self._frames: list[dict[str, Any]] = []
         self._jpegs: dict[int, bytes] = {}
         self._segments: list[dict[str, Any]] = []
@@ -77,10 +92,19 @@ class VideoMemoryLibrary:
         self._group_scores: list[float] = []
         self._t0: float | None = None
         self._complete = False
+        self._text_rows: list[int] = []
+        self._text_vecs: NDArray[np.float32] = np.zeros((0, 1), dtype=np.float32)
+        self._img_frames: list[int] = []
+        self._img_vecs: NDArray[np.float32] = np.zeros((0, 1), dtype=np.float32)
 
     def set_captioner(self, captioner: CaptionFn | None) -> None:
         with self._lock:
             self._captioner = captioner
+
+    def set_embedder(self, embedder: VectorEmbedder | None) -> None:
+        with self._lock:
+            self._embedder_override = embedder
+            self._embedder = None
 
     def ingest_image(self, image: Image) -> int | None:
         with self._lock:
@@ -114,6 +138,7 @@ class VideoMemoryLibrary:
             if self._open_ids:
                 self._close_segment_locked()
             self._complete = True
+            self._build_vectors_locked()
             if self.persist:
                 self._write_index_locked()
 
@@ -169,6 +194,15 @@ class VideoMemoryLibrary:
             if note_path.is_file():
                 note = json.loads(note_path.read_text(encoding="utf-8"))
                 self._complete = bool(note.get("complete"))
+            loaded = load_vectors(self.memory_dir, self.config.vector_file)
+            if loaded is None:
+                self._build_vectors_locked()
+            else:
+                self._text_vecs = loaded["text"]
+                self._img_vecs = loaded["img"]
+                self._text_rows = loaded["text_segments"]
+                self._img_frames = loaded["img_frames"]
+                self._vector_backend = loaded["backend"]
             return bool(self._frames)
 
     def search(self, text: str, k: int | None = None) -> list[dict[str, Any]]:
@@ -178,6 +212,37 @@ class VideoMemoryLibrary:
             if hits:
                 return hits
             return [self._segment_public(segment) for segment in self._segments[:limit]]
+
+    def retrieve(self, text: str, k: int | None = None) -> dict[str, Any]:
+        limit = self.config.retrieve_k if k is None else k
+        with self._lock:
+            if not self._segments:
+                return {"segments": [], "keyword": [], "text": [], "image": [], "fused": []}
+            if self._text_vecs.shape[0] == 0 and self._segments:
+                self._build_vectors_locked()
+            keyword = self._keyword_rank_locked(text)
+            text_rank = self._text_rank_locked(text)
+            image_rank = self._image_rank_locked(text)
+            fused_ids = fuse_rankings(
+                [keyword, text_rank, image_rank],
+                self.config.rrf_offset,
+                limit,
+            )
+            if not fused_ids:
+                fused_ids = [int(segment["id"]) for segment in self._segments[:limit]]
+            by_id = {int(segment["id"]): segment for segment in self._segments}
+            return {
+                "segments": [
+                    self._segment_public(by_id[segment_id])
+                    for segment_id in fused_ids
+                    if segment_id in by_id
+                ],
+                "keyword": keyword[:limit],
+                "text": text_rank[:limit],
+                "image": image_rank[:limit],
+                "fused": fused_ids,
+                "backend": self._backend_name_locked(),
+            }
 
     def segment(self, segment_id: int) -> dict[str, Any] | None:
         with self._lock:
@@ -228,6 +293,13 @@ class VideoMemoryLibrary:
                 "complete": self._complete,
                 "frames": list(self._frames),
                 "segments": [self._segment_public(item) for item in self._segments],
+                "vectors": {
+                    "backend": self._backend_name_locked(),
+                    "text_rows": len(self._text_rows),
+                    "image_rows": len(self._img_frames),
+                    "text_model": self.config.text_model,
+                    "image_model": self.config.image_model,
+                },
             }
 
     def _close_keyframe_group_locked(self) -> None:
@@ -283,6 +355,73 @@ class VideoMemoryLibrary:
         self._open_scores = []
         if self.persist:
             self._write_index_locked()
+
+    def _ensure_embedder_locked(self) -> VectorEmbedder:
+        if self._embedder is None:
+            self._embedder = load_embedder(self.config, injected=self._embedder_override)
+        return self._embedder
+
+    def _backend_name_locked(self) -> str:
+        if self._vector_backend is not None:
+            return self._vector_backend
+        if self._embedder is not None:
+            return self._embedder.backend
+        if self._embedder_override is not None:
+            return self._embedder_override.backend
+        return self.config.embed_backend
+
+    def _build_vectors_locked(self) -> None:
+        texts: list[str] = []
+        text_segments: list[int] = []
+        for segment in self._segments:
+            texts.append(str(segment.get("summary", "")))
+            text_segments.append(int(segment["id"]))
+            for entry in segment.get("entries") or []:
+                texts.append(
+                    " ".join(
+                        str(entry.get(key, "")) for key in ("name", "detail") if entry.get(key)
+                    )
+                )
+                text_segments.append(int(segment["id"]))
+        image_ids = [int(frame["frame_id"]) for frame in self._frames if frame["keyframe"]]
+        images = [self._jpegs[frame_id] for frame_id in image_ids if frame_id in self._jpegs]
+        image_ids = [frame_id for frame_id in image_ids if frame_id in self._jpegs]
+        self._text_rows = text_segments
+        empty = np.zeros((0, 1), dtype=np.float32)
+        embedder = self._ensure_embedder_locked()
+        self._text_vecs = embedder.embed_texts(texts) if texts else empty
+        self._img_frames = image_ids
+        self._img_vecs = embedder.embed_images(images) if images else empty
+        self._vector_backend = embedder.backend
+
+    def _keyword_rank_locked(self, text: str) -> list[int]:
+        hits = self._search_locked(text, max(len(self._segments), 1))
+        return [int(hit["id"]) for hit in hits]
+
+    def _text_rank_locked(self, text: str) -> list[int]:
+        if self._text_vecs.shape[0] == 0:
+            return []
+        query = self._ensure_embedder_locked().embed_texts([text])[0]
+        order = rank_by_query(self._text_vecs, query)
+        return first_segments(order, self._text_rows)
+
+    def _image_rank_locked(self, text: str) -> list[int]:
+        if self._img_vecs.shape[0] == 0:
+            return []
+        query = np.asarray(self._ensure_embedder_locked().embed_image_query(text), dtype=np.float32)
+        order = rank_by_query(self._img_vecs, query)
+        frame_to_segment = self._frame_segment_locked()
+        mapped = [frame_to_segment.get(self._img_frames[index], -1) for index in order]
+        return first_segments(list(range(len(mapped))), mapped)
+
+    def _frame_segment_locked(self) -> dict[int, int]:
+        mapping: dict[int, int] = {}
+        for segment in self._segments:
+            for frame_id in segment.get("frames") or []:
+                mapping[int(frame_id)] = int(segment["id"])
+            for frame_id in segment.get("keyframes") or []:
+                mapping[int(frame_id)] = int(segment["id"])
+        return mapping
 
     def _search_locked(self, text: str, limit: int) -> list[dict[str, Any]]:
         query = _fts_query(text)
@@ -401,6 +540,17 @@ class VideoMemoryLibrary:
         (self.memory_dir / META_NAME).write_text(json.dumps(meta, indent=1), encoding="utf-8")
         note = library_note(self.config, complete=self._complete, segments=len(self._segments))
         (self.memory_dir / NOTE_NAME).write_text(json.dumps(note, indent=1), encoding="utf-8")
+        save_vectors(
+            self.memory_dir,
+            self.config.vector_file,
+            text=self._text_vecs,
+            img=self._img_vecs,
+            text_segments=self._text_rows,
+            img_frames=self._img_frames,
+            backend=self._backend_name_locked(),
+            text_model=self.config.text_model,
+            image_model=self.config.image_model,
+        )
 
     def _frame_path(self, frame_id: int) -> Path:
         return self.memory_dir / FRAMES_DIR / f"{frame_id:05d}.jpg"

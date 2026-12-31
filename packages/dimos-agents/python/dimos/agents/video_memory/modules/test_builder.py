@@ -39,6 +39,7 @@ def builder(tmp_path: Path) -> Iterator[VideoMemoryBuilder]:
         long_side=16,
         keyframe_group=2,
         keyframes_per_segment=2,
+        embed_backend="hash",
     )
     yield module
     module.stop()

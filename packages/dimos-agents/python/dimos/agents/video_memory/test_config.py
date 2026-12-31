@@ -69,7 +69,20 @@ def test_load_library_config_reads_nested_extract_and_caption(tmp_path: Path) ->
                     "summary_max_words": 9,
                     "times_unit": "seconds",
                 },
-                "lookup": {"retrieve_k": 3, "look_frames_max": 2, "look_budget": 5},
+                "lookup": {
+                    "retrieve_k": 3,
+                    "look_frames_max": 2,
+                    "look_budget": 5,
+                    "rrf_offset": 7,
+                },
+                "index": {
+                    "text_model": "local/text-encoder",
+                    "image_model": "local/image-encoder",
+                    "embed_backend": "hash",
+                    "text_max_length": 32,
+                    "image_query_max_length": 16,
+                    "vector_file": "index.npz",
+                },
             }
         ),
         encoding="utf-8",
@@ -80,3 +93,10 @@ def test_load_library_config_reads_nested_extract_and_caption(tmp_path: Path) ->
     assert config.max_entries == 6
     assert config.retrieve_k == 3
     assert config.look_frames_max == 2
+    assert config.rrf_offset == 7
+    assert config.text_model == "local/text-encoder"
+    assert config.image_model == "local/image-encoder"
+    assert config.embed_backend == "hash"
+    assert config.text_max_length == 32
+    assert config.image_query_max_length == 16
+    assert config.vector_file == "index.npz"
