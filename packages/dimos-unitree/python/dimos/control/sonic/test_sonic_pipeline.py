@@ -32,7 +32,9 @@ from dimos.control.sonic.sonic_pipeline import (
     WRIST_ONNX_INDICES,
     WRISTS_OFFSET,
     SonicPipeline,
+    _transition_stages,
 )
+from dimos.control.sonic.streamed_motion import StreamedMotion
 from dimos.robot.unitree.g1.control_safety import G1ControlError
 
 
@@ -218,14 +220,8 @@ def test_held_velocity_keeps_refreshing_planner(
         velocity_pipeline.set_velocity(forward, 0.0, yaw_rate)
         _step(velocity_pipeline)
 
-    from dimos.control.sonic.sonic_pipeline import (
-        REPLAN_INTERVAL_DEFAULT,
-        REPLAN_INTERVAL_TURNING,
-    )
-
-    interval = REPLAN_INTERVAL_TURNING if yaw_rate else REPLAN_INTERVAL_DEFAULT
-    expected_calls = round(5.0 / interval)
-    assert planner_requests.call_count == expected_calls
+    # At 50 Hz, five seconds cover ten straight or twenty turning replans.
+    assert planner_requests.call_count == (20 if yaw_rate else 10)
     expected_heading = max(-0.85, min(0.85, yaw_rate * 5.0))
     assert velocity_pipeline.snapshot()["desired_heading"] == pytest.approx(expected_heading)
     headings = np.unwrap(
@@ -922,3 +918,115 @@ def test_slow_planner_debounces_gradual_stick_modulation_without_delaying_stop_o
     _step(velocity_pipeline)
     assert planner_requests.call_count == count_before_stop + 1
     assert planner_requests.call_args.args[2]["mode"].item() == 0
+
+
+@pytest.mark.parametrize(
+    "current, target, stages",
+    [
+        (6, 8, [8]),
+        (6, 14, [8, 14]),
+        (14, 6, [8, 6]),
+        (8, 6, [6]),
+        (8, 14, [14]),
+        (14, 8, [8]),
+        (6, 5, [5]),
+        (5, 6, [6]),
+        (0, 14, [5, 8, 14]),
+        (14, 0, [8, 5, 0]),
+    ],
+)
+def test_floor_transitions_walk_only_the_unshared_stages(current, target, stages):
+    assert _transition_stages(current, target) == stages
+
+
+def _clip(frames: int = 10, yaw: float = 0.0) -> StreamedMotion:
+    root_quat = np.tile(
+        np.array([np.cos(yaw / 2), 0.0, 0.0, np.sin(yaw / 2)], dtype=np.float32), (frames, 1)
+    )
+    return StreamedMotion(
+        joint_pos=np.tile(DEFAULT_ANGLES_DDS, (frames, 1)).astype(np.float32),
+        joint_vel=np.zeros((frames, NUM_JOINTS), dtype=np.float32),
+        root_quat=root_quat,
+        smpl_joints=None,
+        smpl_pose=None,
+        encode_mode=0,
+        timesteps=frames,
+    )
+
+
+def test_clip_plays_while_a_pending_planner_call_completes(velocity_pipeline, planner_requests):
+    running: Future[list[Any]] = Future()
+    running.set_running_or_notify_cancel()
+    planner_requests.return_value = running
+    _step(velocity_pipeline)
+
+    velocity_pipeline.play_clip(_clip(yaw=0.5))
+    running.set_result(velocity_pipeline._planner.run.return_value)
+    _step(velocity_pipeline)
+
+    assert velocity_pipeline._trajectory is not None
+    assert velocity_pipeline._planner_future is None
+    status = velocity_pipeline.snapshot()
+    assert status["stream_active"] and status["stream_frame"] == 1
+    # The completed plan supplies the heading while the clip supplies the pose.
+    expected = np.array([1.0, 0.0, 0.0, 0.0])
+    np.testing.assert_allclose(velocity_pipeline._heading_delta_quat, expected, atol=1e-6)
+
+
+def test_leaving_a_clip_replans_with_the_previous_trajectory(velocity_pipeline, planner_requests):
+    for _ in range(5):
+        _step(velocity_pipeline)
+    trajectory = velocity_pipeline._trajectory
+    assert trajectory is not None
+    velocity_pipeline.play_clip(_clip())
+    for _ in range(5):
+        _step(velocity_pipeline, measured_yaw=0.8)
+    velocity_pipeline.stop_clip()
+
+    assert velocity_pipeline._trajectory is trajectory
+    planner_requests.reset_mock()
+    _step(velocity_pipeline, measured_yaw=0.8)
+    assert not velocity_pipeline.snapshot()["stream_active"]
+    planner_requests.assert_called_once()
+    context = planner_requests.call_args.args[2]["context_mujoco_qpos"]
+    np.testing.assert_allclose(context[0, 0, 3:7], [1.0, 0.0, 0.0, 0.0], atol=1e-6)
+
+
+def test_stop_clip_uses_the_outstanding_plan_until_its_replacement_arrives(
+    velocity_pipeline, planner_requests
+):
+    running: Future[list[Any]] = Future()
+    running.set_running_or_notify_cancel()
+    planner_requests.return_value = running
+    _step(velocity_pipeline)
+    velocity_pipeline.play_clip(_clip())
+    velocity_pipeline.stop_clip()
+    _step(velocity_pipeline)
+    assert planner_requests.call_count == 1
+
+    running.set_result(velocity_pipeline._planner.run.return_value)
+    planner_requests.return_value = Future()
+    _step(velocity_pipeline)
+    assert velocity_pipeline._trajectory is not None
+    assert not velocity_pipeline.snapshot()["stream_active"]
+    assert planner_requests.call_count == 2
+
+
+def test_planner_deadline_is_checked_even_when_the_future_has_finished(velocity_pipeline, mocker):
+    future: Future[list[Any]] = Future()
+    future.set_result(velocity_pipeline._planner.run.return_value)
+    velocity_pipeline._planner_future = future
+    velocity_pipeline._planner_started_at = 10.0
+    mocker.patch("dimos.control.sonic.sonic_pipeline.time.perf_counter", return_value=12.0)
+
+    with pytest.raises(G1ControlError, match="planner inference timeout"):
+        _step(velocity_pipeline)
+    assert velocity_pipeline._trajectory is None
+
+
+def test_reset_keeps_the_requested_base_height(velocity_pipeline, planner_requests):
+    velocity_pipeline.set_base_height(0.4)
+    velocity_pipeline.reset()
+    _step(velocity_pipeline)
+
+    assert planner_requests.call_args.args[2]["height"].item() == pytest.approx(0.4)
