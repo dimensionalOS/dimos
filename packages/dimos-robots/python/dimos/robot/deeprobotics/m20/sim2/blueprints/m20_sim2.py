@@ -61,10 +61,11 @@ from dimos.robot.deeprobotics.m20.sim2.modules.robot import (
 from dimos.robot.deeprobotics.m20.sim2.modules.slam import SimSlam
 from dimos.robot.deeprobotics.m20.sim2.scenes.aic_premap import AIC_PREMAP
 from dimos.robot.deeprobotics.m20.sim2.scenes.modules.aic_loop import (
+    AIC_LOOP_DIR,
     AIC_LOOP_LOOKS,
     AicLoop,
-    aic_loop_visual_path,
 )
+from dimos.robot.deeprobotics.m20.sim2.scenes.simplify import SCENE
 from dimos.robot.deeprobotics.m20.sim2.sensors.modules.airy import M20AirySim, M20AirySimConfig
 from dimos.robot.deeprobotics.m20.sim2.sensors.modules.cameras import (
     CALIBRATION_DIR,
@@ -228,7 +229,7 @@ def m20_cameras(
                     ),
                     cameras=names,
                     # AicLoop's own scene is colliders only; the path is cheap, fetched only once this choice deploys.
-                    scene=aic_loop_visual_path(),
+                    scene=get_generated_data_dir(AIC_LOOP_DIR) / SCENE,
                 ),
             },
         ),
