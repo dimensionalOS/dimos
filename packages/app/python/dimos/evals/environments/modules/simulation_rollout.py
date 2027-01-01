@@ -64,7 +64,12 @@ class SimulationRollout(Module, RolloutControlSpec):
     def set_task(self, task: str) -> RolloutStatus:
         if task != self.config.task:
             raise ValueError(f"Expected {self.config.task!r}, received {task!r}")
-        return self.rollout_status()
+        with self.lock:
+            if self.status["active"]:
+                raise RuntimeError("Cannot set a task during execution")
+            # Accept the instruction. The previous episode's error lives until the next start.
+            self.status["last_error"] = None
+            return self.status.copy()
 
     @rpc
     def preflight_rollout(self) -> RolloutStatus:

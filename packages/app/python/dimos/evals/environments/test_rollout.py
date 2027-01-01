@@ -61,6 +61,25 @@ def test_changed_candidate_cannot_start(provider: WriteResult) -> None:
     assert not (provider.config.output / "result").exists()
 
 
+def test_failed_episode_does_not_refuse_the_next_task(provider: WriteResult) -> None:
+    result = provider.config.output / "result"
+    result.mkdir()  # The first episode cannot write its result.
+    provider.preflight_rollout()
+    provider.start_rollout()
+    failed = provider.stop_rollout()
+    assert "IsADirectoryError" in (failed["rollout_error"] or "")
+
+    result.rmdir()
+    accepted = provider.set_task("write")
+    assert accepted["last_error"] is None
+    assert accepted["rollout_error"] == failed["rollout_error"]
+    provider.preflight_rollout()
+    provider.start_rollout()
+    stopped = provider.stop_rollout()
+    assert stopped["rollout_error"] is None
+    assert result.read_text() == "42"
+
+
 def test_trial_selects_named_provider_and_preserves_workers(
     provider: WriteResult, mocker: MockerFixture, tmp_path: Path
 ) -> None:
@@ -112,6 +131,8 @@ def test_stop_waits_for_simulation_to_acknowledge_cancellation(
     mocker.patch.object(provider, "execute", side_effect=wait_for_stop)
     provider.preflight_rollout()
     provider.start_rollout()
+    with pytest.raises(RuntimeError, match="during execution"):
+        provider.set_task("write")
     halted = provider.stop_rollout()
     assert not halted["active"]
     assert halted["rollout_error"] is None
