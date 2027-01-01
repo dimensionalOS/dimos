@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -32,7 +32,7 @@ def view(x: float = 0) -> CameraView:
     )
 
 
-def test_surface_colors_keep_finishes_separate_and_exclude_edges_and_invalid_lens_pixels():
+def test_surface_colors_keep_finishes_separate_and_exclude_edges_and_invalid_lens_pixels() -> None:
     ids = np.zeros((8, 11), dtype=np.int32)
     ids[1:7, 1:6], ids[1:7, 6:10] = 2, 4
     rgb = np.zeros((*ids.shape, 3), dtype=np.uint8)
@@ -47,12 +47,12 @@ def test_surface_colors_keep_finishes_separate_and_exclude_edges_and_invalid_len
     assert values[4] == {"pixels": 8, "photo": [115, 43, 14], "simulation": [113, 41, 12]}
 
 
-def test_second_proposal_trades_redundant_area_for_a_second_vantage():
+def test_second_proposal_trades_redundant_area_for_a_second_vantage() -> None:
     cameras = {k: view(x) for k, x in zip("abc", (0, 0.01, 2), strict=True)}
     assert complementary({"a": 100, "b": 99, "c": 40}, cameras) == ["a", "c", "b"]
 
 
-def test_floating_object_and_missing_depth_return_get_independent_evidence(tmp_path: Path):
+def test_floating_object_and_missing_depth_return_get_independent_evidence(tmp_path: Path) -> None:
     pytest.importorskip("mujoco._usd")
     pytest.importorskip("pxr")
     scene = UsdModel.from_layer("""#usda 1.0
@@ -105,6 +105,8 @@ def Xform "world" {
     assert box["path"] == "/world/bin"
     assert box["physical"]["support_distance_m"] == pytest.approx(0.03)
     assert box["rgb_mae"] == 120
+    assert box["rgb_contribution"] == pytest.approx(6)
+    assert result["unassigned_rgb_contribution"] == 0
     assert box["views"]["frame_1.jpg"]["too_near"] == 100
     assert ground["rgb_mae"] == 0
     (region,) = result["unexplained"]
@@ -116,7 +118,7 @@ def Xform "world" {
 
 
 def test_unexplained_regions_link_views_without_chaining_across_a_row() -> None:
-    def patch(name: str, x: float, priority: float):
+    def patch(name: str, x: float, priority: float) -> dict[str, object]:
         return dict(image=name, center_m=[x, 0.0, 0.0], radius_m=0.1, pixels=18, priority=priority)
 
     views = {k: view(i) for i, k in enumerate("abcd")}
@@ -129,3 +131,37 @@ def test_unexplained_regions_link_views_without_chaining_across_a_row() -> None:
     assert set(groups[0]["views"]) == set(groups[0]["proposals"]) == {"a", "b"}
     assert groups[1]["image"] == "d"
     assert groups[2]["image"] == "c"
+
+
+def test_rgb_contributions_count_unassigned_rays_and_weight_views_equally(tmp_path: Path) -> None:
+    pytest.importorskip("mujoco._usd")
+    pytest.importorskip("pxr")
+    scene = UsdModel.from_layer("""#usda 1.0
+(defaultPrim = "world"; metersPerUnit = 1; upAxis = "Z")
+def Xform "world" {
+    def Cube "wall" (prepend apiSchemas = ["PhysicsCollisionAPI"]) {
+        double size = 1
+    }
+}
+""")
+    queues = Diagnosis(scene, ("", "/world/sign", "/world/wall"), {})
+    camera = view()
+    ids = np.full((80, 100), 2, np.int32)
+    ids[:, :10] = 1
+    rgb = np.full((80, 100, 3), 50, np.uint8)
+    rgb[:, :10] = 100
+    photo = np.zeros_like(rgb)
+    valid = np.ones_like(ids, bool)
+    depth = np.ones_like(ids, np.float32)
+
+    queues.record(tmp_path, "one", camera, ids, photo, rgb, depth, valid, None, 0.02, photo.copy())
+    ids[:] = 0
+    valid[:, :50] = False
+    queues.record(tmp_path, "two", camera, ids, photo, rgb, depth, valid, None, 0.02, photo.copy())
+
+    report = queues.report({"one": camera, "two": camera})
+    wall, sign = report["objects"]
+    assert wall["path"] == "/world/wall"
+    assert wall["rgb_contribution"] == pytest.approx(22.5)
+    assert sign["rgb_contribution"] == pytest.approx(5)
+    assert report["unassigned_rgb_contribution"] == pytest.approx(25)

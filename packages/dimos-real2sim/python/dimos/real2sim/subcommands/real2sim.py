@@ -410,6 +410,10 @@ def compare(
     usd: Path,
     output: Path,
     check: bool = False,
+    also: list[Path] | None = typer.Option(
+        None,
+        help="Render additional USD revisions side by side with these same cameras. Repeatable.",
+    ),
     stereo: bool = typer.Option(False, help="Estimate axial depth from other fit images."),
     depth_set: Path | None = typer.Option(
         None, help="Registered depth manifest (references.json)."
@@ -431,19 +435,26 @@ def compare(
     """Compare Sim2 camera RGB against metric photo poses. Reserve --check for final review."""
     with _errors():
         photometry = import_module("dimos.real2sim.scenes.photometry")
-        result = photometry.compare_photos(
-            folder,
-            calibration,
-            usd,
-            output,
-            check=check,
-            stereo=stereo,
-            depth_set=depth_set,
-            lidar=lidar,
-            visibility=visibility,
-            supports=supports,
-            tolerance_m=tolerance_m,
-        )
+        scenes = [usd, *(also or [])]
+        if also:
+            output.mkdir(parents=True, exist_ok=False)
+        reports = [
+            photometry.compare_photos(
+                folder,
+                calibration,
+                scene,
+                output / str(i) if also else output,
+                check=check,
+                stereo=stereo,
+                depth_set=depth_set,
+                lidar=lidar,
+                visibility=visibility,
+                supports=supports,
+                tolerance_m=tolerance_m,
+            )
+            for i, scene in enumerate(scenes)
+        ]
+        result = photometry.compare_revisions(output, scenes, reports) if also else reports[0]
         typer.echo(json.dumps(result))
 
 

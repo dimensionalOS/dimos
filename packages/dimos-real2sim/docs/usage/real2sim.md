@@ -449,6 +449,34 @@ registers excluded intervals separately and scores registered views. Keep the
 registration count beside the score. If the audit prompts further edits, use
 new unseen footage for the next independent evaluation.
 
+### Compare frozen revisions side by side
+
+Keep the clock, input list and scope of each checkpoint with the source.
+When starting from a prior USDZ, include it as the first column. Use
+`check-views` once after authoring. The registered views, source photographs
+and calibration stay fixed across all revisions.
+
+```sh skip
+dimos real2sim check-views walk.mp4 survey reserved --capture fit
+dimos real2sim compare reserved/capture reserved/photos.json \
+  work/reviews/initial/scene.usdz comparison --check \
+  --also work/reviews/refined/scene.usdz
+```
+
+Repeat `--also` in chronological order. Open `comparison/index.html` to
+switch frames or compare overlays. Each numbered folder holds its own
+full review. `revisions.json` lists the scene revisions, calibration hash
+and per-image error. Without `--also`, the single-scene output is unchanged.
+Use `reserved/registration.json` to account for every failed localization.
+
+For a fit review, use the same command with the fit capture and fit photo
+set and omit `--check`. The object list prioritizes physical errors, then
+the contribution to the whole image error. For each view the contribution
+is the object's summed absolute RGB error divided by all valid channel
+samples in that view. It counts as zero when the object is absent. The
+mean contributions plus unassigned rays sum to the reported mean RGB error.
+Local object error measures visible pixels only.
+
 ## Model explicitly
 
 With a scan, use measurement operations on selected sets of points. Change

@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -305,6 +305,38 @@ def compare_photos(
     review_index(output, report)
     (output / "scores.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     return report
+
+
+def compare_revisions(
+    output: Path, scenes: list[Path], reports: list[Comparison]
+) -> dict[str, Any]:
+    """Link the individual reviews, sharing the photograph and split across columns."""
+    first = reports[0]
+    revisions = []
+    for path, report in zip(scenes, reports, strict=True):
+        if (
+            report["calibration_sha256"] != first["calibration_sha256"]
+            or report["split"] != first["split"]
+            or report["views"].keys() != first["views"].keys()
+        ):
+            raise ValueError("Compare revisions on the same calibration, split and views")
+        revisions.append(
+            {
+                "file": path.name,
+                "scene_revision": report["scene_revision"],
+                "mean_rgb_mae": report["mean_rgb_mae"],
+                "view_rgb_mae": {name: row["rgb_mae"] for name, row in report["views"].items()},
+            }
+        )
+    summary = {
+        "calibration_sha256": first["calibration_sha256"],
+        "split": first["split"],
+        "views": list(first["views"]),
+        "revisions": revisions,
+    }
+    (output / "revisions.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n")
+    review_index(output, summary, template="revisions.html")
+    return summary
 
 
 def bake_surfaces(

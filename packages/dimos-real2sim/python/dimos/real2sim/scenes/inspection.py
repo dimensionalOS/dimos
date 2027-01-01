@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -89,8 +89,10 @@ def inspect_view(
     return overlay, result
 
 
-def review_index(output: Path, report: Mapping[str, Any]) -> None:
-    """Static local HTML, including a full-resolution split view for each frame."""
+def review_index(
+    output: Path, report: Mapping[str, Any], *, template: str = "camera_review.html"
+) -> None:
+    """Write a standalone review with embedded measurements for local use."""
     data = json.dumps(report, allow_nan=False, separators=(",", ":")).replace("<", "\\u003c")
-    page = Path(__file__).with_name("camera_review.html").read_text()
+    page = Path(__file__).with_name(template).read_text()
     (output / "index.html").write_text(page.replace("{{REPORT}}", data))

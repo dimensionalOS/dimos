@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -268,6 +268,7 @@ class ObjectFinding(TypedDict):
     physical: dict[str, Any]
     error_m: float
     rgb_mae: float | None
+    rgb_contribution: float
     views: dict[str, dict[str, Any]]
     proposals: list[str]
 
@@ -276,6 +277,7 @@ class Findings(TypedDict):
     objects: list[ObjectFinding]
     unexplained: list[dict[str, Any]]
     unexplained_regions: int
+    unassigned_rgb_contribution: float
     geometry_paths: tuple[str, ...]
     object_paths: list[str]
 
@@ -298,6 +300,7 @@ class Diagnosis:
         self.lookup = np.array([codes.get(r, 0) for r in roots], dtype=np.int32)
         self.rows: dict[str, dict[str, Any]] = {r: {} for r in self.names}
         self.regions: list[dict[str, Any]] = []
+        self.unassigned: list[float] = []
 
     def record(
         self,
@@ -319,6 +322,10 @@ class Diagnosis:
         labels = self.lookup[ids]
         labels[~valid] = 0
         error = cv2.absdiff(photo, rgb).mean(axis=2)
+        # Each photograph weighs equally in mean_rgb_mae. Keep rays without
+        # an object ID in that same denominator, including holes in the mesh.
+        valid_pixels = int(valid.sum())
+        self.unassigned.append(float(error[valid & (labels == 0)].sum() / valid_pixels))
         edges = cv2.Canny(photo, 50, 150)
         distance = (
             cv2.distanceTransform(255 - edges, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
@@ -347,10 +354,12 @@ class Diagnosis:
                 ).astype(bool)
             )
             y, x = area
+            visible_error = error[area][mask]
             row: dict[str, Any] = dict(
                 xywh=[x.start, y.start, x.stop - x.start, y.stop - y.start],
                 pixels=int(mask.sum()),
-                rgb_mae=float(error[area][mask].mean()),
+                rgb_mae=float(visible_error.mean()),
+                rgb_contribution=float(visible_error.sum() / valid_pixels),
             )
             if distance is not None and edge.any():
                 row["edge_to_photo_px"] = float(distance[area][edge].mean())
@@ -390,6 +399,8 @@ class Diagnosis:
                     physical=physical,
                     error_m=severity,
                     rgb_mae=mae,
+                    rgb_contribution=sum(r["rgb_contribution"] for r in frames.values())
+                    / len(self.unassigned),
                     views=frames,
                     proposals=complementary(areas, views),
                 )
@@ -400,7 +411,7 @@ class Diagnosis:
                 # Match the displayed 0.1 mm precision. Nanometre solver
                 # residuals should not determine which photo is shown first.
                 round(row["error_m"] * 1000, 1),
-                row["rgb_mae"] or 0,
+                row["rgb_contribution"],
             ),
             reverse=True,
         )
@@ -408,6 +419,7 @@ class Diagnosis:
             objects=objects,
             unexplained=_group_views(self.regions, views),
             unexplained_regions=len(self.regions),
+            unassigned_rgb_contribution=float(np.mean(self.unassigned)),
             geometry_paths=self.paths,
             object_paths=self.roots,
         )

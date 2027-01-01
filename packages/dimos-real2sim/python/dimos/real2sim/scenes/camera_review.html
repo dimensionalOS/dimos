@@ -589,7 +589,7 @@
         press($("objects"), obj);
         press($("missing"), !obj);
         $("reason").textContent = obj
-          ? "Ordered by contact errors, then by visible RGB error. Select a surface to inspect it."
+          ? "Contact issues first, then each object’s share of mean RGB error. Unassigned pixels contribute " + num(report.unassigned_rgb_contribution, 2) + " points."
           : "Measured surfaces in front of the model, ranked across views. Check for missing objects or moves between visits.";
         const items = obj ? report.objects : report.unexplained;
         if (!items.length)
@@ -615,7 +615,8 @@
               obj
                 ? item.physical.support_issue ||
                     (num(item.error_m * 1000) !== "0.0" ? mm(item.error_m) + " contact error · " : "") +
-                      "RGB " +
+                      num(item.rgb_contribution, 2) +
+                      " points · local RGB " +
                       num(item.rgb_mae)
                 : Object.keys(item.views).length +
                     (Object.keys(item.views).length === 1 ? " view · " : " views · ") +

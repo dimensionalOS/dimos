@@ -213,3 +213,44 @@ def test_reviewer_cannot_erase_an_omission_or_replace_the_evaluation(work: Path)
     (work / "reviews/refined/scene.usdz").write_bytes(b"edited")
     with pytest.raises(ValueError, match="replaced"):
         workspace.audit_workspace(work, "refined", work / "clip.mov", work / "audit")
+
+
+@pytest.mark.self_hosted
+def test_compare_revisions_renders_the_same_reserved_pose_in_order(work: Path) -> None:
+    survey = work.parent / "survey"
+    scenes = []
+    for name, paint in [("initial", 0.1), ("refined", 0.7)]:
+        stage = author.new_stage()
+        author.box(stage, "/world/table", (1, 0, 0), (1, 1, 0.1), None)
+        author.box(stage, "/world/top", (1, 0, 0.1), (1, 1, 0.1), (paint, paint, paint))
+        path = work / f"{name}.usda"
+        stage.GetRootLayer().Export(str(path))
+        scenes.append(path)
+    output = work / "comparison"
+    result = CliRunner().invoke(
+        app,
+        [
+            "compare",
+            str(survey / "capture"),
+            str(survey / "photos.json"),
+            str(scenes[0]),
+            str(output),
+            "--also",
+            str(scenes[1]),
+            "--check",
+        ],
+    )
+    assert result.exit_code == 0, result.exception
+    report = json.loads((output / "revisions.json").read_bytes())
+    assert report == json.loads(result.stdout)
+    assert report["split"] == "check"
+    assert report["views"] == ["frame_00000002.jpg"]
+    first, last = report["revisions"]
+    assert [first["file"], last["file"]] == ["initial.usda", "refined.usda"]
+    assert first["scene_revision"] != last["scene_revision"]
+    assert first["mean_rgb_mae"] != last["mean_rgb_mae"]
+    assert "refined.usda" in (output / "index.html").read_text()
+    for i, revision in enumerate(report["revisions"]):
+        scores = json.loads((output / str(i) / "scores.json").read_bytes())
+        assert revision["view_rgb_mae"] == {"frame_00000002.jpg": scores["mean_rgb_mae"]}
+        assert scores["calibration_sha256"] == report["calibration_sha256"]

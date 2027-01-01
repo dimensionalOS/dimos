@@ -11,7 +11,10 @@ fit panel, camera calibration, probe definitions or a saved review.
    independent observations with stable inventory IDs. Check uncertain and occluded items.
 2. Inspect reviews/initial/fit/index.html or the full-size *.photo.png, *.sim.png and
    *.overlay.png files. Read fit/scores.json, especially unexplained, objects, proposals
-   and support distances. Inspect different angles and close crops. A discrepancy common
+   and support distances. Use rgb_contribution to identify which objects
+   account for most of the full-view RGB error. Check unassigned rays for
+   missing background. Use compare --also to inspect frozen revisions on
+   the same fit views. Inspect different angles and close crops. A discrepancy common
    to many surfaces may indicate registration trouble. Separate it from object shape errors.
    Check the fit trajectory and track support in the capture's fit-review.json.
    Treat triangulated landmarks as evidence from the same images. Only a scan
