@@ -86,3 +86,32 @@ fit.calibration.save(path)
   inertia at fixed shape. `sliding_friction` edits a collider's material and
   follows the solver's mixing rule. `pair_friction` edits only an explicitly
   named contact pair. A measured slide alone cannot separate two materials.
+
+### Replaying an arm on a moving base
+
+Use the measured motion of the mounting frame as a replay input. Keep the
+arm's joint motion as the prediction. For example, construct the motion of
+a torso from an IMU and the measured waist kinematics.
+
+```python
+from dimos.sysid.frames import FrameMotion
+from dimos.sysid.mujoco import MeasuredFrame
+
+sensor = FrameMotion.from_imu(times_s, world_from_imu, specific_force, gyro, gravity)
+torso = sensor.at_frame(offset, imu_from_torso, relative_velocity, relative_omega)
+simulator = MeasuredFrame("torso", torso)
+```
+
+Use SciPy rotations and SI vectors. Supply measured gyro and specific force
+in IMU axes and gravity in world axes. The offset starts at the IMU origin.
+Express both the offset and relative velocities in IMU axes. Rates are
+differentiated at the recorded timestamps, so use synchronized measurements
+and account for sensor noise. With direct measurements of the mount, construct
+`FrameMotion` from its orientation and world vectors instead.
+
+Pass `simulate=simulator` to `Motion` or `Motion.from_sim2`. The MuJoCo replay
+uses an isolated model with a fixed root named `torso`. It applies equivalent
+loads to that subtree at each step. Use `torso.orientation_only()` to isolate
+gravity. The replay does not predict locomotion or reconstruct contacts with
+objects outside the model. The split stepping path supports single-stage
+integrators. Euler and implicitfast are tested against a moving free root.

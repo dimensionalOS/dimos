@@ -20,6 +20,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
 pytest.importorskip("pxr")
 pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
@@ -29,8 +30,9 @@ from dimos.sim2.physics.backend.mujoco.backend import MujocoBackend
 from dimos.sim2.projection import JointTargets
 from dimos.sim2.utils.devices import SimulatedRobot
 from dimos.sysid.calibration import Calibration, Value
+from dimos.sysid.frames import FrameMotion
 from dimos.sysid.identification import Parameter, identify, score
-from dimos.sysid.mujoco import Motion, Translation
+from dimos.sysid.mujoco import MeasuredFrame, Motion, Translation
 from dimos.utils.usd_utils.layers import usd_under_namespace
 
 SIM2 = Path(__file__).parents[1] / "sim2"
@@ -195,3 +197,29 @@ def test_local_collider_paths_follow_the_device_to_another_mount() -> None:
         )
     with closing(_plant("other", profile)) as plant:
         assert plant.model.geom("/other/toy/Geometry/base/Box").friction[0] == 0.37
+
+
+def test_measured_tilt_affects_only_the_selected_sim2_mount() -> None:
+    scene = UsdModel.from_file(SIM2 / "fixtures/pushers.usda")
+    with closing(MujocoBackend(scene)) as sim, closing(MujocoBackend(scene)) as reference:
+        right, _, left, _ = sim.driven_joint_ids
+        command = JointTargets("", (right,), position=(0.0,))
+        times = np.array([0.0, 0.1])
+        tilt = Rotation.from_euler("y", [[0.5], [0.5]])
+        zeros = np.zeros((2, 3))
+        frame = FrameMotion(times, tilt, zeros, zeros, zeros)
+
+        # A uniformly tilted world gives the same right slider trajectory.
+        reference.model.opt.gravity[:] = tilt[0].inv().apply(reference.model.opt.gravity)
+        reference.advance(50, [command])
+        expected = reference.data.joint(right).qpos.copy()
+        assert expected[0] > 0
+        motion = Motion.from_sim2(
+            sim,
+            capture_sha256="b" * 64,
+            command_ns=np.array([0]),
+            commands=[command],
+            positions={right: (times[1:], expected), left: (times[1:], np.zeros(1))},
+            simulate=MeasuredFrame("world/world/right_mount", frame),
+        )
+        assert score([motion]) == pytest.approx({right: 0.0, left: 0.0}, abs=1e-12)

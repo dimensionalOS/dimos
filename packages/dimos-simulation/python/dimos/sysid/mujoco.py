@@ -25,10 +25,12 @@ import mujoco
 from mujoco import rollout  # type: ignore[attr-defined]
 import numpy as np
 from numpy.typing import NDArray
+from scipy.spatial.transform import Rotation
 from typing_extensions import Self
 
 from dimos.sim2.physics.backend.mujoco.calibration import apply_values
 from dimos.sysid.calibration import Value
+from dimos.sysid.frames import FrameMotion
 from dimos.sysid.identification import Array
 
 if TYPE_CHECKING:
@@ -133,6 +135,7 @@ class Motion:
         commands: Sequence[JointTargets],
         positions: Positions,
         mount: str = "",
+        simulate: Simulator | None = None,
     ) -> Self:
         """Compile a fixed-gain recording on a reset, initialized offline backend.
 
@@ -178,6 +181,7 @@ class Motion:
             capture_sha256=capture_sha256,
             model_revision=backend.calibration_revision(mount),
             mount=mount,
+            simulate=simulate,
         )
 
     def residuals(self, values: tuple[Value, ...]) -> dict[str, Array]:
@@ -195,3 +199,63 @@ class Motion:
             name: np.interp(times, self.times, trajectory[:, idx]) - actual
             for name, (idx, times, actual) in self.channels.items()
         }
+
+
+@dataclass(frozen=True)
+class MeasuredFrame:
+    """Replay the descendants of a fixed root in its moving reference frame.
+
+    Use as Motion's simulator for an isolated mechanism. The root stays fixed
+    in model coordinates. Apply the equivalent forces and moments at each
+    body's centre of mass, so the solver still predicts every joint. External
+    obstacles fixed in the world would have to move in these coordinates.
+    """
+
+    root: str
+    motion: FrameMotion
+
+    def __call__(self, model: mujoco.MjModel, data: mujoco.MjData, controls: Array) -> Array:
+        root = model.body(self.root).id
+        if not root or model.body_parentid[root] != 0 or model.body_weldid[root] != 0:
+            raise ValueError(f"{self.root} must be a fixed root of the replay model")
+        if model.opt.integrator == mujoco.mjtIntegrator.mjINT_RK4:  # type: ignore[attr-defined]
+            raise ValueError("Measured frame replay requires a single-stage integrator")
+
+        # Rotate world vectors into the fixed model's axes, even when the
+        # model was compiled at a non-identity initial mounting angle.
+        frame = self.motion.sample(np.arange(len(controls)) * model.opt.timestep)
+        fixed = Rotation.from_quat(model.body_quat[root], scalar_first=True)
+        to_model = fixed * frame.orientation.inv()
+        gravity = model.opt.gravity
+        force_per_mass = to_model.apply(gravity - frame.linear_acceleration) - gravity
+        omega = to_model.apply(frame.angular_velocity)
+        alpha = to_model.apply(frame.angular_acceleration)
+        ids = np.flatnonzero((model.body_rootid == root) & (model.body_mass > 0))
+        velocities = np.empty((len(ids), 6))
+        masses = model.body_mass[ids, None]
+        inertia = model.body_inertia[ids, None, :]
+        trajectory = np.empty((len(controls), model.nq))
+        for i, ctrl in enumerate(controls):
+            data.ctrl[:] = ctrl
+            mujoco.mj_step1(model, data)  # type: ignore[attr-defined]
+            for body, velocity in zip(ids, velocities, strict=True):
+                mujoco.mj_objectVelocity(model, data, mujoco.mjtObj.mjOBJ_BODY, body, velocity, 0)
+            spin, v = velocities[:, :3], velocities[:, 3:]
+            r = data.xipos[ids] - data.xpos[root]
+            w, a = omega[i], alpha[i]
+            data.xfrc_applied[ids, :3] = masses * (
+                force_per_mass[i] - np.cross(a, r) - np.cross(w, np.cross(w, r) + 2 * v)
+            )
+
+            # Difference between the absolute and relative Euler equations
+            # for a rotating rigid body. MuJoCo already includes relative spin.
+            axes = data.ximat[ids].reshape(-1, 3, 3)
+            tensor = (axes * inertia) @ axes.transpose(0, 2, 1)
+            data.xfrc_applied[ids, 3:] = (
+                -np.einsum("ijk,ik->ij", tensor, a + np.cross(w, spin))
+                - np.cross(w, np.einsum("ijk,ik->ij", tensor, w + spin))
+                - np.cross(spin, tensor @ w)
+            )
+            mujoco.mj_step2(model, data)  # type: ignore[attr-defined]
+            trajectory[i] = data.qpos
+        return trajectory
