@@ -78,5 +78,5 @@ def apply_values(
             value = field[joint.dofadr[0]]
         applied.append(Value(target=name, property=entry.property, value=value))
     if values:
-        mujoco.mj_setConst(model, data)  # type: ignore[attr-defined]
+        mujoco.mj_setConst(model, data)
     return tuple(applied)

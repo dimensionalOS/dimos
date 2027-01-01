@@ -87,6 +87,34 @@ fit.calibration.save(path)
   follows the solver's mixing rule. `pair_friction` edits only an explicitly
   named contact pair. A measured slide alone cannot separate two materials.
 
+### Planning excitation
+
+Use one command channel at a time for identification. Record all encoder
+channels, including joints whose targets stay fixed. Mechanical coupling
+can move those joints. Reserve a different simultaneous motion for validation.
+
+```python
+from dimos.sysid.excitation import Excitation, Tone, VelocitySweep
+
+plan = Excitation({"shoulder": 0.0, "elbow": 0.15}, period_ns=10_000_000, intervals=400)
+trials = plan.independent({name: [Tone(0.16, 0.55), Tone(0.055, 3.8)] for name in plan.hold})
+validation = plan.trajectory({
+    "shoulder": [VelocitySweep(0.12, ramp_s=0.25)],
+    "elbow": [Tone(0.135, 0.4, sweep_hz_s=0.95)],
+})
+```
+
+Each trial is a position-only `JointTrajectory` in the order of `hold`, with
+both endpoints at the holding targets. Use radians or metres in the device's
+command coordinates. A tone's amplitude is in those units and a velocity
+sweep's speed is in units per second. The device integration chooses feasible
+motions, executes them through its normal controller and records the commands
+and times it accepted. The planner only generates targets.
+
+Run `uv run --package dimos-simulation --python 3.12 python -m dimos.sysid.examples.arm`
+to fit damping, armature and friction loss on two simulated joints and score
+a separate coordinated motion.
+
 ### Replaying an arm on a moving base
 
 Use the measured motion of the mounting frame as a replay input. Keep the
