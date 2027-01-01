@@ -12,12 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Robot and world services discovered by the simulation."""
+"""The world service simulated sensors discover."""
 
 from typing import Protocol
 
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
-from dimos.sim2.devices import SimulatedRobot
 from dimos.spec.utils import Spec
 
 
@@ -26,9 +25,3 @@ class SimulatedWorldSpec(Spec, Protocol):
 
     def get_world_usd(self) -> str: ...
     def snapshot(self) -> WorldState: ...
-
-
-class SimulatedRobotSpec(Spec, Protocol):
-    """Hardware the world moves: its body is an entity of the world, its joints the world's to drive."""
-
-    def simulated_robot(self) -> SimulatedRobot: ...

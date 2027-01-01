@@ -31,7 +31,6 @@ pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
-from dimos.core.core import rpc
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mounts
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
@@ -243,10 +242,6 @@ class _DogConfig(HardwareModuleConfig):
 class _Dog(HardwareModule):
     config: _DogConfig
 
-    @rpc
-    def simulated_robot(self) -> SimulatedRobot:
-        return SimulatedRobot(self.namespace, self.config.usd)
-
 
 def test_the_sim_builds_its_world_from_the_blueprints_hardware() -> None:
     blueprint = autoconnect(
@@ -266,10 +261,6 @@ def test_the_sim_builds_its_world_from_the_blueprints_hardware() -> None:
             "scene/dog/toy/Geometry/base",
             "scene/dog/toy/Geometry/base/head",
         } <= frames
-        mirror = DeviceState()
-        mirror.apply(sim_module.snapshot())
-        # A robot's id is its namespace, the tf frame of the mount it sits on (its name).
-        assert mirror.entity("dog") is not None
     finally:
         coordinator.stop()
 
