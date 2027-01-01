@@ -56,6 +56,60 @@ from dimos.sim2.state import (
 )
 
 
+class CompiledScene:
+    """Import USD and resolve paths once, before either backend owns live data."""
+
+    def __init__(
+        self,
+        scene: UsdModel,
+        dt_ns: int,
+        gravity_world: tuple[float, float, float],
+        devices: list[SimulatedRobot],
+        object_rates: Mapping[str, float],
+        *,
+        offline: bool = False,
+    ) -> None:
+        body_frames: dict[str, str] = {}
+        mounted = bool(devices or object_rates or offline)
+        if mounted:
+            layer = usd_layer(scene, transform=usd_with_mjc_servos)
+            self.model = compile_world(layer, devices, body_frames=body_frames).compile()
+            if not offline:
+                self.model.opt.timestep = dt_ns / 1e9
+            self.model.opt.gravity[:] = gravity_world
+        else:
+            self.model = compile_scene(scene, dt_ns, gravity_world=gravity_world)
+        root = scene.source_path.parent if scene.source_path else None
+
+        self.body_ids = tuple(
+            body_frames.get(name, name)
+            for name in (self.model.body(i).name or f"body{i}" for i in range(1, self.model.nbody))
+        )
+        self.joint_ids = tuple(
+            self.model.joint(i).name
+            for i in range(self.model.njnt)
+            if self.model.jnt_type[i] != mujoco.mjtJoint.mjJNT_FREE
+        )
+        self.mounts = None
+        if mounted:
+            self.mounts = Mounts(self.model, devices, object_rates, self.joint_ids, self.body_ids)
+            self.initial = self.mounts.initial
+        else:
+            self.initial = {n: values[2] for n, values in usd_drives(scene.usd, root).items()}
+        # An actuator name need not match its driven joint (in particular, mounted grippers).
+        self.drives = {
+            self.model.joint(int(self.model.actuator_trnid[i, 0])).name: i
+            for i in range(self.model.nu)
+            if self.model.actuator_trntype[i] == mujoco.mjtTrn.mjTRN_JOINT
+        }
+        self.driven_joint_ids = tuple(self.drives)
+        self.root_ids = tuple(
+            self.body_ids[int(self.model.jnt_bodyid[i]) - 1]
+            for i in range(self.model.njnt)
+            if self.model.jnt_type[i] == mujoco.mjtJoint.mjJNT_FREE
+        )
+
+
 class MujocoBackend:
     """One plant for SimModule and isolated, explicitly stepped evaluation.
 
@@ -97,48 +151,19 @@ class MujocoBackend:
         self, scene: UsdModel, dt_ns: int, gravity_world: tuple[float, float, float] = (0, 0, -9.81)
     ) -> None:
         self.usd = scene.usd
-        body_frames: dict[str, str] = {}
-        mounted = bool(self._devices or self._object_rates or self._offline)
-        if mounted:
-            layer = usd_layer(scene, transform=usd_with_mjc_servos)
-            self.model = compile_world(layer, self._devices, body_frames=body_frames).compile()
-            if not self._offline:
-                self.model.opt.timestep = dt_ns / 1e9
-            self.model.opt.gravity[:] = gravity_world
-        else:
-            self.model = compile_scene(scene, dt_ns, gravity_world=gravity_world)
+        compiled = CompiledScene(
+            scene, dt_ns, gravity_world, self._devices, self._object_rates, offline=self._offline
+        )
+        self.model = compiled.model
         self.data = mujoco.MjData(self.model)
-        root = scene.source_path.parent if scene.source_path else None
-
-        self.body_ids = tuple(
-            body_frames.get(name, name)
-            for name in (self.model.body(i).name or f"body{i}" for i in range(1, self.model.nbody))
-        )
-        self.joint_ids = tuple(
-            self.model.joint(i).name
-            for i in range(self.model.njnt)
-            if self.model.jnt_type[i] != mujoco.mjtJoint.mjJNT_FREE
-        )
-        if mounted:
-            self._mounted = Mounts(
-                self.model, self._devices, self._object_rates, self.joint_ids, self.body_ids
-            )
-            self._initial = self._mounted.initial
-        else:
-            self._initial = {n: values[2] for n, values in usd_drives(scene.usd, root).items()}
-        # An actuator name need not match its driven joint (in particular, mounted grippers).
-        self._drives = {
-            self.model.joint(int(self.model.actuator_trnid[i, 0])).name: i
-            for i in range(self.model.nu)
-            if self.model.actuator_trntype[i] == mujoco.mjtTrn.mjTRN_JOINT
-        }
-        self.driven_joint_ids = tuple(self._drives)
+        self.body_ids = compiled.body_ids
+        self.joint_ids = compiled.joint_ids
+        self.driven_joint_ids = compiled.driven_joint_ids
+        self.root_ids = compiled.root_ids
+        self._mounted = compiled.mounts
+        self._initial = compiled.initial
+        self._drives = compiled.drives
         self._drive_names = {entity_id(name): name for name in self.driven_joint_ids}
-        self.root_ids = tuple(
-            self.body_ids[int(self.model.jnt_bodyid[i]) - 1]
-            for i in range(self.model.njnt)
-            if self.model.jnt_type[i] == mujoco.mjtJoint.mjJNT_FREE
-        )
         self._selection: tuple[str, ...] | None = None
         self._gain = self.model.actuator_gainprm.copy()
         self._bias = self.model.actuator_biasprm.copy()

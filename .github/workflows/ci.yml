@@ -639,6 +639,9 @@ jobs:
           uv sync --frozen --package "$PACKAGE" --extra sim2 --python 3.12
           uv export --frozen --only-group test-tools --no-emit-workspace --no-hashes | uv pip install -r -
           .venv/bin/python -m pytest "packages/$PACKAGE/python/dimos/sim2" --no-cov --error-for-skips
+          physics="packages/$PACKAGE/python/dimos/sim2/physics"
+          uv pip install --no-deps "$physics/abi"
+          .venv/bin/python -m pytest "$physics/test_native.py" -m native_e2e --no-cov --error-for-skips
 
   isolated-python-tests:
     # Keep each published check name stable as more isolated projects are added.

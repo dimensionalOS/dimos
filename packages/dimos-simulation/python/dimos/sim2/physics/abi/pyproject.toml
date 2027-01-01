@@ -1,0 +1,16 @@
+# Optional C ABI plugin. The existing dimos-simulation wheel remains pure Python.
+[build-system]
+requires = ["scikit-build-core==0.11.6", "mujoco-core==4.1.0", "nlohmann-json==3.12.0"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "dimos-sim2-mujoco"
+version = "0.1.0"
+requires-python = ">=3.11,<3.14"
+dependencies = ["mujoco-core==4.1.0"]
+license = "Apache-2.0"
+
+[tool.scikit-build]
+wheel.packages = []
+wheel.py-api = "py3"
+install.strip = false

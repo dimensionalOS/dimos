@@ -122,6 +122,14 @@ class Mounts:
 
         self.reset()
 
+    @property
+    def joint_owners(self) -> Mapping[str, str]:
+        return self._joint_owners
+
+    @property
+    def contact_selectors(self) -> list[tuple[str, int, float]]:
+        return [(name, self._roots[name], rate) for name, rate in self._contact_rates.items()]
+
     def reset(self) -> None:
         self.held = {
             robot.robot_id for robot in self._robots.values() if robot.held_until_commanded
