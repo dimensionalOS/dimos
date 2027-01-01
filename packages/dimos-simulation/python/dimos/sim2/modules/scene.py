@@ -19,9 +19,8 @@ from functools import cached_property
 
 from pydantic import model_validator
 
-from dimos.hardware.hardware_module import HardwareModuleConfig
+from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig
 from dimos.msgs.geometry_msgs.Transform import Transform
-from dimos.sim2.modules.sensor import SimSensor
 from dimos.sim2.scene import scene_spawn_points
 
 
@@ -35,8 +34,8 @@ class SimSceneConfig(HardwareModuleConfig):
         return self
 
 
-class SimScene(SimSensor):
-    """Static hardware: a room whose spawn points are where robots, sensors and objects start. Its tf goes out stamped with wall time."""
+class SimScene(HardwareModule):
+    """Static hardware: a room whose spawn points are where robots, sensors and objects start."""
 
     config: SimSceneConfig
 
