@@ -12,21 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Hardware, robot and world services discovered by the simulation."""
+"""Robot and world services discovered by the simulation."""
 
 from typing import Protocol
 
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.devices import SimulatedRobot
 from dimos.spec.utils import Spec
-
-
-class HardwareSpec(Spec, Protocol):
-    """Hardware that contributes a namespaced USD at a named mount."""
-
-    def get_usd(self) -> str: ...
-    # A module can have a namespace without being mounted; this tells them apart.
-    def attached_to(self) -> str | None: ...
 
 
 class SimulatedWorldSpec(Spec, Protocol):
@@ -36,7 +28,7 @@ class SimulatedWorldSpec(Spec, Protocol):
     def snapshot(self) -> WorldState: ...
 
 
-class SimulatedRobotSpec(HardwareSpec, Protocol):
+class SimulatedRobotSpec(Spec, Protocol):
     """Hardware the world moves: its body is an entity of the world, its joints the world's to drive."""
 
     def simulated_robot(self) -> SimulatedRobot: ...
