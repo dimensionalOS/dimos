@@ -205,7 +205,7 @@ def test_g1_mid360_mount_observes_the_floor_instead_of_its_head(deployed_g1, tmp
         [
             deployed_g1.get_instance(d.instance_name)
             for d in deployed_g1.list_modules()
-            if "get_usd" in d.rpc_names
+            if "attached_to" in d.rpc_names
         ]
     )
     with ExitStack() as cleanup:
