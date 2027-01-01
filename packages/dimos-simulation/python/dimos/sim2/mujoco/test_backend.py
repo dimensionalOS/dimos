@@ -39,7 +39,6 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.sim2.description import compose_usds
 from dimos.sim2.devices import SimulatedRobot, sim
-from dimos.sim2.fixtures import LOGISTICS, TOY
 from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.modules import sim as sim_protocol
 from dimos.sim2.modules.sim import SimModule
@@ -51,6 +50,9 @@ from dimos.sim2.state import LINEAR_ACCELERATION, body_rows, entity_id, wall_tim
 from dimos.utils.usd_utils.frames import usd_frame_names, usd_with_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace
 from dimos.utils.usd_utils.pxr import load_pxr
+
+LOGISTICS = Path(__file__).parent.parent / "fixtures" / "logistics.usda"
+TOY = Path(__file__).parent.parent / "fixtures" / "toy.usda"
 
 SCENE = Path(__file__).parent / "assets" / "scene.usda"
 # The toy's base sits here in its own USD, so a spot for it is offset by this much.
