@@ -155,6 +155,14 @@ impl Drop for SceneHandle {
 impl Mesh {
     /// A BVH over `faces` (vertex indices) of `vertices`, in float32 as Open3D builds its own.
     pub fn new(vertices: &[[f32; 3]], faces: &[[u32; 3]]) -> Mesh {
+        assert!(
+            faces
+                .iter()
+                .flatten()
+                .all(|&vertex_index| (vertex_index as usize) < vertices.len()),
+            "face vertex index out of bounds for {} vertices",
+            vertices.len()
+        );
         let device = device().0;
         unsafe {
             let scene = rtcNewScene(device);

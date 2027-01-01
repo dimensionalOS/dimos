@@ -30,10 +30,11 @@ def build_sensor_scene(scene: UsdModel) -> mujoco.MjSpec:
     stage = pxr.Usd.Stage.Open(layer_from(pxr, usd, "sensor geometry", root or None))
     # Removing joints makes the importer produce independent bodies. Keep
     # the exact geometry and body IDs; observations provide their poses.
+    instances = []
     remove = []
-    for prim in list(stage.Traverse()):
-        if not prim:
-            continue
+    for prim in stage.Traverse(pxr.Usd.TraverseInstanceProxies()):
+        if prim.IsInstance():
+            instances.append(prim.GetPath())
         if prim.IsA(pxr.UsdPhysics.Joint) or str(prim.GetTypeName()).startswith(
             ("MjcActuator", "MjcSensor", "MjcTendon", "MjcKeyframe")
         ):
@@ -54,6 +55,9 @@ def build_sensor_scene(scene: UsdModel) -> mujoco.MjSpec:
     # Deactivation also hides geometry contributed by referenced layers;
     # deleting only the local spec would expose that weaker geometry again.
     with pxr.Sdf.ChangeBlock():
+        # Only the sensor copy needs editable descendants to strip joints and guides.
+        for path in instances:
+            pxr.Sdf.CreatePrimInLayer(stage.GetRootLayer(), path).instanceable = False
         for path in remove:
             pxr.Sdf.CreatePrimInLayer(stage.GetRootLayer(), path).active = False
     usd = str(stage.GetRootLayer().ExportToString())

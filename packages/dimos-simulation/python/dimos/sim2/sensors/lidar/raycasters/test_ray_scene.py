@@ -23,6 +23,7 @@ from dimos.sim2.physics.backend.mujoco.backend import MujocoBackend
 from dimos.sim2.physics.interface import capture
 from dimos.sim2.sensors.geometry.mujoco import build_sensor_scene
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
+from dimos.sim2.sensors.lidar.raycasters.native import ray_scene_native
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster, take_world_meshes
 
 pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.
@@ -163,3 +164,17 @@ def _resting(world: UsdModel) -> WorldState:
         return capture(backend, 0, scene_revision(world))
     finally:
         backend.close()
+
+
+def test_native_scene_rejects_out_of_bounds_face_indices() -> None:
+    vertices = np.zeros((3, 3), dtype=np.float32)
+    bad_faces = np.array([[0, 1, 3]], dtype=np.uint32)
+    empty_planes = np.zeros((0, 3), dtype=np.float64)
+    empty_rounded = ([], np.zeros((0, 3), dtype=np.float64), [])
+    with pytest.raises(ValueError, match="outside 0..3"):
+        ray_scene_native().Scene((vertices, bad_faces), [], empty_planes, empty_rounded)
+    empty_static = (np.zeros((0, 3), dtype=np.float32), np.zeros((0, 3), dtype=np.uint32))
+    with pytest.raises(ValueError, match="outside 0..3"):
+        ray_scene_native().Scene(
+            empty_static, [(vertices, bad_faces, 1.0)], empty_planes, empty_rounded
+        )
