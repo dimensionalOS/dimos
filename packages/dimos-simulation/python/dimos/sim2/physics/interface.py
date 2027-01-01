@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -28,11 +28,18 @@ from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.JointState import JointState
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.state import path_observations, timestamp, validate_state
+from dimos.sim2.utils.devices import SimulatedRobot
 
 
 class PhysicsBackend(Protocol):
+    """SimModule owns the clock, action schedule and publication for one backend.
+
+    A step advances exactly dt_ns. Body poses, velocities and physical
+    accelerations are expressed in world coordinates at the body origin.
+    Body and joint IDs stay stable across changes to resident geometry.
+    """
+
     body_ids: tuple[str, ...]
     joint_ids: tuple[str, ...]
     driven_joint_ids: tuple[str, ...]

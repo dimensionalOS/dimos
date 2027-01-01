@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -26,15 +26,14 @@ import pytest
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
-from dimos.hardware.hardware_module import Mounts
+from dimos.hardware.hardware_module import HardwareModule, Mounts
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.sim2.description import compose_scene, scene_revision
-from dimos.sim2.modules.hardware import SimHardwareModule
+from dimos.sim2.physics.backend.mujoco.backend import MujocoBackend
 from dimos.sim2.physics.interface import capture
-from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.modules.camera import (
     SimCameraModule,
@@ -44,8 +43,8 @@ from dimos.sim2.sensors.camera.modules.camera import (
 )
 from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
 from dimos.sim2.sensors.camera.renderers.mujoco import MujocoRenderer
-from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import timestamp
+from dimos.sim2.utils.sampling import Acquisition
 from dimos.utils.testing.waiting import wait_until
 
 pytestmark = pytest.mark.self_hosted
@@ -55,7 +54,7 @@ def mount(name):
     return f"world/world/{name}_mount/cartesian_pusher/base_link/carriage/tool/camera"
 
 
-class CameraScene(SimHardwareModule):
+class CameraScene(HardwareModule):
     mounts = Mounts(left=mount("left"), right=mount("right"))
 
 

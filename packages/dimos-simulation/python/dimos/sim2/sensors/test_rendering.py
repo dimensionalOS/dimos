@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -23,7 +23,7 @@ from reactivex.subject import Subject
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
-from dimos.sim2.sensors.poses import _PoseSensorModule
+from dimos.sim2.sensors.rendering import _PoseSensorModule
 from dimos.sim2.state import timestamp, wall_time_ns
 
 

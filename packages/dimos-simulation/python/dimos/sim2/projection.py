@@ -37,7 +37,6 @@ from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
-from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import (
     WORLD,
     WorldMirror,
@@ -46,6 +45,7 @@ from dimos.sim2.state import (
     source_id,
     wall_time_ns,
 )
+from dimos.sim2.utils.sampling import Acquisition
 from dimos.types.timestamped import Timestamped
 
 ROBOT = "robot"

@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -22,16 +22,16 @@ from pydantic import Field, model_validator
 from dimos.core.core import rpc
 from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import Out
+from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.sim2.sensors.camera.config import CameraConfig, camera_usd
-from dimos.sim2.sensors.poses import renderer_names, watch_renderer
+from dimos.sim2.sensors.rendering import renderer_names, watch_renderer
 
 
-class CameraModuleConfig(SimHardwareConfig):
+class CameraModuleConfig(HardwareModuleConfig):
     sensor: CameraConfig
     renderer_name: str = "CameraRenderModule"
 
@@ -53,7 +53,7 @@ class CompressedCameraModuleConfig(CameraModuleConfig):
     jpeg_quality: int = Field(default=75, ge=1, le=100)
 
 
-class _SimCameraDevice(SimHardwareModule):
+class _SimCameraDevice(HardwareModule):
     """What the rendering worker needs of a camera device, whatever it publishes."""
 
     config: CameraModuleConfig

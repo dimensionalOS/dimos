@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -17,9 +17,9 @@ import pytest
 
 from dimos.msgs.raw.sensor_msgs.Imu import Imu as WireImu
 from dimos.msgs.raw.sensor_msgs.JointState import JointState as WireJointState
-from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.sim2.sensors.encoder.modules.encoder import EncoderConfig, SimJointEncoderModule
+from dimos.sim2.sensors.imu.modules.imu import ImuConfig, SimImuModule
 from dimos.sim2.state import entity_paths, wall_time_ns
 
 pytestmark = pytest.mark.self_hosted  # Joint truth is acquired from a real USD physics scene.
@@ -89,11 +89,21 @@ def test_selected_encoder_uses_numeric_id_across_wire_and_row_permutation(number
     assert sample.velocity == pytest.approx([0.4])
 
 
-def test_encoder_wire_stamp_matches_physics_tick(poses, encoder):
-    sample = encoder.measure(poses(time_ns=1_126_000_000))
-    stamp = WireJointState.lcm_decode(sample.lcm_encode()).header.stamp
-    imu_stamp = WireImu.lcm_decode(Imu(ts=sample.ts).lcm_encode()).header.stamp
-    assert (stamp.sec, stamp.nsec) == (imu_stamp.sec, imu_stamp.nsec) == (1, 126_000_000)
+def test_imu_and_encoder_share_the_physics_tick_on_the_wire(poses, encoder, world, mocker):
+    imu = SimImuModule(
+        usd=world,
+        sensor=ImuConfig("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/imu"),
+    )
+    try:
+        imu.world = mocker.Mock()
+        imu.world.simulation_config.return_value = {"sim_gravity_world": (0, 0, -9.81)}
+        imu.build()
+        truth = poses(time_ns=1_126_000_000)
+        stamp = WireJointState.lcm_decode(encoder.measure(truth).lcm_encode()).header.stamp
+        imu_stamp = WireImu.lcm_decode(imu.measure(truth).lcm_encode()).header.stamp
+        assert (stamp.sec, stamp.nsec) == (imu_stamp.sec, imu_stamp.nsec) == (1, 126_000_000)
+    finally:
+        imu.dispose()
 
 
 def test_encoder_noise_is_independent_of_the_imu_stream(poses):
