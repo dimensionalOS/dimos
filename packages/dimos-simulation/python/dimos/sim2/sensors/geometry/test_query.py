@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from pathlib import Path
+
 import mujoco
 import numpy as np
 import pytest
@@ -22,9 +24,10 @@ from dimos.msgs.raw.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.raw.world_msgs.BodyState import BodyState
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.geometry.mujoco import build_scene
-from dimos.sim2.geometry.query import MujocoGeometry
+from dimos.sim2.physics.backend.mujoco.world import build_scene
 from dimos.sim2.projection import property_row
+from dimos.sim2.sensors.geometry.mujoco import build_sensor_scene
+from dimos.sim2.sensors.geometry.query import MujocoGeometry
 from dimos.sim2.state import model_revision
 
 
@@ -102,7 +105,28 @@ def Xform "world" (prepend references = @geometry.usda@</world>) {
 """)
     world = UsdModel.from_file(source)
     physical = build_scene(world).compile()
-    optical = build_scene(world, kinematic=True).compile()
+    optical = build_sensor_scene(world).compile()
     assert physical.ngeom == 2
     assert optical.ngeom == 1
     assert optical.geom(0).name.endswith("/visible")
+
+
+@pytest.mark.self_hosted
+def test_kinematic_scene_omits_spawn_guides(mujoco_usd) -> None:
+    model = build_sensor_scene(
+        UsdModel.from_file(Path(__file__).parents[2] / "fixtures" / "logistics.usda")
+    ).compile()
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    # The logistics spawn volume surrounds this point. The first return is the north wall.
+    distance = mujoco.mj_ray(
+        model,
+        data,
+        np.array([0.0, 0.0, 0.5]),
+        np.array([0.0, 1.0, 0.0]),
+        None,
+        1,
+        -1,
+        np.empty(1, dtype=np.int32),
+    )
+    assert distance == pytest.approx(4.9)

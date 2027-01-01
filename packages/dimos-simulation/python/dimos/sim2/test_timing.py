@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -19,9 +19,8 @@ from contextlib import ExitStack
 import numpy as np
 
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
-from dimos.protocol.tf.tf import TF
 from dimos.sim2.modules.sim import SimModule
-from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.physics.backend.mujoco.backend import MujocoBackend
 from dimos.sim2.sensors.encoder.modules.encoder import EncoderConfig, SimJointEncoderModule
 from dimos.sim2.sensors.imu.modules.imu import ImuConfig, SimImuModule
 from dimos.sim2.sensors.lidar.config import LidarConfig
@@ -51,8 +50,8 @@ def run_with_pause(sim, command, mocker):
             expirations.append(wall_time_ns(state))
         if wall_time_ns(state) - ORIGIN >= 100 * MS or len(frames) >= 51:
             sim._done.set()
-        # The wakeup after the 40 ms observation arrives 160 ms late.
-        elapsed = round(delay * 1e9) + (160 * MS if len(frames) == 21 else 0)
+        # The wakeup after the 40 ms observation arrives 1.16 s late.
+        elapsed = round(delay * 1e9) + (1160 * MS if len(frames) == 21 else 0)
         clock.time_ns.return_value += elapsed
         clock.monotonic.return_value += elapsed / 1e9
 
@@ -82,10 +81,10 @@ async def test_host_pause_does_not_consume_a_scan_or_expire_a_target(
         frames = run_with_pause(sim, command, mocker)
         imu = SimImuModule(usd=world, sensor=ImuConfig(f"{TOOL}/imu", hz=50), publish_sim_time=True)
         cleanup.callback(imu.dispose)
-        imu._simulation = sim
+        imu.world = sim
         imu.build()
-        transforms = TF()
-        mocker.patch.object(imu, "_tf", transforms)
+        # Hardware publishes fixed mounts at startup. Only moving edges follow readings.
+        moving = mocker.patch.object(imu.tf, "publish")
         encoder = SimJointEncoderModule(sensor=EncoderConfig(None, hz=50), publish_sim_time=True)
         cleanup.callback(encoder.dispose)
         lidar = SimLidarModule(
@@ -111,9 +110,9 @@ async def test_host_pause_does_not_consume_a_scan_or_expire_a_target(
             await imu.handle_observations(state)
             await encoder.handle_observations(state)
             lidar.acquire(state)
-            if wall_time_ns(state) % (20 * MS) == 0:
-                stamp = wall_time_ns(state) / 1e9
-                assert transforms.get("world", f"{TOOL}/imu", stamp, 0.000001) is not None
+        assert len(moving.call_args_list) == len(imus)
+        for call, reading in zip(moving.call_args_list, imus, strict=True):
+            assert {edge.ts for edge in call.args[0].transforms} == {reading.ts}
 
         # publish_sim_time's stream is the same clock as the regular one now.
         for readings in (control_imus, control_joints, imus, joints):

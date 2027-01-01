@@ -71,8 +71,8 @@ include = [
     "dimos/**/*.py",
     "dimos/**/*.usda",
     "dimos/**/*.json",
-    "dimos/sim2/physics/dimsim/world.ts",
-    "dimos/sim2/physics/dimsim/deno.lock",
+    "dimos/sim2/physics/backend/dimsim/world.ts",
+    "dimos/sim2/physics/backend/dimsim/deno.lock",
 ]
 exclude = ["**/test_*.py", "**/conftest.py", "**/fixtures/**"]
 

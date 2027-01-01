@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -40,7 +40,7 @@ def imu(mocker, world):
     )
     client = mocker.Mock()
     client.simulation_config.return_value = {"sim_gravity_world": (0, 0, -9.81)}
-    module._simulation = client
+    module.world = client
     module.build()
     yield module
     module.dispose()
@@ -82,7 +82,7 @@ def ideal_imu(mocker, world):
     )
     client = mocker.Mock()
     client.simulation_config.return_value = {"sim_gravity_world": (0, 0, -9.81)}
-    module._simulation = client
+    module.world = client
     module.build()
     yield module
     module.dispose()
@@ -113,7 +113,7 @@ def test_free_fall_measures_zero_specific_force(poses, ideal_imu):
 def test_configured_gravity_is_rotated_into_sensor_axes(poses, ideal_imu, gravity, mocker):
     client = mocker.Mock()
     client.simulation_config.return_value = {"sim_gravity_world": gravity}
-    ideal_imu._simulation = client
+    ideal_imu.world = client
     ideal_imu.build()
     truth = poses()
     body = next(b for b in truth.bodies if b.entity_id == entity_id(IMU_FRAME))
@@ -128,7 +128,7 @@ def test_configured_gravity_is_rotated_into_sensor_axes(poses, ideal_imu, gravit
 def test_invalid_gravity_fails_build(ideal_imu, gravity, mocker):
     client = mocker.Mock()
     client.simulation_config.return_value = {"sim_gravity_world": gravity}
-    ideal_imu._simulation = client
+    ideal_imu.world = client
     with pytest.raises(ValueError, match="finite 3-vector"):
         ideal_imu.build()
 
@@ -136,7 +136,7 @@ def test_invalid_gravity_fails_build(ideal_imu, gravity, mocker):
 async def test_rate_warning_counts_only_successfully_published_imu_samples(
     imu, poses, publication_clock, mocker
 ):
-    mocker.patch.object(imu, "_tf")  # TF transport is outside this publication-rate check.
+    mocker.patch.object(imu.tf, "publish")
     publish = mocker.patch.object(imu.imu, "publish")
     warning = mocker.patch("dimos.sim2.utils.publication.logger.warning")
     for tick in range(10):

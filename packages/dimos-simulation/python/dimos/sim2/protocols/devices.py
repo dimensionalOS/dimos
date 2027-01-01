@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -14,14 +14,15 @@
 
 """The world service simulated sensors discover."""
 
-from typing import Protocol
+from typing import Any, Protocol
 
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.spec.utils import Spec
 
 
 class SimulatedWorldSpec(Spec, Protocol):
-    """What a simulated sensor or robot asks the world for: the one composed USD everything is in."""
+    """The scene, physics settings and current acquisition shared by simulated devices."""
 
     def get_world_usd(self) -> str: ...
+    def simulation_config(self) -> dict[str, Any]: ...
     def snapshot(self) -> WorldState: ...
