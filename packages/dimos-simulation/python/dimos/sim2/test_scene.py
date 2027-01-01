@@ -28,11 +28,10 @@ pytest.importorskip("pxr")
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2 import scene
 from dimos.sim2.description import compose_usds
+from dimos.sim2.fixtures import LOGISTICS, TOY
 from dimos.sim2.modules.scene import SimScene, SimSceneConfig
 from dimos.sim2.projection import DeviceState
 from dimos.sim2.scene import (
-    LOGISTICS,
-    TOY,
     SpawnMounts,
     overlay_usds,
     scene_usd,
@@ -45,6 +44,7 @@ from dimos.utils.usd_utils.frames import usd_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace
 from dimos.utils.usd_utils.lfs import _is_lfs_pointer_file
 from dimos.utils.usd_utils.pxr import load_pxr
+from dimos.utils.usd_utils.skeleton import usd_skeleton_problems
 
 pxr = load_pxr()
 
@@ -107,6 +107,8 @@ def test_a_scenes_spawn_points_are_its_mounts_and_its_only_published_frames(
         working_out = Mock(wraps=getattr(running, edges))
         monkeypatch.setattr(running, edges, working_out)
         stamps = [running.static_transforms(ts=float(tick)) for tick in range(3)]
+        # The blueprint's tf check is told exactly what tf carries: no furniture edge such as the desk's.
+        declared = running.tf_edge_ids
     finally:
         running.stop()
 
@@ -117,6 +119,7 @@ def test_a_scenes_spawn_points_are_its_mounts_and_its_only_published_frames(
     }
     spot = next(t for t in stamps[0] if t.child_frame_id == "spot")
     assert (spot.translation.x, spot.translation.y, spot.translation.z) == (0.0, 3.0, 0.0)
+    assert declared == {(t.frame_id, t.child_frame_id) for t in stamps[0]}
     # The edges are worked out once and only restamped after.
     assert working_out.call_count == 1
     assert [{t.ts for t in edges} for edges in stamps] == [{0.0}, {1.0}, {2.0}]
@@ -443,3 +446,28 @@ def test_a_failed_scene_install_leaves_no_partial_file(mocker, tmp_path):
     with pytest.raises(OSError, match="full disk"):
         scene._write_whole(tmp_path / "layer.usda", b"layer")
     assert not list(tmp_path.iterdir())
+
+
+def test_a_skeleton_scene_moves_every_array_the_skeleton_check_refuses(tmp_path: Path) -> None:
+    path = tmp_path / "room.usda"
+    path.write_text(
+        _room(_spot("spot", "0, 3, 0")).replace(
+            'def Scope "aisle" {',
+            """def Mesh "floor" {
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 1, 0)]
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        texCoord2f[] primvars:uv = [(0, 0), (1, 0), (1, 1)]
+        def GeomSubset "tiles" {
+            int[] indices = [0]
+        }
+    }
+    def Scope "aisle" {""",
+        )
+    )
+    skeleton = scene.skeleton_scene(scene_usd(path))
+    assert usd_skeleton_problems(skeleton) == []
+    # The arrays moved to sidecars, and the composed scene still has them.
+    stage = _stage(skeleton.usd)
+    assert list(stage.GetPrimAtPath("/room/floor/tiles").GetAttribute("indices").Get()) == [0]
+    assert len(stage.GetPrimAtPath("/room/floor").GetAttribute("primvars:uv").Get()) == 3

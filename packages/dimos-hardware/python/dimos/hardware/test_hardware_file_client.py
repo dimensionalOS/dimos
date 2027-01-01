@@ -35,6 +35,7 @@ from dimos.msgs.files.File import File
 from dimos.msgs.std_msgs.String import String
 from dimos.utils.usd_utils.assets import asset_hash, resolve_usd_assets
 from dimos.utils.usd_utils.layers import usd_under_namespace
+from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
 pytest.importorskip("pxr")
 
@@ -84,7 +85,7 @@ def test_a_client_lays_the_files_out_so_its_layers_resolve_and_fetches_a_kept_fi
     cache = tmp_path / "cache"
     fetched: list[str] = []
     with _providing(_robot(tmp_path / "robot"), namespace) as (files, announce, asked):
-        # Asked before the files are announced: the request is sent again when they are.
+        # The root announcement satisfies a request made before the module was ready.
         result: list[Path] = []
         fetching = threading.Thread(
             target=lambda: result.append(fetch_hardware_files(namespace, cache))
@@ -250,6 +251,64 @@ def _part(mesh: bytes, prim: str = "part") -> str:
     )
 
 
+def _replay_files(mocker, cache: Path, replies: list[File]) -> tuple[Path, list[str]]:
+    """Deliver replies in a fixed order while the normal client requests each dependency."""
+    requests, responses = mocker.Mock(), mocker.Mock()
+    mocker.patch.object(hardware_file_client, "make_transport", side_effect=[requests, responses])
+    asked = []
+
+    def publish(request: String) -> None:
+        asked.append(request.data)
+        if request.data == HARDWARE_USD:
+            deliver = responses.subscribe.call_args.args[0]
+            for reply in replies:
+                deliver(reply)
+
+    requests.publish.side_effect = publish
+    return fetch_hardware_files("arm", cache), asked
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        ("plain.usda", "mesh.obj", "versioned.usda"),
+        ("plain.usda", "versioned.usda", "mesh.obj"),
+        ("versioned.usda", "plain.usda", "mesh.obj"),
+    ],
+)
+def test_a_shared_mesh_is_requested_once_and_checked_in_any_reply_order(mocker, tmp_path, order):
+    root = File(HARDWARE_USD, b"#usda 1.0\n(subLayers = [@plain.usda@, @versioned.usda@])\n")
+    files = {
+        "plain.usda": b'#usda 1.0\ndef Mesh "plain" (assetInfo = {asset identifier = @mesh.obj@}) {}\n',
+        "versioned.usda": _part(_HULL).encode(),
+        "mesh.obj": _HULL,
+    }
+
+    def replies():
+        return [root, *(File(uri, files[uri]) for uri in order)]
+
+    path, asked = _replay_files(mocker, tmp_path / "good", replies())
+    assert sorted(asked) == sorted([HARDWARE_USD, *files])
+    assert (path.parent / "mesh.obj").read_bytes() == _HULL
+
+    files["mesh.obj"] = _FOREARM
+    with pytest.raises(ValueError, match="mesh.obj"):
+        _replay_files(mocker, tmp_path / "bad", replies())
+
+
+def test_repeated_announcement_keeps_outstanding_requests_but_rejects_a_changed_root(
+    mocker, tmp_path
+):
+    root = File(HARDWARE_USD, _part(_HULL).encode())
+    path, asked = _replay_files(mocker, tmp_path, [root, root, File("mesh.obj", _HULL)])
+    assert path.read_bytes() == root.data
+    assert asked == [HARDWARE_USD, "mesh.obj"]
+
+    changed = File(HARDWARE_USD, _part(_FOREARM).encode())
+    with pytest.raises(RuntimeError, match="description changed"):
+        _replay_files(mocker, tmp_path / "changed", [root, changed])
+
+
 def test_each_copy_of_a_part_gets_its_own_files_even_when_declared_or_alike(
     tmp_path: Path,
 ) -> None:
@@ -305,10 +364,17 @@ def Mesh "stale" (
 {{
 }}
 """
-    declared = hardware_file_client.declared_hashes(usd, lambda name: f"/r/{name}")
+    pxr = load_pxr()
+
+    def declared_hashes(usd: str, resolve: Callable[[str], str]) -> dict[str, str | None]:
+        return hardware_file_client.declared_hashes(
+            pxr, layer_from(pxr, usd, "a test layer", None), resolve
+        )
+
+    declared = declared_hashes(usd, lambda name: f"/r/{name}")
     assert declared == {"a.obj": asset_hash(_HULL), "b.usdc": asset_hash(_FOREARM)}
     only_stale = usd.replace('def Mesh "hull"', 'def Mesh "hull_gone"').split("def Mesh")[2]
-    assert hardware_file_client.declared_hashes("#usda 1.0\ndef Mesh" + only_stale, str) == {
+    assert declared_hashes("#usda 1.0\ndef Mesh" + only_stale, str) == {
         "a.obj": None,
         "b.usdc": None,
     }
