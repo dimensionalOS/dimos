@@ -14,21 +14,20 @@
 
 """Scene hardware and its optional viewer transforms."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from functools import cached_property
 
 from pydantic import Field, model_validator
 
 from dimos.core.stream import Out
-from dimos.hardware.hardware_module import HardwareModuleConfig
+from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.robot.assets.model import UsdModel
 from dimos.sim2.modules.sensor import SimSensor
 from dimos.sim2.projection import ROBOT, DeviceState
-from dimos.sim2.scene import LOGISTICS, SpawnMounts, scene_spawn_points, scene_usd
+from dimos.sim2.scene import scene_spawn_points
 from dimos.sim2.sensors.sampling import Acquisition
 
 
@@ -74,9 +73,13 @@ class SimScene(SimSensor):
         # attach_frame resolves the default USD prim. Never reopen the stage
         # on the observation callback or hold the mirror lock while doing so.
         root = self.attach_frame
+        # Every USD edge, not only the published tf ones: the viewer poses the furniture tf leaves out.
+        edges = HardwareModule.hardware_edge_ids.__func__(
+            type(self), self.config, self.tf_frames, self.namespace
+        )
         return {
             child.rsplit("/", 1)[-1]: (parent, child)
-            for parent, child in self.tf_edge_ids
+            for parent, child in edges
             if parent == root and child.rpartition("/")[0] == root
         }
 
@@ -101,26 +104,23 @@ class SimScene(SimSensor):
                 )
         return result
 
-    @cached_property
-    def _static_edges(self) -> list[Transform]:
-        """The edges from the room's root to each mount: a real room publishes no furniture, and the world USD places it."""
-        transforms = super()._static_edges
-        parent_of = {t.child_frame_id: t.frame_id for t in transforms}
+    @classmethod
+    def hardware_edge_ids(
+        cls, config: HardwareModuleConfig, frames: Mapping[str, str], namespace: str
+    ) -> set[tuple[str, str]]:
+        """Only the edges from the room's root to each mount: a real room publishes no furniture, and the world USD places it."""
+        edges = super().hardware_edge_ids(config, frames, namespace)
+        parent_of = {child: parent for parent, child in edges}
         needed: set[str] = set()
-        for mount in self.mounts:
-            frame = self.tf_frames[mount]
+        for mount in cls.mounts:
+            frame = frames[mount]
             while frame in parent_of and frame not in needed:
                 needed.add(frame)
                 frame = parent_of[frame]
-        return [t for t in transforms if t.child_frame_id in needed]
+        return {edge for edge in edges if edge[1] in needed}
 
-
-class LogisticsConfig(SimSceneConfig):
-    usd: UsdModel = Field(default_factory=lambda: scene_usd(LOGISTICS))
-
-
-class Logistics(SimScene):
-    """A logistics room with one spawn point, `go2`, its root body's height above the floor."""
-
-    config: LogisticsConfig
-    mounts = SpawnMounts(LOGISTICS)
+    @cached_property
+    def _static_edges(self) -> list[Transform]:
+        """The edges hardware_edge_ids declares, so tf carries exactly what the blueprint's tf check is told."""
+        declared = self.tf_edge_ids
+        return [t for t in super()._static_edges if (t.frame_id, t.child_frame_id) in declared]

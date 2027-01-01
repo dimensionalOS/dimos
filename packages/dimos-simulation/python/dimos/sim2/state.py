@@ -150,10 +150,6 @@ def body_rows(state: WorldState) -> Rows:
     return body_values(state.bodies)
 
 
-def _identity(state: WorldState) -> int:
-    return state.model_revision
-
-
 class EntityIds:
     """The current producer's path table, shared by a reader's acquisitions."""
 
@@ -163,7 +159,7 @@ class EntityIds:
         self.by_path: dict[str, int] = {}
 
     def learn(self, sample: WorldState) -> None:
-        identity = _identity(sample)
+        identity = sample.model_revision
         if not sample.incremental and identity != self._identity:
             self.by_id = entity_paths(sample)
             self.by_path = {path: entity for entity, path in self.by_id.items()}
@@ -225,7 +221,7 @@ def changes_from(previous: WorldState | None, current: WorldState) -> WorldState
         raise ValueError("changes require complete inputs")
     if (
         previous is None
-        or _identity(previous) != _identity(current)
+        or previous.model_revision != current.model_revision
         or previous.sequence >= current.sequence
         or wall_time_ns(previous) > wall_time_ns(current)
         or [b.entity_id for b in previous.bodies] != [b.entity_id for b in current.bodies]
@@ -295,7 +291,7 @@ class WorldMirror:
             return packet
         if (
             current is None
-            or _identity(current) != _identity(packet)
+            or current.model_revision != packet.model_revision
             or current.sequence != packet.base_sequence
         ):
             self.current = None
@@ -303,7 +299,7 @@ class WorldMirror:
                 return None
             current = self._snapshot()
             validate_state(current)
-            if current.incremental or _identity(current) != _identity(packet):
+            if current.incremental or current.model_revision != packet.model_revision:
                 return None
             if current.sequence >= packet.sequence:
                 self.current = current
