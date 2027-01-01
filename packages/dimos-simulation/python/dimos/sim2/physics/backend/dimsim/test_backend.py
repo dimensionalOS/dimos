@@ -26,9 +26,9 @@ from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import compose_usds, scene_revision, sensor_model
-from dimos.sim2.physics.dimsim.backend import DimSimBackend
+from dimos.sim2.physics.backend.dimsim.backend import DimSimBackend
+from dimos.sim2.physics.backend.mujoco.backend import MujocoBackend
 from dimos.sim2.physics.interface import PhysicsBackend, capture
-from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import LAYOUT, DeviceState, JointTargets
 from dimos.sim2.state import body_values, entity_id, wall_time_ns
 from dimos.sim2.utils.devices import SimulatedRobot

@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -35,8 +35,8 @@ from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
 from dimos.sim2.modules.sim import SimModule
+from dimos.sim2.physics.backend.mujoco.backend import MujocoBackend
 from dimos.sim2.physics.interface import capture
-from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.state import entity_id, source_id, wall_time_ns
 
 

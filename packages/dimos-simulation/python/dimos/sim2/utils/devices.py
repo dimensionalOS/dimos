@@ -1,4 +1,4 @@
-# Copyright 2026-2027 Dimensional Inc.
+# Copyright 2026 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -70,7 +70,7 @@ def sim(backends: Mapping[str, Blueprint | MetaBlueprint], default: str) -> Choi
 
 
 def meeting(spec: type[object], modules: Iterable[Any]) -> list[Any]:
-    """The running modules that answer every rpc of ``spec``."""
+    """The running modules (as ``on_system_modules`` hands them over) that answer every rpc of ``spec``."""
     rpcs = set(get_protocol_method_signatures(spec))
     return [module for module in modules if rpcs <= set(module.rpcs)]
 

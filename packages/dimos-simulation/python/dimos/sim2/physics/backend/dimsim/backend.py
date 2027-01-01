@@ -36,7 +36,7 @@ from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.JointState import JointState
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.physics.dimsim.scene import PURPOSES, is_guide, stage_bodies
+from dimos.sim2.physics.backend.dimsim.scene import PURPOSES, is_guide, stage_bodies
 from dimos.sim2.projection import LAYOUT, property_row
 from dimos.sim2.state import WORLD, Rows, body_state, entity_id
 from dimos.sim2.utils.devices import SimulatedRobot, validate

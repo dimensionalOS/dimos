@@ -33,6 +33,13 @@ from dimos.sim2.utils.devices import SimulatedRobot
 
 
 class PhysicsBackend(Protocol):
+    """SimModule owns the clock, action schedule and publication for one backend.
+
+    A step advances exactly dt_ns. Body poses, velocities and physical
+    accelerations are expressed in world coordinates at the body origin.
+    Body and joint IDs stay stable across changes to resident geometry.
+    """
+
     body_ids: tuple[str, ...]
     joint_ids: tuple[str, ...]
     driven_joint_ids: tuple[str, ...]

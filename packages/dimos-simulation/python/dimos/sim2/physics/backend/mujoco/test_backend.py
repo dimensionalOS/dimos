@@ -37,11 +37,10 @@ from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.sim2.description import compose_usds
-from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.modules import sim as sim_protocol
 from dimos.sim2.modules.sim import SimModule
-from dimos.sim2.mujoco.world import compile_world
-from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.physics.backend.mujoco.backend import MujocoBackend
+from dimos.sim2.physics.backend.mujoco.world import compile_world
 from dimos.sim2.projection import ODOM_FRAME, ROBOT, DeviceState, Entity, JointTargets
 from dimos.sim2.scene import layer_file, scene_usd, usd_layer
 from dimos.sim2.state import LINEAR_ACCELERATION, body_rows, entity_id, wall_time_ns
@@ -50,8 +49,8 @@ from dimos.utils.usd_utils.frames import usd_frame_names, usd_with_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace
 from dimos.utils.usd_utils.pxr import load_pxr
 
-LOGISTICS = Path(__file__).parent.parent / "fixtures" / "logistics.usda"
-TOY = Path(__file__).parent.parent / "fixtures" / "toy.usda"
+LOGISTICS = Path(__file__).parents[3] / "fixtures" / "logistics.usda"
+TOY = Path(__file__).parents[3] / "fixtures" / "toy.usda"
 
 SCENE = Path(__file__).parent / "assets" / "scene.usda"
 # The toy's base sits here in its own USD, so a spot for it is offset by this much.
@@ -95,24 +94,6 @@ def world(robot_model: UsdModel) -> UsdModel:
     return _composed(_scene(dog=_spot(0.0, 0.0, 1.0)), {"dog": robot_model})
 
 
-def test_kinematic_scene_omits_spawn_guides() -> None:
-    model = build_scene(UsdModel.from_file(LOGISTICS), kinematic=True).compile()
-    data = mujoco.MjData(model)
-    mujoco.mj_forward(model, data)
-    # The logistics spawn volume surrounds this point. The first return is the north wall.
-    distance = mujoco.mj_ray(
-        model,
-        data,
-        np.array([0.0, 0.0, 0.5]),
-        np.array([0.0, 1.0, 0.0]),
-        None,
-        1,
-        -1,
-        np.empty(1, dtype=np.int32),
-    )
-    assert distance == pytest.approx(4.9)
-
-
 @pytest.mark.parametrize(("kp", "kd"), [(2.0, 0.0), (0.0, 0.3)])
 def test_standalone_torque_motor_rejects_pd_gains(robot_model, motor_commands, kp, kd):
     backend = MujocoBackend()
@@ -123,6 +104,23 @@ def test_standalone_torque_motor_rejects_pd_gains(robot_model, motor_commands, k
     assert not backend.data.ctrl.any()
     backend.apply_action(motor_commands(motor, kp=0, kd=0, effort=0.05), [])
     assert backend.data.ctrl[0] == pytest.approx(0.05)
+
+
+def test_unmounted_offline_preserves_live_joint_paths_and_authored_timestep() -> None:
+    scene = UsdModel.from_layer(
+        TOY.read_text().replace("timeStepsPerSecond = 500", "timeStepsPerSecond = 250"), TOY
+    )
+    with (
+        contextlib.closing(MujocoBackend()) as live,
+        contextlib.closing(MujocoBackend(scene)) as stepped,
+    ):
+        live.load(scene, 2_000_000)
+        assert live.timestep == pytest.approx(0.002)
+        assert stepped.timestep == pytest.approx(0.004)
+        assert stepped.joint_ids == live.joint_ids
+        assert stepped.driven_joint_ids == live.driven_joint_ids
+        expected = [entity_id(name) for name in live.joint_ids]
+        assert [j.entity_id for j in stepped.frame().joints] == expected
 
 
 def test_offline_advance_applies_actions_and_refreshes_exact_physics_steps(
@@ -510,6 +508,20 @@ def test_contact_sampling_preserves_trajectory_and_measures_current_capture(worl
         airborne = ContactSnapshot.model_validate(mirror.entity("dog").cbor[CONTACT_STATE])
         assert airborne.contacts == ()
         assert airborne.ts > sample.ts
+
+
+def test_place_refreshes_cached_contacts_without_advancing_the_clock() -> None:
+    with contextlib.closing(MujocoBackend(_scene(), object_contact_rates={"crate": 25})) as plant:
+        plant.wall_origin_ns = 0
+        before = plant.snapshot()
+        plant.place("scene/Geometry/crate", (1, 0, 2, 0, 0, 0, 1))
+        after = plant.snapshot()
+        assert wall_time_ns(after) == wall_time_ns(before)
+        mirror = DeviceState()
+        mirror.apply(after)
+        crate = mirror.entity("crate")
+        assert crate is not None
+        assert ContactSnapshot.model_validate(crate.cbor[CONTACT_STATE]).pose[:3] == (1, 0, 2)
 
 
 @pytest.mark.parametrize("selector", ["crate", "cr*", "*"])

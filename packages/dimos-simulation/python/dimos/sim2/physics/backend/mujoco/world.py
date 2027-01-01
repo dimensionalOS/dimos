@@ -19,10 +19,12 @@ from typing import Any
 
 import mujoco
 
-from dimos.sim2.geometry.mujoco import add_named_sites, register_usd_reader
+from dimos.robot.assets.model import UsdModel
+from dimos.sim2.models.mujoco import add_named_sites, bind_names, read_spec, register_usd_reader
+from dimos.sim2.physics.backend.mujoco.names import resolved, shorten
 from dimos.sim2.scene import spawn_volume_paths
 from dimos.sim2.utils.devices import SimulatedRobot, validate
-from dimos.sim2.utils.mujoco_names import resolved, shorten
+from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.frames import world_frame_prims
 from dimos.utils.usd_utils.pxr import load_pxr
 
@@ -80,6 +82,23 @@ def _drop_spawn_volumes(spec: mujoco.MjSpec, layer: Path) -> None:
         spec.delete(geom)
 
 
+def build_scene(
+    scene: UsdModel,
+    dt_ns: int = 2_000_000,
+    *,
+    gravity_world: tuple[float, float, float] = (0, 0, -9.81),
+) -> mujoco.MjSpec:
+    if not 0 < dt_ns <= 20_000_000:
+        raise ValueError("dt must be in (0, .02] seconds")
+    root = str(scene.source_path.parent) if scene.source_path else ""
+    usd = resolve_usd_assets(scene.usd, root)
+    spec = read_spec(usd)
+    spec.option.timestep = dt_ns / 1e9
+    spec.option.gravity = gravity_world
+    spec.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
+    return spec
+
+
 def compile_world(
     scene: Path,
     simulated: Iterable[SimulatedRobot] = (),
@@ -102,6 +121,10 @@ def compile_world(
     if scene.suffix.lower() in USD_SUFFIXES:
         add_named_sites(world, Path(scene))
         frames = world_frame_prims(load_pxr().Usd.Stage.Open(str(scene)))
+        if not owners and not robots:
+            # An unmounted scene uses the same USD paths in a stepped run as in SimModule.
+            bind_names(world, frames)
+            return world
         placements = {owner: frames[owner] for owner in owners if owner in frames}
     renames = shorten(world, ids=owners, placements=placements)
     if body_frames is not None and frames:

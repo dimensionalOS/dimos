@@ -27,11 +27,11 @@ import numpy as np
 
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.sim2.contacts import CONTACT_STATE
-from dimos.sim2.physics.drives import usd_drives
+from dimos.sim2.physics.backend.mujoco.drives import usd_drives
+from dimos.sim2.physics.backend.mujoco.names import resolve, resolved, short_names
 from dimos.sim2.projection import LAYOUT, property_row
 from dimos.sim2.state import WORLD, entity_id
 from dimos.sim2.utils.devices import SimulatedRobot
-from dimos.sim2.utils.mujoco_names import resolve, resolved, short_names
 from dimos.utils.usd_utils.pxr import frame_name
 
 _SINGLE_DOF = (int(mujoco.mjtJoint.mjJNT_HINGE), int(mujoco.mjtJoint.mjJNT_SLIDE))
@@ -95,7 +95,6 @@ class Mounts:
                     raise ValueError(f"Overlapping contact rate selectors for {name!r}")
                 self._contact_rates[name] = rate
         self._contact_next = dict.fromkeys(self._contact_rates, 0.0)
-        self._contact_data = mujoco.MjData(self.model) if self._contact_next else None
         self._body_names = (
             [self.model.body(i).name for i in range(self.model.nbody)] if self._contact_next else []
         )
@@ -113,29 +112,34 @@ class Mounts:
             else {}
         )
 
+        self.rebind(model)
+        self.reset()
+
+    def rebind(self, model: mujoco.MjModel) -> None:
+        """Refresh geometry indices after a static-only recompile, preserving device clocks."""
+        scratch = mujoco.MjData(model) if self._contact_next else None
         # Select requested contacts in bulk. A kitchen can contain hundreds
         # of solver contacts unrelated to the requested hands and props.
-        self._watched_geom = np.array(
+        selector = np.array(
             [bool(self._contact_owner.get(int(body))) for body in model.geom_bodyid],
             dtype=bool,
         )
+        # Complete both allocations before replacing any native handle.
+        self.model = model
+        self._contact_data = scratch
+        self._watched_geom = selector
 
-        self.reset()
-
-    @property
-    def joint_owners(self) -> Mapping[str, str]:
-        return self._joint_owners
-
-    @property
-    def contact_selectors(self) -> list[tuple[str, int, float]]:
-        return [(name, self._roots[name], rate) for name, rate in self._contact_rates.items()]
+    def invalidate_contacts(self) -> None:
+        """Resample after an explicit pose edit without resetting command or hold state."""
+        for name in self._contact_next:
+            self._contact_next[name] = 0.0
+        self._contacts.clear()
 
     def reset(self) -> None:
         self.held = {
             robot.robot_id for robot in self._robots.values() if robot.held_until_commanded
         }
-        self._contact_next = dict.fromkeys(self._contact_rates, 0.0)
-        self._contacts.clear()
+        self.invalidate_contacts()
 
     def commanded(self, names: list[str]) -> None:
         for name in names:
