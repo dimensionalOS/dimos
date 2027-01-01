@@ -18,7 +18,9 @@ import numpy as np
 import pytest
 from reactivex.testing import ReactiveTest, TestScheduler
 
+from dimos.msgs.raw.sensor_msgs.Image import Image as LCMImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat, sharpness_barrier
+from dimos.msgs.std_msgs.Header import Header
 from dimos.utils.data import get_data
 
 
@@ -112,3 +114,13 @@ def test_jpeg_bytes_do_not_depend_on_the_pixel_layout(img: Image) -> None:
     rgba = Image(data=np.zeros((4, 6, 4), dtype=np.uint8), format=ImageFormat.RGBA)
     with pytest.warns(UserWarning):
         assert rgba.to_jpeg_bytes()[:2] == b"\xff\xd8"  # converts through to_rgb()
+
+
+def test_lcm_encode_rounds_timestamps_like_header() -> None:
+    timestamp = 1750000000.1234567
+    expected = Header(timestamp).stamp
+    image = Image(data=np.zeros((4, 6, 3), dtype=np.uint8), format=ImageFormat.RGB, ts=timestamp)
+    raw_stamp = LCMImage.lcm_decode(image.lcm_encode()).header.stamp
+    jpeg_stamp = LCMImage.lcm_decode(image.lcm_jpeg_encode()).header.stamp
+    assert (raw_stamp.sec, raw_stamp.nsec) == (expected.sec, expected.nsec)
+    assert (jpeg_stamp.sec, jpeg_stamp.nsec) == (expected.sec, expected.nsec)

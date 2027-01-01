@@ -130,3 +130,53 @@ def test_kinematic_scene_omits_spawn_guides(mujoco_usd) -> None:
         np.empty(1, dtype=np.int32),
     )
     assert distance == pytest.approx(4.9)
+
+
+@pytest.mark.self_hosted
+def test_instanced_articulated_body_becomes_independent_mocap_in_sensor_scene(
+    mujoco_usd, tmp_path
+) -> None:
+    (tmp_path / "door.usda").write_text("""#usda 1.0
+(defaultPrim = "door"
+ upAxis = "Z"
+ metersPerUnit = 1)
+def Xform "door" {
+    def Xform "frame" {
+        def Cube "post" (prepend apiSchemas = ["PhysicsCollisionAPI"]) {
+            double size = 0.2
+        }
+    }
+    def Xform "leaf" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+        double3 xformOp:translate = (0.5, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        def Cube "panel" (prepend apiSchemas = ["PhysicsCollisionAPI"]) {
+            double size = 0.4
+        }
+    }
+    def PhysicsRevoluteJoint "hinge" {
+        rel physics:body0 = </door/frame>
+        rel physics:body1 = </door/leaf>
+        uniform token physics:axis = "Z"
+    }
+}
+""")
+    source = tmp_path / "world.usda"
+    source.write_text("""#usda 1.0
+(defaultPrim = "world"
+ upAxis = "Z"
+ metersPerUnit = 1)
+def Xform "world" {
+    def Xform "entry" (
+        instanceable = true
+        prepend references = @door.usda@</door>
+    ) {
+    }
+}
+""")
+    world = UsdModel.from_file(source)
+    physical = build_scene(world).compile()
+    optical = build_sensor_scene(world).compile()
+    assert physical.njnt == 1
+    assert optical.njnt == 0
+    geometry = MujocoGeometry(optical, model_revision("instanced-door"))
+    assert any(name.endswith("/leaf") for name in geometry.body_ids)
