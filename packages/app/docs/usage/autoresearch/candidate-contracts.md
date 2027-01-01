@@ -16,7 +16,7 @@ hardware qualification.
 directory and receipt. After verifying that execution stopped and the environment was reset,
 record how that was established.
 
-```sh no-result
+```sh skip
 dimos autoresearch recover SESSION CANDIDATE ATTEMPT_DIRECTORY --evidence "Stop and reset record"
 ```
 
