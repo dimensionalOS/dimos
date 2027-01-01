@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -23,9 +23,11 @@ from typing import Literal
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from scipy.spatial.transform import Rotation
 from typing_extensions import Self
 
 from dimos.perception.fiducial.marker_pose import create_aruco_detector
+from dimos.real2sim.survey.alignment import Alignment
 from dimos.real2sim.survey.landmarks import (
     CameraView,
     Pixel,
@@ -82,6 +84,14 @@ class MetricFrame(BaseModel):
     def transform(self, points: Point) -> Point:
         return np.asarray(
             ((points - np.array(self.origin)) @ np.array(self.axes).T) * self.scale, dtype=float
+        )
+
+    def alignment(self) -> Alignment:
+        rotation = Rotation.from_matrix(self.axes)
+        return Alignment(
+            rotation_xyzw=rotation.as_quat().tolist(),
+            translation_m=(-rotation.apply(self.origin) * self.scale).tolist(),
+            scale=self.scale,
         )
 
 
@@ -300,22 +310,24 @@ def marker_frame(
     )
 
 
+def calibrate_frame(capture: Path, model: Reconstruction, anchors: Anchors) -> MetricFrame:
+    """Measure markers in the selected fit cameras only."""
+    return marker_frame(
+        model, sha256(capture / "cameras.json"), anchors, detect_corners(capture, model, anchors)
+    )
+
+
 def calibrate(capture: Path, anchors: Anchors) -> PhotoSet:
     """Use only the supplied fit capture. A length check never constrains a pose or scale."""
     model = cameras(capture)
-    frame = marker_frame(
-        model, sha256(capture / "cameras.json"), anchors, detect_corners(capture, model, anchors)
-    )
-    views = {
-        name: CameraView(
-            center=frame.transform(np.array(v.center)).tolist(),
-            camera_from_world=(np.array(v.camera_from_world) @ np.array(frame.axes).T).tolist(),
-            intrinsics=v.intrinsics,
-            width=v.width,
-            height=v.height,
-        )
-        for name, v in model.views.items()
-    }
+    frame = calibrate_frame(capture, model, anchors)
+    transform = frame.alignment()
+    views = {name: transform.camera(view) for name, view in model.views.items()}
     return PhotoSet(
-        clip_sha256=model.clip_sha256, views=views, fit=tuple(sorted(views)), check=(), frame=frame
+        clip_sha256=model.clip_sha256,
+        camera_sha256=frame.camera_sha256,
+        views=views,
+        fit=tuple(sorted(views)),
+        check=(),
+        frame=frame,
     )

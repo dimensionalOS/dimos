@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -14,7 +14,15 @@
 
 """Exercise the optional camera preparation dependency on a decoded clip."""
 
+from concurrent.futures import ProcessPoolExecutor
+from importlib import resources
+from importlib.util import find_spec
+import json
+import os
 from pathlib import Path
+import re
+import subprocess
+import sys
 
 import cv2
 import numpy as np
@@ -30,11 +38,80 @@ from dimos.real2sim.survey.video import (
     _bridges,
     colmap_lens,
     extract_views,
+    fit_review,
+    fit_review_summary,
+    load_colmap,
     marker_review,
     reconstruct,
     review_sheet,
     sha256,
 )
+
+
+@pytest.mark.skipif(find_spec("pycolmap") is None, reason="No pycolmap wheel on this platform")
+@pytest.mark.parametrize("scale", [1.0, 0.125])
+def test_fit_review_exposes_a_low_error_excursion_without_changing_coverage(
+    colmap_worker: ProcessPoolExecutor, tmp_path: Path, scale: float
+) -> None:
+    colmap_worker.submit(_fit_excursion, tmp_path, scale).result()
+
+
+def _fit_excursion(tmp_path: Path, scale: float) -> None:
+    clip = Clip(
+        sha256="0" * 64,
+        frames=tuple(
+            VideoFrame(
+                image=f"frame_{i:08d}.jpg",
+                frame_index=i,
+                timestamp_s=t,
+                sharpness=i,
+                sha256="0" * 64,
+            )
+            for i, t in enumerate((0, 1, 1.5, 2, 4, 4.5, 5))
+        ),
+        width=800,
+        height=600,
+        rotation_deg=0,
+        requested_hz=2,
+    )
+    pc = load_colmap()
+    scene = pc.Reconstruction()
+    scene.add_camera_with_trivial_rig(
+        pc.Camera.create_from_model_name(1, "SIMPLE_RADIAL", 640, 800, 600)
+    )
+    # Database image IDs run backwards. One frame is missing from the fit.
+    for i, x in ((0, 0), (1, 1), (3, 2), (4, 72), (5, 4), (6, 5)):
+        image = pc.Image(
+            name=clip.frames[i].image, keypoints=np.zeros((3, 2)), camera_id=1, image_id=7 - i
+        )
+        scene.add_image_with_trivial_frame(image, pc.Rigid3d(pc.Rotation3d(), [-x * scale, 0, 0]))
+    # The distant point has low stored error but no support before the excursion.
+    near = (0, 1, 3, 5, 6)
+    for k, (z, observers) in enumerate(((4, near), (4, near), (400, (4, 5, 6)))):
+        track = pc.Track([pc.TrackElement(7 - i, k) for i in observers])
+        point_id = scene.add_point3D([k, 0, z * scale], track)
+        scene.point3D(point_id).error = 0.25
+
+    review = fit_review(clip, scene)
+    (tmp_path / "fit-review.json").write_text(json.dumps(review, allow_nan=False))
+    summary = fit_review_summary(tmp_path / "fit-review.json")
+
+    names = [f.image for f in clip.frames]
+    assert review["selected"] == 7
+    assert review["registered"] == scene.num_reg_images() == 6
+    assert review["unregistered"] == [names[2]]
+    assert review["median_optical_z"] == 4 * scale
+    assert summary["deepest"] == {"image": names[4], "depth_ratio": 100}
+    row = review["views"][names[4]]
+    assert row["median_point_error_px"] == 0.25
+    assert row["tracks"] == 1
+    assert row["earlier_peers"] == 0
+    assert row["later_peers"] == row["peer_views"] == 2
+    assert summary["no_shared_tracks"] == [[names[3], names[4]]]
+    assert summary["largest_step"]["step"] == 70 * scale
+    assert summary["largest_step"]["speed"] == 35 * scale
+    assert summary["fastest_step"]["speed"] == 136 * scale
+    assert summary["fastest_step"]["shared_tracks"] == 1
 
 
 def test_distant_recovery_uses_the_registered_index_on_both_sides() -> None:
@@ -209,3 +286,33 @@ def test_review_shows_real_pixels_and_checks_source_identity(tmp_path: Path, cha
         )
     with pytest.raises(ValueError, match="different selection|bytes have changed"):
         review_sheet(tmp_path, anchors, selected)
+
+
+@pytest.mark.self_hosted
+@pytest.mark.skipif(find_spec("pycolmap") is None, reason="No pycolmap wheel on this platform")
+def test_phone_walkthrough_measures_markers_and_places_reserved_views(tmp_path: Path) -> None:
+    """Run the published commands outside the checkout using the installed CLI and library."""
+    guide = resources.files("dimos.real2sim.survey").joinpath("VIDEO.md").read_text()
+    commands = re.findall(r"^```sh\n(.*?)^```$", guide, flags=re.MULTILINE | re.DOTALL)
+    subprocess.run(
+        ["sh", "-e"],
+        input="\n".join(commands),
+        text=True,
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+        },
+        check=True,
+    )
+
+    fit = json.loads((tmp_path / "fit/fit-review.json").read_bytes())
+    assert fit["selected"] == fit["registered"] == 16
+    tags = json.loads((tmp_path / "tags/survey.json").read_bytes())
+    assert tags["alignment"]["check_error_m"] == pytest.approx(0, abs=0.003)
+    survey = json.loads((tmp_path / "survey/survey.json").read_bytes())
+    alignment = survey["alignment"]
+    assert alignment["measurement"]["check_errors_m"] == pytest.approx([0], abs=0.003)
+    assert alignment["landmarks_m"]["back"] == pytest.approx([-0.07, 0.07, 0], abs=0.003)
+    registration = json.loads((tmp_path / "heldout/registration.json").read_bytes())
+    assert registration["registered"] == registration["requested"] == 4

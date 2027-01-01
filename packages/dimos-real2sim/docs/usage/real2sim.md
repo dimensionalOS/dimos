@@ -1,4 +1,4 @@
-# Real2Sim from video and LiDAR
+# Real2Sim from video with optional LiDAR
 
 **The portable result is one USDZ.** The first entry, `scene.usda`, contains
 ordinary editable OpenUSD. The remaining entries are relative assets such as
@@ -7,7 +7,7 @@ keeps the original inputs, decisions, layered sources, and reports separately.
 
 | Who | Responsibility | Result |
 | --- | --- | --- |
-| Survey tools | Recover video poses and align them to range measurements | Fixed cameras and XYZ in a common metric frame |
+| Survey tools | Recover video poses and set scale from surveyed lengths, markers or LiDAR | Fixed cameras and measurements in a common metric frame |
 | Engineer or coding agent | Decide which objects exist, how they work and which measurements to trust | An explicit USD program and its authored layers |
 | Sim2 tools | Import, render, measure contacts, diagnose disagreements and package the candidate | A revision with evidence for each claim |
 | Consumer | Use a selected revision in an ordinary simulation | A scene without a reconstruction dependency |
@@ -33,6 +33,7 @@ source .venv/bin/activate
 uv pip check
 dimos real2sim --help
 dimos real2sim guide
+dimos real2sim guide --video
 dimos real2sim guide --reviewer
 ```
 
@@ -47,9 +48,10 @@ used `dimos.perception.survey` and `dimos.simulation.scenes` for these
 functions. Update those imports when rebuilding an old project.
 An existing USDZ can be opened by a compatible consumer without this package.
 
-See [the worked example](/examples/real2sim/README.md) for a complete
-build, a negative control, an independent reader and a standalone physics and
-camera replay.
+The installed `dimos real2sim guide --video` prints the
+[phone-only example](/packages/dimos-real2sim/python/dimos/real2sim/survey/VIDEO.md)
+with a generated clip. Try the [video and LiDAR workbench](/examples/real2sim/README.md)
+for a complete build, a negative control and a standalone physics and camera replay.
 
 ## Capture and register
 
@@ -63,6 +65,66 @@ trajectory for their own visit.
 Before selecting fit frames, put inclusive decoded frame ranges in
 `reserved.json`, for example `[[181,252],[630,710]]`. Hold back novel
 angles. Preserve the source and keep derivatives local.
+
+### Review the fit
+
+Register the video first to inspect the camera poses before selecting
+references. Both preparation commands can reuse this directory.
+
+```sh skip
+dimos real2sim register walk.mp4 fit --exclude reserved.json --max-size 0
+```
+
+Inspect `fit/fit-review.json` and the corresponding images. Compare the
+fastest steps with elapsed time, shared tracks and optical depth. Look
+for a camera that leaves the room and returns even when the overall
+reprojection error is small. Distances are still in relative units.
+The report covers all registered poses and lists missed images.
+
+For an existing capture with a saved sparse model, run
+`dimos real2sim review-fit fit fit-review.json` to compute the same diagnostics
+without repeating registration. This writes the report in the current
+directory, outside the capture. Keep `fit/review.json` for landmark observations.
+
+For confirmed errors, add a `reject_views` map to the preparation
+calibration, for example
+`{"reject_views":{"frame_00000032.jpg":"pose across the room, repeated shelf mismatch"}}`.
+Each key names a registered fit image. Keep the original capture intact.
+Check `extracted`, `registered` and `fit` in the resulting `survey.json` so
+excluded references remain visible in the coverage report.
+
+### Video without LiDAR
+
+Choose a level printed square and a separate verification square, or
+identify measured landmarks. The [phone walkthrough](/packages/dimos-real2sim/python/dimos/real2sim/survey/VIDEO.md)
+generates both examples. With two horizontal AprilTags, for example, put
+`{"family":"DICT_APRILTAG_36h11","reference":1,"width_m":0.14,"verify":2,"verify_width_m":0.14}`
+in `anchors.json`, replacing the IDs and measured outer widths.
+
+```sh skip
+dimos real2sim prepare-video fit survey --anchors anchors.json
+dimos real2sim inspect survey inspection --capture fit
+```
+
+For a marker survey with exclusions, pass `--calibration site.json` instead
+and put the anchor settings under `anchors` alongside `reject_views`.
+For an unmarked site, use `fit/review.json` for image observations and
+known distances, then use `world` in `site.json` to name three level
+landmarks defining the origin, +X direction and +Y side. Run
+`dimos real2sim prepare-video fit survey --calibration site.json`.
+
+The inspector shows triangulated corners or landmarks. The survey includes
+`photos.json` and `survey.json` with the frozen camera fit and transform.
+Use `--capture fit` for `workspace`, `inspect` and `check-views`. In the
+examples below replace `survey/capture` with `fit`, omit `--lidar` and
+skip operations on `points.npy`. After freezing the scene, run
+`dimos real2sim check-views walk.mp4 survey reserved --capture fit`.
+
+### Video with LiDAR
+
+To register and align in one step, start from the original video.
+To reuse the fit above, run `dimos real2sim prepare fit lidar.npy survey`
+with any `--calibration site.json` and pass `--capture fit` to the inspector.
 
 ```sh skip
 dimos real2sim prepare walk.mp4 lidar.npy survey --exclude reserved.json
@@ -80,7 +142,7 @@ matches outside the sequential neighbourhood.
 | --- | --- |
 | `survey/capture/` | Original frame indices, images, timestamps, COLMAP features and sparse map. Reused captures stay in their original folder. |
 | `survey/points.npy` | The metric XYZ samples used for measurement. No surface has been reconstructed here. |
-| `survey/photos.json` | A `PhotoSet` with one fixed optical camera per registered fit image. |
+| `survey/photos.json` | A `PhotoSet` with one fixed optical camera per retained fit image. |
 | `survey/survey.json` | Input hashes, registration coverage, sensor frames, alignment candidates, residuals and hashes of the frozen fit basis. |
 | `inspection/index.html` | Local point viewer with camera overlays, height cut and measurement. Pick two returns to obtain crop coordinates. |
 
@@ -311,7 +373,7 @@ It does not isolate a filesystem. Keep prior scenes and audit material outside
 the authoring environment.
 
 The first conversation invokes `/skill:real2sim`. The author inspects the
-fit images and laser returns, records observations and builds the scene.
+fit images and available measurements, records observations and builds the scene.
 dimOS freezes the result as `initial` and measures the exported USDZ. The
 second conversation invokes `/skill:real2sim-review`. The reviewer inspects
 the photographs, renders, contact geometry and unexplained regions, records
@@ -372,8 +434,8 @@ new unseen footage for the next independent evaluation.
 
 ## Model explicitly
 
-Use measurement operations on selected sets of points. Change the
-illustrative bounds to the region visible in the inspector.
+With a scan, use measurement operations on selected sets of points. Change
+the illustrative bounds to the region visible in the inspector.
 
 ```sh skip
 dimos real2sim measure survey/points.npy faces \
@@ -551,9 +613,14 @@ archive together to edit the flattened scene, then repackage it.
 fit descriptors and triangulated points. Reciprocal matches and forward
 and backward optical flow from neighboring fit images provide 2D–3D
 correspondences. The final pose must meet COLMAP's mapper support
-criteria after reprojection with positive depth. Inspect strict inliers,
-mapper support and image coverage alongside the residuals. The fit stays
-frozen. A missing pose contributes no image score.
+criteria after reprojection with positive depth. Check `rejected_references`
+and inspect each query's `reference_matches` for triangulated features,
+reciprocal SIFT matches and additional optical flow matches from adjacent
+images. When two fit views bracket the query, `adjacent_shared_tracks`
+counts landmarks they have in common. `mapper_inliers_by_source` splits
+accepted correspondences into SIFT and optical flow after deduplication.
+Compare sharpness, mapper inlier ratio and image coverage alongside the
+residuals. The fit stays frozen. A missing pose contributes no image score.
 Report successful and requested counts from `reserved/registration.json`.
 Unregistered check views stay unresolved. Review the exported file from
 a clean location, including reset, movement and the exposed surfaces.

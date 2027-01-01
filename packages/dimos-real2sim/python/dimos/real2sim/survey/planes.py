@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -254,8 +254,8 @@ def segment(points: Point, views: list[CameraView]) -> tuple[Point, Point, dict[
     return origin, axes, patches
 
 
-def sparse_tracks(folder: Path, model: Reconstruction, exclude: tuple[str, ...] = ()) -> Point:
-    """Triangulated points with three reliable observations in the selected cameras."""
+def sparse_model(folder: Path, model: Reconstruction, fit: tuple[str, ...] | None = None) -> Any:
+    """Check the full solve against its index and select references in memory only."""
     path = folder / "sparse" / str(model.model_id)
     pc = load_colmap()
     sparse = pc.Reconstruction(path)
@@ -271,12 +271,32 @@ def sparse_tracks(folder: Path, model: Reconstruction, exclude: tuple[str, ...] 
             and np.allclose(view.intrinsics, img.camera.params)
         ):
             raise ValueError(f"Different camera solution for {name}")
-    fit = {i for i, name in names.items() if name not in exclude}
+    if fit is not None:
+        if missing := set(fit) - model.views.keys():
+            raise ValueError(f"Unregistered fit cameras: {sorted(missing)}")
+        affected: set[int] = set()
+        for name in sorted(model.views.keys() - set(fit)):
+            image = sparse.find_image_with_name(name)
+            affected.update(p.point3D_id for p in image.get_observation_points2D())
+            sparse.deregister_frame(image.frame_id)
+        # COLMAP removes singleton observations. Multiple SIFT orientations
+        # in one remaining image still provide only one triangulation ray.
+        for point_id in affected:
+            if sparse.exists_point3D(point_id):
+                track = sparse.point3D(point_id).track
+                if len({e.image_id for e in track.elements}) < 2:
+                    sparse.delete_point3D(point_id)
+    return sparse
+
+
+def sparse_tracks(folder: Path, model: Reconstruction, exclude: tuple[str, ...] = ()) -> Point:
+    """Triangulated points observed by at least three distinct selected cameras."""
+    sparse = sparse_model(folder, model, tuple(name for name in model.views if name not in exclude))
     return np.array(
         [
             pt.xyz
             for pt in sparse.points3D.values()
-            if pt.error < 1.5 and sum(el.image_id in fit for el in pt.track.elements) >= 3
+            if pt.error < 1.5 and len({el.image_id for el in pt.track.elements}) >= 3
         ]
     )
 

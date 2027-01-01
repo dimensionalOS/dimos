@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from dimos.real2sim.survey.prepare import Calibration
 
 app = typer.Typer(
-    help="Align video and LiDAR, author ordinary USD, validate views and colliders, and deliver one portable USDZ. Start with guide.",
+    help="Calibrate video with landmarks, markers or LiDAR, author USD and validate views and colliders. Start with guide.",
     no_args_is_help=True,
 )
 
@@ -47,10 +47,15 @@ def _errors() -> Iterator[None]:
 
 
 @app.command()
-def guide(reviewer: bool = False) -> None:
+def guide(reviewer: bool = False, video: bool = False) -> None:
     """Print the same installed reconstruction instructions the DimOS agent uses."""
-    name = "review.txt" if reviewer else "author.txt"
-    path = resources.files("dimos.real2sim").joinpath("guides").joinpath(name)
+    if video and reviewer:
+        raise typer.BadParameter("Choose --video or --reviewer")
+    root = resources.files("dimos.real2sim")
+    if video:
+        path = root.joinpath("survey").joinpath("VIDEO.md")
+    else:
+        path = root.joinpath("guides").joinpath("review.txt" if reviewer else "author.txt")
     typer.echo(path.read_text(encoding="utf-8"), nl=False)
 
 
@@ -88,7 +93,7 @@ def prepare(
     """Align phone video or a registered capture with metric LiDAR. Writes evidence for authoring."""
     with _errors():
         survey = import_module("dimos.real2sim.survey.prepare")
-        photos = survey.prepare(
+        survey.prepare(
             video,
             lidar,
             output,
@@ -99,19 +104,45 @@ def prepare(
             revisits=revisits,
             exclude=_intervals(exclude),
         )
-        report = json.loads((output / "survey.json").read_bytes())
-        typer.echo(
-            json.dumps(
-                {
-                    "registered": len(photos.views),
-                    "extracted": report["extracted"],
-                    "alignment": report["alignment"]["method"],
-                    "track_distance_m": report["alignment"]["sparse_track_distance_m"],
-                    "survey": str(output / "survey.json"),
-                },
-                indent=2,
-            )
+        _survey_summary(output)
+
+
+@app.command(rich_help_panel="Survey and measurement")
+def prepare_video(
+    capture: Path = typer.Argument(..., file_okay=False, exists=True),
+    output: Path = typer.Argument(...),
+    anchors: Path | None = typer.Option(None, help="Horizontal marker pair used by calibrate."),
+    calibration: Path | None = typer.Option(
+        None, help="Survey plan with anchors or world axes from capture/review.json."
+    ),
+) -> None:
+    """Freeze a registered video in metres without a range scan."""
+    with _errors():
+        if (anchors is None) == (calibration is None):
+            raise ValueError("Supply either --anchors or --calibration")
+        survey = import_module("dimos.real2sim.survey.prepare")
+        plan = (
+            survey.Calibration(anchors=json.loads(anchors.read_bytes()))
+            if anchors is not None
+            else _calibration(calibration)
         )
+        survey.prepare(capture, None, output, calibration=plan)
+        _survey_summary(output)
+
+
+def _survey_summary(output: Path) -> None:
+    path = output / "survey.json"
+    report = json.loads(path.read_bytes())
+    alignment = report["alignment"]
+    summary = {key: report[key] for key in ("registered", "fit", "extracted")}
+    summary.update(alignment=alignment["method"], survey=str(path))
+    if report["lidar_sha256"] is not None:
+        summary["track_distance_m"] = alignment["sparse_track_distance_m"]
+    elif "measurement" in alignment:
+        summary["check_errors_m"] = alignment["measurement"]["check_errors_m"]
+    else:
+        summary["check_error_m"] = alignment["check_error_m"]
+    typer.echo(json.dumps(summary, indent=2))
 
 
 @app.command(rich_help_panel="Author and validate USD")
@@ -291,9 +322,25 @@ def register(
                     "selected": model.total_views,
                     "rms_px": model.rms_point_error_px,
                     "units": "relative",
+                    "fit_review": video.fit_review_summary(folder / "fit-review.json"),
                 }
             )
         )
+
+
+@app.command(rich_help_panel="Camera and recording tools")
+def review_fit(capture: Path, output: Path) -> None:
+    """Inspect an existing sparse reconstruction without rerunning registration."""
+    with _errors():
+        video = import_module("dimos.real2sim.survey.video")
+        planes = import_module("dimos.real2sim.survey.planes")
+        model = planes.cameras(capture)
+        clip = video.Clip.model_validate_json((capture / "clip.json").read_bytes())
+        scene = planes.sparse_model(capture, model)
+        report = video.fit_review(clip, scene)
+        with output.open("x") as stream:
+            json.dump(report, stream, indent=2, allow_nan=False)
+        typer.echo(json.dumps(video.fit_review_summary(output), indent=2))
 
 
 @app.command(rich_help_panel="Camera and recording tools")
@@ -302,9 +349,8 @@ def recover(
 ) -> None:
     """Retry missed views using saved features. Keep the original, rerun calibration."""
     with _errors():
-        model = import_module("dimos.real2sim.survey.video").recover(
-            capture, output, threads=threads, window=window, stride=stride
-        )
+        video = import_module("dimos.real2sim.survey.video")
+        model = video.recover(capture, output, threads=threads, window=window, stride=stride)
         typer.echo(
             json.dumps(
                 {
@@ -312,6 +358,7 @@ def recover(
                     "selected": model.total_views,
                     "rms_px": model.rms_point_error_px,
                     "units": "relative",
+                    "fit_review": video.fit_review_summary(output / "fit-review.json"),
                 }
             )
         )

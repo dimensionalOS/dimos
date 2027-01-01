@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -86,6 +86,27 @@ def test_survey_poses_are_directly_usable_by_the_author(work: Path) -> None:
     crate = author.transform(stage, "/world/crate", **objects["crate"])
     np.testing.assert_allclose(crate.GetAttribute("xformOp:translate").Get(), xyz)
     assert np.deg2rad(crate.GetAttribute("xformOp:rotateZ").Get()) == pytest.approx(0.1)
+
+
+def test_video_workspace_keeps_the_world_alignment_frozen(work: Path) -> None:
+    survey = work.parent / "survey"
+    (survey / "points.npy").unlink()
+    report = survey / "survey.json"
+    source = {
+        "photos_sha256": sha256(survey / "photos.json"),
+        "points_sha256": None,
+        "alignment": {"method": "horizontal marker"},
+    }
+    report.write_text(json.dumps(source | {"photos_sha256": "0" * 64}))
+    root = work.parent / "video"
+    with pytest.raises(ValueError, match="Camera set differs"):
+        workspace.start_workspace(survey, root)
+    report.write_text(json.dumps(source))
+    settings = workspace.start_workspace(survey, root)
+    assert settings.lidar(root) is None
+    report.write_text(json.dumps(source | {"alignment": {"method": "measured landmarks"}}))
+    with pytest.raises(ValueError, match="Survey changed"):
+        workspace.review_workspace(root, "changed")
 
 
 def test_workspace_creation_can_be_retried_after_bad_survey(work: Path) -> None:

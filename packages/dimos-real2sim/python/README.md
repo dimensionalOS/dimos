@@ -1,13 +1,15 @@
 # dimos-real2sim
 
-Align a video to metric LiDAR, build editable USD geometry and check the exported
-scene against photographs and contact probes. Use Python 3.12 on Apple Silicon
-(macOS 14 or newer) or x86-64 Linux for the complete native workflow.
+Calibrate a video with measured lengths, markers or LiDAR. Build editable USD
+geometry and check the export against photographs and contact probes.
+Use Python 3.12 on Apple Silicon (macOS 14 or newer) or x86-64 Linux for
+the complete native workflow.
 
 ```sh
 python -m pip install dimos-real2sim
 dimos real2sim --help
 dimos real2sim guide
+dimos real2sim guide --video
 dimos real2sim tools
 ```
 

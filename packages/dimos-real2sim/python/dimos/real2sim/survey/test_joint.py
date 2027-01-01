@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -233,3 +233,11 @@ def test_check_tie_measures_the_exported_camera_solution(
     assert photos.views[frames[0].image].center[0] == pytest.approx(-0.425)
     assert report["ties"]["probe"]["residual_m"] == pytest.approx(0.025)
     assert report["ties"]["p0"]["residual_m"] == pytest.approx(0, abs=1e-10)
+
+    rejected = frames[2].image
+    plan = plan.model_copy(update={"reject_views": {rejected: "incorrect camera pose"}})
+    selected, review = _align(tmp_path, model, points, plan)
+    assert set(selected.fit) == views.keys() - {rejected}
+    assert {row["view"] for row in review["arcs"][0]["observations"]} == set(selected.fit)
+    assert review["ties"]["probe"]["residual_m"] == pytest.approx(0.025)
+    assert rejected in plan.fit["p0"].pixels

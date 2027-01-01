@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -61,8 +61,12 @@ class Workspace(BaseModel):
     survey: Path
     capture: Path
     photos_sha256: str
-    points_sha256: str
+    points_sha256: str | None
+    survey_sha256: str | None = None
     views: tuple[str, ...] = Field(min_length=1)
+
+    def lidar(self, root: Path) -> Path | None:
+        return root / self.survey / "points.npy" if self.points_sha256 is not None else None
 
     @classmethod
     def load(cls, root: Path) -> Workspace:
@@ -107,11 +111,14 @@ def start_workspace(
     if views is not None:
         indices = np.linspace(0, len(selected) - 1, min(views, len(selected)), dtype=int)
         selected = tuple(selected[i] for i in indices)
+    report = survey / "survey.json"
+    points = survey / "points.npy"
     settings = Workspace(
         survey=Path(os.path.relpath(survey, root)),
         capture=Path(os.path.relpath(capture, root)),
         photos_sha256=sha256(calibration),
-        points_sha256=sha256(survey / "points.npy"),
+        points_sha256=sha256(points) if points.is_file() else None,
+        survey_sha256=sha256(report) if report.is_file() else None,
         views=selected,
     )
     if root.exists():
@@ -122,9 +129,13 @@ def start_workspace(
         for folder in ("tools", "probes", "reviews"):
             (staging / folder).mkdir()
         _starter(staging / "cameras.usda", photos)
-        report = survey / "survey.json"
-        if report.exists():
-            objects = json.loads(report.read_bytes())["alignment"].get("objects", {})
+        if report.is_file():
+            record = json.loads(report.read_bytes())
+            if "photos_sha256" in record and settings.photos_sha256 != record["photos_sha256"]:
+                raise ValueError("Camera set differs from the prepared survey")
+            if "points_sha256" in record and settings.points_sha256 != record["points_sha256"]:
+                raise ValueError("LiDAR returns differ from the prepared survey")
+            objects = record["alignment"].get("objects", {})
             if objects:
                 _save(
                     staging / "object_poses.json",
@@ -139,9 +150,14 @@ def start_workspace(
 def _survey(root: Path, settings: Workspace) -> PhotoSet:
     survey = root / settings.survey
     calibration = survey / "photos.json"
+    lidar = settings.lidar(root)
     if (
         sha256(calibration) != settings.photos_sha256
-        or sha256(survey / "points.npy") != settings.points_sha256
+        or (lidar is not None and sha256(lidar) != settings.points_sha256)
+        or (
+            settings.survey_sha256 is not None
+            and sha256(survey / "survey.json") != settings.survey_sha256
+        )
     ):
         raise ValueError("Survey changed. Create a workspace for the new measurements.")
     data = PhotoSet.load(root / settings.capture, calibration)
@@ -199,6 +215,7 @@ def _probes(folder: Path, archive: Path) -> dict[str, Any]:
 def _basis(settings: Workspace, folder: Path) -> dict[str, Any]:
     return dict(
         photos=settings.photos_sha256,
+        survey=settings.survey_sha256,
         points=settings.points_sha256,
         views=list(settings.views),
         probes={p.name: sha256(p) for p in sorted((folder / "probes").glob("*.json"))},
@@ -286,7 +303,7 @@ def review_workspace(root: Path, name: str, *, parent: str | None = None) -> dic
             folder / "photos.json",
             archive,
             folder / "fit",
-            lidar=root / settings.survey / "points.npy",
+            lidar=settings.lidar(root),
             supports=folder / "supports.json",
         )
         measured = coverage(inventory, set(scores["geometry_paths"]), scores)
@@ -342,7 +359,7 @@ def audit_workspace(root: Path, name: str, video: Path, output: Path) -> dict[st
             archive,
             output / "check",
             check=True,
-            lidar=survey / "points.npy",
+            lidar=settings.lidar(root),
             supports=folder / "supports.json",
         )
         result["mean_rgb_mae"] = checks["mean_rgb_mae"]

@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -196,18 +196,26 @@ def inspect_survey(
     max_points: int = 750000,
     views: int = 8,
 ) -> dict[str, Any]:
-    """Write an offline range viewer. Limits affect only this display copy."""
+    """Show LiDAR returns or the landmarks triangulated from the fit photographs."""
     import cv2
 
     record = json.loads((survey / "survey.json").read_bytes())
-    for name in ("photos", "points"):
-        file = survey / ("points.npy" if name == "points" else "photos.json")
-        if sha256(file) != record[name + "_sha256"]:
-            raise ValueError(f"{file.name} differs from the prepared survey")
-    photos = PhotoSet.model_validate_json((survey / "photos.json").read_bytes())
+    calibration = survey / "photos.json"
+    if sha256(calibration) != record["photos_sha256"]:
+        raise ValueError("photos.json differs from the prepared survey")
+    photos = PhotoSet.model_validate_json(calibration.read_bytes())
     source = capture or survey / "capture"
     frames = photos.frames(source)
-    cloud = np.load(survey / "points.npy", mmap_mode="r", allow_pickle=False)
+    if record["points_sha256"] is not None:
+        points = survey / "points.npy"
+        if sha256(points) != record["points_sha256"]:
+            raise ValueError("points.npy differs from the prepared survey")
+        cloud = np.load(points, mmap_mode="r", allow_pickle=False)
+    elif photos.frame is not None:
+        corners = [marker.corners_m for marker in photos.frame.markers.values()]
+        cloud = np.asarray(corners, dtype=np.float32).reshape(-1, 3)
+    else:
+        cloud = np.asarray(list(record["alignment"]["landmarks_m"].values()), dtype=np.float32)
     xyz = _display_points(cloud, max_points)
     colors = np.zeros((len(xyz), 4), np.uint8)
     best = np.full(len(xyz), np.inf, np.float32)
@@ -225,6 +233,7 @@ def inspect_survey(
     shapes = contact_lines(scene) if scene else {}
     summary = {
         "survey_sha256": sha256(survey / "survey.json"),
+        "point_source": "lidar" if record["points_sha256"] is not None else "triangulation",
         "scene_revision": shapes.get("scene_revision"),
         "total": len(cloud),
         "displayed": len(xyz),

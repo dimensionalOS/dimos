@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Bring the two visits into one metric survey. Keep USD authoring independent."""
+"""Bring the video and any range measurements into one metric survey."""
 
 from __future__ import annotations
 
@@ -28,20 +28,22 @@ from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 from dimos.real2sim.survey.alignment import Alignment, fit_alignment, propose_alignment
-from dimos.real2sim.survey.calibration import Anchors, MetricFrame, PhotoSet, calibrate
+from dimos.real2sim.survey.calibration import Anchors, MetricFrame, PhotoSet, calibrate_frame
 from dimos.real2sim.survey.joint import SupportedObject, adjust, observe_tags
 from dimos.real2sim.survey.landmarks import (
     CameraView,
+    MetricSurvey,
     Name,
     Pixel,
     Point,
     Reconstruction,
     Vec3,
     _project,
+    measure,
     triangulate,
 )
-from dimos.real2sim.survey.lidar import Rig, read_lidar
-from dimos.real2sim.survey.planes import cameras, sparse_tracks
+from dimos.real2sim.survey.lidar import Returns, Rig, read_lidar
+from dimos.real2sim.survey.planes import cameras, sparse_model, sparse_tracks
 from dimos.real2sim.survey.registration import CameraIntrinsics
 from dimos.real2sim.survey.stereo import stereo_samples
 from dimos.real2sim.survey.video import Clip, extract_views, reconstruct, sha256
@@ -125,12 +127,42 @@ def arc_camera(view: CameraView, index: int, arcs: list[dict[str, Any]]) -> Came
     return view
 
 
+class WorldFrame(BaseModel):
+    """Three level landmarks in review.json define the origin, +X ray and +Y half-plane."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    origin: Name
+    x: Name
+    xy: Name
+
+    def alignment(self, survey: MetricSurvey) -> Alignment:
+        names = (self.origin, self.x, self.xy)
+        if missing := set(names) - survey.landmarks.keys():
+            raise ValueError(f"Missing world frame landmarks: {sorted(missing)}")
+        origin, along, across = (np.array(survey.landmarks[name].position_m) for name in names)
+        forward = along - origin
+        if np.linalg.matrix_rank([forward, across - origin]) < 2:
+            raise ValueError("Use three non-collinear landmarks in a horizontal plane")
+        forward /= np.linalg.norm(forward)
+        up = np.cross(forward, across - origin)
+        up /= np.linalg.norm(up)
+        rotation = Rotation.from_matrix(np.stack((forward, np.cross(up, forward), up)))
+        # The origin is already in metres. Only the raw SfM coordinates need scaling.
+        return Alignment(
+            rotation_xyzw=rotation.as_quat().tolist(),
+            translation_m=(-rotation.apply(origin)).tolist(),
+            scale=survey.metres_per_unit,
+        )
+
+
 class Calibration(BaseModel):
-    """Optional independent evidence. Use fit ties, a surveyed tag pose, or level matching."""
+    """Record which cameras and measurements define the metric survey."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     intrinsics: CameraIntrinsics | None = None
+    reject_views: dict[str, str] = Field(default_factory=dict)
     anchors: Anchors | None = None
+    world: WorldFrame | None = None
     lidar_from_tag: Alignment | None = None
     fit: dict[Name, Tie] = Field(default_factory=dict)
     check: dict[Name, Tie] = Field(default_factory=dict)
@@ -145,6 +177,23 @@ class Calibration(BaseModel):
         if self.intrinsics and self.intrinsics != lens:
             raise ValueError("Different intrinsics require registering the original video again")
         return self.model_copy(update={"intrinsics": lens})
+
+    def selected_observations(self) -> Calibration:
+        """Remove measurements from rejected views before fitting ties, arcs and object tracks."""
+        if not self.reject_views:
+            return self
+        plan = self.model_dump()
+        groups = [
+            plan["fit"],
+            plan["check"],
+            *(arc["fit"] for arc in plan["arcs"]),
+            *(obj["tracks"] for obj in plan["objects"].values()),
+        ]
+        for group in groups:
+            for track in group.values():
+                for name in self.reject_views:
+                    track["pixels"].pop(name, None)
+        return Calibration.model_validate(plan)
 
 
 def _metric_frame(frame: MetricFrame, transform: Alignment) -> MetricFrame:
@@ -172,9 +221,81 @@ def _metric_frame(frame: MetricFrame, transform: Alignment) -> MetricFrame:
     )
 
 
+def _phone(
+    capture: Path, plan: Calibration, frame: MetricFrame | None
+) -> tuple[Alignment, dict[str, Any]]:
+    if (
+        plan.lidar_from_tag
+        or plan.fit
+        or plan.check
+        or plan.arcs
+        or plan.objects
+        or plan.rig
+        or plan.map_stream
+    ):
+        raise ValueError("Scan registration requires a LiDAR input")
+    if (frame is None) == (plan.world is None):
+        raise ValueError("Choose either horizontal marker anchors or a reviewed world frame")
+    if frame is not None:
+        transform = frame.alignment()
+        report: dict[str, Any] = {
+            "method": "horizontal marker",
+            "check_error_m": frame.check_error_m,
+        }
+    else:
+        assert plan.world is not None
+        survey = measure(capture, exclude=tuple(plan.reject_views))
+        transform = plan.world.alignment(survey)
+        report = {
+            "method": "measured landmarks",
+            "measurement": survey.model_dump(),
+            "landmarks_m": {
+                name: (transform.rotation.apply(mark.position_m) + transform.translation_m).tolist()
+                for name, mark in survey.landmarks.items()
+            },
+        }
+    report["world_from_sfm"] = transform.model_dump()
+    return transform, report
+
+
 def _align(
-    capture: Path, model: Reconstruction, points: np.ndarray, plan: Calibration
+    capture: Path, raw: Reconstruction, points: Returns | None, plan: Calibration
 ) -> tuple[PhotoSet, dict[str, Any]]:
+    if unknown := plan.reject_views.keys() - raw.views.keys():
+        raise ValueError(f"Rejected views must be registered fit cameras: {sorted(unknown)}")
+    views = {name: view for name, view in raw.views.items() if name not in plan.reject_views}
+    model = raw.model_copy(update={"views": views})
+    frame = calibrate_frame(capture, model, plan.anchors) if plan.anchors else None
+    if points is None:
+        transform, report = _phone(capture, plan, frame)
+        # The reserved views will be localized against this same sparse map.
+        sparse_model(capture, raw)
+        views = {name: transform.camera(view) for name, view in model.views.items()}
+    else:
+        if plan.world is not None:
+            raise ValueError("The LiDAR map already supplies the world frame")
+        tracks = sparse_tracks(capture, raw, tuple(plan.reject_views))
+        frame, views, report = _align_scan(
+            capture, model, points, plan.selected_observations(), frame, tracks
+        )
+    return PhotoSet(
+        frame=frame,
+        clip_sha256=model.clip_sha256,
+        camera_sha256=sha256(capture / "cameras.json"),
+        views=views,
+        fit=tuple(sorted(views)),
+        check=(),
+    ), report
+
+
+def _align_scan(
+    capture: Path,
+    model: Reconstruction,
+    points: Returns,
+    plan: Calibration,
+    frame: MetricFrame | None,
+    tracks: Point,
+) -> tuple[MetricFrame | None, dict[str, CameraView], dict[str, Any]]:
     if plan.objects and not (plan.fit or plan.arcs):
         raise ValueError("Joint alignment requires surveyed fit ties or camera arcs")
     if plan.fit.keys() & plan.check.keys() or any(
@@ -188,11 +309,9 @@ def _align(
     ):
         raise ValueError("Repeated LiDAR position in fit or check")
     tracked = {k: triangulate(model, t.pixels) for k, t in plan.fit.items()}
-    frame = calibrate(capture, plan.anchors).frame if plan.anchors else None
     scale = frame.scale if frame else None
     alternatives: list[dict[str, Any]] = []
     pairs: dict[str, str] = {}
-    tracks = sparse_tracks(capture, model)
     if plan.lidar_from_tag is not None:
         tag = plan.lidar_from_tag
         if frame is None or tag.scale != 1.0 or plan.fit:
@@ -275,14 +394,7 @@ def _align(
             "max_reprojection_px": estimate.max_reprojection_px,
             "leave_one_out_m": estimate.leave_one_out * (transform.scale if fit else 1.0),
         }
-    return PhotoSet(
-        frame=_metric_frame(frame, transform) if frame else None,
-        clip_sha256=model.clip_sha256,
-        camera_sha256=sha256(capture / "cameras.json"),
-        views=views,
-        fit=tuple(sorted(views)),
-        check=(),
-    ), report
+    return _metric_frame(frame, transform) if frame else None, views, report
 
 
 def basis_hashes(capture: Path, model_id: int) -> dict[str, str]:
@@ -293,7 +405,7 @@ def basis_hashes(capture: Path, model_id: int) -> dict[str, str]:
 
 def prepare(
     video: Path,
-    lidar: Path,
+    lidar: Path | None,
     output: Path,
     *,
     calibration: Calibration | None = None,
@@ -305,8 +417,7 @@ def prepare(
 ) -> PhotoSet:
     """Recover cameras, or reuse a registered folder to revise just the alignment.
 
-    Write metric cameras, unmeshed returns and a reproducible alignment report.
-    The LiDAR frame supplies metres and Z up. No task or controller enters the fit.
+    The scan, a horizontal marker or a measured landmark review supplies metres and Z up.
     """
     plan = calibration or Calibration()
     output.mkdir(parents=True, exist_ok=False)
@@ -322,22 +433,26 @@ def prepare(
             video, capture, hz=hz, max_size=max_size, exclude=exclude, intrinsics=plan.intrinsics
         )
         model = reconstruct(capture, threads=threads, revisits=revisits)
-    points, info = read_lidar(lidar, rig=plan.rig, stream=plan.map_stream)
+    points = info = None
+    if lidar is not None:
+        points, info = read_lidar(lidar, rig=plan.rig, stream=plan.map_stream)
     photos, alignment = _align(capture, model, points, plan)
-    np.save(output / "points.npy", points)
+    if points is not None:
+        np.save(output / "points.npy", points)
     (output / "photos.json").write_text(photos.model_dump_json(indent=2) + "\n")
     report: dict[str, Any] = {
         "video_sha256": model.video_sha256,
-        "lidar_sha256": sha256(lidar),
+        "lidar_sha256": sha256(lidar) if lidar is not None else None,
         "camera_sha256": photos.camera_sha256,
         "basis_sha256": basis_hashes(capture, model.model_id),
         "calibration": plan.model_dump(),
         "recording": info,
         "alignment": alignment,
-        "registered": len(photos.views),
+        "registered": len(model.views),
+        "fit": len(photos.views),
         "extracted": model.total_views,
         "rms_px": model.rms_point_error_px,
-        "points_sha256": sha256(output / "points.npy"),
+        "points_sha256": sha256(output / "points.npy") if points is not None else None,
         "photos_sha256": sha256(output / "photos.json"),
     }
     (output / "survey.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")

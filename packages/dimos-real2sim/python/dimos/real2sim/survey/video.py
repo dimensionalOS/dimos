@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -25,13 +25,15 @@ from contextlib import closing
 from fractions import Fraction
 import hashlib
 import importlib
+from itertools import pairwise
+import json
 import os
 from pathlib import Path
 import shutil
 import sqlite3
 import sys
 from types import ModuleType
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -420,8 +422,106 @@ def _solve(folder: Path, clip: Clip, threads: int, retry: bool) -> Reconstructio
         else None,
     )
     (folder / "cameras.json").write_text(solution.model_dump_json(indent=2))
+    (folder / "fit-review.json").write_text(
+        json.dumps(fit_review(clip, scene), allow_nan=False, indent=2) + "\n"
+    )
     solution.check()
     return solution
+
+
+def fit_review(clip: Clip, scene: Any) -> dict[str, Any]:
+    """Show motion and sparse support in the selected component before choosing references.
+
+    Distances are in SfM units. Count each triangulated point once per view even
+    if multiple features in that view belong to the same track.
+    """
+    ids = {scene.image(i).name: i for i in scene.reg_image_ids()}
+    frames = [f for f in clip.frames if f.image in ids]
+    order = {ids[f.image]: i for i, f in enumerate(frames)}
+    tracks: list[set[int]] = [set() for _ in frames]
+    peers: list[set[int]] = [set() for _ in frames]
+    points = np.empty((scene.num_points3D(), 4))
+    for j, point in enumerate(scene.points3D.values()):
+        points[j] = (*point.xyz, point.error)
+        observers = {order[e.image_id] for e in point.track.elements}
+        for i in observers:
+            tracks[i].add(j)
+            peers[i].update(observers)
+
+    views: dict[str, dict[str, Any]] = {}
+    for i, frame in enumerate(frames):
+        image = scene.image(ids[frame.image])
+        earlier = sum(p < i for p in peers[i])
+        later = sum(p > i for p in peers[i])
+        row = views[frame.image] = dict(
+            frame_index=frame.frame_index,
+            timestamp_s=frame.timestamp_s,
+            sharpness=frame.sharpness,
+            tracks=len(tracks[i]),
+            peer_views=earlier + later,
+            earlier_peers=earlier,
+            later_peers=later,
+        )
+        if tracks[i]:
+            visible = points[list(tracks[i])]
+            z = image.cam_from_world().matrix()[2]
+            row["median_optical_z"] = float(np.median(visible[:, :3] @ z[:3] + z[3]))
+            row["median_point_error_px"] = float(np.median(visible[:, 3]))
+
+    steps = []
+    for i, (a, b) in enumerate(pairwise(frames)):
+        dt = b.timestamp_s - a.timestamp_s
+        start = scene.image(ids[a.image]).projection_center()
+        end = scene.image(ids[b.image]).projection_center()
+        step = float(np.linalg.norm(end - start))
+        steps.append(
+            dict(
+                from_image=a.image,
+                to_image=b.image,
+                step=step,
+                dt_s=dt,
+                speed=step / dt,
+                shared_tracks=len(tracks[i] & tracks[i + 1]),
+            )
+        )
+    return _rank_fit(views, steps, [f.image for f in clip.frames if f.image not in ids])
+
+
+def _rank_fit(
+    views: dict[str, dict[str, Any]], steps: list[dict[str, Any]], unregistered: list[str]
+) -> dict[str, Any]:
+    """Rank measured excursions without applying a scene-specific rejection threshold."""
+    depths = {k: v["median_optical_z"] for k, v in views.items() if "median_optical_z" in v}
+    median = float(np.median(list(depths.values()))) if depths else None
+    if median:
+        for name, depth in depths.items():
+            views[name]["depth_ratio"] = depth / median
+    return dict(
+        selected=len(views) + len(unregistered),
+        registered=len(views),
+        unregistered=unregistered,
+        units="relative",
+        median_optical_z=median,
+        by_depth=sorted(depths, key=depths.__getitem__, reverse=True),
+        by_speed=sorted(steps, key=lambda s: s["speed"], reverse=True),
+        views=views,
+    )
+
+
+def fit_review_summary(path: Path) -> dict[str, Any]:
+    """Highlight extrema and gaps in track support without excluding any cameras."""
+    review = json.loads(path.read_bytes())
+    steps = review["by_speed"]
+    deepest = review["by_depth"][0]
+    return dict(
+        report=str(path),
+        largest_step=max(steps, key=lambda s: s["step"]),
+        fastest_step=steps[0],
+        deepest=dict(image=deepest, depth_ratio=review["views"][deepest]["depth_ratio"]),
+        no_shared_tracks=[
+            [s["from_image"], s["to_image"]] for s in steps if not s["shared_tracks"]
+        ],
+    )
 
 
 def _label(tile: NDArray[np.uint8], text: str, origin: tuple[int, int], size: float = 0.36) -> None:
@@ -503,6 +603,7 @@ def marker_review(
     references: tuple[MetricLength, ...],
     checks: tuple[MetricLength, ...],
     check_views: Sequence[str],
+    family: str = "DICT_4X4_50",
 ) -> Review:
     """Draft the normal landmark review for a walkaround with labelled ArUco centres.
 
@@ -511,17 +612,18 @@ def marker_review(
     """
     import cv2
 
+    detector = create_aruco_detector(family)
+    count = len(detector.getDictionary().bytesList)
     if len(set(labels.values())) != len(labels) or any(
-        type(i) is not int or not 0 <= i < 50 for i in labels
+        type(i) is not int or not 0 <= i < count for i in labels
     ):
-        raise ValueError("Use distinct landmark names and integer DICT_4X4_50 IDs")
+        raise ValueError(f"Use distinct landmark names and integer {family} IDs")
     if not checks:
         raise ValueError("Provide at least one independent check length")
     digest = sha256(folder / "cameras.json")
     model, indexed = _review_frames(folder, list(check_views), set())
     if model.views.keys() - indexed.keys():
         raise ValueError("Unrecognized frame in camera solution")
-    detector = create_aruco_detector("DICT_4X4_50")
     params = detector.getDetectorParameters()
     params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
     detector.setDetectorParameters(params)

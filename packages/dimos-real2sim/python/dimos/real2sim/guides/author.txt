@@ -14,7 +14,7 @@ skip straight to its review. Keep private recordings and their derivatives local
 
 You are the first author. Work locally in this workspace. Read brief.txt if present.
 The prepared survey replaces the registration instructions below. Resolve survey and
-capture relative to this directory. Use only its fit views, metric points and task
+capture relative to this directory. Use only its fit views, measurements and task
 brief. Never examine excluded frames or prior scenes. The separate cameras.usda stage
 contains the rectified camera poses for inspection. Keep it out of the delivered model.
 
@@ -56,43 +56,54 @@ and the individual residuals in survey.json before attributing errors to a mesh.
    parallax works best. For a closed DimOS recording, start with
    `dimos real2sim inspect-walk walk.mcap`. Establish the map frame or the
    actual scan-to-odometry transform and time convention.
-3. Run `dimos real2sim prepare walk.mp4 lidar.npy survey --exclude reserved.json`.
-   The default preserves the upright resolution. Supply `--calibration rig.json`
-   for known camera intrinsics, a sensor rig, anchors or static correspondences.
-   Get the schema with `Calibration.model_json_schema()` from
-   `dimos.real2sim.survey.prepare`. Points are XYZ in a metre-scale Z-up
-   frame. Coordinates in fit images use half-integer pixel centres.
-4. Read `survey/survey.json` for missing frames, alignment alternatives and
-   track distances. Run `dimos real2sim inspect survey evidence`. Look through
-   the original fit views with the return overlay. Inspect widely separated
+3. Run `dimos real2sim register walk.mp4 fit --exclude reserved.json --max-size 0`.
+   Supply `--calibration rig.json` for known optics. Inspect `fit/fit-review.json`
+   against the images before selecting references. Use elapsed time, jumps,
+   track support and optical depth together. Record any confirmed bad poses in
+   `reject_views` in the calibration JSON, keyed by fit filename with a reason.
+   For a saved capture use `dimos real2sim review-fit fit fit-review.json`.
+   Keep the original fit and report selected, registered and retained counts.
+4. Choose the source of metric scale and Z up.
+   - Without LiDAR use `dimos real2sim prepare-video fit survey --calibration site.json`.
+     For level printed markers provide `anchors` with family, reference, width_m,
+     verify and verify_width_m. Inspect alignment.check_error_m. For unmarked
+     footage put the observed corners and a measured length in fit/review.json
+     (dimos.real2sim.survey.landmarks.Review). Use at least three separated views
+     per corner with half-integer pixel centres. In site.json set `world` to three
+     level landmarks, for example `{"origin":"left","x":"right","xy":"back"}`.
+     Hold back another known length to check scale. Run
+     `dimos real2sim guide --video` for a complete example.
+   - With LiDAR use `dimos real2sim prepare fit lidar.npy survey`. Supply
+     `--calibration rig.json` for a rig, anchors, exclusions or static ties.
+   Inspect `survey/survey.json` and run `dimos real2sim inspect survey evidence
+   --capture fit`. Review the overlay and any scan residuals. Inspect widely separated
    structures, orientation, occlusion and competing yaw solutions. A close
    nearest surface by itself does not establish alignment.
 5. When the video and scan share few horizontal surfaces, or the proposal
-   is ambiguous, run `dimos real2sim ties survey/capture lidar.npy landmarks`.
+   is ambiguous, run `dimos real2sim ties fit lidar.npy landmarks`.
    Use `landmarks/index.html` or supply the same `Calibration` in Python.
    Pick three or more non-collinear fixed points, each with a measured
    return and marks in at least three separated fit images. Assign separate
    points to `check`. With raw streams supply the same rig to `ties`.
-   Reuse `survey/capture` as the first argument of `prepare` with the exported
+   Reuse `fit` as the first argument of `prepare` with the exported
    `--calibration calibration.json` and a fresh destination. Review each
-   residual. If needed, obtain a capture first with `register --max-size 0`.
-   Use `recover` for missing cameras. Re-register for a changed lens.
+   residual. Use `recover` for missing cameras. Re-register for a changed lens.
    If a close camera pass drifts, use a Calibration `arcs` entry (inclusive first
    and last frame indices, plus fit ties within that interval). Check the shared
    correction against fixed landmarks. Never fit a camera to an authored render.
-6. Measure independent tags with `dimos real2sim markers survey/capture
+6. Measure independent tags with `dimos real2sim markers fit
    survey/photos.json tags.json --family DICT_4X4_50 --id 4 --id 9`, substituting
    actual IDs and family. Retain every side and rejected observation. A length
    used to set scale cannot check that scale.
 
-For a new project start with `dimos real2sim workspace survey work --views 8`.
+For a new project start with `dimos real2sim workspace survey work --capture fit --views 8`.
 Choose the fit panel to suit available time and disk. Enter work and follow the
 workspace instructions above. For an existing authored model you can use the tools directly.
 
 ## Write the model
 
 Use ordinary Python and OpenUSD or compatible authored assets. Keep the
-scene program with its inputs. `dimos real2sim measure survey/points.npy
+scene program with its inputs. For a scan, `dimos real2sim measure survey/points.npy
 faces --low X Y Z --high X Y Z --normal 0 0 1` ranks parallel surfaces.
 `plane`, `footprint` and `arc` measure a selected patch, plan outline and
 round profile. Use `clusters --resolution-m RADIUS` on a crop above a
@@ -111,13 +122,13 @@ across a real opening. Write a new revision for each significant edit.
 ## Diagnose and repair
 
 ```sh
-dimos real2sim compare survey/capture survey/photos.json scene.usda pass01 \
-  --lidar survey/points.npy --supports supports.json
-dimos real2sim inspect survey shapes --scene scene.usda
+dimos real2sim compare fit survey/photos.json scene.usda pass01 --supports supports.json
+dimos real2sim inspect survey shapes --capture fit --scene scene.usda
 dimos real2sim probe scene.usda passage.json probe01.json
 ```
 
-- In `supports.json` map each task prim to its support prim. Read
+- Add `--lidar survey/points.npy` to both compare commands when a scan exists.
+  In `supports.json` map each task prim to its support prim. Read
   `pass01/scores.json`. Inspect both `objects` and `unexplained`. The latter
   finds missing surfaces, including objects with no authored prim. Use
   `proposals` for complementary views. Click the full-size image for the
@@ -145,14 +156,15 @@ dimos real2sim probe scene.usda passage.json probe01.json
 ```sh
 dimos real2sim pack scene.usda room.usdz
 dimos real2sim probe room.usdz passage.json release.json
-dimos real2sim check-views walk.mp4 survey reserved
+dimos real2sim check-views walk.mp4 survey reserved --capture fit
 dimos real2sim compare reserved/capture reserved/photos.json room.usdz review \
-  --check --lidar survey/points.npy --supports supports.json
+  --check --supports supports.json
 ```
 
 Use `pack --physics measured.usda` to compose an optional stronger USD layer.
 Check the returned effective properties. Keep every missed reserved view
-in the result. Inspect the exported package after moving it, including
+in the result. Read registration.json for excluded references, sharpness,
+per-reference matches and mapper support. Inspect the package after moving it, including
 normal Sim2 camera output, contact and reset. Link each finding to the same
 `scene_revision`. Report what is measured, inferred, failed or unknown.
 If you edit after inspecting reserved data, obtain a fresh independent check.

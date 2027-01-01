@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -30,7 +30,7 @@ from numpy.typing import NDArray
 from dimos.real2sim.survey.alignment import Alignment
 from dimos.real2sim.survey.calibration import PhotoSet
 from dimos.real2sim.survey.landmarks import CameraView, Pixel, Point
-from dimos.real2sim.survey.planes import cameras
+from dimos.real2sim.survey.planes import cameras, sparse_model
 from dimos.real2sim.survey.prepare import arc_camera, basis_hashes
 from dimos.real2sim.survey.video import Clip, extract_views, load_colmap, sha256, thumbnail
 
@@ -84,7 +84,9 @@ def _track(reference: Any, image: Path, query: NDArray[np.uint8]) -> dict[int, P
     return {points[i].point3D_id: (pixels[i, 0], pixels[i, 1]) for i in np.flatnonzero(valid)}
 
 
-def _pose(pc: Any, camera: Any, xy: Point, xyz: Point) -> tuple[CameraView | None, dict[str, Any]]:
+def _pose(
+    pc: Any, camera: Any, xy: Point, xyz: Point, *, descriptors_matched: int | None = None
+) -> tuple[CameraView | None, dict[str, Any]]:
     """Fit the query alone and verify the refined pose against the frozen map."""
     import cv2
 
@@ -92,6 +94,10 @@ def _pose(pc: Any, camera: Any, xy: Point, xyz: Point) -> tuple[CameraView | Non
     options.ransac.max_error = _REPROJECTION_PX
     options.ransac.random_seed = 218
     report: dict[str, Any] = {"matches": len(xy), "status": "unregistered"}
+    if descriptors_matched is not None:
+        report.update(
+            descriptors_matched=descriptors_matched, tracked=len(xy) - descriptors_matched
+        )
     if len(xy) < 3:
         return None, dict(report, reason="Too few correspondences for PnP")
     estimate = pc.estimate_and_refine_absolute_pose(xy, xyz, camera, options)
@@ -112,8 +118,15 @@ def _pose(pc: Any, camera: Any, xy: Point, xyz: Point) -> tuple[CameraView | Non
         inliers=int(inliers.sum()),
         inlier_limit_px=options.ransac.max_error,
         mapper_inliers=int(support.sum()),
+        mapper_inlier_ratio=float(support.mean()),
         mapper_limit_px=mapper.abs_pose_max_error,
     )
+    if descriptors_matched is not None:
+        # Correspondences stay in insertion order: unique SIFT matches, then flow.
+        report["mapper_inliers_by_source"] = {
+            "sift": int(support[:descriptors_matched].sum()),
+            "flow": int(support[descriptors_matched:].sum()),
+        }
     if (
         support.sum() < mapper.abs_pose_min_num_inliers
         or support.mean() < mapper.abs_pose_min_inlier_ratio
@@ -121,6 +134,7 @@ def _pose(pc: Any, camera: Any, xy: Point, xyz: Point) -> tuple[CameraView | Non
         return None, dict(
             report,
             reason=(
+                f"{support.sum()}/{len(xy)} ({support.mean():.1%}) supported. "
                 f"COLMAP requires at least {mapper.abs_pose_min_num_inliers} inliers "
                 f"and {mapper.abs_pose_min_inlier_ratio:.0%} support within {mapper.abs_pose_max_error:g} px"
             ),
@@ -161,6 +175,7 @@ def _localize(
     )
     votes: Counter[tuple[int, int]] = Counter()
     sources: dict[int, list[tuple[int, float, float]]] = defaultdict(list)
+    evidence: dict[str, dict[str, int]] = {}
     ratio = pc.SiftMatchingOptions().max_ratio
     # A query feature and a triangulated feature must both prefer each other.
     for reference in references:
@@ -169,6 +184,7 @@ def _localize(
             if point.has_point3D():
                 tracked.append((i, point.point3D_id))
                 sources[point.point3D_id].append((reference.image_id, *point.xy))
+        evidence[reference.name] = {"triangulated_features": len(tracked), "mutual_sift": 0}
         if len(tracked) < 2 or len(keypoints) < 2:
             continue
         features = _descriptors(database, reference.image_id)[[i for i, _ in tracked]]
@@ -183,6 +199,7 @@ def _localize(
                 and reverse.get(best.trainIdx) == best.queryIdx
             ):
                 votes[best.queryIdx, tracked[best.trainIdx][1]] += 1
+                evidence[reference.name]["mutual_sift"] += 1
 
     # SIFT and flow can disagree by a fraction of a query pixel. Count each
     # source pixel once even if its orientations have distinct landmark IDs.
@@ -206,16 +223,24 @@ def _localize(
     descriptors_matched = len(pixels)
     query = np.asarray(cv2.imread(str(image), cv2.IMREAD_REDUCED_GRAYSCALE_4), dtype=np.uint8)
     for reference in adjacent:
+        before = len(pixels)
         for landmark, pixel in _track(reference, fit_images / reference.name, query).items():
             add(landmark, pixel)
+        evidence[reference.name]["flow_added"] = len(pixels) - before
     xy = np.array(list(pixels.values()))
     xyz = np.array([model.point3D(k).xyz for k in pixels])
-    view, report = _pose(pc, references[0].camera, xy, xyz)
+    view, report = _pose(pc, references[0].camera, xy, xyz, descriptors_matched=descriptors_matched)
     report.update(
         references=[r.name for r in references],
         adjacent=[r.name for r in adjacent],
-        tracked=len(pixels) - descriptors_matched,
+        reference_matches=evidence,
     )
+    if len(adjacent) == 2:
+        bracket = {r.image_id for r in adjacent}
+        report["adjacent_shared_tracks"] = sum(
+            bracket <= {image_id for image_id, _, _ in observations}
+            for observations in sources.values()
+        )
     return view, report
 
 
@@ -230,7 +255,7 @@ def check_views(
     """Localize the previously excluded intervals. Return every failure alongside the poses.
 
     Each query uses fit images only. The known lens, 3D tracks, fit poses and
-    LiDAR similarity are fixed. Keep this output out of further authoring.
+    metric similarity are fixed. Keep this output out of further authoring.
     """
     import cv2
 
@@ -238,7 +263,12 @@ def check_views(
     fit = Clip.model_validate_json((folder / "clip.json").read_bytes())
     if not fit.excluded:
         raise ValueError("No reserved intervals. Supply --exclude before registering the video.")
-    source = json.loads((survey / "survey.json").read_bytes())
+    manifest = survey / "survey.json"
+    if not manifest.is_file():
+        raise ValueError("Expected survey.json from prepare or prepare-video")
+    source = json.loads(manifest.read_bytes())
+    if "photos_sha256" not in source:
+        raise ValueError("Use prepare-video to turn landmark measurements into a frozen survey")
     photos = PhotoSet.load(folder, survey / "photos.json")
     photos.frames(folder)
     reconstruction = cameras(folder)
@@ -247,7 +277,9 @@ def check_views(
         or basis_hashes(folder, reconstruction.model_id) != source["basis_sha256"]
     ):
         raise ValueError("Frozen camera fit or triangulation changed")
-    transform = Alignment.model_validate(source["alignment"]["lidar_from_sfm"])
+    alignment = source["alignment"]
+    key = "world_from_sfm" if "world_from_sfm" in alignment else "lidar_from_sfm"
+    transform = Alignment.model_validate(alignment[key])
     output.mkdir(parents=True, exist_ok=False)
     target = output / "capture"
     reserved = extract_views(
@@ -264,7 +296,8 @@ def check_views(
         raise ValueError("A reserved frame repeats a fit image")
 
     pc = load_colmap()
-    model = pc.Reconstruction(folder / "sparse" / str(reconstruction.model_id))
+    model = sparse_model(folder, reconstruction, photos.fit)
+    rejected = reconstruction.views.keys() - set(photos.fit)
     times = {f.image: f.timestamp_s for f in fit.frames}
     registered = sorted(
         (model.image(i) for i in model.reg_image_ids()), key=lambda im: times[im.name]
@@ -292,9 +325,10 @@ def check_views(
                 extractor,
                 matcher,
             )
+            results[frame.image]["sharpness"] = frame.sharpness
             if view is not None:
                 checks[frame.image] = arc_camera(
-                    transform.camera(view), frame.frame_index, source["alignment"].get("arcs", [])
+                    transform.camera(view), frame.frame_index, alignment.get("arcs", [])
                 )
 
     # A review folder also contains the fit views for stereo comparisons.
@@ -318,8 +352,10 @@ def check_views(
     )
     (output / "photos.json").write_text(reviewed.model_dump_json(indent=2) + "\n")
     report = dict(
-        survey_sha256=sha256(survey / "survey.json"),
+        survey_sha256=sha256(manifest),
         photos_sha256=sha256(output / "photos.json"),
+        rejected_references=sorted(rejected),
+        fit_references=len(registered),
         reserved=fit.excluded,
         registered=len(checks),
         requested=len(reserved.frames),

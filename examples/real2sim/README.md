@@ -3,6 +3,8 @@
 The transferable part of this example is the [Real2Sim workflow](/packages/dimos-real2sim/docs/usage/real2sim.md).
 The bench, the loose objects and the camera path belong to this example.
 A different site needs its own measurements, scene program and experiments.
+For a smaller example without a scan or Blender, try the
+[phone-only walkthrough](/packages/dimos-real2sim/python/dimos/real2sim/survey/VIDEO.md).
 
 **What leaves the author’s machine?** Just `workbench.usdz`. It includes an
 editable `scene.usda` and the referenced textures. A colleague with

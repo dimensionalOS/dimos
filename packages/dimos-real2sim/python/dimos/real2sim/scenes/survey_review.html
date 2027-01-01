@@ -352,7 +352,7 @@
           <figure>
             <img id="photo" alt="Rectified reference photograph" hidden /><canvas
               id="cloud"
-              aria-label="LiDAR points in the metric survey frame"
+              aria-label="Points in the metric survey frame"
             ></canvas>
             <div class="mono" id="bar"></div>
           </figure>
@@ -432,7 +432,7 @@
           </section>
           <section id="measurement">
             <h2>Measure in metres</h2>
-            <output id="measure" aria-live="polite">Pick the first return.</output>
+            <output id="measure" aria-live="polite">Pick the first point.</output>
             <div class="line">
               <button id="clear">Clear</button><button id="center">Centre selection</button>
             </div>
@@ -483,7 +483,9 @@
         basis,
         projection,
         scheduled = false;
-      $("count").textContent = num(survey.displayed) + " / " + num(survey.total) + " returns · Z up · m";
+      const landmarks = survey.point_source === "triangulation";
+      const kind = landmarks ? "triangulated landmarks" : "LiDAR returns";
+      $("count").textContent = num(survey.displayed) + " / " + num(survey.total) + " " + kind + " · Z up · m";
       $("source").textContent = survey.frames
         ? "LiDAR " + survey.lidar_sha256.slice(0, 14) + " / cameras " + survey.camera_sha256.slice(0, 14)
         : "Survey " +
@@ -521,7 +523,7 @@
           b.setAttribute("aria-pressed", b.dataset.view === mode);
         $("hint").textContent =
           "Drag to orbit · Shift-drag to pan · Scroll to zoom · " +
-          (survey.frames ? "Click a fixed corner to select its return" : "Pick two returns to measure");
+          (survey.frames ? "Click a fixed corner to select its return" : "Pick two points to measure");
         request();
       }
       function colour(useRGB) {
@@ -529,7 +531,7 @@
         $("rgb").setAttribute("aria-pressed", rgb);
         $("elevation").setAttribute("aria-pressed", !rgb);
         $("colorNote").textContent = rgb
-          ? num(survey.colored) + " returns sampled from fit photos. Grey points have no colour observation."
+          ? num(survey.colored) + " points coloured from fit photos. Grey points have no colour observation."
           : "Low to high runs from indigo to gold. The cut affects displayed points only.";
         request();
       }
@@ -546,7 +548,7 @@
         $("full").hidden = false;
         for (const b of document.querySelectorAll("[data-view]")) b.setAttribute("aria-pressed", "false");
         $("hint").textContent =
-          "Rectified fit camera · Adjust opacity to inspect registration · Click a return to measure";
+          "Rectified fit camera · Adjust opacity to inspect registration · Click a point to measure";
         colour(false);
       }
       function configure() {
@@ -722,7 +724,7 @@
           }
         }
         if (nearest < 0) {
-          $(selectReturn ? "status" : "assist").textContent = "No return there. Pick a visible point.";
+          $(selectReturn ? "status" : "assist").textContent = "Pick a visible point.";
           return;
         }
         const point = Array.from(xyz.subarray(nearest, nearest + 3));
@@ -734,7 +736,7 @@
       function showMeasurement() {
         $("measure").textContent = picks.length
           ? picks.map((p, i) => (i ? "B  " : "A  ") + label(p)).join("\n")
-          : "Pick the first return.";
+          : "Pick the first point.";
         $("bounds").hidden = picks.length !== 2;
         $("assist").textContent = "";
         if (picks.length === 2) {
@@ -743,8 +745,9 @@
             "\nΔ  " + label(delta) + "\n\n" + Math.hypot(...delta).toFixed(4) + " m apart";
           const min = picks[0].map((x, i) => Math.min(x, picks[1][i]));
           const max = picks[0].map((x, i) => Math.max(x, picks[1][i]));
-          $("assist").textContent =
-            "Opposite corners. Select these bounds to copy into dimos real2sim measure. Refine them for the surface of interest.";
+          $("assist").textContent = landmarks
+            ? "These positions were triangulated from fit photographs."
+            : "Opposite corners. Select these bounds to copy into dimos real2sim measure. Refine them for the surface of interest.";
           $("bounds").textContent = "--low " + min.join(" ") + " --high " + max.join(" ");
         }
         request();

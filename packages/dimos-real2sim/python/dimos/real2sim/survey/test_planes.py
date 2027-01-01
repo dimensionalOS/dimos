@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -15,6 +15,8 @@
 
 """Exercise unscaled proposals and image refinement without running SfM."""
 
+from concurrent.futures import ProcessPoolExecutor
+from importlib.util import find_spec
 from pathlib import Path
 
 import cv2
@@ -23,8 +25,16 @@ import pytest
 
 pytest.importorskip("av")
 from dimos.real2sim.survey.landmarks import CameraView
-from dimos.real2sim.survey.planes import Draft, Patch, refine_edges, segment
+from dimos.real2sim.survey.planes import (
+    Draft,
+    Patch,
+    refine_edges,
+    segment,
+    sparse_model,
+    sparse_tracks,
+)
 from dimos.real2sim.survey.test_landmarks import cameras
+from dimos.real2sim.survey.video import load_colmap
 
 
 @pytest.fixture
@@ -41,10 +51,56 @@ def views() -> list[CameraView]:
     ]
 
 
+@pytest.mark.skipif(find_spec("pycolmap") is None, reason="No pycolmap wheel on this platform")
+def test_rejected_views_cannot_leave_single_camera_tracks(
+    colmap_worker: ProcessPoolExecutor, tmp_path: Path
+) -> None:
+    colmap_worker.submit(_selected_tracks, tmp_path).result()
+
+
+def _selected_tracks(tmp_path: Path) -> None:
+    pc = load_colmap()
+    scene = pc.Reconstruction()
+    model = cameras().model_copy(update={"points": 3})
+    lens = pc.Camera.create_from_model_name(1, "SIMPLE_RADIAL", 500, 640, 480)
+    lens.params = np.array(model.views["0"].intrinsics)
+    scene.add_camera_with_trivial_rig(lens)
+    for i, (name, view) in enumerate(model.views.items(), start=1):
+        image = pc.Image(name=name, keypoints=np.zeros((4, 2)), camera_id=1, image_id=i)
+        scene.add_image_with_trivial_frame(
+            image, pc.Rigid3d(pc.Rotation3d(), -np.array(view.center))
+        )
+    # Removing cameras 2 and 3 leaves one, two and six independent viewpoints.
+    # Two occurrences in one camera represent distinct SIFT orientations.
+    tracks = (
+        [(1, 0), (1, 1), (2, 0), (3, 0)],
+        [(1, 2), (2, 1), (4, 0), (4, 1)],
+        [(1, 3), (4, 2), (5, 0), (6, 0), (7, 0), (8, 0)],
+    )
+    for z, pairs in enumerate(tracks, start=1):
+        track = pc.Track([pc.TrackElement(camera, index) for camera, index in pairs])
+        point = scene.add_point3D([0, 0, z], track)
+        scene.point3D(point).error = 0.2
+    directory = tmp_path / "sparse" / "0"
+    directory.mkdir(parents=True)
+    scene.write_binary(directory)
+
+    rejected = ("1", "2")
+    fit = tuple(name for name in model.views if name not in rejected)
+    selected = sparse_model(tmp_path, model, fit)
+
+    assert {selected.image(i).name for i in selected.reg_image_ids()} == set(fit)
+    assert sorted(p.xyz[2] for p in selected.points3D.values()) == [2, 3]
+    np.testing.assert_array_equal(sparse_tracks(tmp_path, model, rejected), [[0, 0, 3]])
+    assert sparse_model(tmp_path, model).num_points3D() == 3
+    with pytest.raises(ValueError, match="Sparse solution and camera index disagree"):
+        sparse_model(tmp_path, model.model_copy(update={"views": {n: model.views[n] for n in fit}}))
+
+
 def test_recover_small_top_that_cannot_seed_a_full_plane(views: list[CameraView]) -> None:
     rng = np.random.default_rng(216)
     ground = rng.uniform([-2, -2, 0], [2, 2, 0], (1100, 3))
-    x, y = np.mgrid[-0.15:0.15:5j, -0.12:0.12:5j]
+    x, y = np.meshgrid(np.linspace(-0.15, 0.15, 5), np.linspace(-0.12, 0.12, 5), indexing="ij")
     top = np.column_stack((x.ravel(), y.ravel(), np.full(x.size, 0.71)))
     _, _, patches = segment(np.vstack((ground, top)), views)
     (candidate,) = [p for p in patches.values() if p.kind == "horizontal"]

@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -292,7 +292,7 @@ def triangulate(solution: Reconstruction, pixels: dict[str, Pixel]) -> Triangula
     )
 
 
-def measure(folder: Path) -> MetricSurvey:
+def measure(folder: Path, *, exclude: tuple[str, ...] = ()) -> MetricSurvey:
     """Resolve reviewed correspondences to metric distances. Never infer scale from an object name."""
     cameras = (folder / "cameras.json").read_bytes()
     evidence = (folder / "review.json").read_bytes()
@@ -304,7 +304,9 @@ def measure(folder: Path) -> MetricSurvey:
     points: dict[str, Triangulation] = {}
     for name, pixels in review.observations.items():
         try:
-            points[name] = triangulate(model, pixels)
+            points[name] = triangulate(
+                model, {image: pixel for image, pixel in pixels.items() if image not in exclude}
+            )
         except ValueError as exc:
             raise ValueError(f"{name}: {exc}") from exc
 
@@ -338,6 +340,8 @@ def measure(folder: Path) -> MetricSurvey:
     # participate in SfM without contributing any marks to the fitted survey.
     image_errors: dict[str, dict[str, float]] = {}
     for image, labels in review.image_checks.items():
+        if image in exclude:
+            continue
         view = model.views.get(image)
         if view is None:
             raise ValueError(f"Unregistered check frame {image}")

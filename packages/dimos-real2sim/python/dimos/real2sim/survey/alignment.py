@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -32,12 +32,13 @@ from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
 from dimos.real2sim.survey.landmarks import CameraView, Point, Vec3
+from dimos.real2sim.survey.lidar import Returns
 from dimos.real2sim.survey.measure import footprint
 from dimos.real2sim.survey.planes import _planes, components
 
 
 class Alignment(BaseModel):
-    """LiDAR XYZ = translation_m + scale * R * SfM XYZ. Rotations are active."""
+    """World XYZ = translation_m + scale * R * SfM XYZ. Rotations are active."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
     rotation_xyzw: tuple[float, float, float, float]
@@ -257,7 +258,7 @@ def _refine_surfaces(
 
 
 def propose_alignment(
-    tracks: Point, lidar: Point, up: Point, *, scale: float | None = None
+    tracks: Point, lidar: Point | Returns, up: Point, *, scale: float | None = None
 ) -> tuple[Alignment, list[dict[str, Any]]]:
     """Coarse proposals for upright scenes with shared levels. Inspect alternatives.
 
@@ -267,7 +268,9 @@ def propose_alignment(
     rng = np.random.default_rng(218)
     up = up / np.linalg.norm(up)
     sample = tracks[rng.choice(len(tracks), min(len(tracks), 32000), replace=False)]
-    scan = lidar[rng.choice(len(lidar), min(len(lidar), 32000), replace=False)]
+    scan = np.asarray(
+        lidar[rng.choice(len(lidar), min(len(lidar), 32000), replace=False)], dtype=float
+    )
     # The leading horizontal plane estimates vertical from the walkthrough.
     planes, _ = _planes(sample, _resolution(sample))
     horizontal = [(n * np.sign(n @ up), p) for n, p in planes if abs(n @ up) > np.sqrt(0.5)]

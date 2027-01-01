@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -14,6 +14,7 @@
 
 """Run the installed optional feature extractor, PnP and metric transformation."""
 
+from concurrent.futures import ProcessPoolExecutor
 from contextlib import closing
 from importlib.util import find_spec
 import json
@@ -36,7 +37,6 @@ from dimos.real2sim.survey.video import load_colmap, sha256
 
 if find_spec("pycolmap") is None:
     pytest.skip("No pycolmap wheel on this platform", allow_module_level=True)
-pc = load_colmap()
 
 
 def test_fit_references_bracket_the_query_even_when_the_thumbnails_disagree() -> None:
@@ -51,21 +51,36 @@ def test_fit_references_bracket_the_query_even_when_the_thumbnails_disagree() ->
 
 @pytest.mark.parametrize(("total", "visible"), [(4, 4), (160, 32)])
 def test_a_minimal_pnp_fit_or_points_behind_the_lens_do_not_register(
-    total: int, visible: int
+    colmap_worker: ProcessPoolExecutor, total: int, visible: int
 ) -> None:
+    colmap_worker.submit(_pose_support, total, visible).result()
+
+
+def _pose_support(total: int, visible: int) -> None:
+    pc = load_colmap()
     camera = pc.Camera.create_from_model_name(1, "SIMPLE_RADIAL", 750.0, 1152, 768)
     xyz = np.random.default_rng(42).uniform([-1, -1, 3], [1, 1, 6], size=(total, 3))
     xy = camera.img_from_cam(xyz)
     # Reflected points have identical image coordinates but negative depth.
     xyz[visible:] *= -1
-    view, report = _pose(pc, camera, xy, xyz)
+    view, report = _pose(pc, camera, xy, xyz, descriptors_matched=visible // 2)
     assert view is None
     assert report["status"] == "unregistered"
     assert report["inliers"] == report["mapper_inliers"] == visible
+    assert report["mapper_inlier_ratio"] == pytest.approx(visible / total)
+    assert report["mapper_inliers_by_source"] == {"sift": visible // 2, "flow": visible // 2}
+    assert f"{visible}/{total}" in report["reason"]
     assert "support" in report["reason"]
 
 
-def test_tracked_fit_landmarks_recover_a_known_camera_displacement(tmp_path: Path) -> None:
+def test_tracked_fit_landmarks_recover_a_known_camera_displacement(
+    colmap_worker: ProcessPoolExecutor, tmp_path: Path
+) -> None:
+    colmap_worker.submit(_tracked_displacement, tmp_path).result()
+
+
+def _tracked_displacement(tmp_path: Path) -> None:
+    pc = load_colmap()
     camera = pc.Camera.create_from_model_name(1, "SIMPLE_RADIAL", 800.0, 960, 640)
     # A frontoparallel textured plane at 4 m. Moving the lens left by 4 cm
     # translates each image point eight pixels right.
@@ -86,7 +101,14 @@ def test_tracked_fit_landmarks_recover_a_known_camera_displacement(tmp_path: Pat
     np.testing.assert_allclose(view.center, [-0.04, 0, 0], atol=0.005)
 
 
-def test_sift_and_flow_count_each_source_pixel_once(tmp_path: Path) -> None:
+def test_sift_and_flow_count_each_source_pixel_once(
+    colmap_worker: ProcessPoolExecutor, tmp_path: Path
+) -> None:
+    colmap_worker.submit(_feature_votes, tmp_path).result()
+
+
+def _feature_votes(tmp_path: Path) -> None:
+    pc = load_colmap()
     # Flow lands a fraction of a pixel away from the SIFT match in the query.
     texture = np.random.default_rng(42).integers(0, 256, (320, 400), dtype=np.uint8)
     source, query = tmp_path / "source.jpg", tmp_path / "query.jpg"
@@ -136,7 +158,13 @@ def test_sift_and_flow_count_each_source_pixel_once(tmp_path: Path) -> None:
 
 
 @pytest.mark.self_hosted
-def test_exclude_and_localize_without_updating_the_fit(tmp_path: Path) -> None:
+def test_exclude_and_localize_without_updating_the_fit(
+    colmap_worker: ProcessPoolExecutor, tmp_path: Path
+) -> None:
+    colmap_worker.submit(_frozen_survey, tmp_path).result()
+
+
+def _frozen_survey(tmp_path: Path) -> None:
     folder = tmp_path / "inputs"
     fixture(folder, tmp_path / "truth.json", seed=62015)
     # Include a reserved view with no image evidence alongside two real queries.
@@ -175,6 +203,7 @@ def test_exclude_and_localize_without_updating_the_fit(tmp_path: Path) -> None:
     failure = result["views"]["frame_00000020.jpg"]
     assert failure["status"] == "unregistered"
     assert failure["matches"] == 0
+    assert failure["sharpness"] == 0
     assert failure["reason"] == "Too few correspondences for PnP"
     assert all(sha256(path) == digest for path, digest in frozen.items())
     name = query / "photos.json"
@@ -189,7 +218,42 @@ def test_exclude_and_localize_without_updating_the_fit(tmp_path: Path) -> None:
         expected = [0.5 + 1.12 * t, -0.9 + 0.38 * t * t, 1.85 + 0.22 * np.cos(5 * t)]
         np.testing.assert_allclose(reviewed.views[key].center, expected, atol=0.03)
     assert json.loads((query / "registration.json").read_bytes())["photos_sha256"] == sha256(name)
+
+    # The same walk can be frozen with just its marker measurements. The
+    # rejected frame used to be the first temporal neighbor of frame 9.
+    phone = tmp_path / "phone"
+    rejected = "frame_00000008.jpg"
+    calibration = Calibration(anchors=plan.anchors, reject_views={rejected: "bad pose"})
+    prepared = prepare(fit / "capture", None, phone, calibration=calibration)
+    assert rejected in photos.fit and rejected not in prepared.views
+    assert not (phone / "points.npy").exists()
+    result = check_views(movie, phone, tmp_path / "held", capture=fit / "capture")
+    assert (result["registered"], result["requested"]) == (2, 3)
+    assert result["fit_references"] == len(photos.fit) - 1
+    assert result["rejected_references"] == [rejected]
+    item = result["views"]["frame_00000009.jpg"]
+    assert sum(item["mapper_inliers_by_source"].values()) == item["mapper_inliers"]
+    assert item["adjacent_shared_tracks"] > 0
+    assert set(item["adjacent"]) == {"frame_00000007.jpg", "frame_00000011.jpg"}
+    for row in result["views"].values():
+        assert set(row["references"]) <= set(prepared.fit)
+        assert row["matches"] == row["descriptors_matched"] + row["tracked"]
+        evidence = row["reference_matches"]
+        assert row["tracked"] == sum(evidence[n]["flow_added"] for n in row["adjacent"])
+        assert row["descriptors_matched"] <= sum(r["mutual_sift"] for r in evidence.values())
+    assert all(sha256(path) == digest for path, digest in frozen.items())
+    (phone / "survey.json").write_text('{"metres_per_unit": 1.0}')
+    with pytest.raises(ValueError, match="prepare-video"):
+        check_views(movie, phone, tmp_path / "invalid", capture=fit / "capture")
     with (fit / "capture" / "features.db").open("ab") as output:
         output.write(b"change")
     with pytest.raises(ValueError, match="triangulation changed"):
         check_views(movie, fit, tmp_path / "stale")
+    index_path = fit / "capture" / "cameras.json"
+    partial = json.loads(index_path.read_bytes())
+    del partial["views"][rejected]
+    index_path.write_text(json.dumps(partial))
+    with pytest.raises(ValueError, match="Sparse solution and camera index disagree"):
+        prepare(
+            fit / "capture", None, tmp_path / "mixed", calibration=Calibration(anchors=plan.anchors)
+        )
