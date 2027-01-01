@@ -619,6 +619,57 @@ layer as input and write a sibling layer to retain the assets.
 dimos real2sim relight survey/capture survey/photos.json textured.usda lights.json selected.usda
 ```
 
+#### Separate camera response, lighting and paint
+
+When a material changes color as you refine the lights, start from its
+original texture. For a diffuse finish visible in both light and shade,
+add `diffuse_pairs` to the light plan. Each pair names the same visual
+geometry in two rectangles on one rectified photo. Use `[x0,y0,x1,y1]`
+in pixels with exclusive upper bounds. Check the photograph and the
+simulated ownership overlay. Avoid reflections, markings and clipping.
+Use more than one surface and a range of brightnesses.
+
+```json
+{
+  "images": ["frame_00000000.jpg", "frame_00000001.jpg", "frame_00000002.jpg", "frame_00000003.jpg"],
+  "groups": {"window": ["/world/window"], "ceiling": ["/world/lamp"]},
+  "max_change_stops": 2,
+  "diffuse_pairs": [
+    {"image":"frame_00000000.jpg","prim":"/world/wall","lit":[40,20,80,60],"shaded":[100,20,140,60]},
+    {"image":"frame_00000001.jpg","prim":"/world/floor","lit":[30,90,60,120],"shaded":[80,90,110,120]},
+    {"image":"frame_00000002.jpg","prim":"/world/wall","lit":[80,20,120,60],"shaded":[10,20,50,60]},
+    {"image":"frame_00000003.jpg","prim":"/world/floor","lit":[60,80,90,110],"shaded":[120,80,150,110]}
+  ]
+}
+```
+
+In this mode `relight` fits one exposure, white balance and bounded tone
+curve to the baseline patch medians, following
+[SceneAnything §3.6](https://arxiv.org/html/2611.25340v1#S3.SS6) and
+[supplement S1](https://research.nvidia.com/labs/rtr/project/sceneanything/supplementary.pdf).
+The input is linearized 8-bit Sim2 output. The fitted response describes
+the difference between the two cameras and cannot recover clipped detail
+or absolute reflectance. For a changing exposure, supply `exposure_offsets`
+as a map of every image to its measured change in stops. Omit it for a
+fixed exposure. Copy `camera_response` from the receipt into subsequent
+plans for the same capture. Keep the offsets, rectangles and order fixed.
+
+Every fourth image in plan order is reserved for checking the response
+and lighting. All images must be survey fit views. The remaining paired
+medians drive the light fit and proposal selection. Only USD light
+exposures change. In the receipt, compare the following with the baseline.
+
+- `reflectance_gains` follows the recorded `diffuse_pairs` order. Each
+  entry gives lit then shaded RGB ratios relative to the authored finish.
+  A clipped render gives `null`. If the two estimates disagree, revisit
+  the light sources and shadow geometry before changing the paint.
+- Compare `fit_pair_mae` with `check_pair_mae` when a fourth image exists.
+  These measure patch medians with the fixed camera response. `rgb_mae`
+  and `compare` retain the raw, full-frame Sim2 measurement.
+- Treat the selected layer as a proposal. Inspect the same views and
+  surfaces independently before keeping a change. A camera correction
+  in the receipt never changes the pixels a robot sees in Sim2.
+
 ### Verify behaviour and ship one file
 
 State a concrete interaction. A passage file describes the free body's

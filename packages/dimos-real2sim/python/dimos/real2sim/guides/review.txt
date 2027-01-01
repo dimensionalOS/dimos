@@ -19,6 +19,12 @@ fit panel, camera calibration, probe definitions or a saved review.
    Check the fit trajectory and track support in the capture's fit-review.json.
    Treat triangulated landmarks as evidence from the same images. Only a scan
    provides independently measured range here.
+   For lighting revisions, compare the reference with the two matched renders
+   before reading the scores or author rationale. Show them in both orders
+   without version labels. Check neutral surfaces, lit areas and shadows.
+   Use the same camera response for both. Check the raw Sim2 output separately.
+   If lit and shaded reflectance estimates disagree, revisit the lights.
+   Keep the earlier revision when the proposed change hurts visual fidelity.
 3. Check gaps, penetration, contact proxies, blocked openings and every passage test. A
    render cannot certify a contact. Use dimos real2sim tools --workspace . for helpers.
 4. Save your initial findings in review.md, citing concrete view names and object IDs.

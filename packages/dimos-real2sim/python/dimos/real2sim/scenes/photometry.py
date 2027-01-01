@@ -34,6 +34,7 @@ from dimos.real2sim.scenes.diagnosis import Diagnosis, Findings, surface_colors
 from dimos.real2sim.scenes.filament_camera import FilamentCameraRenderer, PinholeCamera
 from dimos.real2sim.scenes.inspection import inspect_view, review_index, write_rgb
 from dimos.real2sim.scenes.passage import PrimPath
+from dimos.real2sim.scenes.response import CameraResponse, fit_response
 from dimos.real2sim.scenes.usd_scene import editable_scene, scene_revision, scene_usd
 from dimos.real2sim.survey.appearance import (
     Observation,
@@ -384,6 +385,36 @@ def bake_surfaces(
     return report
 
 
+class DiffusePair(BaseModel):
+    """Two rectified rectangles on the same diffuse finish, in x0,y0,x1,y1 pixels."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    image: str
+    prim: PrimPath
+    lit: tuple[int, int, int, int]
+    shaded: tuple[int, int, int, int]
+
+    def validate_regions(self, visible: NDArray[np.bool_]) -> None:
+        height, width = visible.shape
+        for x0, y0, x1, y1 in (self.lit, self.shaded):
+            if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height):
+                raise ValueError(f"Invalid rectangle in {self.image}")
+            if not visible[y0:y1, x0:x1].all():
+                raise ValueError(f"Choose visible regions inside {self.prim} in {self.image}")
+        x0, y0, x1, y1 = self.lit
+        left, top, right, bottom = self.shaded
+        if max(x0, left) < min(x1, right) and max(y0, top) < min(y1, bottom):
+            raise ValueError(f"Lit and shaded regions overlap in {self.image}")
+
+    def medians(self, image: RGB) -> NDArray[np.float64]:
+        return np.stack(
+            [
+                np.median(image[y0:y1, x0:x1], axis=(0, 1))
+                for x0, y0, x1, y1 in (self.lit, self.shaded)
+            ]
+        )
+
+
 class LightPlan(BaseModel):
     """Probe each group in isolation, relative to the input USD exposures."""
 
@@ -393,6 +424,9 @@ class LightPlan(BaseModel):
     probe_stops: float = Field(default=0, ge=0, le=4)
     max_change_stops: float = Field(gt=0, le=6)
     refinement_steps: int = Field(default=2, ge=0)
+    diffuse_pairs: tuple[DiffusePair, ...] = ()
+    camera_response: CameraResponse | None = None
+    exposure_offsets: dict[str, float] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def distinct(self) -> Self:
@@ -403,6 +437,13 @@ class LightPlan(BaseModel):
             or len(set(self.images)) != len(self.images)
         ):
             raise ValueError("Use distinct keyframes and nonempty disjoint light groups")
+        if self.diffuse_pairs:
+            if {pair.image for pair in self.diffuse_pairs} != set(self.images):
+                raise ValueError("Provide diffuse pairs for exactly the planned images")
+            if self.exposure_offsets and self.exposure_offsets.keys() != set(self.images):
+                raise ValueError("Provide measured exposure offsets for every image")
+        elif self.camera_response is not None or self.exposure_offsets:
+            raise ValueError("Camera response and offsets require diffuse pairs")
         return self
 
 
@@ -484,6 +525,21 @@ def _power_step(
     return np.asarray(step.x, dtype=float)
 
 
+def _reflectance_gains(
+    observed: NDArray[np.float64], rendered: NDArray[np.float64]
+) -> list[list[list[float]] | None]:
+    """Estimate lit and shaded reflectance relative to the authored diffuse finish.
+
+    Dividing by each patch's simulated radiance cancels its illumination if
+    lighting is right. A single uniform finish then has the same gain in both
+    patches. A clipped patch cannot provide that measurement.
+    """
+    return [
+        (photo / simulated).tolist() if np.all((simulated > 0) & (simulated < 1)) else None
+        for photo, simulated in zip(observed, rendered, strict=True)
+    ]
+
+
 def fit_lighting(
     folder: Path, calibration: Path, usd: Path, plan_path: Path, output: Path
 ) -> dict[str, Any]:
@@ -508,20 +564,27 @@ def fit_lighting(
         rectify(_frame_pixels(folder, frames[name], photos.views[name]), photos.views[name])
         for name in plan.images
     ]
-    targets = np.stack(
-        [cv2.resize(photo, size, interpolation=cv2.INTER_AREA) for photo, _ in sources]
-    )
-    valid = np.stack(
-        [
-            cv2.resize(mask.astype(np.float32), size, interpolation=cv2.INTER_AREA) == 1
-            for _, mask in sources
-        ]
-    )
+    by_image: dict[str, list[DiffusePair]] = {name: [] for name in plan.images}
+    for pair in plan.diffuse_pairs:
+        by_image[pair.image].append(pair)
+    pairs = [pair for group in by_image.values() for pair in group]
+    grid_masks = {
+        name: cv2.resize(mask.astype(np.float32), size, interpolation=cv2.INTER_AREA) == 1
+        for name, (_, mask) in zip(plan.images, sources, strict=True)
+        if not pairs
+    }
+
+    def samples(name: str, rgb: RGB) -> NDArray[np.float64]:
+        if pairs:
+            return np.stack([p.medians(rgb) for p in by_image[name]]) / 255.0
+        small = cv2.resize(rgb, size, interpolation=cv2.INTER_AREA)
+        return np.asarray(small[grid_masks[name]] / 255.0, dtype=float)
+
     trials: list[dict[str, Any]] = []
 
-    def measure(stops: list[float | None], purpose: str) -> NDArray[np.float64]:
-        # Render at the actual camera size. Only the linear least squares system
-        # uses a smaller quadrature grid. Grade the full-resolution source rays.
+    def capture(stops: list[float | None], purpose: str) -> NDArray[np.float64]:
+        # Preserve the full-resolution, uncorrected score in either mode.
+        # Only the lighting solver uses a smaller grid or the named patches.
         candidate = _expose(scene, plan, stops)
         frames_rgb = []
         errors = []
@@ -529,7 +592,13 @@ def fit_lighting(
             for name, (photo, mask) in zip(plan.images, sources, strict=True):
                 rgb, _ = render(photos.views[name])
                 errors.append(float(cv2.absdiff(rgb, photo)[mask].mean()))
-                frames_rgb.append(cv2.resize(rgb, size, interpolation=cv2.INTER_AREA))
+                if pairs and not trials:
+                    ids = render.geom_ids(photos.views[name])
+                    for pair in by_image[name]:
+                        if pair.prim not in render.paths:
+                            raise ValueError(f"Unknown diffuse surface {pair.prim}")
+                        pair.validate_regions(mask & (ids == render.paths.index(pair.prim)))
+                frames_rgb.append(samples(name, rgb))
         trials.append(
             {
                 "purpose": purpose,
@@ -538,22 +607,58 @@ def fit_lighting(
                 "per_image_mae": dict(zip(plan.images, errors, strict=True)),
             }
         )
-        return np.asarray(np.stack(frames_rgb)[valid] / 255.0, dtype=float)
+        return np.concatenate(frames_rgb)
 
     n = len(plan.groups)
-    target = np.asarray(targets[valid] / 255.0, dtype=float)
-    baseline = measure([0.0] * n, "baseline")
-    fixed = linear_rgb(measure([None] * n, "fixed"))
+    baseline = capture([0.0] * n, "baseline")
+    target = np.concatenate(
+        [samples(name, photo) for name, (photo, _) in zip(plan.images, sources, strict=True)]
+    )
+    metric = "rgb_mae"
+    fit: slice | NDArray[np.bool_] = slice(None)
+    if pairs:
+        # Keep every fourth view out of both solves and candidate selection.
+        check_images = plan.images[3::4]
+        check = np.array([pair.image in check_images for pair in pairs], dtype=bool)
+        fit = ~check
+        offsets = np.array([plan.exposure_offsets.get(p.image, 0.0) for p in pairs])[:, None, None]
+        if np.any((target == 0) | (target == 1) | (baseline == 0) | (baseline == 1)):
+            raise ValueError("Choose diffuse patches with unclipped RGB medians")
+        camera = plan.camera_response or fit_response(
+            linear_rgb(baseline[fit]), target[fit], offsets[fit]
+        )
+        observed = camera.inverse(target, offsets)
+        metric = "fit_pair_mae"
+    else:
+        observed = linear_rgb(target)
+
+    def evaluate(rgb: NDArray[np.float64]) -> NDArray[np.float64]:
+        if not pairs:
+            return rgb
+        linear = linear_rgb(rgb)
+        predicted = camera.display(linear, offsets)
+        error = 255 * np.abs(predicted - target)
+        trial = trials[-1]
+        trial[metric] = float(error[fit].mean())
+        if check_images:
+            trial["check_pair_mae"] = float(error[check].mean())
+        trial["reflectance_gains"] = _reflectance_gains(observed, linear)
+        return np.asarray(predicted[fit], dtype=float)
+
+    def measure(stops: list[float | None], purpose: str) -> NDArray[np.float64]:
+        return evaluate(capture(stops, purpose))
+
+    baseline = evaluate(baseline)
+    fixed = linear_rgb(capture([None] * n, "fixed")[fit])
     bases = []
     for index, group in enumerate(plan.groups):
         single: list[float | None] = [None] * n
         single[index] = plan.probe_stops
-        bases.append((linear_rgb(measure(single, group)) - fixed) / (2**plan.probe_stops))
-    predicted, estimate = solve_powers(
-        fixed, np.stack(bases), linear_rgb(target), plan.max_change_stops
-    )
+        isolated = linear_rgb(capture(single, group)[fit])
+        bases.append((isolated - fixed) / (2**plan.probe_stops))
+    predicted, estimate = solve_powers(fixed, np.stack(bases), observed[fit], plan.max_change_stops)
     current = measure(predicted.tolist(), "joint fit")
-    best = min((trials[0], trials[-1]), key=lambda trial: trial["rgb_mae"])
+    best = min((trials[0], trials[-1]), key=lambda trial: trial[metric])
     if best is trials[0]:
         current = baseline
 
@@ -569,9 +674,15 @@ def fit_lighting(
             offset[i] += step
             probe = measure(offset.tolist(), f"response {iteration + 1} {group}")
             slopes.append((probe - current) / step)
-        updated = _power_step(current, target, np.stack(slopes), stops, plan.max_change_stops)
+        updated = _power_step(
+            current,
+            target[fit],
+            np.stack(slopes),
+            stops,
+            plan.max_change_stops,
+        )
         proposal = measure(updated.tolist(), f"refinement {iteration + 1}")
-        if trials[-1]["rgb_mae"] >= best["rgb_mae"]:
+        if trials[-1][metric] >= best[metric]:
             break
         best, current = trials[-1], proposal
     if revision != scene_revision(scene_usd(usd.resolve()).with_hashes()):
@@ -584,11 +695,18 @@ def fit_lighting(
         "calibration_sha256": sha256(calibration),
         "groups": list(plan.groups),
         "size": [lens.width, lens.height],
-        "fit_grid": size,
+        "fit_grid": None if pairs else size,
         "solver": estimate,
         "trials": trials,
         "selected": best,
     }
+    if pairs:
+        report.update(
+            camera_response=camera.model_dump(mode="json"),
+            exposure_offsets=plan.exposure_offsets,
+            diffuse_pairs=[pair.model_dump(mode="json") for pair in pairs],
+            check_images=list(check_images),
+        )
     text = json.dumps(report, indent=2, allow_nan=False)
     with output.open("x") as stream:
         stream.write(selected.usd)

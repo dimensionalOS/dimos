@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -140,6 +140,14 @@ def linear_rgb(srgb: NDArray[np.float64]) -> NDArray[np.float64]:
     )
 
 
+def display_rgb(linear: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Encode linear RGB with the sRGB transfer function."""
+    return np.asarray(
+        np.where(linear <= 0.0031308, 12.92 * linear, 1.055 * linear ** (1 / 2.4) - 0.055),
+        dtype=float,
+    )
+
+
 def _complete(image: NDArray[np.float32], known: NDArray[np.bool_]) -> NDArray[np.float32]:
     """Normalized multiscale interpolation of unobserved texels. Never alter a sample."""
     import cv2
@@ -172,9 +180,7 @@ def _remove_shading(image: NDArray[np.float32], known: NDArray[np.bool_]) -> NDA
     level = np.median(field[known] / weight[known])
     gain = np.divide(level * weight, field, out=np.ones_like(field), where=field > 0)
     lit = linear * gain[:, :, None]
-    return np.where(lit <= 0.0031308, 12.92 * lit, 1.055 * lit ** (1 / 2.4) - 0.055).astype(
-        np.float32
-    )
+    return display_rgb(lit).astype(np.float32)
 
 
 def _observed_crop(known: NDArray[np.bool_]) -> tuple[int, int, int, int]:

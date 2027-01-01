@@ -154,8 +154,14 @@ dimos real2sim probe scene.usda passage.json probe01.json
   include shading. Assign editable Preview Surface materials to solids.
   Use `surface_maps` for linear tangent normals and roughness only where the
   surface has UVs. Verify that thin silhouettes and contact geometry survive.
-  Use `relight` to fit grouped light powers, then inspect the raw
-  full-resolution render, shadows and newly exposed surfaces.
+- When comparing paint and lighting, use the original textures. Choose lit
+  and shaded rectangles on the same diffuse finish in several fit views.
+  Supply `diffuse_pairs` in the `relight` plan. Keep its `camera_response`
+  and measured exposure offsets fixed across revisions. Check the lit
+  and shaded `reflectance_gains` in the receipt. When they disagree,
+  revisit illumination and shadow geometry before changing pigment.
+  Do not compound color adjustments on already adjusted textures.
+  Inspect the uncorrected full-resolution render and the check views.
 - `probe` sweeps the named free body and checks support after release.
   Test a known failure as well as a success. Keep contacts, uncertainty,
   mass assumptions and the measured result separate. Never trade a failed
