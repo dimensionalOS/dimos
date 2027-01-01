@@ -32,7 +32,6 @@ from dimos.core.stream import In, Out
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.cbor import validate_cbor_entries
 from dimos.sim2.description import (
     SceneConfig,
     compose_scene,
@@ -40,8 +39,9 @@ from dimos.sim2.description import (
     when_scene_modules_started,
 )
 from dimos.sim2.physics.interface import MountedBackend, PhysicsBackend, capture
-from dimos.sim2.publication import PublicationRate
 from dimos.sim2.state import WORLD, changes_from, entity_id, wall_time_ns
+from dimos.sim2.utils.cbor import validate_cbor_entries
+from dimos.sim2.utils.publication import PublicationRate
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()

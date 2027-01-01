@@ -17,8 +17,8 @@ import pytest
 
 from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.physics.drives import usd_with_drives
+from dimos.sim2.utils.poses import poses_by_id
 from dimos.utils.usd_utils.pxr import frame_path, layer_from, load_pxr
 
 
