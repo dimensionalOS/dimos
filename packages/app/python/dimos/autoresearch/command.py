@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -20,10 +20,43 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+from typing import BinaryIO
 
 from pydantic import BaseModel, Field, ValidationError
 
 from dimos.autoresearch.session import Evaluation, SessionInfo, Trial
+
+
+def run_command(
+    argv: list[str],
+    cwd: Path,
+    request: bytes,
+    stdout: BinaryIO,
+    stderr: BinaryIO,
+    timeout: float | None,
+    label: str,
+) -> None:
+    """Keep the bounded subprocess and its children under the caller's ownership."""
+    log = stderr.name
+    process = subprocess.Popen(
+        argv,
+        cwd=cwd,
+        stdin=subprocess.PIPE,
+        stdout=stdout,
+        stderr=stderr,
+        start_new_session=True,
+    )
+    try:
+        process.communicate(request, timeout=timeout)
+    except BaseException:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.communicate()
+        raise
+    if process.returncode:
+        raise RuntimeError(f"{label} exited with code {process.returncode}; see {log}")
 
 
 class CommandEvaluator(BaseModel):
@@ -40,28 +73,19 @@ class CommandEvaluator(BaseModel):
         return cls.model_validate(info.settings)
 
     def __call__(self, trial: Trial) -> Evaluation:
+        timeout = min(self.timeout_s, trial.remaining_seconds or self.timeout_s)
         log = trial.directory / "stderr.log"
         output = trial.directory / "evaluation.json"
         with log.open("wb") as stderr, output.open("w+b") as stdout:
-            process = subprocess.Popen(
+            run_command(
                 self.argv,
-                cwd=self.cwd,
-                stdin=subprocess.PIPE,
-                stdout=stdout,
-                stderr=stderr,
-                start_new_session=True,
+                self.cwd,
+                trial.model_dump_json(exclude_none=True).encode(),
+                stdout,
+                stderr,
+                timeout,
+                "evaluator",
             )
-            try:
-                process.communicate(trial.model_dump_json().encode(), timeout=self.timeout_s)
-            except BaseException:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                process.communicate()
-                raise
-            if process.returncode:
-                raise RuntimeError(f"evaluator exited with code {process.returncode}; see {log}")
             stdout.seek(0)
             try:
                 return Evaluation.model_validate_json(stdout.read())

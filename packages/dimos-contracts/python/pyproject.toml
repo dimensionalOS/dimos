@@ -25,6 +25,8 @@ dependencies = [
     "dimos-core==0.1.0",
     "langchain-core", # the messages of an agent (agents/agent_spec.py)
     "numpy",
+    "pydantic",
+    "typing_extensions",
     "reactivex", # the image stream of a camera (hardware/sensors/camera/spec.py)
     "scipy", # the distance transforms of an occupancy grid (mapping/occupancy)
 ]

@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -210,6 +210,17 @@ print(json.dumps({"score": trial["index"]}))
     assert session.info().status == after_stop
     assert session.pending(1, split) == [1]
     (completed,) = session.results(1)
+    with pytest.raises(RuntimeError, match="confirm_recovery"):
+        invoke(*args)
+    interrupted = next(a for a in session.attempts(1) if a.status == "failed")
+    invoke(
+        "recover",
+        "s",
+        "1",
+        str(interrupted.trial.directory),
+        "--evidence",
+        "Confirmed evaluator and worker exited, no robot attached",
+    )
     invoke(*args)
     first, retried = session.results(1)
     assert first == completed

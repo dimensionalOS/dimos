@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -18,16 +18,20 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
 from statistics import fmean
 import tempfile
+import time
 from typing import Literal
 
 from filelock import FileLock, Timeout
 from pydantic import AliasChoices, BaseModel, Field, FiniteFloat, JsonValue
 
+from dimos.autoresearch.artifact import digest
 from dimos.autoresearch.storage import artifact_path, read_manifest, read_trials, write_text
 
 Split = Literal["dev", "heldout"]
@@ -39,6 +43,10 @@ class Budget(BaseModel):
     max_candidates: int = Field(default=15, gt=0)
     dev_trials: int = Field(default=5, gt=0)
     heldout_trials: int = Field(default=10, gt=0)
+    max_attempts: int | None = Field(default=None, gt=0)
+    max_wall_seconds: FiniteFloat | None = Field(default=None, gt=0)
+    max_cpu_seconds: FiniteFloat | None = Field(default=None, gt=0)
+    max_recoveries: int | None = Field(default=None, ge=0)
 
 
 class SessionInfo(BaseModel):
@@ -51,6 +59,7 @@ class SessionInfo(BaseModel):
     model: str = ""
     status: SessionStatus = "idle"
     frozen_candidate: int | None = None
+    reference_candidate: int | None = None
     heldout_score: FiniteFloat | None = Field(
         default=None, validation_alias=AliasChoices("heldout_score", "heldout_rate")
     )
@@ -64,6 +73,7 @@ class Trial(BaseModel):
     directory: Path
     split: Split
     index: int
+    remaining_seconds: FiniteFloat | None = Field(default=None, gt=0)
 
 
 class Evaluation(BaseModel):
@@ -78,6 +88,71 @@ class TrialRecord(Evaluation):
     directory: Path | None = None
     split: Split
     index: int
+
+
+class Attempt(BaseModel):
+    """Durable execution receipt; an exception is not evidence that motion stopped."""
+
+    trial: Trial
+    status: Literal["running", "completed", "failed", "recovered"]
+    started_at: FiniteFloat
+    wall_seconds: FiniteFloat | None = None
+    session_cpu_seconds: FiniteFloat | None = None
+    child_cpu_seconds: FiniteFloat | None = None
+    error: str | None = None
+    recovery_note: str | None = None
+
+
+class TrainingRun(BaseModel):
+    """A local fit between evaluations. The checkpoint stays with the training run."""
+
+    parent_sha256: str
+    argv: list[str]
+    inputs: dict[str, str]
+    started_at: float
+    checkpoint: Path
+    checkpoint_sha256: str | None = None
+    candidate_sha256: str | None = None
+    wall_seconds: float | None = None
+    cpu_seconds: float | None = None
+    error: str | None = None
+
+
+class Usage(BaseModel):
+    """Local accounting across all attempts, including failed ones.
+
+    Child CPU covers reaped subprocesses on POSIX. Remote jobs and accelerator
+    use must be reported by the evaluator, never inferred from wall time.
+    """
+
+    attempts: int
+    training_runs: int = 0
+    training_seconds: float = 0.0
+    recoveries: int
+    wall_seconds: float
+    cpu_seconds: float
+    unknown_wall: int
+    unknown_cpu: int
+
+    def remaining(self, budget: Budget) -> float | None:
+        """Admission check before starting the next evaluation."""
+        if budget.max_attempts is not None and self.attempts >= budget.max_attempts:
+            raise RuntimeError("Attempt budget spent")
+        if budget.max_recoveries is not None and self.recoveries > budget.max_recoveries:
+            raise RuntimeError("Recovery budget exceeded")
+        if budget.max_cpu_seconds is not None:
+            if self.unknown_cpu or os.name != "posix":
+                raise RuntimeError("Cannot enforce CPU budget with incomplete accounting")
+            if self.cpu_seconds >= budget.max_cpu_seconds:
+                raise RuntimeError("CPU budget spent")
+        if budget.max_wall_seconds is None:
+            return None
+        if self.unknown_wall:
+            raise RuntimeError("Cannot enforce time budget with incomplete accounting")
+        remaining = budget.max_wall_seconds - self.wall_seconds
+        if remaining <= 0:
+            raise RuntimeError("Time budget spent")
+        return remaining
 
 
 class CandidateScore(BaseModel):
@@ -132,7 +207,13 @@ class Session:
         return path
 
     def artifact(self, candidate: int) -> Path:
-        return artifact_path(self.candidate_dir(candidate))
+        directory = self.candidate_dir(candidate)
+        path = artifact_path(directory)
+        pin = directory / "artifact.sha256"
+        # Legacy sessions predate the pin. Do not retrospectively certify them.
+        if pin.exists() and digest(path) != pin.read_text().strip():
+            raise ValueError(f"Candidate {candidate} artifact digest changed")
+        return path
 
     def hypothesis(self, candidate: int) -> str:
         return (self.candidate_dir(candidate) / "hypothesis.md").read_text()
@@ -158,6 +239,7 @@ class Session:
                 (path / "artifact-name").write_text(filename)
                 artifact.write_bytes(content)
                 artifact.chmod(0o444)
+                (path / "artifact.sha256").write_text(hashlib.sha256(content).hexdigest())
                 (path / "hypothesis.md").write_text(hypothesis)
                 (path / "results.json").write_text("[]")
                 path.rename(candidates / f"{number:02d}")
@@ -166,6 +248,99 @@ class Session:
     def results(self, candidate: int) -> list[TrialRecord]:
         records = read_trials(self.candidate_dir(candidate))
         return [TrialRecord.model_validate(record) for record in records]
+
+    def attempts(self, candidate: int) -> list[Attempt]:
+        """Inspect every attempted evaluation, including crashes without a score."""
+        return [
+            Attempt.model_validate_json(path.read_text())
+            for path in sorted((self.candidate_dir(candidate) / "trials").glob("*/attempt.json"))
+        ]
+
+    def training_runs(self) -> list[TrainingRun]:
+        return [
+            TrainingRun.model_validate_json(path.read_bytes())
+            for path in sorted((self.dir / "training").glob("*/run.json"))
+        ]
+
+    @contextmanager
+    def training(self, directory: Path, run: TrainingRun) -> Iterator[float | None]:
+        """Charge a fit even if the trainer fails. It does not consume a physical trial."""
+        with self._exclusive_run():
+            info = self.info()
+            if info.frozen_candidate is not None:
+                raise RuntimeError("Cannot train from a frozen session")
+            if directory.parent != self.dir / "training":
+                raise ValueError("Training outputs belong in this session")
+            remaining = self.usage().remaining(info.budget)
+            directory.mkdir(parents=True)
+            receipt = directory / "run.json"
+            write_text(receipt, run.model_dump_json(indent=2))
+            start, cpu, children = time.monotonic(), time.process_time(), os.times()
+            try:
+                yield remaining
+                run.checkpoint_sha256 = digest(run.checkpoint)
+            except BaseException as exc:
+                run.error = f"{type(exc).__name__}: {exc}"
+                raise
+            finally:
+                run.wall_seconds = time.monotonic() - start
+                if os.name == "posix":
+                    end = os.times()
+                    run.cpu_seconds = (
+                        time.process_time()
+                        - cpu
+                        + end.children_user
+                        - children.children_user
+                        + end.children_system
+                        - children.children_system
+                    )
+                write_text(receipt, run.model_dump_json(indent=2))
+
+    def usage(self) -> Usage:
+        attempts = [a for c in self.candidates() for a in self.attempts(c)]
+        fits = self.training_runs()
+        training_time = sum(run.wall_seconds or 0 for run in fits)
+        return Usage(
+            attempts=len(attempts),
+            training_runs=len(fits),
+            training_seconds=training_time,
+            recoveries=sum(a.recovery_note is not None for a in attempts),
+            wall_seconds=training_time + sum(a.wall_seconds or 0 for a in attempts),
+            cpu_seconds=sum(run.cpu_seconds or 0 for run in fits)
+            + sum((a.session_cpu_seconds or 0) + (a.child_cpu_seconds or 0) for a in attempts),
+            unknown_wall=sum(a.wall_seconds is None for a in attempts)
+            + sum(run.wall_seconds is None for run in fits),
+            unknown_cpu=sum(run.cpu_seconds is None for run in fits)
+            + sum(a.session_cpu_seconds is None or a.child_cpu_seconds is None for a in attempts),
+        )
+
+    def confirm_recovery(self, candidate: int, directory: Path, note: str) -> None:
+        """Record confirmed stop/reset evidence before retrying an interrupted action.
+
+        This records the caller's reconciliation; it does not stop or reset a
+        robot. The owning executor/operator must establish those facts first.
+        Evidence and the original error are retained. The next attempt receives
+        a new directory and cannot overwrite the failed attempt.
+        """
+        if not note.strip():
+            raise ValueError("Recovery requires stop/reset evidence")
+        with self._exclusive_run():
+            attempt = next(
+                (a for a in self.attempts(candidate) if a.trial.directory == directory.resolve()),
+                None,
+            )
+            if attempt is None or attempt.status not in ("running", "failed"):
+                raise ValueError("Choose an unresolved attempt in this candidate")
+            # The result is committed before the final receipt. An interruption
+            # between those writes must not discard a measured trial or replay it.
+            trial = attempt.trial
+            recorded = any(
+                (r.directory, r.split, r.index) == (trial.directory, trial.split, trial.index)
+                for r in self.results(candidate)
+            )
+            attempt.status = "completed" if recorded else "recovered"
+            attempt.recovery_note = note
+            write_text(directory / "attempt.json", attempt.model_dump_json(indent=2))
 
     def leaderboard(self) -> list[CandidateScore]:
         board = []
@@ -190,7 +365,10 @@ class Session:
             raise RuntimeError(
                 f"the session is frozen on candidate {info.frozen_candidate}; dev runs are over"
             )
-        if split == "heldout" and info.frozen_candidate != candidate:
+        if split == "heldout" and (
+            info.frozen_candidate is None
+            or candidate not in (info.frozen_candidate, info.reference_candidate)
+        ):
             raise RuntimeError("held-out trials run on the frozen candidate: call freeze")
         done = {r.index for r in self.results(candidate) if r.split == split}
         count = info.budget.dev_trials if split == "dev" else info.budget.heldout_trials
@@ -214,15 +392,38 @@ class Session:
             if self.info().status == "running":
                 self._set_phase("idle")
 
-    def freeze(self, candidate: int) -> None:
+    def _require_resolved_attempts(self) -> None:
+        unresolved = [
+            a.trial.directory
+            for c in self.candidates()
+            for a in self.attempts(c)
+            if a.status in ("running", "failed")
+        ]
+        if unresolved:
+            raise RuntimeError(
+                f"Unresolved evaluation attempts: {unresolved}; confirm_recovery with stop/reset evidence before executing again"
+            )
+
+    def freeze(self, candidate: int, *, reference: int | None = None) -> None:
         """Commit to one candidate. Repeating the same choice permits resuming evaluation."""
         with self._exclusive_run(), FileLock(self.dir / ".session.lock"):
-            self.candidate_dir(candidate)
+            self.artifact(candidate)
             info = self.info()
             if info.frozen_candidate == candidate:
+                if reference is not None and reference != info.reference_candidate:
+                    raise RuntimeError("Cannot change the frozen comparison")
                 return
             if info.frozen_candidate is not None:
                 raise RuntimeError(f"session is frozen on candidate {info.frozen_candidate}")
+            self._require_resolved_attempts()
+            if reference is not None:
+                if reference == candidate or digest(self.artifact(reference)) == digest(
+                    self.artifact(candidate)
+                ):
+                    raise ValueError("Paired evaluation requires distinct candidates")
+                if self.pending(reference, "dev") or self.pending(candidate, "dev"):
+                    raise RuntimeError("Complete both development sets before paired evaluation")
+                info.reference_candidate = reference
             info.frozen_candidate = candidate
             info.status = "frozen"
             self._save(info)
@@ -237,11 +438,14 @@ class Session:
     ) -> None:
         """Measure pending trials, checkpoint each result, and score a completed held-out split.
 
-        Evaluator exceptions leave the current index pending. A fresh attempt gets its own
-        output directory so evidence from an interrupted trial cannot contaminate the retry.
+        Evaluator exceptions leave the index pending but block further execution
+        until confirm_recovery records stop/reset evidence. An abrupt process
+        exit leaves a running receipt and is blocked on reopening as well.
+        A recovered retry gets a fresh directory; evidence is never overwritten.
         """
         with self._exclusive_run():
             pending = self.pending(candidate, split)
+            self._require_resolved_attempts()
             info = self.info()
             base = self.candidate_dir(candidate)
             if split == "dev":
@@ -249,6 +453,7 @@ class Session:
             try:
                 records = self.results(candidate)
                 for index in pending:
+                    remaining = self.usage().remaining(info.budget)
                     if on_trial is not None:
                         on_trial(index)
                     directory = base / "trials" / f"{split}-{index:02d}"
@@ -265,8 +470,32 @@ class Session:
                         directory=directory,
                         split=split,
                         index=index,
+                        remaining_seconds=remaining,
                     )
-                    measurement = evaluator(trial)
+                    attempt = Attempt(trial=trial, status="running", started_at=time.time())
+                    receipt = directory / "attempt.json"
+                    write_text(receipt, attempt.model_dump_json(indent=2))
+                    children = os.times()
+                    started, cpu_started = time.monotonic(), time.process_time()
+                    try:
+                        measurement = evaluator(trial)
+                        self.artifact(candidate)  # Refuse a result after a payload mutation.
+                    except BaseException as exc:
+                        attempt.status = "failed"
+                        attempt.error = f"{type(exc).__name__}: {exc}"
+                        raise
+                    finally:
+                        attempt.wall_seconds = time.monotonic() - started
+                        if os.name == "posix":
+                            end = os.times()
+                            attempt.child_cpu_seconds = (
+                                end.children_user
+                                - children.children_user
+                                + end.children_system
+                                - children.children_system
+                            )
+                        attempt.session_cpu_seconds = time.process_time() - cpu_started
+                        write_text(receipt, attempt.model_dump_json(indent=2))
                     records.append(
                         TrialRecord(
                             directory=directory,
@@ -279,8 +508,19 @@ class Session:
                         base / "results.json",
                         json.dumps([r.model_dump(mode="json") for r in records], indent=2),
                     )
+                    attempt.status = "completed"
+                    write_text(receipt, attempt.model_dump_json(indent=2))
                 if split == "heldout":
-                    self._set_phase("scored", fmean(r.score for r in records if r.split == split))
+                    selected = info.frozen_candidate
+                    assert selected is not None
+                    if not self.pending(selected, split) and (
+                        info.reference_candidate is None
+                        or not self.pending(info.reference_candidate, split)
+                    ):
+                        self._set_phase(
+                            "scored",
+                            fmean(r.score for r in self.results(selected) if r.split == split),
+                        )
             finally:
                 if split == "dev":
                     self._set_phase("idle")

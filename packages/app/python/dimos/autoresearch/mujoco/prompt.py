@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -62,7 +62,8 @@ The loop:
 2. Write run(robot, task) with a docstring stating your hypothesis (why this will work) and the
    failure you expect. submit(program, hypothesis) stores it as immutable candidate NN;
    run(NN, "dev") starts its {budget.dev_trials} dev trials and returns at once ("started").
-   Poll results(NN), with wait(20) between polls, until every trial has a record.
+   Poll results(NN), with wait(20) between polls, while running is true. If a run ends
+   early with an error or a failed or running attempt, stop and request operator recovery.
 3. Before changing anything, read the trial's trace (trace.jsonl: every robot call with its
    arguments, status, result and duration) and its keyframes (PNG before and after each motion
    call); their paths are in the results, under the session directory. Repair by failure mode:
@@ -71,8 +72,9 @@ The loop:
    {budget.candidates_per_round} distinct candidates in one round, seeded from the top three on
    leaderboard(), at least one structurally different (another approach direction, grasp or
    ordering), each with its own hypothesis. Run them all on dev.
-5. Candidates are immutable: a fix is a new submit, never an edit. stop_run() halts a run you
-   no longer need.
+5. Candidates are immutable: a fix is a new submit, never an edit. Use stop_run() to halt
+   execution if needed. If interrupted, end the session and ask the operator to verify stop
+   and reset before resuming.
 6. When a fix is reusable, note(title, text) it: the failure signature, when to apply it, the
    repair and a code sketch.
 7. Stop when a candidate's dev pass rate reaches {budget.threshold:g}, or after
