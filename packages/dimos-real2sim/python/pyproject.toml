@@ -50,7 +50,6 @@ Issues = "https://github.com/dimensionalOS/dimos/issues"
 include = [
     "dimos/**/*.py",
     "dimos/real2sim/guides/*.txt",
-    "dimos/real2sim/survey/VIDEO.md",
     "dimos/real2sim/scenes/*.html",
     "dimos/real2sim/scenes/schema/*.usda",
     "dimos/real2sim/scenes/schema/*.json",

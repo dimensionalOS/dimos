@@ -10,7 +10,7 @@ consumer needs only the finished USDZ.
 Run `dimos real2sim tools` or call `list_tools()` from
 `dimos.real2sim.scenes.author_tools`. Each entry includes an importable
 module, function name, signature, docstring and source file. For a
-[video-only survey](/packages/dimos-real2sim/python/dimos/real2sim/survey/VIDEO.md),
+[video-only survey](/packages/dimos-real2sim/python/dimos/real2sim/guides/video.txt),
 use the triangulated marker corners or landmarks in the survey frame.
 With LiDAR, start with the measurement functions in `dimos.real2sim.survey.measure`.
 

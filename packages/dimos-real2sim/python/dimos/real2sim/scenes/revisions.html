@@ -98,11 +98,7 @@
         <button id="prev" aria-label="Previous frame">←</button>
         <select id="frame" aria-label="Frame"></select>
         <button id="next" aria-label="Next frame">→</button>
-        <select id="mode" aria-label="View">
-          <option value="sim">Simulation</option>
-          <option value="overlay">Geometry overlay</option>
-          <option value="error">Absolute error</option>
-        </select>
+        <select id="mode" aria-label="View"></select>
       </nav>
     </header>
     <div id="grid"></div>
@@ -115,6 +111,8 @@
     const data = {{REPORT}};
     const $ = (id) => document.getElementById(id);
     const frame = $("frame");
+    const modes = { sim: "Simulation", overlay: "Geometry overlay", error: "Absolute error" };
+    for (const [id, label] of Object.entries(modes)) $("mode").add(new Option(label, id));
     for (const name of data.views) frame.add(new Option(name, name));
     function column(title, score, src, link) {
       const col = document.createElement("section");
@@ -130,15 +128,16 @@
       const full = document.createElement("a");
       full.href = src;
       const image = new Image();
-      image.alt = title + " · " + frame.value;
+      image.alt = title + " · " + data.views[frame.selectedIndex];
       image.src = src;
       full.append(image);
       col.append(heading, label, full);
       $("grid").append(col);
     }
     function show() {
-      const name = frame.value, file = encodeURIComponent(name);
       const n = frame.selectedIndex;
+      const name = data.views[n], file = encodeURIComponent(name);
+      const mode = Object.keys(modes)[$("mode").selectedIndex];
       $("prev").disabled = n === 0;
       $("next").disabled = n === data.views.length - 1;
       $("summary").textContent = (data.split === "fit" ? "Fit" : "Held-out") + " · " + data.revisions.length +
@@ -149,7 +148,7 @@
         column(
           (i + 1) + " · " + s.file,
           "View " + s.view_rgb_mae[name].toFixed(2) + " · Mean " + s.mean_rgb_mae.toFixed(2),
-          i + "/" + file + "." + $("mode").value + ".png",
+          i + "/" + file + "." + mode + ".png",
           i + "/index.html",
         );
       });

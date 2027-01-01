@@ -51,11 +51,8 @@ def guide(reviewer: bool = False, video: bool = False) -> None:
     """Print the same installed reconstruction instructions the DimOS agent uses."""
     if video and reviewer:
         raise typer.BadParameter("Choose --video or --reviewer")
-    root = resources.files("dimos.real2sim")
-    if video:
-        path = root.joinpath("survey").joinpath("VIDEO.md")
-    else:
-        path = root.joinpath("guides").joinpath("review.txt" if reviewer else "author.txt")
+    guide_name = "video.txt" if video else "review.txt" if reviewer else "author.txt"
+    path = resources.files("dimos.real2sim").joinpath("guides").joinpath(guide_name)
     typer.echo(path.read_text(encoding="utf-8"), nl=False)
 
 

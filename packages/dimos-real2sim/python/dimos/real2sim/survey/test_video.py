@@ -15,7 +15,6 @@
 """Exercise the optional camera preparation dependency on a decoded clip."""
 
 from concurrent.futures import ProcessPoolExecutor
-from importlib import resources
 from importlib.util import find_spec
 import json
 import os
@@ -331,17 +330,17 @@ def test_review_shows_real_pixels_and_checks_source_identity(tmp_path: Path, cha
 @pytest.mark.skipif(find_spec("pycolmap") is None, reason="No pycolmap wheel on this platform")
 def test_phone_walkthrough_measures_markers_and_places_reserved_views(tmp_path: Path) -> None:
     """Run the published commands outside the checkout using the installed CLI and library."""
-    guide = resources.files("dimos.real2sim.survey").joinpath("VIDEO.md").read_text()
+    env = {**os.environ, "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"}
+    guide = subprocess.check_output(
+        ["dimos", "real2sim", "guide", "--video"], cwd=tmp_path, env=env, text=True
+    )
     commands = re.findall(r"^```sh\n(.*?)^```$", guide, flags=re.MULTILINE | re.DOTALL)
     subprocess.run(
         ["sh", "-e"],
         input="\n".join(commands),
         text=True,
         cwd=tmp_path,
-        env={
-            **os.environ,
-            "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
-        },
+        env=env,
         check=True,
     )
 

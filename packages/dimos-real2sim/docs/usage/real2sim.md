@@ -49,7 +49,7 @@ functions. Update those imports when rebuilding an old project.
 An existing USDZ can be opened by a compatible consumer without this package.
 
 The installed `dimos real2sim guide --video` prints the
-[phone-only example](/packages/dimos-real2sim/python/dimos/real2sim/survey/VIDEO.md)
+[phone-only example](/packages/dimos-real2sim/python/dimos/real2sim/guides/video.txt)
 with a generated clip. Try the [video and LiDAR workbench](/examples/real2sim/README.md)
 for a complete build, a negative control and a standalone physics and camera replay.
 
@@ -113,7 +113,7 @@ excluded references remain visible in the coverage report.
 ### Video without LiDAR
 
 Choose a level printed square and a separate verification square, or
-identify measured landmarks. The [phone walkthrough](/packages/dimos-real2sim/python/dimos/real2sim/survey/VIDEO.md)
+identify measured landmarks. The [phone walkthrough](/packages/dimos-real2sim/python/dimos/real2sim/guides/video.txt)
 generates both examples. With two horizontal AprilTags, for example, put
 `{"family":"DICT_APRILTAG_36h11","reference":1,"width_m":0.14,"verify":2,"verify_width_m":0.14}`
 in `anchors.json`, replacing the IDs and measured outer widths.
