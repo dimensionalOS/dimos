@@ -25,6 +25,7 @@ from datetime import datetime
 import json
 import math
 from pathlib import Path
+import socket
 import threading
 import time
 from types import SimpleNamespace
@@ -1106,6 +1107,28 @@ def test_summarize_excludes_errors_from_judgment_scores() -> None:
     assert summary.pass_rate == pytest.approx(0.5)
 
 
+def test_program_execution_event_has_no_model_usage(tmp_path):
+    builder = TrajectoryBuilder("Place the object", name="program")
+    builder.event("Measured supported placement; evidence in environment artifacts", at=1.0)
+    trajectory = builder.build("answer")
+    event = trajectory.steps[-1]
+    assert event.source == "system"
+    assert event.model_name is event.metrics is event.extra is event.tool_calls is None
+    runner = EvalRunner(out_dir=tmp_path)
+    runner._run_dir = tmp_path
+    case = EvalCase(
+        id="program",
+        inputs="place",
+        environment=ImageFile(path=tmp_path / "x"),
+        grade=lambda _: 1.0,
+    )
+    result = runner._result(case, time.monotonic(), trajectory, score=1.0)
+    assert result.passed
+    assert result.model_turns == result.tool_calls == result.request_attempts == 0
+    assert result.cost_usd == result.prompt_tokens == result.completion_tokens == 0
+    assert result.final_answer == ""
+
+
 def _trajectory_with(command: str, result: str) -> Trajectory:
     builder = TrajectoryBuilder("q", name="t", model="m")
     builder.step(
@@ -1187,15 +1210,22 @@ def test_failed_agent_run_keeps_its_duration(dataset: str, tmp_path: Path) -> No
     assert result.agent_duration_s >= 0.05
 
 
-def test_attach_with_raw_bridge_needs_a_listening_bridge() -> None:
+def test_attach_with_raw_bridge_needs_a_listening_bridge(monkeypatch: pytest.MonkeyPatch) -> None:
     from dimos.evals.environments.dimsim import DimSimEnvironment
 
-    env = DimSimEnvironment(
-        blueprint=["unitree-go2"], attach=True, raw_bridge=True, raw_guide=RAW_README
-    )
-    env.config.launch_timeout_s = 1.0
-    with pytest.raises(RuntimeError, match="raw-robot-bridge"):
-        env.start(())
+    # Reserve a closed endpoint. Another local service may already own the default port.
+    with socket.socket() as endpoint:
+        endpoint.bind(("127.0.0.1", 0))
+        monkeypatch.setattr(
+            "dimos.evals.environments.live.RAW_ENDPOINT",
+            f"tcp/127.0.0.1:{endpoint.getsockname()[1]}",
+        )
+        env = DimSimEnvironment(
+            blueprint=["unitree-go2"], attach=True, raw_bridge=True, raw_guide=RAW_README
+        )
+        env.config.launch_timeout_s = 1.0
+        with pytest.raises(RuntimeError, match="raw-robot-bridge"):
+            env.start(())
 
 
 def test_parsers_take_the_answer_after_an_explanation() -> None:
