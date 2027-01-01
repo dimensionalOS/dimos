@@ -20,7 +20,7 @@ from functools import cached_property
 from pydantic import Field, model_validator
 
 from dimos.core.stream import Out
-from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig
+from dimos.hardware.hardware_module import HardwareModuleConfig
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -74,8 +74,8 @@ class SimScene(SimSensor):
         # on the observation callback or hold the mirror lock while doing so.
         root = self.attach_frame
         # Every USD edge, not only the published tf ones: the viewer poses the furniture tf leaves out.
-        edges = HardwareModule.hardware_edge_ids.__func__(
-            type(self), self.config, self.tf_frames, self.namespace
+        edges = super(SimScene, type(self)).hardware_edge_ids(
+            self.config, self.tf_frames, self.namespace
         )
         return {
             child.rsplit("/", 1)[-1]: (parent, child)

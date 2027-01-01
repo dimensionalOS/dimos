@@ -28,7 +28,6 @@ pytest.importorskip("pxr")
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2 import scene
 from dimos.sim2.description import compose_usds
-from dimos.sim2.fixtures import LOGISTICS, TOY
 from dimos.sim2.modules.scene import SimScene, SimSceneConfig
 from dimos.sim2.projection import DeviceState
 from dimos.sim2.scene import (
@@ -45,6 +44,9 @@ from dimos.utils.usd_utils.layers import usd_under_namespace
 from dimos.utils.usd_utils.lfs import _is_lfs_pointer_file
 from dimos.utils.usd_utils.pxr import load_pxr
 from dimos.utils.usd_utils.skeleton import usd_skeleton_problems
+
+LOGISTICS = Path(__file__).parent / "fixtures" / "logistics.usda"
+TOY = Path(__file__).parent / "fixtures" / "toy.usda"
 
 pxr = load_pxr()
 
