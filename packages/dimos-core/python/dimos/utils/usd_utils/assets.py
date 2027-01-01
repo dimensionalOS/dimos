@@ -94,6 +94,11 @@ def _required_assets(pxr: Pxr, layer: Layer) -> list[tuple[str, str]]:
     return found
 
 
+def names_files(pxr: Pxr, path: str) -> bool:
+    """Whether the layer file at ``path`` needs any file (a sublayer, arc, asset value or assetInfo identifier; a deleted arc is none), read by USD in one pass, as visiting a big crate's specs one by one takes seconds."""
+    return any(pxr.UsdUtils.ExtractExternalReferences(path))
+
+
 def spec_asset_paths(pxr: Pxr, spec: Spec) -> list[str]:
     """The files one prim spec needs, as it names them."""
     named: list[str] = []
