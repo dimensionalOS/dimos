@@ -62,7 +62,7 @@ jobs:
           git lfs pull --include="misc/DimSim/**"
           git config --local --unset-all http.https://github.com/.extraheader
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.2.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           # We persist on disk, cache would clean some of this up.
           enable-cache: false
@@ -131,7 +131,7 @@ jobs:
       - name: Turn coverage into xml
         run: uv run python -m coverage xml
       - name: Upload coverage
-        uses: codecov/codecov-action@v7.1.1
+        uses: codecov/codecov-action@v7.2.0
         with:
           disable_search: true
           fail_ci_if_error: true
@@ -144,7 +144,7 @@ jobs:
           binary: .codecov-venv/bin/codecovcli
       - name: Upload test results to Codecov
         if: ${{ !cancelled() }}
-        uses: codecov/codecov-action@v7.1.1
+        uses: codecov/codecov-action@v7.2.0
         with:
           report_type: test_results
           use_oidc: true
@@ -202,7 +202,7 @@ jobs:
         working-directory: web/cockpit
         run: deno task build
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.2.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
           prune-cache: true
@@ -268,7 +268,7 @@ jobs:
           git config --global --add safe.directory '*'
           git clean -ffdx
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.2.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           # We persist on disk, cache would clean some of this up.
           enable-cache: false
