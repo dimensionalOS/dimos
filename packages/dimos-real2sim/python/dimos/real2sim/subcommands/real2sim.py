@@ -296,6 +296,12 @@ def register(
     threads: int = 4,
     revisits: int = typer.Option(0, min=0, max=32),
     exclude: Path | None = None,
+    refine: Path | None = typer.Option(
+        None, help="JSON array of inclusive fit frame ranges to sample more densely."
+    ),
+    subdivisions: int = typer.Option(
+        2, min=2, help="Subdivide each --hz bin inside --refine ranges. Keeps the base sample."
+    ),
     calibration: Path | None = typer.Option(
         None, help="Read the fixed lens from a calibration file."
     ),
@@ -312,6 +318,8 @@ def register(
             hz=hz,
             max_size=max_size,
             exclude=_intervals(exclude),
+            refine=_intervals(refine),
+            subdivisions=subdivisions,
             intrinsics=plan.intrinsics if plan else None,
         )
         model = video.reconstruct(folder, threads=threads, revisits=revisits)

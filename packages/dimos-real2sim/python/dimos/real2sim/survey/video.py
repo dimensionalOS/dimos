@@ -54,6 +54,9 @@ if TYPE_CHECKING:
     import cv2
 
 
+_MAX_HZ = 12
+
+
 def load_colmap() -> ModuleType:
     """Load pycolmap after MuJoCo USD without binding to USD's global native symbols."""
     if "mujoco._usd" not in sys.modules or not hasattr(os, "RTLD_DEEPBIND"):
@@ -86,6 +89,8 @@ class Clip(BaseModel):
     rotation_deg: int
     requested_hz: float
     excluded: tuple[tuple[int, int], ...] = ()
+    refine: tuple[tuple[int, int], ...] = Field(default=(), exclude_if=lambda v: not v)
+    subdivisions: int = Field(default=1, exclude_if=lambda v: v == 1)
     timestamp_source: Literal["video_pts"] = "video_pts"
     intrinsics: CameraIntrinsics | None = None
 
@@ -120,14 +125,22 @@ def extract_views(
     max_size: int = 1600,
     exclude: tuple[tuple[int, int], ...] = (),
     include: tuple[tuple[int, int], ...] = (),
+    refine: tuple[tuple[int, int], ...] = (),
+    subdivisions: int = 2,
     intrinsics: CameraIntrinsics | None = None,
 ) -> Clip:
-    """Keep the sharpest image per time interval with its original presentation time."""
+    """Keep each sharpest base sample and add finer samples in the requested frame ranges.
+
+    Apply exclusions first. The base sampling rate also controls the later reserved
+    view selection, independent of the additional samples used for registration.
+    """
     import cv2
 
-    if not 0 < hz <= 12 or max_size < 0:
+    if not 0 < hz <= _MAX_HZ or max_size < 0:
         raise ValueError("Check extraction rate and maximum image dimension")
-    if any(start < 0 or end < start for start, end in (*exclude, *include)):
+    if refine and (subdivisions < 2 or hz * subdivisions > _MAX_HZ):
+        raise ValueError(f"Refinement requires at least two subdivisions and at most {_MAX_HZ} Hz")
+    if any(start < 0 or end < start for start, end in (*exclude, *include, *refine)):
         raise ValueError("Expected inclusive nonnegative frame intervals")
     images = folder / "images"
     images.mkdir(parents=True, exist_ok=False)
@@ -136,9 +149,18 @@ def extract_views(
     first: Fraction | None = None
     last: Fraction | None = None
     geometry: tuple[int, int, int] | None = None
-    best: VideoFrame | None = None
+    best: dict[int | None, tuple[VideoFrame, bytes]] = {}
     bucket = -1
-    jpeg = b""
+
+    def save_bucket() -> None:
+        # A frame can win both its subinterval and the full interval.
+        unique = {f.frame_index: (f, data) for f, data in best.values()}
+        for i in sorted(unique):
+            winner, encoded = unique[i]
+            (images / winner.image).write_bytes(encoded)
+            selected.append(winner)
+        best.clear()
+
     av = importlib.import_module("av")
     with av.open(str(video)) as container:
         if not container.streams.video:
@@ -157,12 +179,11 @@ def extract_views(
                 continue
             if include and not any(start <= index <= end for start, end in include):
                 continue
-            slot = int((last - first) * rate)
+            elapsed = (last - first) * rate
+            slot = int(elapsed)
             if slot != bucket:
-                if best is not None:
-                    (images / best.image).write_bytes(jpeg)
-                    selected.append(best)
-                best, bucket = None, slot
+                save_bucket()
+                bucket = slot
             rotation = frame.rotation
             current = (frame.width, frame.height, rotation)
             if geometry is None:
@@ -182,23 +203,28 @@ def extract_views(
             height, width = bgr.shape[:2]
             gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
             sharpness = float(cv2.Laplacian(gray, cv2.CV_32F).var())
-            if best is not None and sharpness <= best.sharpness:
+            bins: list[int | None] = [None]
+            if any(start <= index <= end for start, end in refine):
+                bins.append(int(elapsed * subdivisions))
+            won = [b for b in bins if b not in best or sharpness > best[b][0].sharpness]
+            if not won:
                 continue
             ok, data = cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, 96])
             if not ok:
                 raise ValueError("Could not encode the selected frame")
             jpeg = data.tobytes()
-            best = VideoFrame(
+            candidate = VideoFrame(
                 image=f"frame_{index:08d}.jpg",
                 frame_index=index,
                 sha256=hashlib.sha256(jpeg).hexdigest(),
                 timestamp_s=float(last),
                 sharpness=sharpness,
             )
-    if best is None or geometry is None:
+            for b in won:
+                best[b] = (candidate, jpeg)
+    if geometry is None:
         raise ValueError("Video contained no frames")
-    (images / best.image).write_bytes(jpeg)
-    selected.append(best)
+    save_bucket()
     clip = Clip(
         sha256=sha256(video),
         frames=tuple(selected),
@@ -207,6 +233,8 @@ def extract_views(
         rotation_deg=geometry[2],
         requested_hz=hz,
         excluded=exclude,
+        refine=refine,
+        subdivisions=subdivisions if refine else 1,
         intrinsics=intrinsics,
     )
     (folder / "clip.json").write_text(clip.model_dump_json(indent=2))

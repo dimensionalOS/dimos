@@ -81,6 +81,23 @@ for a camera that leaves the room and returns even when the overall
 reprojection error is small. Distances are still in relative units.
 The report covers all registered poses and lists missed images.
 
+For a turn with little overlap, keep the same holdouts and add fit samples
+around the gap. In this example the 2 Hz sample stays in every bin. The
+sharpest frame in each quarter of the bin inside the refinement ranges
+also enters the new fit. Overlapping ranges never reintroduce an excluded
+frame. The reserved sampler still runs at 2 Hz.
+
+```sh skip
+printf '[[116,180],[253,320]]\n' > turns.json
+dimos real2sim register walk.mp4 dense --hz 2 --max-size 0 --exclude reserved.json \
+  --refine turns.json --subdivisions 4
+```
+
+The product of the rate and subdivisions may be at most 12 Hz. Inspect the
+new fit and prepare a new survey before authoring. More frames from a pure
+rotation cannot supply the baseline for triangulation. A sideways pass
+with overlapping scene features can.
+
 For an existing capture with a saved sparse model, run
 `dimos real2sim review-fit fit fit-review.json` to compute the same diagnostics
 without repeating registration. This writes the report in the current

@@ -33,6 +33,13 @@ still in reconstruction units. A low overall reprojection error can hide
 a misplaced camera. Record confirmed exclusions in the
 [survey calibration](/packages/dimos-real2sim/docs/usage/real2sim.md#review-the-fit).
 
+When the fit has weak overlap through a turn, re-register in a new directory.
+Keep the original `--hz` and `--exclude`. Add `--refine turns.json --subdivisions 2`
+where `turns.json` holds inclusive frame ranges in the same format as the
+exclusions. This keeps every original fit selection and adds sharp frames
+inside the requested ranges. Exclusions take precedence. Check the resulting
+track support before accepting the new map.
+
 ## Option A. Use the width of a level marker
 
 ```sh

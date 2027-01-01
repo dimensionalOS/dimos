@@ -4,6 +4,14 @@ Deliver one editable USDZ with a text entry layer and local assets. Keep the
 capture, authoring code and evidence beside it. Treat an agent or engineer as
 the author. DimOS owns the measurements and independent simulator checks.
 
+When given a time budget, record the start, hardware, inputs and any existing
+scene. Freeze an early usable revision. Spend subsequent passes on measured
+defects. Record elapsed time when each revision is accepted. Keep fit cameras
+fixed when comparing authored scenes and report mapping time separately.
+If track support fails in a turn, use register --refine with inclusive fit
+ranges and --subdivisions to rebuild the map before freezing those cameras.
+Retain --exclude and the original --hz for the reserved views.
+
 For a new installation use Python 3.12 and `uv sync --locked --package dimos-real2sim --python 3.12`.
 In a prepared workspace use the installed Python and DimOS commands directly.
 Use `dimos real2sim COMMAND --help` for flags. No robot, deployment, model

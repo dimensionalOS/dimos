@@ -176,6 +176,45 @@ def test_keep_best_frames_at_source_times_and_reject_mutated_views(tmp_path: Pat
         reconstruct(folder)
 
 
+def test_refinement_preserves_fit_winners_and_reserved_schedule(tmp_path: Path) -> None:
+    movie = tmp_path / "turn.nut"
+    with av.open(str(movie), "w") as stream:
+        channel = stream.add_stream("ffv1", rate=12)
+        channel.width, channel.height = 160, 64
+        channel.pix_fmt = "yuv420p"
+        for index in range(36):
+            pixels = np.zeros((64, 160, 3), dtype=np.uint8)
+            pixels[:, ::4] = index * 6
+            frame = av.VideoFrame.from_ndarray(pixels, format="rgb24")
+            frame.pts = 3000 + index
+            stream.mux(channel.encode(frame))
+        stream.mux(channel.encode())
+
+    excluded = ((4, 7), (25, 29))
+    base = extract_views(movie, tmp_path / "base", hz=2, exclude=excluded)
+    refined = extract_views(
+        movie,
+        tmp_path / "dense",
+        hz=2,
+        exclude=excluded,
+        refine=((1, 13), (11, 33)),
+        subdivisions=3,
+    )
+    held = extract_views(
+        movie, tmp_path / "held", hz=refined.requested_hz, include=refined.excluded
+    )
+
+    assert [f.frame_index for f in base.frames] == [3, 11, 17, 23, 24, 35]
+    assert set(base.frames) <= set(refined.frames)
+    expected = [1, 3, 9, 11, 13, 15, 17, 19, 21, 23, 24, 31, 33, 35]
+    assert [f.frame_index for f in refined.frames] == expected
+    assert [f.frame_index for f in held.frames] == [5, 7, 29]
+    assert {f.sha256 for f in refined.frames} == {
+        sha256(path) for path in (tmp_path / "dense" / "images").glob("*.jpg")
+    }
+    assert {f.sha256 for f in refined.frames}.isdisjoint(f.sha256 for f in held.frames)
+
+
 def _review_clip(
     tmp_path: Path, markers: tuple[int, ...] = ()
 ) -> tuple[Reconstruction, tuple[VideoFrame, ...]]:
