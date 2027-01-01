@@ -160,14 +160,10 @@ class PushEnvironment(Environment):
         # One wall deadline bounds the whole wait, even if physics stops advancing.
         deadline = monotonic() + budget_s
         duration = round(min(budget_s, 1.0) * 1e9)
-        try:
-            start = wall_time_ns(sim.inspect.call_with_timeout(_remaining(deadline)))
-            for elapsed in range(0, duration, 100_000_000):
-                end = start + min(elapsed + 100_000_000, duration)
-                self._observe_until(sim, end, deadline=deadline)
-        except TimeoutError:
-            if monotonic() < deadline:
-                raise
+        start = wall_time_ns(sim.inspect.call_with_timeout(_remaining(deadline)))
+        for elapsed in range(0, duration, 100_000_000):
+            end = start + min(elapsed + 100_000_000, duration)
+            self._observe_until(sim, end, deadline=deadline)
 
     def _record(self) -> None:
         self.config.oracle_path.parent.mkdir(parents=True, exist_ok=True)
@@ -229,7 +225,8 @@ def test_stalled_simulation_does_not_renew_the_settling_budget(tmp_path, world, 
     sim.inspect.call_with_timeout.return_value.timestamp.nsec = 0
     sim.status.call_with_timeout.side_effect = TimeoutError
     mocker.patch(f"{__name__}.monotonic", side_effect=[0, 0, 0.05, 0.125, 0.25])
-    environment.settle(0.25)
+    with pytest.raises(TimeoutError):
+        environment.settle(0.25)
     sim.inspect.call_with_timeout.assert_called_once_with(0.25)
     sim.status.call_with_timeout.assert_called_once_with(0.125)
     assert not environment._rows

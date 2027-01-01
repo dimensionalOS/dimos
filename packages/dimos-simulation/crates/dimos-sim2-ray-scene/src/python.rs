@@ -42,6 +42,20 @@ fn rows<const N: usize, T: numpy::Element + Copy>(
         .collect())
 }
 
+fn check_faces(vertices: &[[f32; 3]], faces: &[[u32; 3]], name: &str) -> PyResult<()> {
+    if faces
+        .iter()
+        .flatten()
+        .any(|&vertex_index| (vertex_index as usize) >= vertices.len())
+    {
+        return Err(PyValueError::new_err(format!(
+            "{name} faces contain a vertex index outside 0..{}",
+            vertices.len()
+        )));
+    }
+    Ok(())
+}
+
 /// The poses a cast reads, each body, plane and rounded geom's world position (n, 3) and row-major rotation (n, 9).
 type PoseArrays<'py> = (
     PyReadonlyArray2<'py, f64>,
@@ -141,18 +155,17 @@ impl PyScene {
         let fixed = if fixed_faces.is_empty() {
             None
         } else {
-            Some(Mesh::new(
-                &rows::<3, f32>(&fixed.0, "static vertices")?,
-                &fixed_faces,
-            ))
+            let fixed_vertices = rows::<3, f32>(&fixed.0, "static vertices")?;
+            check_faces(&fixed_vertices, &fixed_faces, "static")?;
+            Some(Mesh::new(&fixed_vertices, &fixed_faces))
         };
         let mut moving = Vec::with_capacity(bodies.len());
         for (vertices, faces, radius) in &bodies {
+            let body_vertices = rows::<3, f32>(vertices, "body vertices")?;
+            let body_faces = rows::<3, u32>(faces, "body faces")?;
+            check_faces(&body_vertices, &body_faces, "body")?;
             moving.push(Body {
-                mesh: Mesh::new(
-                    &rows::<3, f32>(vertices, "body vertices")?,
-                    &rows::<3, u32>(faces, "body faces")?,
-                ),
+                mesh: Mesh::new(&body_vertices, &body_faces),
                 radius: *radius,
             });
         }

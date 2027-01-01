@@ -88,9 +88,9 @@ class RayScene:
         )
         world_triangles = None
         by_body: dict[int, list[int]] = {}
-        for g in seen:
-            if kind[g] in _TRIANGULATED and moves[g]:
-                by_body.setdefault(int(model.geom_bodyid[g]), []).append(g)
+        for geom in seen:
+            if kind[geom] in _TRIANGULATED and moves[geom]:
+                by_body.setdefault(int(model.geom_bodyid[geom]), []).append(geom)
         bodies = np.array(sorted(by_body), dtype=np.int64)
         meshes = [_triangles(model, data, by_body[body], _pose(data, body)) for body in bodies]
         planes = np.array([g for g in seen if kind[g] == _PLANE], dtype=np.int64)

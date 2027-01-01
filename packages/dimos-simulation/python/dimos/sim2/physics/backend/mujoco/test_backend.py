@@ -159,6 +159,76 @@ def test_sliding_crate_follows_the_same_trajectory_with_contacts_and_offline() -
         np.testing.assert_allclose(live.data.qpos, offline.data.qpos)
 
 
+@pytest.mark.parametrize("instanceable", [False, True])
+def test_composed_and_instanced_physics_friction_matches_ramp_slide(
+    tmp_path: Path, instanceable: bool
+) -> None:
+    ramp = tmp_path / "ramp.usda"
+    ramp.write_text("""#usda 1.0
+(defaultPrim = "ramp"; metersPerUnit = 1; upAxis = "Z")
+def Xform "ramp" (prepend apiSchemas = ["MaterialBindingAPI"])
+{
+    def Material "surface" (prepend apiSchemas = ["PhysicsMaterialAPI"]) {
+        float physics:dynamicFriction = 1.0
+    }
+    prepend rel material:binding:physics = </ramp/surface>
+    def Cube "deck" (prepend apiSchemas = ["PhysicsCollisionAPI"]) {
+        double size = 1.0
+        double3 xformOp:scale = (2.0, 1.0, 0.1)
+        float3 xformOp:rotateXYZ = (0, 10, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ", "xformOp:scale"]
+    }
+}
+""")
+    override = tmp_path / "override.usda"
+    override.write_text("""#usda 1.0
+(defaultPrim = "ramp"; subLayers = [@ramp.usda@])
+over "ramp" {
+    over "surface" {
+        float physics:dynamicFriction = 0.125
+    }
+}
+""")
+    root = tmp_path / "scene.usda"
+    inst = "instanceable = true; " if instanceable else ""
+    root.write_text(f"""#usda 1.0
+(defaultPrim = "world"; metersPerUnit = 1; upAxis = "Z")
+def Xform "world"
+{{
+    def Material "block_mat" (prepend apiSchemas = ["PhysicsMaterialAPI"]) {{
+        float physics:dynamicFriction = 0.125
+    }}
+    def Xform "incline" ({inst}prepend references = @override.usda@) {{}}
+    def Xform "block" (prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI", "MaterialBindingAPI"]) {{
+        float physics:mass = 1.0
+        double3 xformOp:translate = (0.0, 0.0, 0.12)
+        float3 xformOp:rotateXYZ = (0, 10, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        prepend rel material:binding:physics = </world/block_mat>
+        def Cube "box" (prepend apiSchemas = ["PhysicsCollisionAPI"]) {{
+            double size = 0.1
+        }}
+    }}
+}}
+""")
+    scene = UsdModel.from_file(str(root))
+    with (
+        contextlib.closing(MujocoBackend()) as live,
+        contextlib.closing(MujocoBackend(scene)) as offline,
+    ):
+        live.load(scene, 2_000_000)
+        for engine in (live, offline):
+            assert engine.model.geom("/world/incline/deck").friction[0] == pytest.approx(0.125)
+            assert engine.model.geom("/world/block/box").friction[0] == pytest.approx(0.125)
+        start_x = float(offline.data.body("world/block").xpos[0])
+        for _ in range(500):
+            live.step()
+        offline.advance(500)
+        np.testing.assert_allclose(live.data.qpos, offline.data.qpos)
+        travel = float(offline.data.body("world/block").xpos[0]) - start_x
+        assert travel > 0.15
+
+
 def test_offline_hold_advances_only_time_until_the_first_command(
     world: UsdModel, robot_model: UsdModel
 ) -> None:
