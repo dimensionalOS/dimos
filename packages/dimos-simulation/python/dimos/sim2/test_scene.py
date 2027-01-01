@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -25,6 +25,8 @@ import pytest
 # Before importing the sim, whose spawn points register a USD schema on import.
 pytest.importorskip("pxr")
 
+from dimos.hardware import hardware_file_client
+from dimos.hardware.hardware_files import HardwareFiles
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2 import scene
 from dimos.sim2.description import compose_usds
@@ -36,10 +38,11 @@ from dimos.sim2.scene import (
     spawn_volume_paths,
 )
 from dimos.utils.usd_utils import lfs
+from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.frames import usd_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace
 from dimos.utils.usd_utils.lfs import _is_lfs_pointer_file
-from dimos.utils.usd_utils.pxr import load_pxr
+from dimos.utils.usd_utils.pxr import load_pxr, open_stage
 
 LOGISTICS = Path(__file__).parent / "fixtures" / "logistics.usda"
 TOY = Path(__file__).parent / "fixtures" / "toy.usda"
@@ -180,6 +183,34 @@ def test_a_mesh_the_layer_names_that_is_a_git_lfs_pointer_is_fetched_before_it_i
 
     assert pulled == [[meshes / "arm.usdc"]]
     assert (meshes / "arm.usdc").read_bytes() == b"PXR-USDC fetched"
+
+
+def test_a_late_reader_composes_fetched_layers_without_rescanning_for_git_lfs(tmp_path, mocker):
+    part = tmp_path / "part.usda"
+    part.write_text(
+        '#usda 1.0\n(defaultPrim = "part")\ndef Xform "part" {\n    def Cube "box" {}\n}\n'
+    )
+    files = HardwareFiles(
+        f'#usda 1.0\n(defaultPrim = "world")\ndef Xform "world" (references = @{part}@) {{}}\n'
+    )
+
+    # The reader missed the announcement. Only an explicit request gets a reply.
+    requests, responses = mocker.Mock(), mocker.Mock()
+    mocker.patch.object(hardware_file_client, "make_transport", side_effect=[requests, responses])
+
+    def reply(request):
+        deliver = responses.subscribe.call_args.args[0]
+        deliver(files.reply(request.data))
+
+    requests.publish.side_effect = reply
+    pull = mocker.patch.object(lfs, "pull_lfs_files")
+    root = hardware_file_client.fetch_hardware_files("world", tmp_path / "cache")
+    part.unlink()
+    usd = resolve_usd_assets(root.read_text(), str(root.parent))
+    scene = compose_usds([(usd, None)])
+
+    assert open_stage(scene.usd).GetPrimAtPath("/world/box")
+    pull.assert_not_called()
 
 
 _TOY = """#usda 1.0

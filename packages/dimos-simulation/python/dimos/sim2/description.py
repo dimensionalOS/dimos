@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -27,7 +27,6 @@ from dimos.utils.safe_thread_map import safe_thread_map
 from dimos.utils.usd_utils.assets import publish_usd_assets, resolve_usd_assets
 from dimos.utils.usd_utils.frames import world_frame_prims
 from dimos.utils.usd_utils.layers import usd_moved_under
-from dimos.utils.usd_utils.lfs import pull_usd_assets
 from dimos.utils.usd_utils.pxr import frame_path, layer_from, load_pxr, open_stage
 
 
@@ -61,8 +60,6 @@ def compose_usds(described: Sequence[tuple[str, str | None]]) -> UsdModel:
             f"a simulated world needs exactly one unmounted HardwareModule (the scene "
             f"everything else mounts onto), and this blueprint has {len(roots)}"
         )
-    # Before any stage is opened on them: a stage opens every layer they reference, such as a scene's hulls.
-    pull_usd_assets(usd for usd, _ in described)
     # A part's namespace is its mount's tf frame, which some part already placed has, so parents go first.
     prims = world_frame_prims(open_stage(roots[0]))
     waiting = [(usd, frame) for usd, frame in described if frame is not None]
