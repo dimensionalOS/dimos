@@ -21,6 +21,7 @@ args as JSON to the output file, then waits for SIGTERM.
 
 import argparse
 import json
+import os
 import signal
 import sys
 import time
@@ -38,8 +39,12 @@ def main() -> None:
     args, _ = parser.parse_known_args()
 
     if args.output_file:
-        with open(args.output_file, "w") as output_file:
+        # Tests stop this process as soon as the file exists, and the SIGTERM
+        # handler exits mid-write, so rename the file into place once it is whole.
+        tmp_file = f"{args.output_file}.tmp"
+        with open(tmp_file, "w") as output_file:
             json.dump(sys.argv[1:], output_file)
+        os.replace(tmp_file, args.output_file)
 
     print("my args:", json.dumps(sys.argv[1:]))
 
