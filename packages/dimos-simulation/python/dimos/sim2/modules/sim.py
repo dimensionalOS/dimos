@@ -39,9 +39,7 @@ from dimos.sim2.description import (
     scene_revision,
     when_scene_modules_started,
 )
-from dimos.sim2.devices import meeting
 from dimos.sim2.physics.interface import MountedBackend, PhysicsBackend, capture
-from dimos.sim2.protocols.devices import SimulatedRobotSpec
 from dimos.sim2.publication import PublicationRate
 from dimos.sim2.state import WORLD, changes_from, entity_id, wall_time_ns
 from dimos.utils.logging_config import setup_logger
@@ -159,13 +157,12 @@ class SimModule(Module):
             raise
 
     def _compose(self, modules: list[Any]) -> None:
-        devices = [m.simulated_robot() for m in meeting(SimulatedRobotSpec, modules)]
-        if devices or self.config.object_contact_rates:
+        if self.config.object_contact_rates:
             if not isinstance(self._backend, MountedBackend):
                 raise ValueError("Selected physics backend does not provide mounted body control")
             if self.config.joint_ids:
                 raise ValueError("Mounted devices require the complete joint set")
-            self._backend.configure_mounts(devices, self.config.object_contact_rates)
+            self._backend.configure_mounts([], self.config.object_contact_rates)
         self._scene = compose_scene(modules)
 
     @rpc
