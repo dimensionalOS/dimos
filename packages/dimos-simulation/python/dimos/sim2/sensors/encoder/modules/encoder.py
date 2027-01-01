@@ -24,9 +24,9 @@ from dimos.core.stream import In, Out
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.sim2.projection import public_measurement
-from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.sampling import Acquisition, same_acquisition
 from dimos.sim2.state import EntityIds, wall_time_ns
+from dimos.sim2.utils.publication import PublicationRate
 
 
 @dataclass(frozen=True)

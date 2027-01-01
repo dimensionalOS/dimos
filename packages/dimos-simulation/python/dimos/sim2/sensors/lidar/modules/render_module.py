@@ -23,13 +23,13 @@ from dimos.core.stream import Transport
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.lidar.config import LidarConfig, NativeBackend, Raycaster
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import GpuLidarSweep
 from dimos.sim2.sensors.lidar.raycasters.lidar_render import RaycastConfig, RaycasterFactory
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
 from dimos.sim2.sensors.poses import _PoseSensorModule
+from dimos.sim2.utils.publication import PublicationRate
 
 
 class LidarRenderConfig(RaycastConfig):

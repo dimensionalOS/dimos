@@ -19,8 +19,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
-from dimos.sim2.geometry.poses import pose_array
 from dimos.sim2.state import EntityIds, wall_time_ns
+from dimos.sim2.utils.poses import pose_array
 
 
 def scene_poses(

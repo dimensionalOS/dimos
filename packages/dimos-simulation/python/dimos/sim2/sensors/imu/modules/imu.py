@@ -33,9 +33,9 @@ from dimos.sim2.description import sensor_model
 from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.projection import public_measurement
-from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.sampling import Acquisition, same_acquisition
 from dimos.sim2.state import wall_time_ns
+from dimos.sim2.utils.publication import PublicationRate
 
 
 @dataclass(frozen=True, config=ConfigDict(extra="forbid"))
