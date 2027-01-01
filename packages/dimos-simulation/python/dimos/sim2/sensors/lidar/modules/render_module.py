@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -14,6 +14,7 @@
 
 """One lidar worker casts every lidar device's sweeps on one copy of the scene and publishes them on the devices' own outputs."""
 
+import sys
 from typing import Any, ClassVar
 
 from reactivex.disposable import Disposable
@@ -28,7 +29,7 @@ from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import GpuLidarSweep
 from dimos.sim2.sensors.lidar.raycasters.lidar_render import RaycastConfig, RaycasterFactory
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
-from dimos.sim2.sensors.poses import _PoseSensorModule
+from dimos.sim2.sensors.rendering import _PoseSensorModule
 from dimos.sim2.utils.publication import PublicationRate
 
 
@@ -43,6 +44,8 @@ class LidarRenderModule(_PoseSensorModule):
     config: LidarRenderConfig
     # How each lidar's sweep is cast (a subclass may cast it another way).
     sweep_type: ClassVar[type[LidarSweep]] = GpuLidarSweep
+    # The GPU sweep compiles Metal shaders, which a forkserver worker can't on macOS.
+    spawn_worker: ClassVar[bool] = sys.platform == "darwin"
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)

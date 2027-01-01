@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -24,9 +24,9 @@ from dimos.core.stream import In, Out
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.sim2.projection import public_measurement
-from dimos.sim2.sensors.sampling import Acquisition, same_acquisition
 from dimos.sim2.state import EntityIds, wall_time_ns
 from dimos.sim2.utils.publication import PublicationRate
+from dimos.sim2.utils.sampling import Acquisition, same_acquisition
 
 
 @dataclass(frozen=True)
@@ -82,7 +82,8 @@ class SimJointEncoderModule(Module):
             joints = [by_id[self._entities.by_path[name]] for name in names]
         position = np.array([j.position for j in joints]) + c.offset
         # Give encoders a distinct stream from the IMU at the same seed and tick.
-        seed = np.random.SeedSequence([c.seed, truth.sequence, wall_time_ns(truth)], spawn_key=(1,))
+        stamp_ns = wall_time_ns(truth)
+        seed = np.random.SeedSequence([c.seed, truth.sequence, stamp_ns], spawn_key=(1,))
         rng = np.random.default_rng(seed)
         position += rng.normal(0, c.noise_std, len(joints))
         if c.resolution:
@@ -93,7 +94,7 @@ class SimJointEncoderModule(Module):
             position=position.tolist(),
             velocity=[j.velocity for j in joints],
             effort=[],
-            ts=wall_time_ns(truth) / 1e9,
+            ts=stamp_ns / 1e9,
         )
         self._last = sample
         self._last_sample = truth

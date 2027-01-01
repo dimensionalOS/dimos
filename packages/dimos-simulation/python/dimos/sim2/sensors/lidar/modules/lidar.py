@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -15,24 +15,27 @@
 """Rolling lidar acquisition from pose history and generic ray queries."""
 
 from dataclasses import replace
+import sys
 from typing import Any, ClassVar, cast
 
 from pydantic import model_validator
 
+from dimos.core.coordination.blueprints import Blueprint
 from dimos.core.core import rpc
 from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import Out
+from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mount
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import sensor_model
-from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import GpuLidarSweep
 from dimos.sim2.sensors.lidar.raycasters.lidar_render import RaycastConfig, RaycasterFactory
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
 from dimos.sim2.sensors.lidar.sweep import LidarSweep
-from dimos.sim2.sensors.poses import _PoseSensorModule, renderer_names, watch_renderer
+from dimos.sim2.sensors.rendering import _PoseSensorModule, renderer_names, watch_renderer
+from dimos.sim2.utils.devices import on_mount
 from dimos.sim2.utils.publication import PublicationRate
 
 
@@ -47,7 +50,7 @@ def _describe_lidar(data: Any) -> Any:
     return data
 
 
-class LidarModuleConfig(RaycastConfig, SimHardwareConfig):
+class LidarModuleConfig(RaycastConfig, HardwareModuleConfig):
     sensor: LidarConfig
 
     @model_validator(mode="before")
@@ -56,7 +59,7 @@ class LidarModuleConfig(RaycastConfig, SimHardwareConfig):
         return _describe_lidar(data)
 
 
-class LidarDeviceConfig(SimHardwareConfig):
+class LidarDeviceConfig(HardwareModuleConfig):
     sensor: LidarConfig
     # The LidarRenderModule that casts its sweeps.
     renderer_name: str = "LidarRenderModule"
@@ -67,7 +70,7 @@ class LidarDeviceConfig(SimHardwareConfig):
         return _describe_lidar(data)
 
 
-class SimLidarDevice(SimHardwareModule):
+class SimLidarDevice(HardwareModule):
     """A lidar's description and outputs; the LidarRenderModule named ``renderer_name`` casts its sweeps (on the scene it shares with other lidars) and publishes them on these outputs."""
 
     config: LidarDeviceConfig
@@ -103,15 +106,22 @@ class SimLidarDevice(SimHardwareModule):
         )
 
 
-class SimLidarModule(_PoseSensorModule, SimHardwareModule):
+class SimLidarModule(_PoseSensorModule, HardwareModule):
     """A lidar with its own raycaster (its own copy of the scene); LidarRenderModule casts many lidars' sweeps on one."""
 
     config: LidarModuleConfig
     # The sweep this module casts (a subclass may cast it another way).
     sweep_type: ClassVar[type[LidarSweep]] = GpuLidarSweep
+    # The GPU sweep compiles Metal shaders, which a forkserver worker can't on macOS.
+    spawn_worker: ClassVar[bool] = sys.platform == "darwin"
     lidar: Out[PointCloud2]
     # Privileged, truth-registered hits for inspection/mapping without SLAM: never connect this stream to a lidar-inertial estimator.
     pointcloud: Out[PointCloud2]
+
+    @classmethod
+    def attach(cls, mount: Mount, **kwargs: Any) -> Blueprint:
+        """Keep the world's observation stream shared when mounting a standalone scanner."""
+        return on_mount(cls.blueprint(**kwargs, attached_to=mount.name), mount)
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)

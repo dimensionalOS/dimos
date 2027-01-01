@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -24,13 +24,12 @@ import pytest
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
-from dimos.hardware.hardware_module import Mounts
+from dimos.hardware.hardware_module import HardwareModule, Mounts
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.sim2.description import compose_scene, scene_revision
-from dimos.sim2.modules.hardware import SimHardwareModule
+from dimos.sim2.physics.backend.mujoco.backend import MujocoBackend
 from dimos.sim2.physics.interface import capture
-from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarDevice, SimLidarModule
 from dimos.sim2.sensors.lidar.modules.render_module import LidarRenderModule
@@ -175,7 +174,7 @@ def test_lidars_leaving_out_different_bodies_get_a_scene_each(mujoco_usd, world,
     assert render.statistics()["scene_loads"] == 2
 
 
-class LidarScene(SimHardwareModule):
+class LidarScene(HardwareModule):
     mounts = Mounts(
         left=lidar_frame("left").rsplit("/", 1)[0], right=lidar_frame("right").rsplit("/", 1)[0]
     )

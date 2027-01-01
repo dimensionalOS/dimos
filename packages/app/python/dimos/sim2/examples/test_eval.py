@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -34,7 +34,7 @@ from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.robot.assets.model import UsdModel
 import dimos.sim2.description
 from dimos.sim2.modules.sim import SimModule
-from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.physics.backend.mujoco.backend import MujocoBackend
 from dimos.sim2.state import EntityIds, source_id, wall_time_ns
 from dimos.sim2.utils.poses import poses_by_id
 from dimos.utils.testing.waiting import wait_until
@@ -44,9 +44,8 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.self_hosted
 
-# A push target lasts a full day, so no host stall can expire it before its physics steps run; the
-# simulator's own command horizon is raised to match, since a command's duration may not exceed it.
-_TARGET_LIFETIME_NS = 24 * 60 * 60 * 1_000_000_000
+# Let a target survive a slow controller for the duration of one action's observation budget.
+_ACTION_BUDGET_S = 5
 
 
 # The two fixtures of the sim2 conftest.py, which a test of another package does not see.
@@ -88,7 +87,6 @@ class PushEnvironment(Environment):
         blueprint = SimModule.blueprint(
             scene=self._world,
             backend=MujocoBackend,
-            max_command_horizon_ns=_TARGET_LIFETIME_NS,
         ).global_config(
             viewer="none",
             transport="zenoh",
@@ -117,7 +115,7 @@ class PushEnvironment(Environment):
                 timestamp=world.timestamp,
                 source_id=source_id("eval"),
                 apply_at_ns=wall_time_ns(world),
-                duration_ns=_TARGET_LIFETIME_NS,
+                duration_ns=_ACTION_BUDGET_S * 1_000_000_000,
                 joint_commands_length=1,
                 joint_commands=[
                     JointCommand(
@@ -133,7 +131,7 @@ class PushEnvironment(Environment):
                 ],
             )
         )
-        self._observe_until(sim, end_ns, deadline=monotonic() + 5)
+        self._observe_until(sim, end_ns, deadline=monotonic() + _ACTION_BUDGET_S)
 
     def _observe_until(self, sim: "ModuleProxy", end_ns: int, *, deadline: float) -> None:
         def reached() -> bool:

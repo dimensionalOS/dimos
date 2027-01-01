@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -17,7 +17,7 @@ import pytest
 
 from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.physics.drives import usd_with_drives
+from dimos.sim2.physics.backend.mujoco.drives import usd_with_drives
 from dimos.sim2.utils.poses import poses_by_id
 from dimos.utils.usd_utils.pxr import frame_path, layer_from, load_pxr
 

@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -28,8 +28,8 @@ from scipy.spatial.transform import Rotation
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
-from dimos.sim2.geometry.mujoco import build_scene
-from dimos.sim2.geometry.query import MujocoGeometry, scene_poses
+from dimos.sim2.sensors.geometry.mujoco import build_sensor_scene
+from dimos.sim2.sensors.geometry.query import MujocoGeometry, scene_poses
 from dimos.sim2.sensors.lidar.raycasters.native import ray_scene_native
 from dimos.simulation.sim_world.body import COLLISION_GROUP, SCENE_VISUAL_GROUP
 
@@ -305,7 +305,7 @@ class RaySceneRaycaster:
         self.native_scene = native_scene
 
     def load(self, scene: UsdModel, excluded_bodies: tuple[str, ...] = ()) -> None:
-        spec = build_scene(scene, kinematic=True)
+        spec = build_sensor_scene(scene)
         world_triangles = take_world_meshes(spec)
         geometry = MujocoGeometry(spec.compile(), scene_revision(scene))
         del spec

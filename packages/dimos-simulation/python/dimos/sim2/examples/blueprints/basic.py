@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -17,7 +17,7 @@
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.sim2.examples.modules.scene import BasicScene
 from dimos.sim2.modules.sim import SimModule
-from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.physics.backend.mujoco.backend import MujocoBackend
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.modules.camera import SimCameraModule
 from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
@@ -27,6 +27,7 @@ from dimos.sim2.sensors.imu.modules.imu import ImuConfig, SimImuModule
 from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
 
+_joints = ("world/joints/tool_joint",)
 _camera = SimCameraModule.attach(
     BasicScene.mounts.camera_mount, instance_name="camera", sensor=CameraConfig("camera")
 )
@@ -41,13 +42,15 @@ _imu = SimImuModule.attach(
 )
 
 sim2_basic = autoconnect(
-    BasicScene.blueprint(instance_name="scene"),
+    BasicScene.blueprint(instance_name="scene").remappings(
+        [(BasicScene, "encoder", "joint_state")]
+    ),
     _camera,
     _lidar,
     _imu,
     CameraRenderModule.blueprint(
         renderer=MujocoRenderer, cameras=tuple(atom.name for atom in _camera.active_blueprints)
     ),
-    SimModule.blueprint(backend=MujocoBackend, joint_ids=("world/joints/tool_joint",)),
-    SimJointEncoderModule.blueprint(sensor=EncoderConfig(("world/joints/tool_joint",))),
+    SimModule.blueprint(backend=MujocoBackend, joint_ids=_joints),
+    SimJointEncoderModule.blueprint(sensor=EncoderConfig(_joints)),
 ).global_config(viewer="none", transport="zenoh", n_workers=5)

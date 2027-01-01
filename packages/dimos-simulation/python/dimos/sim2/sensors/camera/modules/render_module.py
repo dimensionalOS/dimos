@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -29,10 +29,10 @@ from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.sensors.camera.config import CameraConfig, CameraRenderer
-from dimos.sim2.sensors.poses import PoseSensorConfig, _PoseSensorModule
-from dimos.sim2.sensors.sampling import Acquisition
+from dimos.sim2.sensors.rendering import PoseSensorConfig, _PoseSensorModule
 from dimos.sim2.state import wall_time_ns
 from dimos.sim2.utils.publication import PublicationRate
+from dimos.sim2.utils.sampling import Acquisition
 
 
 class CameraRenderConfig(PoseSensorConfig):

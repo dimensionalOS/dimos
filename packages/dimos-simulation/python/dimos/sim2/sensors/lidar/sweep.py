@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -26,9 +26,9 @@ from scipy.spatial.transform import Rotation
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.sim2.sensors.lidar.config import LidarConfig, NativeBackend, Raycaster
-from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import EntityIds, wall_time_ns
 from dimos.sim2.utils.poses import pose_array
+from dimos.sim2.utils.sampling import Acquisition
 
 
 def _scan_timing(

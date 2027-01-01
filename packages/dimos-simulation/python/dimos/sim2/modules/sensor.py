@@ -26,10 +26,10 @@ from dimos.core.stream import In
 from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig, Mount
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.sim2.devices import on_mount
 from dimos.sim2.projection import DeviceState
 from dimos.sim2.protocols.devices import SimulatedWorldSpec
 from dimos.sim2.scene import layer_file
+from dimos.sim2.utils.devices import on_mount
 from dimos.utils.logging_config import setup_logger
 from dimos.utils.usd_utils.lfs import pull_model_assets
 

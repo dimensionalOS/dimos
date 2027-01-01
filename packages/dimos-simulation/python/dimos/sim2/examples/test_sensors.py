@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -20,11 +20,12 @@ import pytest
 
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
-from dimos.hardware.hardware_module import Mounts
+from dimos.hardware.hardware_module import HardwareModule, Mounts
 from dimos.msgs.sensor_msgs.Imu import Imu
-from dimos.sim2.modules.hardware import SimHardwareModule
+from dimos.msgs.sensor_msgs.JointState import JointState
+from dimos.sim2.examples.modules.scene import BasicScene
 from dimos.sim2.modules.sim import SimModule
-from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.physics.backend.mujoco.backend import MujocoBackend
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.modules.camera import SimCameraModule
 from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
@@ -37,15 +38,25 @@ from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.utils.poses import poses_by_id
 from dimos.utils.testing.waiting import wait_until
 
-pytestmark = pytest.mark.self_hosted
-
-
 _TOOL = "world/world/left_mount/cartesian_pusher/base_link/carriage/tool"
 _JOINT = "world/world/left_mount/cartesian_pusher/joints/slide_x"
 
 
-class SensorScene(SimHardwareModule):
+class SensorScene(HardwareModule):
     mounts = Mounts(*(_TOOL + "/" + kind for kind in ("camera", "imu", "lidar")))
+
+
+async def test_basic_scene_poses_the_tool_at_the_encoder_stamp(mocker):
+    with ExitStack() as cleanup:
+        scene = BasicScene()
+        cleanup.callback(scene.dispose)
+        scene.set_transport("tf", mocker.Mock())
+        reading = JointState(ts=5.25, name=["world/joints/tool_joint"], position=[0.25])
+        await scene.handle_encoder(reading)
+        tool = scene.tfbuffer.get("world/assets/base", "world/assets/base/tool", reading.ts)
+        assert tool is not None
+        assert tool.ts == reading.ts
+        assert tool.translation.to_tuple() == pytest.approx((-0.15, 0.0, 0.08))
 
 
 @pytest.fixture
@@ -85,6 +96,7 @@ def deployed_world(mujoco_usd, world, tmp_path, monkeypatch):
         deployment.stop()
 
 
+@pytest.mark.self_hosted
 def test_separate_sensor_modules_run_with_standard_timestamps(deployed_world, command):
     sim = deployed_world.get_instance(SimModule)
     camera = deployed_world.get_instance(SimCameraModule)
