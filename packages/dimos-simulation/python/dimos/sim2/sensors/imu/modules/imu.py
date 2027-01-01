@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -24,18 +24,17 @@ from pydantic.dataclasses import dataclass
 from scipy.spatial.transform import Rotation
 
 from dimos.core.core import rpc
-from dimos.core.stream import In, Out
+from dimos.core.stream import Out
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.sim2.description import sensor_model
-from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
-from dimos.sim2.modules.sim import SimModule
+from dimos.sim2.modules.sensor import SimSensor, SimSensorConfig
 from dimos.sim2.projection import public_measurement
-from dimos.sim2.sensors.sampling import Acquisition, same_acquisition
-from dimos.sim2.state import wall_time_ns
+from dimos.sim2.state import EntityIds, wall_time_ns
 from dimos.sim2.utils.publication import PublicationRate
+from dimos.sim2.utils.sampling import Acquisition, same_acquisition
 
 
 @dataclass(frozen=True, config=ConfigDict(extra="forbid"))
@@ -50,7 +49,7 @@ class ImuConfig:
     seed: int = 0
 
 
-class ImuModuleConfig(SimHardwareConfig):
+class ImuModuleConfig(SimSensorConfig):
     sensor: ImuConfig
     publish_sim_time: bool = False
 
@@ -64,15 +63,16 @@ class ImuModuleConfig(SimHardwareConfig):
         return data
 
 
-class SimImuModule(SimHardwareModule):
-    _simulation: SimModule
+class SimImuModule(SimSensor):
+    """Both streams carry the same reading at the WorldState acquisition time."""
+
     config: ImuModuleConfig
-    observations: In[WorldState]
     imu: Out[Imu]
     sim_imu: Out[Imu]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
+        self._entities = EntityIds()
         self._sampling = Acquisition(self.config.sensor.hz)
         self._publication_rate = PublicationRate(self, "imu", self.config.sensor.hz)
         self._last: Imu | None = None
@@ -88,53 +88,57 @@ class SimImuModule(SimHardwareModule):
     @rpc
     def build(self) -> None:
         super().build()
-        gravity = np.asarray(self._simulation.simulation_config()["sim_gravity_world"], dtype=float)
+        gravity = np.asarray(self.world.simulation_config()["sim_gravity_world"], dtype=float)
         if gravity.shape != (3,) or not np.isfinite(gravity).all():
             raise ValueError("simulation gravity must be a finite 3-vector")
         self._gravity_world = gravity
 
     def measure(self, truth: WorldState) -> Imu | None:
-        c = replace(self.config.sensor, frame_id=self.tf_frames[self.config.sensor.frame_id])
         if self._gravity_world is None:
             raise ValueError("IMU must be built before acquisition")
         if self._last is not None and same_acquisition(truth, self._last_sample):
             return self._last
         if not self._sampling.due(truth):
             return None
+        c = self.config.sensor
+        frame_id = self.tf_frames[c.frame_id]
         self._entities.learn(truth)
-        frame = self._entities.by_path.get(c.frame_id)
-        body = next((b for b in truth.bodies if b.entity_id == frame), None)
+        entity = self._entities.by_path.get(frame_id)
+        body = next((b for b in truth.bodies if b.entity_id == entity), None)
         if body is None:
-            raise ValueError(f"WorldState lacks configured IMU body: {c.frame_id}")
+            raise ValueError(f"WorldState lacks configured IMU body: {frame_id}")
         orientation = body.pose.orientation
         q = (orientation.x, orientation.y, orientation.z, orientation.w)
         rotation = Rotation.from_quat(q).as_matrix()
         omega = body.velocity.angular
         gyro = rotation.T @ [omega.x, omega.y, omega.z]
+        # WorldState gives physical acceleration at the IMU frame origin in world axes.
+        # An accelerometer measures specific force in the sensor axes.
         a = body.acceleration.linear
         accel = rotation.T @ (np.array([a.x, a.y, a.z]) - self._gravity_world)
-        rng = np.random.default_rng([c.seed, truth.sequence, wall_time_ns(truth)])
+        stamp_ns = wall_time_ns(truth)
+        rng = np.random.default_rng([c.seed, truth.sequence, stamp_ns])
         gyro += np.asarray(c.gyro_bias) + rng.normal(0, c.gyro_std, 3)
         accel += np.asarray(c.accel_bias) + rng.normal(0, c.accel_std, 3)
         sample = Imu(
             angular_velocity=Vector3(*gyro),
             linear_acceleration=Vector3(*accel),
             orientation=Quaternion(*q),
-            frame_id=c.frame_id,
+            frame_id=frame_id,
             orientation_covariance=([-1.0] + [0.0] * 8) if c.orientation == "none" else [0.0] * 9,
             angular_velocity_covariance=(np.eye(3) * c.gyro_std**2).ravel().tolist(),
             linear_acceleration_covariance=(np.eye(3) * c.accel_std**2).ravel().tolist(),
-            ts=wall_time_ns(truth) / 1e9,
+            ts=stamp_ns / 1e9,
         )
         self._last = sample
         self._last_sample = truth
         return self._last
 
     async def handle_observations(self, truth: WorldState) -> None:
-        await super().handle_observations(truth)
         self._publication_rate.begin()
         sample = self.measure(truth)
         if sample is not None:
+            self.publish_moving_tf(sample.ts)
             if self.config.publish_sim_time:
                 self.sim_imu.publish(sample)
             self.imu.publish(public_measurement(truth, sample))

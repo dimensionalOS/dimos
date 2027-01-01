@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -30,7 +30,7 @@ from dimos.sim2.sensors.lidar.raycasters.gpu_lidar import (
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.raycasters.native import ray_scene_native
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster
-from dimos.sim2.sensors.poses import PoseSensorConfig
+from dimos.sim2.sensors.rendering import PoseSensorConfig
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()

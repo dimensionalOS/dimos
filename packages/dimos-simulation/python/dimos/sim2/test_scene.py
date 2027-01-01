@@ -29,15 +29,12 @@ from dimos.robot.assets.model import UsdModel
 from dimos.sim2 import scene
 from dimos.sim2.description import compose_usds
 from dimos.sim2.modules.scene import SimScene, SimSceneConfig
-from dimos.sim2.projection import DeviceState
 from dimos.sim2.scene import (
     SpawnMounts,
     overlay_usds,
     scene_usd,
     spawn_volume_paths,
 )
-from dimos.sim2.sensors.sampling import Acquisition
-from dimos.sim2.test_projection import acquisition
 from dimos.utils.usd_utils import lfs
 from dimos.utils.usd_utils.frames import usd_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace
@@ -405,41 +402,6 @@ def test_a_robot_is_placed_only_where_it_fits_its_spawn_point(
     else:
         with pytest.raises(ValueError, match=refusal):
             compose_usds(usds)
-
-
-# Office 555's scene is LFS, over the hosted runner's pull cap.
-def test_viewer_pose_samples_only_declared_scene_objects_and_repeats_still_ones(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
-) -> None:
-    path = tmp_path / "objects.usda"
-    path.write_text(_room(_spot("spot", "0, 3, 0")))
-    room = _scene(path)
-    default = room()
-    request.addfinalizer(default.stop)
-    assert default.config.object_pose_rate_hz == 0
-    sim = room(object_pose_rate_hz=25)
-    request.addfinalizer(sim.stop)
-    capture = Mock()
-    monkeypatch.setattr(sim.scene_object_poses, "publish", capture)
-    world = DeviceState()
-    bodies = {name: (0.2, 0.3, 0.4, 0, 0, 0.6, 0.8) for name in ("desk", "unknown", "main/desk")}
-    sim._pose_timer = Acquisition(sim.config.object_pose_rate_hz)
-    world.on_frame(sim._publish_scene_objects)
-    world.apply(acquisition(1.0, bodies))
-    monkeypatch.setattr("dimos.utils.usd_utils.frames.open_stage", Mock(side_effect=AssertionError))
-    # Readings inside the 25 Hz period are skipped; one crossing the boundary publishes.
-    for elapsed, count in ((1.01, 1), (1.04, 2)):
-        world.apply(acquisition(elapsed, bodies))
-        assert capture.call_count == count
-    poses = sim._object_transforms(world)
-    assert len(poses) == 1
-    pose = poses[0]
-    assert (pose.frame_id, pose.child_frame_id) == ("room", "room/desk")
-    assert pose.ts == world.ts / 1e9 == 1.04
-    assert pose.translation.x == 0.2 and pose.rotation.z == 0.6 and pose.rotation.w == 0.8
-    world.apply(acquisition(1.08, bodies, robots=("desk",)))
-    assert not sim._object_transforms(world)
-    assert capture.call_count == 2
 
 
 def test_a_failed_scene_install_leaves_no_partial_file(mocker, tmp_path):

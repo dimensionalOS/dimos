@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -15,7 +15,7 @@
 """G1/GR00T and device-owned sensor USDs attached through HardwareModule."""
 
 from functools import partial
-from pathlib import Path
+from importlib import resources
 
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.mapping.voxels.module import VoxelGridMapper
@@ -23,7 +23,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.robot.unitree.g1.modules.sim2_policy import G1PolicyModule
 from dimos.robot.unitree.g1.modules.sim2_scene import TORSO, G1Desk
 from dimos.sim2.modules.sim import SimModule
-from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.physics.backend.mujoco.backend import MujocoBackend
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.modules.camera import SimCameraModule
 from dimos.sim2.sensors.camera.modules.render_module import CameraRenderModule
@@ -38,7 +38,9 @@ from dimos.utils.data import LfsPath
 IMU = ImuConfig("imu", orientation="ideal")
 ENCODERS = EncoderConfig(joints=None, hz=50)
 CAMERA = CameraConfig("camera")
-LIDAR_MODEL = UsdModel.from_file(Path(__file__).parents[2] / "assets/mid360.usda")
+LIDAR_MODEL = UsdModel.from_file(
+    str(resources.files("dimos.hardware.sensors.lidar.livox") / "assets" / "mid360.usda")
+)
 LIDAR = LidarConfig(
     "mid360/lidar_link",
     pattern=partial(

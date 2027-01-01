@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -25,10 +25,28 @@ from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.modules.sim import MAX_QUEUED_COMMANDS, SimModule
-from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.physics.backend.mujoco.backend import MujocoBackend
 from dimos.sim2.state import entity_id, entity_paths, source_id, timestamp, wall_time_ns
 from dimos.sim2.utils.poses import poses_by_id
 from dimos.utils.testing.waiting import wait_until
+
+
+def test_first_acquisition_excludes_scene_load_time(mujoco_usd, world, mocker, request):
+    clock = mocker.patch("dimos.sim2.modules.sim.time")
+    clock.time_ns.return_value = 1_000_000_000
+    sim = SimModule(scene=world, backend=MujocoBackend)
+    request.addfinalizer(sim.stop)
+    sim._scene = world
+    load = sim._backend.load
+
+    def compile_scene(*args):
+        load(*args)
+        clock.time_ns.return_value += 337_000_000
+
+    mocker.patch.object(sim._backend, "load", side_effect=compile_scene)
+    sim._load()
+    # The first sample falls on the 2 ms grid at the end of loading.
+    assert wall_time_ns(sim._inspect()) == 1_336_000_000
 
 
 def test_physics_advances_without_any_controller(make_sim):

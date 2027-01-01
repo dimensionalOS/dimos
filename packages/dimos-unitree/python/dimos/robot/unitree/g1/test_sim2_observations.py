@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -40,11 +40,11 @@ from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sim2 import (
     unitree_g1_sim2,
 )
 from dimos.robot.unitree.g1.modules.sim2_policy import G1PolicyConfig, G1PolicyModule
-from dimos.robot.unitree.g1.modules.sim2_scene import PELVIS, TORSO
+from dimos.robot.unitree.g1.modules.sim2_scene import BOX, PELVIS, TORSO
 from dimos.sim2.description import compose_scene, scene_revision
 from dimos.sim2.modules.sim import SimModule
+from dimos.sim2.physics.backend.mujoco.backend import MujocoBackend
 from dimos.sim2.physics.interface import capture
-from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import property_row
 from dimos.sim2.sensors.camera.modules.camera import SimCameraModule
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
@@ -53,10 +53,6 @@ from dimos.sim2.utils.poses import poses_by_id
 from dimos.utils.testing.waiting import wait_until
 
 pytestmark = pytest.mark.self_hosted
-
-# GR00T's commands last a full day, so a host stall never expires one mid-walk; the simulator's own
-# command horizon is raised to match, since a command's duration may not exceed it.
-COMMAND_TTL_NS = 24 * 60 * 60 * 1_000_000_000
 
 
 @pytest.fixture
@@ -71,12 +67,7 @@ def deployed_g1(tmp_path, monkeypatch, deployed_g1_start):
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     blueprint = unitree_g1_sim2.global_config(zenoh_domain="sim2-g1-" + uuid.uuid4().hex).solidify()
     # Exercise the CLI configuration round-trip, including sensor factories.
-    parsed = BlueprintConfigParser(blueprint).parse(
-        overrides={
-            "g1policymodule": {"command_ttl_ns": COMMAND_TTL_NS},
-            "simmodule": {"max_command_horizon_ns": COMMAND_TTL_NS},
-        }
-    )
+    parsed = BlueprintConfigParser(blueprint).parse()
     deployment = ModuleCoordinator.build(blueprint, parsed_config=parsed)
     try:
         yield deployment
@@ -98,7 +89,7 @@ def g1_measurements(deployed_g1):
             ("joint_state", JointState),
             ("tf", TFMessage),
         ):
-            # Four modules publish TF at 50 Hz. Retain the scan start through
+            # Keep the high-rate moving edges and static mounts through
             # renderer startup and the first map integration.
             samples[topic] = deque(maxlen=1000 if topic == "tf" else 100)
             transport = deployed_g1.transports[(topic, message)]
@@ -114,7 +105,8 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
     policy = deployed_g1.get_instance(G1PolicyModule)
     camera = deployed_g1.get_instance(SimCameraModule)
     lidar = deployed_g1.get_instance(SimLidarModule)
-    wait_until(lambda: sim.status()["time_ns"] > 2_000_000_000, timeout=40)
+    start_ns = wall_time_ns(sim.inspect())
+    wait_until(lambda: sim.status()["time_ns"] > start_ns + 2_000_000_000, timeout=40)
     wait_until(lambda: camera.statistics()["acquisitions"] >= 3, timeout=20)
 
     def scans_ready():
@@ -157,9 +149,13 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
     actions = list(g1_measurements["actions"])
     latest = sim.inspect()
     acquired = wall_time_ns(latest) / 1e9
-    # Public streams and commands all share the physics owner's one clock now.
+    # Static TF is republished on the host clock. Moving edges use acquisition time.
     assert all(deployed_g1_start <= sample.ts <= acquired for sample in samples)
-    assert all(deployed_g1_start <= transform.ts <= acquired for transform in transforms)
+    received = time.time()
+    assert all(deployed_g1_start <= transform.ts <= received for transform in transforms)
+    for frame in (PELVIS, TORSO, BOX):
+        stamps = {t.ts for t in transforms if t.child_frame_id == frame}
+        assert len(stamps) > 1 and max(stamps) <= acquired
     config = G1PolicyConfig()
     for action in actions:
         assert {cmd.joint_id for cmd in action.joint_commands} == {
@@ -167,7 +163,7 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
         }
         assert wall_time_ns(action) == action.apply_at_ns <= wall_time_ns(latest)
         assert wall_time_ns(action) % config.period_ns == 0
-        assert action.duration_ns == COMMAND_TTL_NS
+        assert action.duration_ns == config.command_ttl_ns
     buffer = MultiTBuffer()
     buffer.receive_transform(*transforms)
     assert buffer.get(TORSO, raw.frame_id, time_point=raw.ts, time_tolerance=0.1) is not None
@@ -175,6 +171,8 @@ def test_g1_walks_and_moves_an_arm_with_standard_sensor_messages(
     for transform in transforms:
         parents[transform.child_frame_id].add(transform.frame_id)
     assert all(len(p) == 1 for p in parents.values()), dict(parents)
+    assert parents[PELVIS] == {"world/g1_29dof_rev_1_0/Geometry"}
+    assert parents[BOX] == {"world/box_mount"}
     assert parents["lidar_mount/mid360/lidar_link"] == {"lidar_mount/mid360"}
     assert parents["lidar_mount"] == {TORSO}
     assert parents["camera_mount/camera/camera"] == {"camera_mount/camera"}

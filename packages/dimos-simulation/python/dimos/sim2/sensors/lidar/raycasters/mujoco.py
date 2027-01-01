@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -21,16 +21,14 @@ from numpy.typing import NDArray
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
-from dimos.sim2.geometry.mujoco import build_scene
-from dimos.sim2.geometry.query import MujocoGeometry
+from dimos.sim2.sensors.geometry.mujoco import build_sensor_scene
+from dimos.sim2.sensors.geometry.query import MujocoGeometry
 from dimos.simulation.sim_world.body import SCENE_VISUAL_GROUP
 
 
 class MujocoRaycaster:
     def load(self, scene: UsdModel, excluded_bodies: tuple[str, ...] = ()) -> None:
-        self.geometry = MujocoGeometry(
-            build_scene(scene, kinematic=True).compile(), scene_revision(scene)
-        )
+        self.geometry = MujocoGeometry(build_sensor_scene(scene).compile(), scene_revision(scene))
         self.geometry.select_surfaces(excluded_bodies)
         self.body_ids = self.geometry.body_ids
         # mj_ray's group mask: the scene's visible surfaces only.

@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -31,8 +31,6 @@ from scipy.spatial.transform import Rotation
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
-from dimos.sim2.geometry.mujoco import build_scene
-from dimos.sim2.geometry.query import MujocoGeometry
 from dimos.sim2.sensors.camera.config import CameraConfig
 from dimos.sim2.sensors.camera.renderers.mujoco import (
     _NO_COLOR,
@@ -40,6 +38,8 @@ from dimos.sim2.sensors.camera.renderers.mujoco import (
     _shared_views,
     normalize_legacy_lights,
 )
+from dimos.sim2.sensors.geometry.mujoco import build_sensor_scene
+from dimos.sim2.sensors.geometry.query import MujocoGeometry
 from dimos.utils.usd_utils.frames import world_frame_prims
 from dimos.utils.usd_utils.pxr import layer_from, load_pxr
 
@@ -95,7 +95,7 @@ class _NativeMujocoRenderer:
             raise ValueError("cameras require distinct, nonempty frame IDs")
         if not all(camera.frame_id for camera in cameras):
             raise ValueError("cameras require distinct, nonempty frame IDs")
-        spec = build_scene(scene, kinematic=True)
+        spec = build_sensor_scene(scene)
         _load_lights(spec, scene)
         if not spec.lights:
             # A scene that authors no light is lit by the camera's own headlight

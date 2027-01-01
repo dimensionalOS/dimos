@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -19,9 +19,9 @@ import pytest
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
-from dimos.sim2.geometry.mujoco import build_scene
+from dimos.sim2.physics.backend.mujoco.backend import MujocoBackend
 from dimos.sim2.physics.interface import capture
-from dimos.sim2.physics.mujoco import MujocoBackend
+from dimos.sim2.sensors.geometry.mujoco import build_sensor_scene
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
 from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster, take_world_meshes
 
@@ -130,7 +130,7 @@ def Xform "world"
 def test_static_meshes_taken_before_compiling_cast_as_mujoco_casts_them():
     pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
     world = UsdModel.from_layer(_MESHES)
-    taken = take_world_meshes(build_scene(world, kinematic=True))
+    taken = take_world_meshes(build_sensor_scene(world))
     # The floor's and the wall's triangles, never the transparent glass's or the hidden hull's.
     assert len(taken[1]) == 24
     sample = _resting(world)

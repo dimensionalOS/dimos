@@ -1,4 +1,4 @@
-# Copyright 2025-2026 Dimensional Inc.
+# Copyright 2025-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -31,7 +31,6 @@ all_modules: dict[str, str] = {
     "sim-color-camera-module": "dimos.sim2.sensors.camera.modules.camera.SimColorCameraModule",
     "sim-compressed-camera-module": "dimos.sim2.sensors.camera.modules.camera.SimCompressedCameraModule",
     "sim-depth-camera-module": "dimos.sim2.sensors.camera.modules.camera.SimDepthCameraModule",
-    "sim-hardware-module": "dimos.sim2.modules.hardware.SimHardwareModule",
     "sim-imu-module": "dimos.sim2.sensors.imu.modules.imu.SimImuModule",
     "sim-joint-encoder-module": "dimos.sim2.sensors.encoder.modules.encoder.SimJointEncoderModule",
     "sim-lidar-device": "dimos.sim2.sensors.lidar.modules.lidar.SimLidarDevice",

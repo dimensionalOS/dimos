@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -24,10 +24,8 @@ import mujoco
 
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import materialize_scene
-from dimos.sim2.scene import is_spawn_point
-from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.frames import named_frame_paths, world_frame_prims
-from dimos.utils.usd_utils.pxr import layer_from, load_pxr, open_stage
+from dimos.utils.usd_utils.pxr import load_pxr, open_stage
 
 
 def register_usd_reader() -> None:
@@ -45,77 +43,15 @@ def register_usd_reader() -> None:
         ) from exc
 
 
-def build_scene(
-    scene: UsdModel,
-    dt_ns: int = 2_000_000,
-    *,
-    kinematic: bool = False,
-    gravity_world: tuple[float, float, float] = (0, 0, -9.81),
-) -> mujoco.MjSpec:
-    if not 0 < dt_ns <= 20_000_000:
-        raise ValueError("dt must be in (0, .02] seconds")
+def read_spec(usd: str, *, named_sites: bool = False) -> mujoco.MjSpec:
+    """Import a resolved layer and keep composed frame IDs across simulation and rendering."""
     register_usd_reader()
-    root = str(scene.source_path.parent) if scene.source_path else ""
-    usd = resolve_usd_assets(scene.usd, root)
-    if kinematic:
-        pxr = load_pxr()
-        stage = pxr.Usd.Stage.Open(layer_from(pxr, usd, "sensor geometry", root or None))
-        # Removing joints makes the importer produce independent bodies. Keep
-        # the exact geometry and body IDs; observations provide their poses.
-        remove = []
-        for prim in list(stage.Traverse()):
-            if not prim:
-                continue
-            if prim.IsA(pxr.UsdPhysics.Joint) or str(prim.GetTypeName()).startswith(
-                ("MjcActuator", "MjcSensor", "MjcTendon", "MjcKeyframe")
-            ):
-                remove.append(prim.GetPath())
-            elif prim.IsA(pxr.UsdGeom.Gprim):
-                if pxr.UsdGeom.Imageable(
-                    prim
-                ).ComputePurpose() == pxr.UsdGeom.Tokens.guide and is_spawn_point(prim.GetParent()):
-                    remove.append(prim.GetPath())
-                    continue
-                group = prim.GetAttribute("mjc:group").Get()
-                if pxr.UsdGeom.Imageable(
-                    prim
-                ).ComputeVisibility() == pxr.UsdGeom.Tokens.invisible or (
-                    group is not None and group >= 3
-                ):
-                    # Query scenes contain optical surfaces. Hidden collision
-                    # hulls remain in physics, but need no render/raycast resources.
-                    remove.append(prim.GetPath())
-        # Deactivation also hides geometry contributed by referenced layers;
-        # deleting only the local spec would expose that weaker geometry again.
-        with pxr.Sdf.ChangeBlock():
-            for path in remove:
-                pxr.Sdf.CreatePrimInLayer(stage.GetRootLayer(), path).active = False
-        usd = str(stage.GetRootLayer().ExportToString())
     local = materialize_scene(UsdModel.from_layer(usd))
     spec = mujoco.MjSpec.from_file(str(local.source_path))
-    if kinematic:
+    if named_sites:
         add_named_sites(spec, Path(str(local.source_path)))
-    _bind_names(spec, local)
-    spec.option.timestep = dt_ns / 1e9
-    spec.option.gravity = gravity_world
-    spec.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
+    bind_names(spec, world_frame_prims(open_stage(local.usd, root=local.asset_root)))
     spec.compiler.fusestatic = False
-    if not kinematic:
-        return spec
-    for kind in (
-        "actuators",
-        "sensors",
-        "tendons",
-        "equalities",
-        "excludes",
-        "pairs",
-        "keys",
-        "joints",
-    ):
-        for element in list(getattr(spec, kind)):
-            spec.delete(element)
-    for body in list(spec.bodies)[1:]:
-        body.mocap = True
     return spec
 
 
@@ -153,9 +89,8 @@ def add_named_sites(spec: mujoco.MjSpec, layer: Path) -> None:
         )
 
 
-def _bind_names(spec: mujoco.MjSpec, scene: UsdModel) -> None:
+def bind_names(spec: mujoco.MjSpec, prims: dict[str, str]) -> None:
     """Bind native paths to the same mounted frame IDs as HardwareModule."""
-    prims = world_frame_prims(open_stage(scene.usd, root=scene.asset_root))
     frames = {path: name for name, path in prims.items()}
     names = {}
     for kind in ("bodies", "joints", "sites", "cameras"):
@@ -185,12 +120,3 @@ def _bind_names(spec: mujoco.MjSpec, scene: UsdModel) -> None:
                     setattr(element, field, names[value])
     for actuator in spec.actuators:
         actuator.name = actuator.target
-
-
-def compile_scene(
-    scene: UsdModel,
-    dt_ns: int = 2_000_000,
-    *,
-    gravity_world: tuple[float, float, float] = (0, 0, -9.81),
-) -> mujoco.MjModel:
-    return build_scene(scene, dt_ns, gravity_world=gravity_world).compile()
