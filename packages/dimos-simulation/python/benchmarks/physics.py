@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -187,7 +187,7 @@ def main() -> None:
     parser.add_argument("--rounds", type=int, default=6)
     parser.add_argument("--steps", type=int, default=2000)
     args = parser.parse_args()
-    fixture = Path(__file__).resolve().parents[1] / "python/dimos/sim2/fixtures/pushers.usda"
+    fixture = Path(__file__).resolve().parents[1] / "dimos/sim2/fixtures/pushers.usda"
     usd = fixture.read_text()
     print(f"MuJoCo {version('mujoco')}, {args.rounds} paired trials of {args.steps} steps")
     for copies in (0, 6):

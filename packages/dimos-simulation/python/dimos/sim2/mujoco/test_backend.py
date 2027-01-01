@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -37,7 +37,6 @@ from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.contacts import CONTACT_STATE, ContactSnapshot
 from dimos.sim2.description import compose_usds
-from dimos.sim2.devices import SimulatedRobot, sim
 from dimos.sim2.geometry.mujoco import build_scene
 from dimos.sim2.modules import sim as sim_protocol
 from dimos.sim2.modules.sim import SimModule
@@ -46,6 +45,7 @@ from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import ODOM_FRAME, ROBOT, DeviceState, Entity, JointTargets
 from dimos.sim2.scene import layer_file, scene_usd, usd_layer
 from dimos.sim2.state import LINEAR_ACCELERATION, body_rows, entity_id, wall_time_ns
+from dimos.sim2.utils.devices import SimulatedRobot, sim
 from dimos.utils.usd_utils.frames import usd_frame_names, usd_with_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace
 from dimos.utils.usd_utils.pxr import load_pxr

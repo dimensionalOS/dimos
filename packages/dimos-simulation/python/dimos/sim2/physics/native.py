@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -30,8 +30,8 @@ from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.JointState import JointState
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.devices import SimulatedRobot, validate
 from dimos.sim2.state import BODY_WIDTH, body_state, entity_id
+from dimos.sim2.utils.devices import SimulatedRobot, validate
 
 # Parse the same declarations that a plugin includes. CFFI supplies stdint.h.
 ffi = FFI()

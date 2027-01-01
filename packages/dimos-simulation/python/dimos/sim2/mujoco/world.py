@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -19,9 +19,9 @@ from typing import Any
 
 import mujoco
 
-from dimos.sim2.devices import SimulatedRobot, validate
 from dimos.sim2.geometry.mujoco import add_named_sites, register_usd_reader
 from dimos.sim2.scene import spawn_volume_paths
+from dimos.sim2.utils.devices import SimulatedRobot, validate
 from dimos.sim2.utils.mujoco_names import resolved, shorten
 from dimos.utils.usd_utils.frames import world_frame_prims
 from dimos.utils.usd_utils.pxr import load_pxr

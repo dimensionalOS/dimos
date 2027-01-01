@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -27,10 +27,10 @@ import numpy as np
 
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.sim2.contacts import CONTACT_STATE
-from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.physics.drives import usd_drives
 from dimos.sim2.projection import LAYOUT, property_row
 from dimos.sim2.state import WORLD, entity_id
+from dimos.sim2.utils.devices import SimulatedRobot
 from dimos.sim2.utils.mujoco_names import resolve, resolved, short_names
 from dimos.utils.usd_utils.pxr import frame_name
 

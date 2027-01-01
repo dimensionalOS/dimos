@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -36,10 +36,10 @@ from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.JointState import JointState
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.devices import SimulatedRobot, validate
 from dimos.sim2.physics.dimsim.scene import PURPOSES, is_guide, stage_bodies
 from dimos.sim2.projection import LAYOUT, property_row
 from dimos.sim2.state import WORLD, Rows, body_state, entity_id
+from dimos.sim2.utils.devices import SimulatedRobot, validate
 from dimos.utils.deno import ensure_deno
 from dimos.utils.usd_utils.frames import world_frame_prims
 from dimos.utils.usd_utils.pxr import frame_name, load_pxr, open_stage

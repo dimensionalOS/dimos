@@ -26,8 +26,8 @@ from dimos.hardware.hardware_module import HardwareModule, HardwareModuleConfig,
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.description import joint_paths
-from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import EntityIds, wall_time_ns
+from dimos.sim2.utils.sampling import Acquisition
 
 if TYPE_CHECKING:
     from dimos.core.coordination.blueprints import Blueprint

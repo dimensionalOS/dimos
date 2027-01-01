@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -34,7 +34,6 @@ from dimos.msgs.raw.world_msgs.JointState import JointState
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
-from dimos.sim2.devices import SimulatedRobot, validate
 from dimos.sim2.geometry.mujoco import compile_scene
 from dimos.sim2.mujoco.mounts import Mounts
 from dimos.sim2.mujoco.world import compile_world
@@ -54,6 +53,7 @@ from dimos.sim2.state import (
     body_state,
     entity_id,
 )
+from dimos.sim2.utils.devices import SimulatedRobot, validate
 
 
 class CompiledScene:

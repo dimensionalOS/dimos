@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -25,13 +25,12 @@ from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.contacts import CONTACT_STATE
-from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.modules.sim import SimModule
-from dimos.sim2.mujoco.test_backend import TOY, _composed, _scene, _spot, _with_a_driven_neck
 from dimos.sim2.physics.interface import PhysicsBackend, capture
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import JointTargets, interfaces
 from dimos.sim2.state import entity_id
+from dimos.sim2.utils.devices import SimulatedRobot
 from dimos.utils.testing.waiting import wait_until
 
 pytestmark = pytest.mark.native_e2e
@@ -44,6 +43,7 @@ CRATE = "scene/Geometry/crate"
 
 @pytest.fixture
 def pair() -> Iterator[BackendPair]:
+    from dimos.sim2.mujoco.test_backend import TOY, _composed, _scene, _spot, _with_a_driven_neck
     from dimos.sim2.physics.native import NativeMujocoBackend
 
     robot = UsdModel.from_layer(_with_a_driven_neck(TOY.read_text(), 0.01, 0.001, 0.2))
