@@ -41,6 +41,7 @@ from dimos.utils.usd_utils.pxr import (
     layer_from,
     load_pxr,
 )
+from dimos.utils.usd_utils.skeleton import heavy_attributes
 
 # Layer files a stage or engine can open.
 
@@ -304,53 +305,28 @@ def scene_usd(path: Path) -> UsdModel:
 
 
 def skeleton_scene(scene: UsdModel) -> UsdModel:
-    """Move inline mesh arrays to content-addressed sidecars for HardwareModule.
-
-    Keep the physics, transforms, material bindings, original file identifiers
-    and asset roots on the supplied layer. Only authored geometry arrays move.
-    The input may be a read-only published dataset.
-    """
+    """Move what a skeleton layer may not hold (skeleton.heavy_attributes) from every prim to content-addressed sidecars, keeping physics, transforms, bindings and asset roots."""
     pxr = load_pxr()
     layer = layer_from(pxr, scene.usd, "scene skeleton", scene.asset_root)
     stage = pxr.Usd.Stage.Open(layer)
     for prim in list(stage.Traverse()):
-        if not prim.IsA(pxr.UsdGeom.Mesh):
-            continue
         spec = layer.GetPrimAtPath(prim.GetPath())
         if not spec:
             continue
-        arrays = [
-            field
-            for field in spec.attributes.values()
-            if field.typeName.isArray
-            and (
-                field.name
-                in {
-                    "points",
-                    "faceVertexCounts",
-                    "faceVertexIndices",
-                    "normals",
-                    "holeIndices",
-                    "cornerIndices",
-                    "cornerSharpnesses",
-                    "creaseLengths",
-                    "creaseIndices",
-                    "creaseSharpnesses",
-                }
-                or field.name.startswith("primvars:st")
-            )
-        ]
+        # Exactly what the skeleton check refuses in a skeleton layer, so the result passes it.
+        heavy = set(heavy_attributes(pxr, spec, spec.typeName or prim.GetTypeName()))
+        arrays = [field for field in spec.attributes.values() if field.name in heavy]
         if not arrays:
             continue
-        mesh = pxr.Usd.Stage.CreateInMemory()
-        target = pxr.UsdGeom.Mesh.Define(mesh, "/Mesh").GetPrim()
-        mesh.SetDefaultPrim(target)
+        extra = pxr.Usd.Stage.CreateInMemory()
+        target = extra.DefinePrim(f"/{prim.GetTypeName() or 'Prim'}", prim.GetTypeName())
+        extra.SetDefaultPrim(target)
         for field in arrays:
             pxr.Sdf.CopySpec(
-                layer, field.path, mesh.GetRootLayer(), target.GetPath().AppendProperty(field.name)
+                layer, field.path, extra.GetRootLayer(), target.GetPath().AppendProperty(field.name)
             )
             spec.RemoveProperty(field)
-        path = layer_file(str(mesh.GetRootLayer().ExportToString()), "mesh")
+        path = layer_file(str(extra.GetRootLayer().ExportToString()), "mesh")
         prim.GetReferences().AddReference(str(path))
     return UsdModel.from_layer(str(layer.ExportToString()), scene.source_path).with_hashes()
 
@@ -378,7 +354,3 @@ class SpawnMounts(Mounts):
     def roles(self) -> dict[str, str]:
         self._read()
         return super().roles()
-
-
-LOGISTICS = Path(__file__).parent / "assets" / "logistics.usda"
-TOY = Path(__file__).parent / "assets" / "toy.usda"
