@@ -540,11 +540,6 @@ class HardwareModule(TfModule):
             self.hardware_file_response.publish(files.announcement())
 
     @rpc
-    def get_usd(self) -> str:
-        """This hardware's USD as provided as root.usda: prims under the namespace, files relative to it."""
-        return self._hardware_files.usd
-
-    @rpc
     def attached_to(self) -> str | None:
         """The tf frame this hardware is mounted on, or None if nothing holds it."""
         return self.namespace if self.config.attached_to is not None else None

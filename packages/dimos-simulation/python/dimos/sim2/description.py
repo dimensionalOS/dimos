@@ -21,8 +21,6 @@ from typing import Any
 from dimos.core.module import ModuleConfig
 from dimos.hardware.hardware_file_client import fetch_hardware_files
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.devices import meeting
-from dimos.sim2.protocols.devices import HardwareSpec
 from dimos.sim2.scene import check_spawn_fits, layer_file, overlay_usds
 from dimos.sim2.state import model_revision
 from dimos.utils.safe_thread_map import safe_thread_map
@@ -46,7 +44,7 @@ def fetched_usd(namespace: str) -> str:
 
 
 def compose_scene(modules: Sequence[Any]) -> UsdModel:
-    hardware = meeting(HardwareSpec, modules)
+    hardware = [module for module in modules if "attached_to" in module.rpcs]
 
     def fetch(module: Any) -> tuple[str, str | None]:
         namespace = module.instance_name.rpartition("/")[0]
