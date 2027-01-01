@@ -248,7 +248,9 @@ def _delta(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def review_workspace(root: Path, name: str, *, parent: str | None = None) -> dict[str, Any]:
+def review_workspace(
+    root: Path, name: str, *, parent: str | None = None, physics: Path | None = None
+) -> dict[str, Any]:
     """Freeze the current source, then inspect the exported bytes on a matched fit panel."""
     settings = Workspace.load(root)
     survey = _survey(root, settings)
@@ -297,7 +299,8 @@ def review_workspace(root: Path, name: str, *, parent: str | None = None) -> dic
         _save(folder / "photos.json", photos.model_dump(mode="json"))
         shutil.copytree(root / "probes", folder / "probes")
         archive = folder / "scene.usdz"
-        delivery = pack_scene(root / "scene.usda", archive)
+        delivery = pack_scene(root / "scene.usda", archive, physics=physics)
+        physics_sha256 = sha256(physics) if physics else None
         scores = compare_photos(
             root / settings.capture,
             folder / "photos.json",
@@ -312,6 +315,7 @@ def review_workspace(root: Path, name: str, *, parent: str | None = None) -> dic
             parent=parent,
             scene_revision=scores["scene_revision"],
             sha256=sha256(archive),
+            physics_sha256=physics_sha256,
             basis=basis,
             supports_sha256=sha256(folder / "supports.json"),
             coverage=measured,

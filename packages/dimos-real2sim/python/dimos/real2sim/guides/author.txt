@@ -177,7 +177,8 @@ dimos real2sim compare reserved/capture reserved/photos.json room.usdz review \
   --check --supports supports.json
 ```
 
-Use `pack --physics measured.usda` to compose an optional stronger USD layer.
+Use `--physics measured.usda` on `pack`, each `review` or the two-pass `run`
+to compose an optional stronger USD layer.
 Check the returned effective properties. Keep every missed reserved view
 in the result. Read registration.json for excluded references, sharpness,
 per-reference matches and mapper support. Inspect the package after moving it, including

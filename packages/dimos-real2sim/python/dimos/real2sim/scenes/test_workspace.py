@@ -28,6 +28,8 @@ pytest.importorskip("pxr")
 from pxr import Gf, Usd, UsdGeom
 
 from dimos.real2sim.scenes import author, workspace
+from dimos.real2sim.scenes.passage import Passage
+from dimos.real2sim.scenes.usd_scene import compile_scene, scene_usd
 from dimos.real2sim.subcommands.real2sim import app
 from dimos.real2sim.survey.calibration import PhotoSet
 from dimos.real2sim.survey.landmarks import CameraView
@@ -151,8 +153,51 @@ def test_failed_export_leaves_no_frozen_revision(work: Path) -> None:
     assert not list((work / "reviews").iterdir())
 
 
+@pytest.mark.self_hosted
+def test_review_freezes_measured_physics_for_render_and_release(work: Path) -> None:
+    stage = author.new_stage()
+    table = author.support(stage, "/world/table", (1, 0, 0), (1, 1), 0.1, (0.3, 0.4, 0.5))
+    author.bind_friction(table, "/world/rubber", 0.6)
+    item = author.transform(stage, "/world/item", (1, 0, 0.2))
+    author.body(item, 0.1, 0, (0.001, 0.001, 0.001))
+    author.solid_box(stage, "/world/item/box", (0, 0, 0), (0.1, 0.1, 0.1), (0.8, 0.2, 0.1))
+    stage.GetRootLayer().Export(str(work / "scene.usda"))
+    plan = Passage(
+        subject="/world/item", support="/world/table", waypoints=((1, 0, 0.2), (1, 0, 0.06))
+    )
+    (work / "probes/drop.json").write_text(plan.model_dump_json())
+    physics = work / "measured.usda"
+    physics.write_text("""#usda 1.0
+over "world" {
+    over "rubber" {
+        float physics:dynamicFriction = 0.37
+    }
+    over "item" {
+        float physics:mass = 0.25
+    }
+}
+""")
+    result = CliRunner().invoke(app, ["review", str(work), "measured", "--physics", str(physics)])
+    assert result.exit_code == 0, result.output
+    frozen = work / "reviews/measured"
+    review = json.loads((frozen / "review.json").read_bytes())
+    assert review["physics_sha256"] == sha256(physics)
+    assert review["delivery"]["sliding_friction"]["/world/table/top_contact"] == pytest.approx(0.37)
+    drop = review["probes"]["drop"]
+    assert drop["status"] == "passed"
+    assert drop["mass_kg"] == pytest.approx(0.25)
+    assert (
+        drop["scene_revision"] == review["scene_revision"] == review["delivery"]["scene_revision"]
+    )
+    physics.unlink()
+    model = compile_scene(scene_usd(frozen / "scene.usdz"))
+    assert model.geom("/world/table/top_contact").friction[0] == pytest.approx(0.37)
+
+
 def test_independent_author_and_reviewer(work: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     events: list[str] = []
+    measured = work / "measured.usda"
+    measured.write_text("#usda 1.0\n")
 
     def launch(args: list[str], *, check: bool) -> None:
         assert check and args[1:5] == ["-m", "dimos.cli.entry", "agent", "run"]
@@ -160,17 +205,20 @@ def test_independent_author_and_reviewer(work: Path, monkeypatch: pytest.MonkeyP
         assert (work / "brief.txt").read_text() == "Fixture\n"
         events.append(args[-1].split()[0])
 
-    def freeze(root: Path, name: str, parent: str | None) -> dict[str, str]:
+    def freeze(root: Path, name: str, parent: str | None, physics: Path) -> dict[str, str]:
         assert root == work
+        assert physics == measured
         events.append(f"{name} from {parent}")
         frozen = root / "reviews" / name
         frozen.mkdir()
-        (frozen / "review.json").write_text(json.dumps({"name": name}))
-        return {"name": name}
+        record = {"name": name, "physics_sha256": sha256(physics)}
+        (frozen / "review.json").write_text(json.dumps(record))
+        return record
 
     monkeypatch.setattr(subprocess, "run", launch)
     monkeypatch.setattr(workspace, "review_workspace", freeze)
-    result = CliRunner().invoke(app, ["run", str(work), "--task", "Fixture"])
+    args = ["run", str(work), "--task", "Fixture", "--physics", str(measured)]
+    result = CliRunner().invoke(app, args)
     assert result.exit_code == 0, result.exception
     assert events == [
         "/skill:real2sim",
@@ -179,10 +227,14 @@ def test_independent_author_and_reviewer(work: Path, monkeypatch: pytest.MonkeyP
         "refined from initial",
     ]
     events.clear()
-    resumed = CliRunner().invoke(app, ["run", str(work), "--task", "Fixture"])
+    resumed = CliRunner().invoke(app, args)
     assert resumed.exit_code == 0
     assert not events
     assert "initial" in resumed.stdout and "refined" in resumed.stdout
+    measured.write_text('#usda 1.0\nover "world" {}\n')
+    changed = CliRunner().invoke(app, args)
+    assert changed.exit_code != 0
+    assert "different physics" in changed.output
 
 
 @pytest.mark.self_hosted

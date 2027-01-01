@@ -112,16 +112,25 @@ def editable_scene(path: Path) -> UsdModel:
 
 def scene_revision(scene: UsdModel) -> str:
     """Canonical SHA-256 over the stage and public relative asset names."""
-    root = scene.source_path.parent if scene.source_path else None
-    canonical, _ = publish_usd_assets(scene.usd, root)
+    canonical, assets = publish_usd_assets(scene.usd, scene.asset_root)
     digest = hashlib.sha256(canonical.encode())
-    # A sublayer has no owning prim on which with_hashes() can store its digest.
-    if "subLayers" in canonical:
-        stage = open_stage(scene.usd, root=root)
+    if any(Path(name).suffix.lower() in USD_SUFFIXES for name in assets):
+        stage = open_stage(scene.usd, root=scene.asset_root)
         if errors := stage.GetCompositionErrors():
             raise ValueError(f"Unresolved scene dependencies: {errors}")
-        for layer in stage.GetLayerStack(False)[1:]:
-            digest.update(hashlib.sha256(Path(layer.realPath).read_bytes()).digest())
+        # with_hashes() covers direct references. Sublayers have no owning prim,
+        # and a referenced assembly can have a layer stack of its own.
+        stack = stage.GetLayerStack(False)
+        root = stage.GetRootLayer()
+        direct = {root.ComputeAbsolutePath(path) for path in root.GetCompositionAssetDependencies()}
+        nested = {
+            layer.realPath
+            for layer in stage.GetUsedLayers()
+            if layer.realPath and layer not in stack
+        }
+        paths = [layer.realPath for layer in stack[1:]]
+        for path in paths + sorted(nested - direct):
+            digest.update(hashlib.sha256(Path(path).read_bytes()).digest())
     return digest.hexdigest()
 
 
@@ -202,7 +211,7 @@ def _sliding_friction(layer: Path) -> dict[str, float]:
     pxr = load_pxr()
     stage = pxr.Usd.Stage.Open(str(layer))
     friction = {}
-    for prim in stage.Traverse():
+    for prim in stage.Traverse(pxr.Usd.TraverseInstanceProxies()):
         if not prim.IsA(pxr.UsdGeom.Gprim):
             continue
         material, _ = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial("physics")
@@ -339,10 +348,11 @@ def build_scene(
     if kinematic:
         pxr = load_pxr()
         stage = pxr.Usd.Stage.Open(layer_from(pxr, usd, "sensor geometry", root or None))
+        instances = []
         remove = []
-        for prim in list(stage.Traverse()):
-            if not prim:
-                continue
+        for prim in stage.Traverse(pxr.Usd.TraverseInstanceProxies()):
+            if prim.IsInstance():
+                instances.append(prim.GetPath())
             if prim.IsA(pxr.UsdPhysics.Joint) or str(prim.GetTypeName()).startswith(
                 ("MjcActuator", "MjcSensor", "MjcTendon", "MjcKeyframe")
             ):
@@ -357,6 +367,9 @@ def build_scene(
                 ):
                     remove.append(prim.GetPath())
         with pxr.Sdf.ChangeBlock():
+            # Only the camera copy needs editable descendants to hide joints and guides.
+            for path in instances:
+                pxr.Sdf.CreatePrimInLayer(stage.GetRootLayer(), path).instanceable = False
             for path in remove:
                 pxr.Sdf.CreatePrimInLayer(stage.GetRootLayer(), path).active = False
         usd = str(stage.GetRootLayer().ExportToString())

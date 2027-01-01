@@ -22,6 +22,7 @@ import pytest
 
 pytest.importorskip("mujoco._usd")
 pytest.importorskip("pxr")
+from pxr import Gf, UsdPhysics
 
 from dimos.real2sim.scenes import author
 from dimos.real2sim.scenes.package import pack_scene
@@ -100,6 +101,53 @@ def test_sensor_import_omits_mount_volumes_and_independent_contacts(tmp_path: Pa
     assert physics.geom("/world/shelf/top_contact").pos[2] == pytest.approx(0.975)
     assert physics.geom("/world/shaft/contact_0").size[0] == pytest.approx(0.05)
     assert physics.geom("/world/shaft/contact_2").size[0] == pytest.approx(0.04)
+
+
+def test_instanced_door_keeps_its_hinge_in_physics_and_moves_independently_on_camera(
+    tmp_path: Path,
+) -> None:
+    asset = author.new_stage()
+    base = author.transform(asset, "/world/base", (2, 0, 0), yaw=pi / 2)
+    door = author.transform(asset, "/world/base/door", (1, 0, 0))
+    for link in (base, door):
+        author.body(link, 1, 0, (0.1, 0.1, 0.1))
+        author.solid_box(asset, f"{link.GetPath()}/panel", (0, 0, 0), (0.1, 0.1, 1), (0, 1, 0))
+    UsdPhysics.ArticulationRootAPI.Apply(base)
+    hinge = UsdPhysics.RevoluteJoint.Define(asset, "/world/base/door/hinge")
+    hinge.CreateBody0Rel().SetTargets([base.GetPath()])
+    hinge.CreateBody1Rel().SetTargets([door.GetPath()])
+    hinge.CreateLocalPos0Attr(Gf.Vec3f(1, 0, 0))
+    hinge.CreateAxisAttr("Z")
+    asset.GetRootLayer().Export(str(tmp_path / "door.usda"))
+    source = tmp_path / "room.usda"
+    source.write_text("""#usda 1.0
+(defaultPrim = "world"; metersPerUnit = 1; upAxis = "Z")
+def Xform "world" {
+    def Xform "cabinet" (instanceable = true; prepend references = @door.usda@) {}
+}
+""")
+    archive = tmp_path / "room.usdz"
+    pack_scene(source, archive)
+    scene = scene_usd(archive)
+    physics = compile_scene(scene)
+    sensor = build_scene(scene, kinematic=True).compile()
+
+    parent = "world/cabinet/base"
+    child = parent + "/door"
+    assert physics.body(child).parentid[0] == physics.body(parent).id
+    assert sensor.njnt == 0
+    assert sensor.nmocap == 2
+    assert {sensor.geom(i).name for i in range(sensor.ngeom)} == {
+        f"/{parent}/panel",
+        f"/{child}/panel",
+    }
+    data = mujoco.MjData(sensor)
+    mujoco.mj_forward(sensor, data)
+    np.testing.assert_allclose(data.body(child).xpos, [2, 1, 0])
+    data.mocap_pos[sensor.body(child).mocapid[0]] = (3, 1, 0)
+    mujoco.mj_forward(sensor, data)
+    np.testing.assert_allclose(data.body(child).xpos, [3, 1, 0])
+    np.testing.assert_allclose(data.body(parent).xpos, [2, 0, 0])
 
 
 def test_palette_allows_material_edits_and_preserves_unrelated_colors(tmp_path: Path) -> None:

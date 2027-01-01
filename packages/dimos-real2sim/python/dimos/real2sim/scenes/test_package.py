@@ -95,9 +95,15 @@ def Xform "world"
     assert scene_revision(packaged.with_hashes()) == report["scene_revision"]
 
 
-def test_static_sublayer_revision_and_inherited_physics_match_delivery(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "composition", ["sublayer", "instance_of_sublayer", "sublayer_of_reference"]
+)
+def test_static_sublayer_revision_and_inherited_physics_match_delivery(
+    tmp_path: Path, composition: str
+) -> None:
     layer = tmp_path / "part.usda"
     layer.write_text("""#usda 1.0
+(defaultPrim = "world")
 def Xform "world" (prepend apiSchemas = ["MaterialBindingAPI"])
 {
     def Material "rubber" (prepend apiSchemas = ["PhysicsMaterialAPI"]) {
@@ -109,10 +115,23 @@ def Xform "world" (prepend apiSchemas = ["MaterialBindingAPI"])
     }
 }
 """)
-    root = tmp_path / "root.usda"
-    root.write_text("""#usda 1.0
-(defaultPrim = "world"; metersPerUnit = 1; upAxis = "Z"; subLayers = [@part.usda@])
-""")
+    sublayer = """#usda 1.0
+(defaultPrim = "world"; metersPerUnit = 1; upAxis = "Z"; subLayers = [@{file}@])
+"""
+    reference = """#usda 1.0
+(defaultPrim = "world"; metersPerUnit = 1; upAxis = "Z")
+def Xform "world" (instanceable = true; prepend references = @{file}@) {{}}
+"""
+    layers = {
+        "sublayer": [sublayer],
+        "instance_of_sublayer": [sublayer, reference],
+        "sublayer_of_reference": [reference, sublayer],
+    }
+    root = layer
+    for index, template in enumerate(layers[composition]):
+        parent = tmp_path / f"layer_{index}.usda"
+        parent.write_text(template.format(file=root.name))
+        root = parent
     scene = scene_usd(root)
     revision = scene_revision(scene.with_hashes())
     model = compile_scene(scene)

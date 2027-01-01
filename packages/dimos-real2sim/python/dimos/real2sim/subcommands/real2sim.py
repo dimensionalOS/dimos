@@ -34,6 +34,7 @@ app = typer.Typer(
     help="Calibrate video with landmarks, markers or LiDAR, author USD and validate views and colliders. Start with guide.",
     no_args_is_help=True,
 )
+_PHYSICS_HELP = "Stronger USD layer with measured physical properties."
 
 
 @contextmanager
@@ -258,9 +259,7 @@ def measure(
 def pack(
     usd: Path,
     output: Path,
-    physics: Path | None = typer.Option(
-        None, help="Stronger USD layer with measured physical properties."
-    ),
+    physics: Path | None = typer.Option(None, help=_PHYSICS_HELP),
 ) -> None:
     """Pack one portable USDZ for direct use in OpenUSD and Sim2."""
     with _errors():
@@ -512,6 +511,7 @@ def _summary(record: dict[str, Any]) -> None:
                 for key in (
                     "name",
                     "scene_revision",
+                    "physics_sha256",
                     "missing",
                     "unexplained_regions",
                     "mean_rgb_mae",
@@ -526,11 +526,16 @@ def _summary(record: dict[str, Any]) -> None:
 
 
 @app.command(rich_help_panel="Authoring and review")
-def review(workspace: Path, name: str, parent: str | None = None) -> None:
+def review(
+    workspace: Path,
+    name: str,
+    parent: str | None = None,
+    physics: Path | None = typer.Option(None, help=_PHYSICS_HELP),
+) -> None:
     """Freeze scene.usda, reconcile the source inventory and rerun matched views and physical probes."""
     with _errors():
         api = import_module("dimos.real2sim.scenes.workspace")
-        _summary(api.review_workspace(workspace, name, parent=parent))
+        _summary(api.review_workspace(workspace, name, parent=parent, physics=physics))
 
 
 @app.command(rich_help_panel="Authoring and review")
@@ -544,7 +549,9 @@ def audit(workspace: Path, name: str, video: Path, output: Path) -> None:
 
 @app.command(name="run", rich_help_panel="Authoring and review")
 def agent_run(
-    workspace: Path, task: str = typer.Option(..., help="Workspace and interaction to model.")
+    workspace: Path,
+    task: str = typer.Option(..., help="Workspace and interaction to model."),
+    physics: Path | None = typer.Option(None, help=_PHYSICS_HELP),
 ) -> None:
     """Run author and independent reviewer in fresh DimOS agent conversations. Uses the configured model."""
     with _errors():
@@ -562,7 +569,10 @@ def agent_run(
         ):
             saved = workspace / "reviews" / name / "review.json"
             if saved.exists():
-                _summary(json.loads(saved.read_bytes()))
+                record = json.loads(saved.read_bytes())
+                if record.get("physics_sha256") != (api.sha256(physics) if physics else None):
+                    raise ValueError(f"{name} used different physics. Use review with a new name.")
+                _summary(record)
                 continue
             prompt = f"/skill:{skill} Work in the current workspace. Read brief.txt. The host will freeze and measure {name} after you return."
             subprocess.run(
@@ -580,4 +590,4 @@ def agent_run(
                 ],
                 check=True,
             )
-            _summary(api.review_workspace(workspace, name, parent=parent))
+            _summary(api.review_workspace(workspace, name, parent=parent, physics=physics))

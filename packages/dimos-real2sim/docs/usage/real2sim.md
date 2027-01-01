@@ -417,6 +417,14 @@ dimos real2sim review work refined --parent initial
 dimos real2sim audit work refined walk.mp4 independent
 ```
 
+To apply measured properties, pass `--physics measured.usda` to each
+`review`, or once to `run` for both reviews. A new review uses the base scene
+unless you supply the layer. The review records the layer file's
+`physics_sha256` and the imported mass and friction in `delivery`. Keep the
+measurement evidence with the source. The renders, probes and audit use
+the same frozen USDZ. To compare a different calibration, use a new review
+name and `--parent`.
+
 | Workspace file | What persists |
 | --- | --- |
 | `workspace.json`, `cameras.usda` | Relative survey and capture locations, input hashes, fit panel and a separate stage with all registered fit cameras. The USD cameras use rectified optics. Original distortion remains in the survey. |
