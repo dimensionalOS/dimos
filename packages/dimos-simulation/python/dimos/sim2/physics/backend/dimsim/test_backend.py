@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -26,12 +26,12 @@ from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import compose_usds, scene_revision, sensor_model
-from dimos.sim2.devices import SimulatedRobot
-from dimos.sim2.physics.dimsim.backend import DimSimBackend
+from dimos.sim2.physics.backend.dimsim.backend import DimSimBackend
+from dimos.sim2.physics.backend.mujoco.backend import MujocoBackend
 from dimos.sim2.physics.interface import PhysicsBackend, capture
-from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.projection import LAYOUT, DeviceState, JointTargets
 from dimos.sim2.state import body_values, entity_id, wall_time_ns
+from dimos.sim2.utils.devices import SimulatedRobot
 from dimos.utils.usd_utils.layers import usd_under_namespace
 
 FIXTURES = Path(__file__).with_name("fixtures")

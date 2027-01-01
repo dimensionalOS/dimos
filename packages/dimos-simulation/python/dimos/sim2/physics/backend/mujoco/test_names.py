@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from dimos.sim2.utils.mujoco_names import resolve, resolved, shorten
+from dimos.sim2.physics.backend.mujoco.names import resolve, resolved, shorten
 
 USD_NAMES = [
     "world",

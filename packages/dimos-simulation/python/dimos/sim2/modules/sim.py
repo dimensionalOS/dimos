@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -167,7 +167,7 @@ class SimModule(Module):
 
     @rpc
     def get_world_usd(self) -> str:
-        """The exact scene compiled for this run, available to independent renderers."""
+        """The composed USD shared with renderers, independent of engine residency."""
         self._composed.result(timeout=60)
         return self._scene.usd
 
@@ -236,14 +236,14 @@ class SimModule(Module):
             raise ValueError("physics dt must be in (0, 20 ms]")
         if not math.isfinite(c.observation_hz) or not 0 < c.observation_hz <= 1e9 / c.dt_ns:
             raise ValueError("truth rate must be positive and no faster than physics")
-        # Quantized to dt_ns, so published and export-rate stamps keep exact multiples.
-        self._time_ns = time.time_ns() // c.dt_ns * c.dt_ns
         self._model_revision = scene_revision(self._scene)
         self._backend.load(self._scene, c.dt_ns, c.gravity_world)
         if not set(c.joint_ids) <= set(self._backend.joint_ids):
             raise ValueError("unknown exported joint")
         self._joint_paths = {entity_id(path): path for path in self._backend.joint_ids}
         self._entities = {WORLD, *map(entity_id, self._backend.body_ids), *self._joint_paths}
+        # Scene compilation takes no simulation time. Anchor the first sample on a step boundary.
+        self._time_ns = time.time_ns() // c.dt_ns * c.dt_ns
         self._set_status(status="running")
         self._ready.set_result(None)
 

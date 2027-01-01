@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -19,7 +19,7 @@ import pytest
 pytest.importorskip("pxr")
 
 
-from dimos.sim2.physics.drives import usd_drives, usd_with_mjc_servos
+from dimos.sim2.physics.backend.mujoco.drives import usd_drives, usd_with_mjc_servos
 from dimos.utils.usd_utils.pxr import frame_name, layer_from, load_pxr
 
 _DRIVEN_USDA = """#usda 1.0
