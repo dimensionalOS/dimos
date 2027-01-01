@@ -17,8 +17,8 @@ import pytest
 
 from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
-from dimos.sim2.cbor import validate_cbor_entries
 from dimos.sim2.state import entity_id
+from dimos.sim2.utils.cbor import validate_cbor_entries
 
 
 @pytest.fixture(params=[CborObservation, CborCommand])

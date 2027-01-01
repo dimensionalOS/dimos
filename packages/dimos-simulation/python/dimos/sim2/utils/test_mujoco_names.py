@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from dimos.sim2.mujoco.names import resolve, resolved, shorten
+from dimos.sim2.utils.mujoco_names import resolve, resolved, shorten
 
 USD_NAMES = [
     "world",
