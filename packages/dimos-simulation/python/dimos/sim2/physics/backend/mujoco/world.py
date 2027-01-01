@@ -32,29 +32,28 @@ USD_SUFFIXES = frozenset({".usd", ".usda", ".usdc", ".usdz"})
 
 
 def _sliding_friction(layer: Path) -> dict[str, float]:
-    """Sliding friction per prim path from each collider's (or its nearest ancestor's) bound physics material, which MuJoCo's USD reader drops."""
+    """Sliding friction per prim path from composed physics material bindings, which MuJoCo's USD reader drops."""
     if layer.suffix.lower() not in USD_SUFFIXES:
         return {}
 
     pxr = load_pxr()
-    opened = pxr.Sdf.Layer.FindOrOpen(str(layer))
-    if opened is None:
+    from pxr import UsdShade
+
+    stage = pxr.Usd.Stage.Open(str(layer))
+    if stage is None:
         return {}
-    materials: dict[str, float] = {}
-    bound: dict[str, str] = {}
-    stack: list[tuple[Any, str | None]] = [(opened.pseudoRoot, None)]
-    while stack:
-        spec, inherited = stack.pop()
-        attribute = spec.properties.get("physics:dynamicFriction") if spec.properties else None
-        if attribute is not None and attribute.default is not None:
-            materials[str(spec.path)] = float(attribute.default)
-        binding = spec.relationships.get("material:binding:physics") if spec.relationships else None
-        targets = binding.targetPathList.explicitItems if binding is not None else []
-        here = str(targets[0]) if targets else inherited
-        if here is not None:
-            bound[str(spec.path)] = here
-        stack.extend((child, here) for child in spec.nameChildren)
-    return {path: materials[material] for path, material in bound.items() if material in materials}
+    friction: dict[str, float] = {}
+    for prim in stage.Traverse(pxr.Usd.TraverseInstanceProxies()):
+        if not prim.IsA(pxr.UsdGeom.Gprim):
+            continue
+        material, _ = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial("physics")
+        if not material:
+            continue
+        attribute = material.GetPrim().GetAttribute("physics:dynamicFriction")
+        value = attribute.Get() if attribute else None
+        if value is not None:
+            friction[str(prim.GetPath())] = float(value)
+    return friction
 
 
 def _apply_sliding_friction(spec: mujoco.MjSpec, layer: Path) -> int:
