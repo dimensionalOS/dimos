@@ -34,12 +34,11 @@ from dimos.msgs.raw.world_msgs.JointState import JointState
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
-from dimos.sim2.physics.backend.mujoco.drives import usd_drives, usd_with_mjc_servos
+from dimos.sim2.physics.backend.mujoco.drives import usd_drives
 from dimos.sim2.physics.backend.mujoco.mounts import Mounts
-from dimos.sim2.physics.backend.mujoco.world import build_scene, compile_world
+from dimos.sim2.physics.backend.mujoco.world import build_scene
 from dimos.sim2.physics.interface import capture
 from dimos.sim2.projection import JointTargets, interfaces
-from dimos.sim2.scene import usd_layer
 from dimos.sim2.state import (
     ANGULAR_ACCELERATION,
     ANGULAR_VELOCITY,
@@ -101,17 +100,14 @@ class MujocoBackend:
     ) -> None:
         self.usd = scene.usd
         body_frames: dict[str, str] = {}
-        mounted = bool(self._devices or self._object_rates or self._offline)
-        if mounted:
-            layer = usd_layer(scene, transform=usd_with_mjc_servos)
-            self.model = self._compile_model(
-                compile_world(layer, self._devices, body_frames=body_frames)
-            )
-            if not self._offline:
-                self.model.opt.timestep = dt_ns / 1e9
-            self.model.opt.gravity[:] = gravity_world
-        else:
-            self.model = self._compile_model(build_scene(scene, dt_ns, gravity_world=gravity_world))
+        spec = build_scene(
+            scene,
+            None if self._offline else dt_ns,
+            gravity_world=gravity_world,
+            simulated=self._devices,
+            body_frames=body_frames,
+        )
+        self.model = self._compile_model(spec)
         self.data = mujoco.MjData(self.model)
         root = scene.source_path.parent if scene.source_path else None
 
@@ -124,10 +120,11 @@ class MujocoBackend:
             for i in range(self.model.njnt)
             if self.model.jnt_type[i] != mujoco.mjtJoint.mjJNT_FREE
         )
-        if mounted:
+        if self._devices or self._object_rates or self._offline:
             self._mounted = Mounts(
                 self.model, self._devices, self._object_rates, self.joint_ids, self.body_ids
             )
+        if self._devices and self._mounted is not None:
             self._initial = self._mounted.initial
         else:
             self._initial = {n: values[2] for n, values in usd_drives(scene.usd, root).items()}
@@ -200,7 +197,8 @@ class MujocoBackend:
             ids = list(motors)
             kp, kd, control = np.asarray(list(motors.values())).T
             # USD-native servos may constrain position controls. Preserve their units.
-            gain = np.where(kp > 0, kp, 1.0) if self._mounted is not None else np.ones_like(kp)
+            position_controls = self.model.actuator_ctrllimited[ids] | bool(self._devices)
+            gain = np.where((kp > 0) & position_controls, kp, 1.0)
             self.model.actuator_gainprm[ids] = 0
             self.model.actuator_gainprm[ids, 0] = gain
             self.model.actuator_biasprm[ids] = 0
@@ -257,13 +255,13 @@ class MujocoBackend:
 
     def _integrate(self) -> None:
         """One solver step, shared by live simulation and offline rollouts."""
-        mujoco.mj_step(self.model, self.data)
-
-    def step(self) -> None:
         if self._mounted is not None and self._mounted.held:
             # Policy-driven free bases need fresh initial IMU + encoders before the first write.
             self.data.time += self.timestep
             return
+        mujoco.mj_step(self.model, self.data)
+
+    def step(self) -> None:
         self._integrate()
         # mj_step leaves derived positions/sensors at the previous integration boundary.
         # Refresh for coherent pose, joint and accelerometer samples at the new time.

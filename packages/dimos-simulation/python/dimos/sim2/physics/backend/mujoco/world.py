@@ -20,11 +20,11 @@ from typing import Any
 import mujoco
 
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.models.mujoco import add_named_sites, bind_names, read_spec, register_usd_reader
+from dimos.sim2.models.mujoco import add_named_sites, bind_names, register_usd_reader
+from dimos.sim2.physics.backend.mujoco.drives import usd_with_mjc_servos
 from dimos.sim2.physics.backend.mujoco.names import resolved, shorten
-from dimos.sim2.scene import spawn_volume_paths
+from dimos.sim2.scene import layer_file, spawn_volume_paths, usd_layer
 from dimos.sim2.utils.devices import SimulatedRobot, validate
-from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.frames import world_frame_prims
 from dimos.utils.usd_utils.pxr import load_pxr
 
@@ -84,18 +84,25 @@ def _drop_spawn_volumes(spec: mujoco.MjSpec, layer: Path) -> None:
 
 def build_scene(
     scene: UsdModel,
-    dt_ns: int = 2_000_000,
+    dt_ns: int | None = 2_000_000,
     *,
     gravity_world: tuple[float, float, float] = (0, 0, -9.81),
+    simulated: Iterable[SimulatedRobot] = (),
+    body_frames: dict[str, str] | None = None,
 ) -> mujoco.MjSpec:
-    if not 0 < dt_ns <= 20_000_000:
+    """Compile the same USD for live and offline use. None keeps the authored timestep."""
+    if dt_ns is not None and not 0 < dt_ns <= 20_000_000:
         raise ValueError("dt must be in (0, .02] seconds")
-    root = str(scene.source_path.parent) if scene.source_path else ""
-    usd = resolve_usd_assets(scene.usd, root)
-    spec = read_spec(usd)
-    spec.option.timestep = dt_ns / 1e9
+    # Local files can name Git LFS pointers. Composed layers already have resolved assets.
+    layer = (
+        usd_layer(scene, transform=usd_with_mjc_servos)
+        if scene.source_path is not None
+        else layer_file(usd_with_mjc_servos(scene.usd), "scene")
+    )
+    spec = compile_world(layer, simulated, body_frames=body_frames)
+    if dt_ns is not None:
+        spec.option.timestep = dt_ns / 1e9
     spec.option.gravity = gravity_world
-    spec.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
     return spec
 
 
@@ -120,7 +127,16 @@ def compile_world(
     frames: dict[str, str] = {}
     if scene.suffix.lower() in USD_SUFFIXES:
         add_named_sites(world, Path(scene))
-        frames = world_frame_prims(load_pxr().Usd.Stage.Open(str(scene)))
+        pxr = load_pxr()
+        stage = pxr.Usd.Stage.Open(str(scene))
+        world.compiler.fusestatic = False
+        if not any(
+            prim.GetAttribute("mjc:option:integrator").HasAuthoredValue()
+            for prim in stage.Traverse()
+            if prim.IsA(pxr.UsdPhysics.Scene)
+        ):
+            world.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
+        frames = world_frame_prims(stage)
         if not owners and not robots:
             # An unmounted scene uses the same USD paths in a stepped run as in SimModule.
             bind_names(world, frames)

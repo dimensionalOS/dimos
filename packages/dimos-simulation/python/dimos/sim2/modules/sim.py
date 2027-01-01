@@ -141,7 +141,7 @@ class SimModule(Module):
         if self._done.is_set():
             return
         try:
-            self._compose(modules)
+            self._scene = compose_scene(modules)
             if not self._done.is_set():
                 self._start_physics()
         except Exception as error:
@@ -155,15 +155,6 @@ class SimModule(Module):
             # startup exception handler. Report the same lifecycle failure.
             self._events.publish("module_crashed", error=error)
             raise
-
-    def _compose(self, modules: list[Any]) -> None:
-        if self.config.object_contact_rates:
-            if not isinstance(self._backend, MountedBackend):
-                raise ValueError("Selected physics backend does not provide mounted body control")
-            if self.config.joint_ids:
-                raise ValueError("Mounted devices require the complete joint set")
-            self._backend.configure_mounts([], self.config.object_contact_rates)
-        self._scene = compose_scene(modules)
 
     @rpc
     def get_world_usd(self) -> str:
@@ -236,6 +227,12 @@ class SimModule(Module):
             raise ValueError("physics dt must be in (0, 20 ms]")
         if not math.isfinite(c.observation_hz) or not 0 < c.observation_hz <= 1e9 / c.dt_ns:
             raise ValueError("truth rate must be positive and no faster than physics")
+        if c.object_contact_rates:
+            if not isinstance(self._backend, MountedBackend):
+                raise ValueError("Selected physics backend does not provide mounted body control")
+            if c.joint_ids:
+                raise ValueError("Mounted devices require the complete joint set")
+            self._backend.configure_mounts([], c.object_contact_rates)
         self._model_revision = scene_revision(self._scene)
         self._backend.load(self._scene, c.dt_ns, c.gravity_world)
         if not set(c.joint_ids) <= set(self._backend.joint_ids):
@@ -379,12 +376,12 @@ class SimModule(Module):
                         self._warn("Simulation is running below real time", real_time_factor=factor)
                     report_at, report_time_ns = now, self._time_ns
                 if self.config.pace_to_wall_time:
+                    # Keep the original schedule so a host pause cannot permanently age every sensor.
                     deadline += step_s
                     delay = deadline - now
                     if delay < -step_s:
                         with self._status_lock:
                             self._status["late_steps"] += 1
-                        deadline = now
                     self._done.wait(max(0, delay))
         except Exception as error:
             # Thread boundary: preserve the error for RPC/status and unblock startup.

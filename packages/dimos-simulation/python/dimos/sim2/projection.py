@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -22,11 +22,10 @@ Those row indices stay local to the observation; actions use the corresponding w
 
 import asyncio
 from collections.abc import AsyncIterator, Callable
-from copy import copy
 from dataclasses import dataclass, field
 import math
 from threading import RLock
-from typing import Any, TypeVar
+from typing import Any
 import uuid
 
 import cbor2
@@ -46,7 +45,6 @@ from dimos.sim2.state import (
     wall_time_ns,
 )
 from dimos.sim2.utils.sampling import Acquisition
-from dimos.types.timestamped import Timestamped
 
 ROBOT = "robot"
 ODOM_FRAME = "odom_frame"
@@ -56,16 +54,6 @@ LAYOUT = "hardware_layout"
 def property_row(entity: int, key: str, value: Any) -> CborObservation:
     raw = cbor2.dumps(value)
     return CborObservation(entity_id=entity, key=key, value=raw, value_length=len(raw))
-
-
-T = TypeVar("T", bound=Timestamped)
-
-
-def public_measurement(sample: WorldState, measurement: T) -> T:
-    """Relabel a reading without changing the cached control sample or redrawing noise."""
-    public = copy(measurement)
-    public.ts = wall_time_ns(sample) / 1e9
-    return public
 
 
 @dataclass
