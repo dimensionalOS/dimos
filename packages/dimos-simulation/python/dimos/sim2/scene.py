@@ -41,7 +41,6 @@ from dimos.utils.usd_utils.pxr import (
     layer_from,
     load_pxr,
 )
-from dimos.utils.usd_utils.skeleton import heavy_attributes
 
 # Layer files a stage or engine can open.
 
@@ -302,33 +301,6 @@ def scene_usd(path: Path) -> UsdModel:
     text = path.read_text()
     pull_usd_assets([text], root=path.parent)
     return UsdModel.from_layer(text, path)
-
-
-def skeleton_scene(scene: UsdModel) -> UsdModel:
-    """Move what a skeleton layer may not hold (skeleton.heavy_attributes) from every prim to content-addressed sidecars, keeping physics, transforms, bindings and asset roots."""
-    pxr = load_pxr()
-    layer = layer_from(pxr, scene.usd, "scene skeleton", scene.asset_root)
-    stage = pxr.Usd.Stage.Open(layer)
-    for prim in list(stage.Traverse()):
-        spec = layer.GetPrimAtPath(prim.GetPath())
-        if not spec:
-            continue
-        # Exactly what the skeleton check refuses in a skeleton layer, so the result passes it.
-        heavy = set(heavy_attributes(pxr, spec, spec.typeName or prim.GetTypeName()))
-        arrays = [field for field in spec.attributes.values() if field.name in heavy]
-        if not arrays:
-            continue
-        extra = pxr.Usd.Stage.CreateInMemory()
-        target = extra.DefinePrim(f"/{prim.GetTypeName() or 'Prim'}", prim.GetTypeName())
-        extra.SetDefaultPrim(target)
-        for field in arrays:
-            pxr.Sdf.CopySpec(
-                layer, field.path, extra.GetRootLayer(), target.GetPath().AppendProperty(field.name)
-            )
-            spec.RemoveProperty(field)
-        path = layer_file(str(extra.GetRootLayer().ExportToString()), "mesh")
-        prim.GetReferences().AddReference(str(path))
-    return UsdModel.from_layer(str(layer.ExportToString()), scene.source_path).with_hashes()
 
 
 class SpawnMounts(Mounts):

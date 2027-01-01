@@ -238,8 +238,10 @@ def _physics_prims(specs: Iterable[tuple[str, Spec]]) -> list[str]:
     return sorted(found)
 
 
-def heavy_attributes(pxr: Pxr, spec: Spec, type_name: str) -> list[str]:
-    """The attributes on ``spec`` (a prim composing to ``type_name``) a skeleton layer may not hold itself: geometry arrays, uv and normal primvars, skinning weights."""
+def _inlined(
+    pxr: Pxr, layer: Layer, shown: str, specs: Iterable[tuple[str, Spec]], stage: Stage
+) -> list[str]:
+    """The heavy data a skeleton layer holds itself (geometry arrays, uv and normal primvars, skinning weights), each as what to move out."""
     light = set(pxr.UsdGeom.Gprim.GetSchemaAttributeNames(True))
     point_based = pxr.Tf.Type.Find(pxr.UsdGeom.PointBased)
     # Prim types besides the point-based ones (Mesh, Points, curves, ...) whose array data a skeleton layer may not hold itself.
@@ -248,45 +250,38 @@ def heavy_attributes(pxr: Pxr, spec: Spec, type_name: str) -> list[str]:
         for schema in (pxr.UsdGeom.Subset, pxr.UsdGeom.PointInstancer, pxr.UsdSkel.BlendShape)
     }
     # Attributes a skeleton layer may not hold on any prim.
-    heavy_names = {
+    heavy_attributes = {
         pxr.UsdSkel.Tokens.primvarsSkelJointWeights,
         pxr.UsdSkel.Tokens.primvarsSkelJointIndices,
     }
     # Array roles a skeleton layer may not hold on any prim (uvs and normals).
     heavy_roles = {pxr.Sdf.ValueRoleNames.TextureCoordinate, pxr.Sdf.ValueRoleNames.Normal}
-    geometry: set[str] = set()
-    if type_name in heavy_types or (
-        bool(type_name)
-        and pxr.Usd.SchemaRegistry.GetTypeFromSchemaTypeName(type_name).IsA(point_based)
-    ):
-        definition = pxr.Usd.SchemaRegistry().FindConcretePrimDefinition(type_name)
-        names = definition.GetPropertyNames() if definition else []
-        geometry = {
-            name
-            for name in names
-            if (defined := definition.GetAttributeDefinition(name))
-            and defined.GetTypeName().isArray
-        } - light
-    return sorted(
-        attribute.name
-        for attribute in spec.attributes
-        if attribute.name in geometry
-        or attribute.name in heavy_names
-        or (attribute.typeName.isArray and attribute.typeName.role in heavy_roles)
-    )
-
-
-def _inlined(
-    pxr: Pxr, layer: Layer, shown: str, specs: Iterable[tuple[str, Spec]], stage: Stage
-) -> list[str]:
-    """The heavy data a skeleton layer holds itself (see heavy_attributes), each as what to move out."""
     problems = []
     # A layer composed into several prims holds each spec once.
     by_spec = {str(spec.path): (composed, spec) for composed, spec in specs}
     for where, (composed, spec) in by_spec.items():
+        geometry: set[str] = set()
         # An untyped spec (an ``over``) holds the arrays of the type its prim composes to.
         type_name = spec.typeName or stage.GetPrimAtPath(composed).GetTypeName()
-        heavy = heavy_attributes(pxr, spec, type_name)
+        if type_name in heavy_types or (
+            bool(type_name)
+            and pxr.Usd.SchemaRegistry.GetTypeFromSchemaTypeName(type_name).IsA(point_based)
+        ):
+            definition = pxr.Usd.SchemaRegistry().FindConcretePrimDefinition(type_name)
+            names = definition.GetPropertyNames() if definition else []
+            geometry = {
+                name
+                for name in names
+                if (defined := definition.GetAttributeDefinition(name))
+                and defined.GetTypeName().isArray
+            } - light
+        heavy = sorted(
+            attribute.name
+            for attribute in spec.attributes
+            if attribute.name in geometry
+            or attribute.name in heavy_attributes
+            or (attribute.typeName.isArray and attribute.typeName.role in heavy_roles)
+        )
         if heavy:
             problems.append(
                 f"{shown} is a skeleton layer but holds {', '.join(heavy)} on {where} "
