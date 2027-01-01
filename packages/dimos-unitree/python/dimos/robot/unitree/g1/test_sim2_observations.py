@@ -42,7 +42,6 @@ from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sim2 import (
 from dimos.robot.unitree.g1.modules.sim2_policy import G1PolicyConfig, G1PolicyModule
 from dimos.robot.unitree.g1.modules.sim2_scene import PELVIS, TORSO
 from dimos.sim2.description import compose_scene, scene_revision
-from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.interface import capture
 from dimos.sim2.physics.mujoco import MujocoBackend
@@ -50,6 +49,7 @@ from dimos.sim2.projection import property_row
 from dimos.sim2.sensors.camera.modules.camera import SimCameraModule
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
 from dimos.sim2.state import entity_paths, wall_time_ns
+from dimos.sim2.utils.poses import poses_by_id
 from dimos.utils.testing.waiting import wait_until
 
 pytestmark = pytest.mark.self_hosted
