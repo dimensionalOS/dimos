@@ -72,9 +72,8 @@ class G1PolicyConfig(SceneConfig):
 class G1PolicyModule(Module):
     config: G1PolicyConfig
     observations: In[WorldState]  # Joint addressing only. GR00T receives the two sensors below.
-    # Only physics-time measurements can set the command validity window.
-    sim_imu: In[Imu]
-    sim_joint_state: In[JointState]
+    imu: In[Imu]
+    joint_state: In[JointState]
     cmd_vel: In[Twist]
     actions: Out[SimActions]
 
@@ -137,8 +136,8 @@ class G1PolicyModule(Module):
     def start(self) -> None:
         super().start()
         # The async latest-only mailbox can overwrite a still-unpaired acquisition.
-        self.register_disposable(Disposable(self.sim_joint_state.subscribe(self._receive)))
-        self.register_disposable(Disposable(self.sim_imu.subscribe(self._receive)))
+        self.register_disposable(Disposable(self.joint_state.subscribe(self._receive)))
+        self.register_disposable(Disposable(self.imu.subscribe(self._receive)))
 
     async def handle_observations(self, sample: WorldState) -> None:
         with self._lock:

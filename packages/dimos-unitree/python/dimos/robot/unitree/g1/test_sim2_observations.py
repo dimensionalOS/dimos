@@ -244,6 +244,8 @@ def test_g1_pairs_out_of_order_samples_only_within_the_command_window(request, m
     first, second = (Imu, JointState) if imu_first else (JointState, Imu)
     policy._receive(first(ts=0.02))
     policy._receive(first(ts=0.04))
+    policy._receive(second(ts=0.025))
+    compute.assert_not_called()
     policy._receive(second(ts=0.02))
     policy._receive(second(ts=0.04))
     assert [(j.ts, i.ts) for (j, i), _ in compute.call_args_list] == [(0.02, 0.02), (0.04, 0.04)]

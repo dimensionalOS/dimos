@@ -23,7 +23,6 @@ from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In, Out
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.JointState import JointState
-from dimos.sim2.projection import public_measurement
 from dimos.sim2.state import EntityIds, wall_time_ns
 from dimos.sim2.utils.publication import PublicationRate
 from dimos.sim2.utils.sampling import Acquisition, same_acquisition
@@ -42,14 +41,12 @@ class EncoderConfig:
 
 class EncoderModuleConfig(ModuleConfig):
     sensor: EncoderConfig
-    publish_sim_time: bool = False
 
 
 class SimJointEncoderModule(Module):
     config: EncoderModuleConfig
     observations: In[WorldState]
     joint_state: Out[JointState]
-    sim_joint_state: Out[JointState]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -104,7 +101,5 @@ class SimJointEncoderModule(Module):
         self._publication_rate.begin()
         sample = self.measure(truth)
         if sample is not None:
-            if self.config.publish_sim_time:
-                self.sim_joint_state.publish(sample)
-            self.joint_state.publish(public_measurement(truth, sample))
+            self.joint_state.publish(sample)
             self._publication_rate.published()
