@@ -1277,13 +1277,16 @@ def test_runner_records_individual_batch_verdicts(dataset: str, tmp_path: Path) 
     assert json.loads((runner.run_dir / "results.jsonl").read_text())["verdicts"] == outcomes
 
 
-def test_inconsistent_batch_is_an_evaluator_error(dataset: str, tmp_path: Path) -> None:
+@pytest.mark.parametrize("outcomes", [{"cube/1": False}, {}])
+def test_inconsistent_batch_is_an_evaluator_error(
+    dataset: str, tmp_path: Path, outcomes: dict[str, bool]
+) -> None:
     case = EvalCase(
         id="batch",
         inputs="pick",
         environment=FakeEnvironment(Path(dataset), []),
         grade=lambda _: 1.0,
-        verdicts=lambda _: {"cube/1": False},
+        verdicts=lambda _: outcomes,
     )
     (result,) = EvalRunner(out_dir=tmp_path).run([case], FakeAgent())
     assert "disagree" in result.error

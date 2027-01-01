@@ -19,6 +19,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+from dimos.evals.types import EvalCase, Outcome
+
 
 @dataclass(frozen=True)
 class PairedStarts:
@@ -36,6 +38,17 @@ def validate_verdicts(verdicts: Mapping[str, bool]) -> None:
         for key, value in verdicts.items()
     ):
         raise ValueError("Expected a named binary verdict for each start")
+
+
+def batch_verdicts(case: EvalCase, outcome: Outcome, score: float) -> dict[str, bool] | None:
+    """Apply the same batch grading contract during execution and later regrading."""
+    if case.verdicts is None:
+        return None
+    verdicts = case.verdicts(outcome)
+    validate_verdicts(verdicts)
+    if not verdicts or sum(verdicts.values()) / len(verdicts) != score:
+        raise ValueError("Start verdicts disagree with the batch score")
+    return verdicts
 
 
 def pair_starts(

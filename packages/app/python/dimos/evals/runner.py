@@ -36,7 +36,7 @@ from typing import Any
 from dimos.constants import DIMOS_PROJECT_ROOT, STATE_DIR
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.constants import DENIED
-from dimos.evals.paired import validate_verdicts
+from dimos.evals.paired import batch_verdicts
 from dimos.evals.types import (
     EvalCase,
     EvalResult,
@@ -216,19 +216,13 @@ class EvalRunner(Configurable):
                 )
             outcome = Outcome(trajectory=trajectory, artifacts=env.artifacts)
             score = case.grade(outcome)
-            verdicts = None
-            if case.verdicts is not None:
-                verdicts = case.verdicts(outcome)
-                validate_verdicts(verdicts)
-                if not verdicts or sum(verdicts.values()) / len(verdicts) != score:
-                    raise ValueError("Start verdicts disagree with the batch score")
             return self._result(
                 case,
                 t0,
                 trajectory,
                 agent_duration_s=agent_duration_s,
                 score=score,
-                verdicts=verdicts,
+                verdicts=batch_verdicts(case, outcome, score),
             )
         except Exception as e:
             return self._result(
