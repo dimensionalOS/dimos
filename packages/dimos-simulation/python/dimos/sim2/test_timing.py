@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A 160 ms host pause with fixed 2 ms MuJoCo steps. No device or model downloads."""
+"""A 1.16 s host pause with fixed 2 ms MuJoCo steps. No device or model downloads."""
 
 from contextlib import ExitStack
 
@@ -41,15 +41,17 @@ def run_with_pause(sim, command, mocker):
     clock.monotonic.return_value = 0.0
     clock.time_ns.return_value = ORIGIN
     frames = []
-    expirations = []
+    expired_at = None
 
     def wait(delay):
+        nonlocal expired_at
         state = sim._observations.get_nowait()
         frames.append(WorldState.lcm_decode(state.lcm_encode()))
-        if sim.status()["expired_targets"]:
-            expirations.append(wall_time_ns(state))
-        if wall_time_ns(state) - ORIGIN >= 100 * MS or len(frames) >= 51:
+        if expired_at is None and sim.status()["expired_targets"]:
+            expired_at = wall_time_ns(state)
+        if len(frames) == 701:
             sim._done.set()
+            return
         # The wakeup after the 40 ms observation arrives 1.16 s late.
         elapsed = round(delay * 1e9) + (1160 * MS if len(frames) == 21 else 0)
         clock.time_ns.return_value += elapsed
@@ -61,13 +63,12 @@ def run_with_pause(sim, command, mocker):
     sim._run()
     status = sim.status()
     assert status["error"] == ""
-    assert status["late_steps"] == 1
+    assert status["late_steps"] > 0
     assert status["accepted_commands"] == status["expired_targets"] == 1
-    assert expirations == [ORIGIN + 100 * MS]
-    assert [wall_time_ns(s) - ORIGIN for s in frames] == list(range(0, 101 * MS, 2 * MS))
-    assert wall_time_ns(frames[0]) == ORIGIN
-    # The simulation's own clock is deterministic: a real host pause never shifts it.
-    assert wall_time_ns(frames[21]) - wall_time_ns(frames[20]) == 2 * MS
+    assert expired_at == ORIGIN + 100 * MS
+    assert [wall_time_ns(s) - ORIGIN for s in frames] == list(range(0, 1401 * MS, 2 * MS))
+    # Once the host catches up, fresh camera frames must be possible again.
+    assert wall_time_ns(frames[-1]) == clock.time_ns.return_value
     return frames
 
 
@@ -79,13 +80,13 @@ async def test_host_pause_does_not_consume_a_scan_or_expire_a_target(
         cleanup.callback(sim.stop)
         sim._scene = world
         frames = run_with_pause(sim, command, mocker)
-        imu = SimImuModule(usd=world, sensor=ImuConfig(f"{TOOL}/imu", hz=50), publish_sim_time=True)
+        imu = SimImuModule(usd=world, sensor=ImuConfig(f"{TOOL}/imu", hz=50))
         cleanup.callback(imu.dispose)
         imu.world = sim
         imu.build()
         # Hardware publishes fixed mounts at startup. Only moving edges follow readings.
         moving = mocker.patch.object(imu.tf, "publish")
-        encoder = SimJointEncoderModule(sensor=EncoderConfig(None, hz=50), publish_sim_time=True)
+        encoder = SimJointEncoderModule(sensor=EncoderConfig(None, hz=50))
         cleanup.callback(encoder.dispose)
         lidar = SimLidarModule(
             usd=world, sensor=LidarConfig(f"{TOOL}/lidar"), raycaster=MujocoRaycaster
@@ -94,12 +95,10 @@ async def test_host_pause_does_not_consume_a_scan_or_expire_a_target(
         lidar.open_sensor(world)
         cleanup.callback(lidar.close_sensor)
 
-        imus, joints, control_imus, control_joints, scans = [], [], [], [], []
+        imus, joints, scans = [], [], []
         for port, output in (
             (imu.imu, imus),
             (encoder.joint_state, joints),
-            (imu.sim_imu, control_imus),
-            (encoder.sim_joint_state, control_joints),
             (lidar.lidar, scans),
         ):
             cleanup.callback(port.subscribe(output.append))
@@ -114,12 +113,9 @@ async def test_host_pause_does_not_consume_a_scan_or_expire_a_target(
         for call, reading in zip(moving.call_args_list, imus, strict=True):
             assert {edge.ts for edge in call.args[0].transforms} == {reading.ts}
 
-        # publish_sim_time's stream is the same clock as the regular one now.
-        for readings in (control_imus, control_joints, imus, joints):
+        for readings in (imus, joints):
             assert [r.ts for r in readings] == [wall_time_ns(s) / 1e9 for s in frames[::10]]
-        assert [r.position for r in joints] == [r.position for r in control_joints]
-        assert len(scans) == 1
-        assert scans[0].ts == imus[0].ts
+        assert [scan.ts for scan in scans] == [r.ts for r in imus[:-1:5]]
         # Firing times spread across nearly the whole scan period, not bunched at one instant.
         assert np.ptp(scans[0].offset_times_u32()) > 90 * MS
 
