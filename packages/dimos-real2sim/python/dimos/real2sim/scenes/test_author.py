@@ -205,11 +205,35 @@ def test_normal_map_changes_filament_shading_without_displacing_surface(
     assert np.abs(shaded.astype(float) - original).mean() > 2
 
 
-def test_packaged_opacity_blends_rgb_and_keeps_surface_depth(tmp_path: Path) -> None:
+@pytest.fixture
+def acrylic_panel(tmp_path: Path) -> tuple[Path, Path]:
     stage = author.new_stage()
     author.box(stage, "/world/insert", (0, 0, 0.5), (1, 1, 0.02), (1, 0, 0))
     author.box(stage, "/world/deck", (0, 0, 0), (2, 2, 0.1), (0, 0, 1))
     author.bind_solid_finishes(stage, {"acrylic": ((1, 0, 0), 0.4, 0)})
+    plain = tmp_path / "opaque.usda"
+    stage.GetRootLayer().Export(str(plain))
+    surface = stage.GetPrimAtPath("/world/Looks/acrylic/surface")
+    surface.GetAttribute("inputs:opacity").Set(0.25)
+    layer = tmp_path / "insert.usda"
+    stage.GetRootLayer().Export(str(layer))
+    archive = tmp_path / "insert.usdz"
+    pack_scene(layer, archive)
+    return plain, archive
+
+
+def test_packaged_opacity_reaches_both_models(acrylic_panel: tuple[Path, Path]) -> None:
+    plain, archive = acrylic_panel
+    material = "/world/Looks/acrylic"
+    assert build_scene(scene_usd(plain)).material(material).rgba[3] == 1
+    for kinematic in (False, True):
+        spec = build_scene(scene_usd(archive), kinematic=kinematic)
+        assert spec.material(material).rgba[3] == 0.25
+
+
+@pytest.mark.self_hosted
+def test_opacity_blends_rgb_and_keeps_surface_depth(acrylic_panel: tuple[Path, Path]) -> None:
+    plain, archive = acrylic_panel
     view = CameraView(
         width=64,
         height=64,
@@ -217,21 +241,9 @@ def test_packaged_opacity_blends_rgb_and_keeps_surface_depth(tmp_path: Path) -> 
         center=(0, 0, 2),
         camera_from_world=((1, 0, 0), (0, -1, 0), (0, 0, -1)),
     )
-    plain = tmp_path / "opaque.usda"
-    stage.GetRootLayer().Export(str(plain))
     with photo_camera(scene_usd(plain), view) as render:
         opaque, depth = render(view)
-
-    surface = stage.GetPrimAtPath("/world/Looks/acrylic/surface")
-    surface.GetAttribute("inputs:opacity").Set(0.25)
-    layer = tmp_path / "insert.usda"
-    stage.GetRootLayer().Export(str(layer))
-    archive = tmp_path / "insert.usdz"
-    pack_scene(layer, archive)
-    scene = scene_usd(archive)
-    spec = build_scene(scene)
-    assert spec.material("/world/Looks/acrylic").rgba[3] == 0.25
-    with photo_camera(scene, view) as render:
+    with photo_camera(scene_usd(archive), view) as render:
         blended, insert_depth = render(view)
     assert blended[32, 32, 2] > opaque[32, 32, 2]
     assert blended[32, 32, 0] < opaque[32, 32, 0]
