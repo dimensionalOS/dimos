@@ -106,9 +106,13 @@ def test_standalone_torque_motor_rejects_pd_gains(robot_model, motor_commands, k
     assert backend.data.ctrl[0] == pytest.approx(0.05)
 
 
-def test_unmounted_offline_preserves_live_joint_paths_and_authored_timestep() -> None:
+def test_unmounted_offline_preserves_live_joint_paths_and_authored_options() -> None:
     scene = UsdModel.from_layer(
-        TOY.read_text().replace("timeStepsPerSecond = 500", "timeStepsPerSecond = 250"), TOY
+        TOY.read_text().replace(
+            "timeStepsPerSecond = 500",
+            'timeStepsPerSecond = 250\n    uniform token mjc:option:integrator = "implicit"',
+        ),
+        TOY,
     )
     with (
         contextlib.closing(MujocoBackend()) as live,
@@ -117,10 +121,54 @@ def test_unmounted_offline_preserves_live_joint_paths_and_authored_timestep() ->
         live.load(scene, 2_000_000)
         assert live.timestep == pytest.approx(0.002)
         assert stepped.timestep == pytest.approx(0.004)
+        assert (
+            live.model.opt.integrator
+            == stepped.model.opt.integrator
+            == mujoco.mjtIntegrator.mjINT_IMPLICIT
+        )
         assert stepped.joint_ids == live.joint_ids
         assert stepped.driven_joint_ids == live.driven_joint_ids
         expected = [entity_id(name) for name in live.joint_ids]
         assert [j.entity_id for j in stepped.frame().joints] == expected
+
+
+def test_sliding_crate_follows_the_same_trajectory_with_contacts_and_offline() -> None:
+    scene = UsdModel.from_layer(
+        SCENE.read_text().replace(
+            "float physics:dynamicFriction = 1", "float physics:dynamicFriction = 0.31"
+        )
+    )
+    with (
+        contextlib.closing(MujocoBackend()) as live,
+        contextlib.closing(MujocoBackend()) as observed,
+        contextlib.closing(MujocoBackend(scene)) as offline,
+    ):
+        observed.configure_mounts([], {"crate": 25})
+        live.load(scene, 2_000_000)
+        observed.load(scene, 2_000_000)
+        for engine in (live, observed, offline):
+            assert engine.model.geom_friction[:, 0] == pytest.approx(0.31)
+            engine.data.qvel[0] = 1.5
+
+        for tick in range(500):
+            observed.read_cbor_observations(tick * 2_000_000)
+            observed.step()
+            live.step()
+        offline.advance(500)
+        np.testing.assert_array_equal(live.data.qpos, observed.data.qpos)
+        np.testing.assert_allclose(live.data.qpos, offline.data.qpos)
+
+
+def test_offline_hold_advances_only_time_until_the_first_command(
+    world: UsdModel, robot_model: UsdModel
+) -> None:
+    dog = SimulatedRobot("dog", robot_model, held_until_commanded=True)
+    with contextlib.closing(MujocoBackend(world, [dog])) as backend:
+        initial = backend.data.qpos.copy()
+        assert backend.advance(50) == pytest.approx(0.1)
+        np.testing.assert_array_equal(backend.data.qpos, initial)
+        backend.advance(25, [JointTargets("dog", ("neck",), effort=(0.5,))])
+        assert backend.data.body("dog/base").xpos[2] < 1.0
 
 
 def test_offline_advance_applies_actions_and_refreshes_exact_physics_steps(

@@ -12,11 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from contextlib import closing
+
 import numpy as np
 import pytest
 
 from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.physics.backend.mujoco.backend import MujocoBackend
 from dimos.sim2.physics.backend.mujoco.drives import usd_with_drives
 from dimos.sim2.utils.poses import poses_by_id
 from dimos.utils.usd_utils.pxr import frame_path, layer_from, load_pxr
@@ -92,6 +95,26 @@ def test_joint_limit_roundoff_is_clamped_but_out_of_range_is_rejected(
     with pytest.raises(ValueError, match="target outside joint limits"):
         backend.apply_action(motor_commands(positions=(limit + direction * 1e-6,)), [])
     np.testing.assert_array_equal(backend.data.ctrl, before)
+
+
+def test_compiling_usd_drives_preserves_authored_servo_limits(mujoco_usd, world, motor_commands):
+    usd = world.usd.replace(
+        'uniform token mjc:biasType = "affine"',
+        """uniform token mjc:biasType = "affine"
+        uniform token mjc:ctrlLimited = "true"
+        uniform double mjc:ctrlRange:min = -0.5
+        uniform double mjc:ctrlRange:max = 0.5""",
+    )
+    with closing(MujocoBackend(UsdModel.from_layer(usd))) as backend:
+        target = motor_commands(
+            positions=(0.6,), velocity=np.nan, kp=np.nan, kd=np.nan, effort=np.nan
+        )
+        with pytest.raises(ValueError, match="target outside actuator limits"):
+            backend.apply_action(target, [])
+        backend.apply_action(motor_commands(positions=(0.2,), kp=40), [])
+        backend.step()
+        (joint,) = backend.read_joints(("world/world/left_mount/cartesian_pusher/joints/slide_x",))
+        assert joint.effort == pytest.approx(40 * (0.2 - joint.position) - 20 * joint.velocity)
 
 
 def test_motor_law_applies_velocity_gains_and_feedforward_each_step(backend, motor_commands):
@@ -217,6 +240,11 @@ def test_authored_drive_target_reaches_native_joint_in_si_units(
         usd_target
     )
 
+    scene = UsdModel.from_layer(usd)
     backend.close()
-    backend.load(UsdModel.from_layer(usd), 2_000_000)
-    assert backend.read_joints((joint_id,))[0].position == pytest.approx(0.25)
+    backend.load(scene, 2_000_000)
+    with closing(MujocoBackend()) as observed, closing(MujocoBackend(scene)) as offline:
+        observed.configure_mounts([], {"*": 25})
+        observed.load(scene, 2_000_000)
+        for engine in (backend, observed, offline):
+            assert engine.read_joints((joint_id,))[0].position == pytest.approx(0.25)
