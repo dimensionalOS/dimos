@@ -84,8 +84,11 @@ def _write_mjc_servo(pxr: Pxr, actuator: Prim, kp: float, kd: float) -> None:
     actuator.CreateAttribute("mjc:gainPrm", doubles).Set([float(gain), *[0.0] * 9])
     actuator.CreateAttribute("mjc:biasPrm", doubles).Set([0.0, -float(kp), -float(kd), *[0.0] * 7])
     actuator.CreateAttribute("mjc:biasType", pxr.Sdf.ValueTypeNames.Token).Set("affine")
+    if not was_a_motor:
+        return
+    # Only an effort motor's control range becomes a force limit on conversion.
     limits = actuator.GetAttribute("mjc:ctrlRange:min"), actuator.GetAttribute("mjc:ctrlRange:max")
-    if was_a_motor and all(limit and limit.HasAuthoredValue() for limit in limits):
+    if all(limit and limit.HasAuthoredValue() for limit in limits):
         low, high = (float(limit.Get()) for limit in limits)
         if low < high:
             token = pxr.Sdf.ValueTypeNames.Token

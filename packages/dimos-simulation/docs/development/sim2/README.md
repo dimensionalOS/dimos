@@ -120,9 +120,9 @@ while physics keeps stepping.
 
 Pair IMU, encoder, camera and contact data by acquisition time. A worker that
 finishes late preserves that time. The camera checks image age against the
-host clock before and after rendering and can drop stale images.
-`publish_sim_time=True` on the IMU and encoder also publishes `sim_imu` and
-`sim_joint_state` with the same acquisition stamps as the regular streams.
+host clock before and after rendering and can drop stale images. After a
+pause, physics runs the missed steps without sleeping until it catches up.
+The controller pairs the public `imu` and `joint_state` streams directly.
 
 A rolling scan uses the recorded stamp at its start. A backwards jump or an
 offset exceeding the uint32 limit drops that scan and increments `gaps`.

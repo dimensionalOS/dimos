@@ -24,6 +24,7 @@ from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.sim2.contacts import CONTACT_STATE
 from dimos.sim2.modules.sim import MAX_QUEUED_COMMANDS, SimModule
 from dimos.sim2.physics.backend.mujoco.backend import MujocoBackend
 from dimos.sim2.state import entity_id, entity_paths, source_id, timestamp, wall_time_ns
@@ -47,6 +48,11 @@ def test_first_acquisition_excludes_scene_load_time(mujoco_usd, world, mocker, r
     sim._load()
     # The first sample falls on the 2 ms grid at the end of loading.
     assert wall_time_ns(sim._inspect()) == 1_336_000_000
+
+
+def test_explicit_scene_reports_requested_contacts(make_sim):
+    sim = make_sim(object_contact_rates={"box": 25})
+    assert any(prop.key == CONTACT_STATE for prop in sim.snapshot().cbor_observations)
 
 
 def test_physics_advances_without_any_controller(make_sim):
