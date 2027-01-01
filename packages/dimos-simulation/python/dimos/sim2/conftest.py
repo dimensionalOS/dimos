@@ -43,9 +43,9 @@ from dimos.sim2.state import entity_id, source_id, wall_time_ns
 @pytest.fixture
 def publication_clock(mocker):
     clock = TestScheduler()
-    mocker.patch("dimos.sim2.publication.monotonic", side_effect=lambda: clock.clock)
+    mocker.patch("dimos.sim2.utils.publication.monotonic", side_effect=lambda: clock.clock)
     mocker.patch(
-        "dimos.sim2.publication.interval",
+        "dimos.sim2.utils.publication.interval",
         side_effect=lambda period: rx.interval(period, scheduler=clock),
     )
     return clock

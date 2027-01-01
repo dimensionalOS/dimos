@@ -28,10 +28,10 @@ import numpy as np
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.sim2.contacts import CONTACT_STATE
 from dimos.sim2.devices import SimulatedRobot
-from dimos.sim2.mujoco.names import resolve, resolved, short_names
 from dimos.sim2.physics.drives import usd_drives
 from dimos.sim2.projection import LAYOUT, property_row
 from dimos.sim2.state import WORLD, entity_id
+from dimos.sim2.utils.mujoco_names import resolve, resolved, short_names
 from dimos.utils.usd_utils.pxr import frame_name
 
 _SINGLE_DOF = (int(mujoco.mjtJoint.mjJNT_HINGE), int(mujoco.mjtJoint.mjJNT_SLIDE))

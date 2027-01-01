@@ -24,10 +24,10 @@ from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
-from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.modules.sim import MAX_QUEUED_COMMANDS, SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.state import entity_id, entity_paths, source_id, timestamp, wall_time_ns
+from dimos.sim2.utils.poses import poses_by_id
 from dimos.utils.testing.waiting import wait_until
 
 
