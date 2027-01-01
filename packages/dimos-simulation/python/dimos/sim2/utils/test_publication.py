@@ -15,7 +15,7 @@
 import pytest
 
 from dimos.core.module import Module
-from dimos.sim2.publication import PublicationRate
+from dimos.sim2.utils.publication import PublicationRate
 
 
 @pytest.fixture
@@ -27,7 +27,7 @@ def owner():
 
 @pytest.fixture
 def warning(mocker):
-    return mocker.patch("dimos.sim2.publication.logger.warning")
+    return mocker.patch("dimos.sim2.utils.publication.logger.warning")
 
 
 def test_slow_output_reports_rate_and_shortfall_after_loading(owner, publication_clock, warning):
