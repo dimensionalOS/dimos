@@ -259,12 +259,15 @@ def add_named_sites(spec: mujoco.MjSpec, layer: Path) -> None:
         )
 
 
-def _bind_normals(spec: mujoco.MjSpec, stage: Stage) -> None:
-    """MuJoCo 4.2 reads diffuse, metallic and roughness from Preview Surface but omits normal."""
+def _bind_surface_inputs(spec: mujoco.MjSpec, stage: Stage) -> None:
+    """Carry constant opacity and tangent normals omitted by MuJoCo 4.2's USD importer."""
     from pxr import UsdShade
 
     for material in spec.materials:
         shader, _, _ = UsdShade.Material.Get(stage, material.name).ComputeSurfaceSource()
+        opacity = shader.GetInput("opacity")
+        if opacity and not opacity.HasConnectedSource() and (alpha := opacity.Get()) is not None:
+            material.rgba[3] = alpha
         normal = shader.GetInput("normal")
         if not normal:
             continue
@@ -364,7 +367,7 @@ def build_scene(
     else:
         apply_sliding_friction(spec, Path(str(local.source_path)))
     stage = open_stage(local.usd, root=local.asset_root)
-    _bind_normals(spec, stage)
+    _bind_surface_inputs(spec, stage)
     _bind_names(spec, stage)
     spec.option.timestep = dt_ns / 1e9
     spec.option.gravity = gravity_world

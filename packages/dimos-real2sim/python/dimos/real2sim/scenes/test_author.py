@@ -203,3 +203,37 @@ def test_normal_map_changes_filament_shading_without_displacing_surface(
     np.testing.assert_array_equal(mapped_depth, depth)
     assert depth[32, 32] == pytest.approx(2, abs=1e-4)
     assert np.abs(shaded.astype(float) - original).mean() > 2
+
+
+def test_packaged_opacity_blends_rgb_and_keeps_surface_depth(tmp_path: Path) -> None:
+    stage = author.new_stage()
+    author.box(stage, "/world/insert", (0, 0, 0.5), (1, 1, 0.02), (1, 0, 0))
+    author.box(stage, "/world/deck", (0, 0, 0), (2, 2, 0.1), (0, 0, 1))
+    author.bind_solid_finishes(stage, {"acrylic": ((1, 0, 0), 0.4, 0)})
+    view = CameraView(
+        width=64,
+        height=64,
+        intrinsics=(64, 32, 32, 0),
+        center=(0, 0, 2),
+        camera_from_world=((1, 0, 0), (0, -1, 0), (0, 0, -1)),
+    )
+    plain = tmp_path / "opaque.usda"
+    stage.GetRootLayer().Export(str(plain))
+    with photo_camera(scene_usd(plain), view) as render:
+        opaque, depth = render(view)
+
+    surface = stage.GetPrimAtPath("/world/Looks/acrylic/surface")
+    surface.GetAttribute("inputs:opacity").Set(0.25)
+    layer = tmp_path / "insert.usda"
+    stage.GetRootLayer().Export(str(layer))
+    archive = tmp_path / "insert.usdz"
+    pack_scene(layer, archive)
+    scene = scene_usd(archive)
+    spec = build_scene(scene)
+    assert spec.material("/world/Looks/acrylic").rgba[3] == 0.25
+    with photo_camera(scene, view) as render:
+        blended, insert_depth = render(view)
+    assert blended[32, 32, 2] > opaque[32, 32, 2]
+    assert blended[32, 32, 0] < opaque[32, 32, 0]
+    np.testing.assert_array_equal(insert_depth, depth)
+    assert insert_depth[32, 32] == pytest.approx(1.49, abs=1e-4)

@@ -121,6 +121,9 @@ revision against the same views, inventory and interaction plans.
   in 0–1) and linear roughness in the red channel. Check the exported scene
   under a second light direction. Model lips, holes, mating surfaces and
   collision shapes explicitly. A shading normal cannot change depth or contact.
+- For a translucent panel, set a constant `inputs:opacity` on its
+  `UsdPreviewSurface`. Filament blends the panel into RGB. The depth
+  pass still sees the panel surface. Model its collision shape separately.
 - Add a `sphere_light` per emitter. Keep its absolute path for `relight`
   groups and choose whether it casts shadows.
 - Call `body` on a group to give all its colliders one free body. Set the
