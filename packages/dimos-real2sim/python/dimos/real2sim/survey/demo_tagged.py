@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -66,7 +66,11 @@ def fixture(folder: Path, truth: Path, seed: int) -> None:
                 cv2.aruco.generateImageMarker(dictionary, marker, 280), 40, constant_values=255
             )
         else:
-            pixels = rng.integers(30, 225, (round(h * 100), round(w * 100)), dtype=np.uint8)
+            # A coarse pattern gives the planes distinct features without flooding
+            # COLMAP's pairwise matches with high-frequency noise.
+            grain_m = 0.05
+            shape = (round(h / grain_m), round(w / grain_m))
+            pixels = rng.integers(30, 225, shape, dtype=np.uint8)
         faces.append((np.column_stack((corners, np.full(4, z))), pixels))
 
     plane(0.45, 0.5, 0, 3.8, 3.2)
