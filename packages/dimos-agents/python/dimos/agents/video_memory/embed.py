@@ -135,18 +135,25 @@ def _jpeg_to_pil(payload: bytes) -> PILImage.Image:
     return PILImage.open(BytesIO(payload)).convert("RGB")
 
 
+def _from_pretrained(kind: str, name: str, **kwargs: Any) -> Any:
+    # transformers is optional (dimos-agents extra `graph`).
+    from transformers import AutoModel, AutoProcessor, AutoTokenizer
+
+    loaders = {
+        "tokenizer": AutoTokenizer,
+        "model": AutoModel,
+        "processor": AutoProcessor,
+    }
+    return loaders[kind].from_pretrained(name, local_files_only=True, **kwargs)
+
+
 def _load_text_model(config: VideoMemoryLibraryConfig) -> Callable[[list[str]], Vector]:
     # torch and transformers are optional (dimos-agents extra `graph`).
     import torch
     import torch.nn.functional as functional
-    from transformers import AutoModel, AutoTokenizer
 
-    tokenizer = AutoTokenizer.from_pretrained(
-        config.text_model,
-        padding_side="left",
-        local_files_only=True,
-    )
-    model = AutoModel.from_pretrained(config.text_model, local_files_only=True).eval()
+    tokenizer = _from_pretrained("tokenizer", config.text_model, padding_side="left")
+    model = _from_pretrained("model", config.text_model).eval()
 
     def embed(texts: list[str]) -> Vector:
         if not texts:
@@ -209,9 +216,6 @@ class _ImageTower:
 
 
 def _load_image_model(config: VideoMemoryLibraryConfig) -> _ImageTower:
-    # transformers is optional (dimos-agents extra `graph`).
-    from transformers import AutoModel, AutoProcessor
-
-    processor = AutoProcessor.from_pretrained(config.image_model, local_files_only=True)
-    model = AutoModel.from_pretrained(config.image_model, local_files_only=True).eval()
+    processor = _from_pretrained("processor", config.image_model)
+    model = _from_pretrained("model", config.image_model).eval()
     return _ImageTower(processor, model, config.image_query_max_length)

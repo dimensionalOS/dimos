@@ -12,7 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Videos-only memory agent. Input is a color stream; no odometry or lidar."""
+"""Videos-only memory agent. Input is a color stream; no odometry or lidar.
+
+Usage for the public blueprints is in
+``packages/dimos-agents/docs/capabilities/agents/video-memory.md``.
+``video-memory-from-recording`` needs ``frames_dir`` or ``video_path``.
+"""
 
 from dimos.agents.agent import Agent
 from dimos.agents.mcp.mcp_server import McpServer

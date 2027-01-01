@@ -70,6 +70,8 @@ class VideoMemoryLibraryConfig:
             raise ValueError("embed_backend must be auto, local, or hash")
         if self.hash_dim <= 0:
             raise ValueError("hash_dim must be positive")
+        if self.rrf_offset <= 0:
+            raise ValueError("rrf_offset must be positive")
         if self.text_max_length <= 0:
             raise ValueError("text_max_length must be positive")
         if self.image_query_max_length <= 0:

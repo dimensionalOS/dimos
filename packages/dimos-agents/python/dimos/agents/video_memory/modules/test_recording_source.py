@@ -18,6 +18,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from dimos.agents.video_memory.frames import RECORDING_STAMP_ORIGIN_S
 from dimos.agents.video_memory.modules.recording_source import VideoRecordingSource
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 
@@ -44,6 +45,28 @@ def test_recording_source_publishes_frame_files(source: VideoRecordingSource) ->
     source.color_image.subscribe(seen.append)
     count = source.publish_recording()
     assert count == 2
-    assert [round(image.ts, 3) for image in seen] == [0.0, 0.5]
+    assert [round(image.ts, 3) for image in seen] == [
+        RECORDING_STAMP_ORIGIN_S,
+        RECORDING_STAMP_ORIGIN_S + 0.5,
+    ]
     assert seen[0].width == 8
     assert seen[1].height == 8
+    assert all(image.ts >= 1.0 for image in seen)
+
+
+def test_recording_source_start_requires_a_recording_path() -> None:
+    module = VideoRecordingSource()
+    try:
+        with pytest.raises(ValueError, match="frames_dir or video_path is required"):
+            module.start()
+    finally:
+        module.stop()
+
+
+def test_recording_source_start_fails_when_the_video_is_missing(tmp_path: Path) -> None:
+    module = VideoRecordingSource(video_path=str(tmp_path / "missing.mp4"))
+    try:
+        with pytest.raises(FileNotFoundError):
+            module.start()
+    finally:
+        module.stop()

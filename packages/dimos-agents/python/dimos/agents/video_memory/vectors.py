@@ -88,6 +88,8 @@ def first_segments(order: list[int], segment_of: list[int]) -> list[int]:
 
 
 def fuse_rankings(rankings: list[list[int]], offset: int, limit: int) -> list[int]:
+    if offset <= 0:
+        raise ValueError("rrf offset must be positive")
     scores: dict[int, float] = {}
     for ranking in rankings:
         for rank, segment_id in enumerate(ranking):

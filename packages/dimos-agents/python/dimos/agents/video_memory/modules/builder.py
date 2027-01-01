@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import threading
 from typing import Any, Literal
 
 from reactivex.disposable import Disposable
@@ -34,7 +35,7 @@ from dimos.agents.video_memory.library import VideoMemoryLibrary, resolve_memory
 from dimos.agents.video_memory.lookup import retrieve_for_question
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
-from dimos.core.stream import In
+from dimos.core.stream import In, Out
 from dimos.msgs.sensor_msgs.Image import Image
 
 
@@ -101,6 +102,8 @@ class VideoMemoryBuilder(Module):
     config: VideoMemoryBuilderConfig
 
     color_image: In[Image]
+    recording_done: In[bool]
+    memory_ready: Out[bool]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -112,6 +115,12 @@ class VideoMemoryBuilder(Module):
             persist=self.config.persist,
         )
         self._last_kept_ts: float | None = None
+        self._sample_lock = threading.RLock()
+        self._session_open = threading.Event()
+        self._library_opened = threading.Event()
+        self._recording_done = threading.Event()
+        self._ready_stop = threading.Event()
+        self._ready_thread: threading.Thread | None = None
 
     def set_captioner(self, captioner: CaptionFn | None) -> None:
         self._library.set_captioner(captioner)
@@ -124,41 +133,86 @@ class VideoMemoryBuilder(Module):
         super().start()
         if self.config.persist:
             self._library.restore()
+        self._last_kept_ts = None
+        self._recording_done.clear()
+        self._library_opened.set()
+        self._session_open.set()
         self.register_disposable(Disposable(self.color_image.subscribe(self._on_color)))
+        self.register_disposable(Disposable(self.recording_done.subscribe(self._on_recording_done)))
+        self._ready_stop.clear()
+        self._ready_thread = threading.Thread(
+            target=self._announce_ready,
+            name="video-memory-ready",
+            daemon=True,
+        )
+        self._ready_thread.start()
 
     @rpc
     def stop(self) -> None:
-        self._library.finish()
-        super().stop()
+        self._session_open.clear()
+        self._ready_stop.set()
+        thread = self._ready_thread
+        if thread is not None:
+            thread.join(timeout=2.0)
+        self._ready_thread = None
+        try:
+            # A stop before start must not overwrite an index that was never restored.
+            if self._library_opened.is_set():
+                self._library.finish()
+        finally:
+            self._library_opened.clear()
+            super().stop()
 
-    def ingest_image(self, image: Image) -> int | None:
+    def ingest_image(self, image: Image, *, already_sampled: bool = False) -> int | None:
         """Sample one frame. Tests call this without starting transports."""
-        if not should_sample(float(image.ts), self._last_kept_ts, self._library_config):
-            return None
-        frame_id = self._library.ingest_image(image)
-        self._last_kept_ts = float(image.ts)
-        return frame_id
+        with self._sample_lock:
+            if not already_sampled and not should_sample(
+                float(image.ts), self._last_kept_ts, self._library_config
+            ):
+                return None
+            frame_id = self._library.ingest_image(image)
+            self._last_kept_ts = float(image.ts)
+            return frame_id
 
     def _on_color(self, image: Image) -> None:
+        if not self._session_open.is_set():
+            return
         self.ingest_image(image)
+        if self._recording_done.is_set():
+            self._library.finish()
+
+    def _on_recording_done(self, done: bool) -> None:
+        if done and self._session_open.is_set():
+            self._recording_done.set()
+            self._library.finish()
+
+    def _announce_ready(self) -> None:
+        while not self._ready_stop.is_set():
+            self.memory_ready.publish(True)
+            if self._ready_stop.wait(0.2):
+                break
 
     @rpc
     def ingest_frames_dir(self, directory: str) -> str:
         count = 0
-        for stamp, image in iter_frame_dir(directory, self._library_config):
-            image.ts = stamp
-            if self.ingest_image(image) is not None:
-                count += 1
+        with self._sample_lock:
+            self._last_kept_ts = None
+            for stamp, image in iter_frame_dir(directory, self._library_config):
+                image.ts = stamp
+                if self.ingest_image(image, already_sampled=True) is not None:
+                    count += 1
         self._library.finish()
         return json.dumps({"frames": count, "memory_dir": str(self._memory_dir)})
 
     @rpc
     def ingest_video(self, path: str) -> str:
         count = 0
-        for stamp, image in iter_video_frames(path, self._library_config):
-            image.ts = stamp
-            if self.ingest_image(image) is not None:
-                count += 1
+        with self._sample_lock:
+            self._last_kept_ts = None
+            for stamp, image in iter_video_frames(path, self._library_config):
+                image.ts = stamp
+                if self.ingest_image(image, already_sampled=True) is not None:
+                    count += 1
         self._library.finish()
         return json.dumps({"frames": count, "memory_dir": str(self._memory_dir)})
 

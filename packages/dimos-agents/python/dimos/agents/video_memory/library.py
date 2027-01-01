@@ -90,8 +90,12 @@ class VideoMemoryLibrary:
         self._open_scores: list[float] = []
         self._group_ids: list[int] = []
         self._group_scores: list[float] = []
+        self._segment_start_id: int | None = None
         self._t0: float | None = None
+        self._time_offset = 0.0
         self._complete = False
+        self._finished = False
+        self._vectors_stale = True
         self._text_rows: list[int] = []
         self._text_vecs: NDArray[np.float32] = np.zeros((0, 1), dtype=np.float32)
         self._img_frames: list[int] = []
@@ -105,12 +109,15 @@ class VideoMemoryLibrary:
         with self._lock:
             self._embedder_override = embedder
             self._embedder = None
+            self._vectors_stale = True
 
     def ingest_image(self, image: Image) -> int | None:
         with self._lock:
             if self._t0 is None:
                 self._t0 = float(image.ts)
-            relative = float(image.ts) - self._t0
+                if self._frames:
+                    self._time_offset = float(self._frames[-1]["t"]) + self.config.frame_interval_s
+            relative = self._time_offset + (float(image.ts) - self._t0)
             frame_id = len(self._frames)
             payload = jpeg_bytes(image, self.config)
             score = sharpness(image)
@@ -121,26 +128,34 @@ class VideoMemoryLibrary:
                 "keyframe": False,
             }
             self._frames.append(record)
-            self._jpegs[frame_id] = payload
+            if self._segment_start_id is None:
+                self._segment_start_id = frame_id
+            if self.persist:
+                self._write_frame_locked(frame_id, payload)
+            else:
+                self._jpegs[frame_id] = payload
             self._group_ids.append(frame_id)
             self._group_scores.append(score)
             if len(self._group_ids) >= self.config.keyframe_group:
                 self._close_keyframe_group_locked()
             self._maybe_close_segment_locked()
-            if self.persist:
-                self._write_frame_locked(frame_id)
+            self._complete = False
+            self._finished = False
             return frame_id
 
     def finish(self) -> None:
         with self._lock:
+            if self._finished and not self._group_ids and not self._open_ids:
+                return
             if self._group_ids:
                 self._close_keyframe_group_locked()
-            if self._open_ids:
+            if self._open_ids or (self._segment_start_id is not None and self._frames):
                 self._close_segment_locked()
             self._complete = True
+            self._finished = True
             self._build_vectors_locked()
             if self.persist:
-                self._write_index_locked()
+                self._write_meta_locked()
 
     def restore(self) -> bool:
         db_path = self.memory_dir / DB_NAME
@@ -169,9 +184,6 @@ class VideoMemoryLibrary:
                         "keyframe": bool(keyframe),
                     }
                 )
-                jpeg_path = self._frame_path(int(frame_id))
-                if jpeg_path.is_file():
-                    self._jpegs[int(frame_id)] = jpeg_path.read_bytes()
             self._segments = [
                 {
                     "id": int(row[0]),
@@ -189,37 +201,43 @@ class VideoMemoryLibrary:
             self._open_scores = []
             self._group_ids = []
             self._group_scores = []
+            self._segment_start_id = None
+            self._t0 = None
+            self._time_offset = (
+                float(self._frames[-1]["t"]) + self.config.frame_interval_s if self._frames else 0.0
+            )
             self._complete = True
+            self._finished = True
             note_path = self.memory_dir / NOTE_NAME
             if note_path.is_file():
                 note = json.loads(note_path.read_text(encoding="utf-8"))
                 self._complete = bool(note.get("complete"))
+                self._finished = self._complete
             loaded = load_vectors(self.memory_dir, self.config.vector_file)
-            if loaded is None:
-                self._build_vectors_locked()
+            if loaded is None or not self._vectors_match_locked(loaded):
+                self._vectors_stale = True
+                if self._segments:
+                    self._build_vectors_locked()
             else:
                 self._text_vecs = loaded["text"]
                 self._img_vecs = loaded["img"]
                 self._text_rows = loaded["text_segments"]
                 self._img_frames = loaded["img_frames"]
                 self._vector_backend = loaded["backend"]
+                self._vectors_stale = False
             return bool(self._frames)
 
     def search(self, text: str, k: int | None = None) -> list[dict[str, Any]]:
         limit = self.config.retrieve_k if k is None else k
         with self._lock:
-            hits = self._search_locked(text, limit)
-            if hits:
-                return hits
-            return [self._segment_public(segment) for segment in self._segments[:limit]]
+            return self._search_locked(text, limit)
 
     def retrieve(self, text: str, k: int | None = None) -> dict[str, Any]:
         limit = self.config.retrieve_k if k is None else k
         with self._lock:
             if not self._segments:
                 return {"segments": [], "keyword": [], "text": [], "image": [], "fused": []}
-            if self._text_vecs.shape[0] == 0 and self._segments:
-                self._build_vectors_locked()
+            self._ensure_vectors_locked()
             keyword = self._keyword_rank_locked(text)
             text_rank = self._text_rank_locked(text)
             image_rank = self._image_rank_locked(text)
@@ -228,8 +246,6 @@ class VideoMemoryLibrary:
                 self.config.rrf_offset,
                 limit,
             )
-            if not fused_ids:
-                fused_ids = [int(segment["id"]) for segment in self._segments[:limit]]
             by_id = {int(segment["id"]): segment for segment in self._segments}
             return {
                 "segments": [
@@ -266,7 +282,7 @@ class VideoMemoryLibrary:
                 ]
             rows: list[dict[str, Any]] = []
             for frame_id in chosen:
-                jpeg = self._jpegs.get(frame_id)
+                jpeg = self._jpeg_locked(frame_id)
                 record = self._frame_record(frame_id)
                 row: dict[str, Any] = {
                     "frame_id": frame_id,
@@ -281,7 +297,7 @@ class VideoMemoryLibrary:
 
     def frame_jpeg_b64(self, frame_id: int) -> str:
         with self._lock:
-            jpeg = self._jpegs.get(int(frame_id))
+            jpeg = self._jpeg_locked(int(frame_id))
             if not jpeg:
                 return ""
             return base64.b64encode(jpeg).decode("ascii")
@@ -302,28 +318,42 @@ class VideoMemoryLibrary:
                 },
             }
 
+    def resident_jpeg_bytes(self) -> int:
+        with self._lock:
+            return sum(len(payload) for payload in self._jpegs.values())
+
     def _close_keyframe_group_locked(self) -> None:
         chosen = self._group_ids[pick_keyframe_index(self._group_scores)]
         self._frames[chosen]["keyframe"] = True
+        if self.persist:
+            self._update_frame_keyframe_locked(chosen)
         self._open_ids.append(chosen)
         self._open_scores.append(self._frames[chosen]["sharpness"])
         self._group_ids = []
         self._group_scores = []
 
     def _maybe_close_segment_locked(self) -> None:
-        if len(self._open_ids) >= self.config.keyframes_per_segment:
-            self._close_segment_locked()
+        if not self._frames or self._segment_start_id is None:
+            return
+        start_t = float(self._frames[self._segment_start_id]["t"])
+        elapsed = float(self._frames[-1]["t"]) - start_t
+        if (
+            len(self._open_ids) >= self.config.keyframes_per_segment
+            or elapsed >= self.config.segment_s
+        ):
+            if self._group_ids:
+                self._close_keyframe_group_locked()
+            if self._open_ids:
+                self._close_segment_locked()
 
     def _close_segment_locked(self) -> None:
+        if not self._frames:
+            return
+        start_id = 0 if self._segment_start_id is None else self._segment_start_id
+        end_id = int(self._frames[-1]["frame_id"])
         keyframe_ids = list(self._open_ids)
-        start_id = (
-            keyframe_ids[0]
-            if keyframe_ids
-            else (self._frames[0]["frame_id"] if self._frames else 0)
-        )
-        end_id = self._frames[-1]["frame_id"] if self._frames else start_id
-        start_s = float(self._frames[start_id]["t"]) if self._frames else 0.0
-        end_s = float(self._frames[end_id]["t"]) if self._frames else start_s
+        start_s = float(self._frames[start_id]["t"])
+        end_s = float(self._frames[end_id]["t"])
         window: SegmentWindow = {
             "segment_id": len(self._segments),
             "start_s": start_s,
@@ -344,17 +374,17 @@ class VideoMemoryLibrary:
             "summary": caption["summary"],
             "scene": caption["scene"],
             "entries": caption["entries"],
-            "frames": [
-                frame["frame_id"] for frame in self._frames if start_s <= frame["t"] <= end_s
-            ],
+            "frames": list(range(start_id, end_id + 1)),
             "keyframes": keyframe_ids,
             "limit_marks": marks,
         }
         self._segments.append(segment)
         self._open_ids = []
         self._open_scores = []
+        self._segment_start_id = None
+        self._vectors_stale = True
         if self.persist:
-            self._write_index_locked()
+            self._append_segment_locked(segment)
 
     def _ensure_embedder_locked(self) -> VectorEmbedder:
         if self._embedder is None:
@@ -370,6 +400,28 @@ class VideoMemoryLibrary:
             return self._embedder_override.backend
         return self.config.embed_backend
 
+    def _vectors_match_locked(self, loaded: dict[str, Any]) -> bool:
+        if str(loaded.get("text_model")) != self.config.text_model:
+            return False
+        if str(loaded.get("image_model")) != self.config.image_model:
+            return False
+        text = loaded.get("text")
+        if not isinstance(text, np.ndarray) or text.ndim != 2:
+            return False
+        if text.shape[0] == 0:
+            return True
+        embedder = self._ensure_embedder_locked()
+        probe = embedder.embed_texts(["probe"])
+        return embedder.backend == str(loaded.get("backend")) and probe.shape[-1] == text.shape[-1]
+
+    def _ensure_vectors_locked(self) -> None:
+        if self._vectors_stale or self._text_vecs.shape[0] == 0:
+            self._build_vectors_locked()
+            return
+        embedder = self._ensure_embedder_locked()
+        if self._text_vecs.shape[-1] != embedder.embed_texts(["probe"]).shape[-1]:
+            self._build_vectors_locked()
+
     def _build_vectors_locked(self) -> None:
         texts: list[str] = []
         text_segments: list[int] = []
@@ -384,15 +436,23 @@ class VideoMemoryLibrary:
                 )
                 text_segments.append(int(segment["id"]))
         image_ids = [int(frame["frame_id"]) for frame in self._frames if frame["keyframe"]]
-        images = [self._jpegs[frame_id] for frame_id in image_ids if frame_id in self._jpegs]
-        image_ids = [frame_id for frame_id in image_ids if frame_id in self._jpegs]
+        images: list[bytes] = []
+        kept_ids: list[int] = []
+        for frame_id in image_ids:
+            payload = self._jpeg_locked(frame_id)
+            if payload:
+                images.append(payload)
+                kept_ids.append(frame_id)
         self._text_rows = text_segments
         empty = np.zeros((0, 1), dtype=np.float32)
         embedder = self._ensure_embedder_locked()
         self._text_vecs = embedder.embed_texts(texts) if texts else empty
-        self._img_frames = image_ids
+        self._img_frames = kept_ids
         self._img_vecs = embedder.embed_images(images) if images else empty
         self._vector_backend = embedder.backend
+        self._vectors_stale = False
+        if self.persist:
+            self._write_vectors_locked()
 
     def _keyword_rank_locked(self, text: str) -> list[int]:
         hits = self._search_locked(text, max(len(self._segments), 1))
@@ -430,7 +490,7 @@ class VideoMemoryLibrary:
         connection = sqlite3.connect(self.memory_dir / DB_NAME)
         try:
             rows = connection.execute(
-                "SELECT segment_id FROM docs WHERE docs MATCH ? LIMIT ?",
+                "SELECT segment_id FROM docs WHERE docs MATCH ? ORDER BY rank LIMIT ?",
                 (query, limit),
             ).fetchall()
         except sqlite3.OperationalError:
@@ -465,81 +525,103 @@ class VideoMemoryLibrary:
                 break
         return hits
 
-    def _write_frame_locked(self, frame_id: int) -> None:
+    def _jpeg_locked(self, frame_id: int) -> bytes | None:
+        payload = self._jpegs.get(frame_id)
+        if payload:
+            return payload
+        if not self.persist:
+            return None
+        path = self._frame_path(frame_id)
+        if not path.is_file():
+            return None
+        return path.read_bytes()
+
+    def _ensure_schema_locked(self, connection: sqlite3.Connection) -> None:
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS frames ("
+            "frame_id INTEGER PRIMARY KEY, t REAL, sharpness REAL, keyframe INTEGER)"
+        )
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS segments ("
+            "id INTEGER PRIMARY KEY, start_s REAL, end_s REAL, summary TEXT, scene TEXT, "
+            "entries_json TEXT, frames_json TEXT, keyframes_json TEXT)"
+        )
+        connection.execute(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS docs USING fts5("
+            f"segment_id UNINDEXED, body, tokenize='{self.config.fts_tokenize}')"
+        )
+
+    def _write_frame_locked(self, frame_id: int, payload: bytes) -> None:
         frames_dir = self.memory_dir / FRAMES_DIR
         frames_dir.mkdir(parents=True, exist_ok=True)
-        self._frame_path(frame_id).write_bytes(self._jpegs[frame_id])
-
-    def _write_index_locked(self) -> None:
+        self._frame_path(frame_id).write_bytes(payload)
         self.memory_dir.mkdir(parents=True, exist_ok=True)
-        db_path = self.memory_dir / DB_NAME
-        connection = sqlite3.connect(db_path)
+        connection = sqlite3.connect(self.memory_dir / DB_NAME)
         try:
+            self._ensure_schema_locked(connection)
+            frame = self._frames[frame_id]
             connection.execute(
-                "CREATE TABLE IF NOT EXISTS frames ("
-                "frame_id INTEGER PRIMARY KEY, t REAL, sharpness REAL, keyframe INTEGER)"
+                "INSERT OR REPLACE INTO frames(frame_id, t, sharpness, keyframe) VALUES (?, ?, ?, ?)",
+                (
+                    frame["frame_id"],
+                    frame["t"],
+                    frame["sharpness"],
+                    1 if frame["keyframe"] else 0,
+                ),
             )
-            connection.execute(
-                "CREATE TABLE IF NOT EXISTS segments ("
-                "id INTEGER PRIMARY KEY, start_s REAL, end_s REAL, summary TEXT, scene TEXT, "
-                "entries_json TEXT, frames_json TEXT, keyframes_json TEXT)"
-            )
-            connection.execute("DROP TABLE IF EXISTS docs")
-            connection.execute(
-                f"CREATE VIRTUAL TABLE docs USING fts5(segment_id UNINDEXED, body, tokenize='{self.config.fts_tokenize}')"
-            )
-            connection.execute("DELETE FROM frames")
-            connection.execute("DELETE FROM segments")
-            connection.executemany(
-                "INSERT INTO frames(frame_id, t, sharpness, keyframe) VALUES (?, ?, ?, ?)",
-                [
-                    (
-                        frame["frame_id"],
-                        frame["t"],
-                        frame["sharpness"],
-                        1 if frame["keyframe"] else 0,
-                    )
-                    for frame in self._frames
-                ],
-            )
-            for segment in self._segments:
-                connection.execute(
-                    "INSERT INTO segments(id, start_s, end_s, summary, scene, entries_json, "
-                    "frames_json, keyframes_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        segment["id"],
-                        segment["start_s"],
-                        segment["end_s"],
-                        segment["summary"],
-                        segment["scene"],
-                        json.dumps(segment["entries"]),
-                        json.dumps(segment["frames"]),
-                        json.dumps(segment["keyframes"]),
-                    ),
-                )
-                body = " ".join(
-                    [
-                        str(segment["summary"]),
-                        str(segment["scene"]),
-                        json.dumps(segment["entries"]),
-                    ]
-                )
-                connection.execute(
-                    "INSERT INTO docs(segment_id, body) VALUES (?, ?)",
-                    (segment["id"], body),
-                )
             connection.commit()
         finally:
             connection.close()
-        meta = {
-            "n": len(self._frames),
-            "duration": self._frames[-1]["t"] if self._frames else 0.0,
-            "fps": self.config.fps,
-            "keyframes": [frame["frame_id"] for frame in self._frames if frame["keyframe"]],
-        }
-        (self.memory_dir / META_NAME).write_text(json.dumps(meta, indent=1), encoding="utf-8")
-        note = library_note(self.config, complete=self._complete, segments=len(self._segments))
-        (self.memory_dir / NOTE_NAME).write_text(json.dumps(note, indent=1), encoding="utf-8")
+
+    def _update_frame_keyframe_locked(self, frame_id: int) -> None:
+        connection = sqlite3.connect(self.memory_dir / DB_NAME)
+        try:
+            self._ensure_schema_locked(connection)
+            connection.execute(
+                "UPDATE frames SET keyframe = 1 WHERE frame_id = ?",
+                (frame_id,),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+    def _append_segment_locked(self, segment: dict[str, Any]) -> None:
+        self.memory_dir.mkdir(parents=True, exist_ok=True)
+        connection = sqlite3.connect(self.memory_dir / DB_NAME)
+        try:
+            self._ensure_schema_locked(connection)
+            connection.execute(
+                "INSERT OR REPLACE INTO segments(id, start_s, end_s, summary, scene, "
+                "entries_json, frames_json, keyframes_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    segment["id"],
+                    segment["start_s"],
+                    segment["end_s"],
+                    segment["summary"],
+                    segment["scene"],
+                    json.dumps(segment["entries"]),
+                    json.dumps(segment["frames"]),
+                    json.dumps(segment["keyframes"]),
+                ),
+            )
+            connection.execute("DELETE FROM docs WHERE segment_id = ?", (segment["id"],))
+            body = " ".join(
+                [
+                    str(segment["summary"]),
+                    str(segment["scene"]),
+                    json.dumps(segment["entries"]),
+                ]
+            )
+            connection.execute(
+                "INSERT INTO docs(segment_id, body) VALUES (?, ?)",
+                (segment["id"], body),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        self._write_meta_locked()
+
+    def _write_vectors_locked(self) -> None:
         save_vectors(
             self.memory_dir,
             self.config.vector_file,
@@ -551,6 +633,20 @@ class VideoMemoryLibrary:
             text_model=self.config.text_model,
             image_model=self.config.image_model,
         )
+
+    def _write_meta_locked(self) -> None:
+        self.memory_dir.mkdir(parents=True, exist_ok=True)
+        meta = {
+            "n": len(self._frames),
+            "duration": self._frames[-1]["t"] if self._frames else 0.0,
+            "fps": self.config.fps,
+            "keyframes": [frame["frame_id"] for frame in self._frames if frame["keyframe"]],
+        }
+        (self.memory_dir / META_NAME).write_text(json.dumps(meta, indent=1), encoding="utf-8")
+        note = library_note(self.config, complete=self._complete, segments=len(self._segments))
+        (self.memory_dir / NOTE_NAME).write_text(json.dumps(note, indent=1), encoding="utf-8")
+        if not self._vectors_stale:
+            self._write_vectors_locked()
 
     def _frame_path(self, frame_id: int) -> Path:
         return self.memory_dir / FRAMES_DIR / f"{frame_id:05d}.jpg"

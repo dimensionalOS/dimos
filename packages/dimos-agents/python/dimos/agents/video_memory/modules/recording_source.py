@@ -16,14 +16,22 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 import threading
 from typing import Any
 
+import av
+from reactivex.disposable import Disposable
+
 from dimos.agents.video_memory.config import DEFAULT_LIBRARY_CONFIG, VideoMemoryLibraryConfig
-from dimos.agents.video_memory.frames import iter_frame_dir, iter_video_frames
+from dimos.agents.video_memory.frames import (
+    RECORDING_STAMP_ORIGIN_S,
+    iter_frame_dir,
+    iter_video_frames,
+)
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
-from dimos.core.stream import Out
+from dimos.core.stream import In, Out
 from dimos.msgs.sensor_msgs.Image import Image
 
 
@@ -43,11 +51,15 @@ class VideoRecordingSource(Module):
     config: VideoRecordingSourceConfig
 
     color_image: Out[Image]
+    memory_ready: In[bool]
+    recording_done: Out[bool]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._stop = threading.Event()
+        self._ready = threading.Event()
         self._thread: threading.Thread | None = None
+        self._error: BaseException | None = None
 
     def _library_config(self) -> VideoMemoryLibraryConfig:
         return DEFAULT_LIBRARY_CONFIG.with_overrides(
@@ -58,14 +70,29 @@ class VideoRecordingSource(Module):
             keyframe_group=self.config.keyframe_group,
         )
 
+    def _require_recording(self) -> None:
+        if self.config.frames_dir:
+            if not Path(self.config.frames_dir).is_dir():
+                raise FileNotFoundError(self.config.frames_dir)
+            return
+        if self.config.video_path:
+            if not Path(self.config.video_path).is_file():
+                raise FileNotFoundError(self.config.video_path)
+            with av.open(self.config.video_path):
+                pass
+            return
+        raise ValueError("frames_dir or video_path is required")
+
     @rpc
     def start(self) -> None:
+        self._require_recording()
         super().start()
         self._stop.clear()
-        if not self.config.video_path and not self.config.frames_dir:
-            return
+        self._ready.clear()
+        self._error = None
+        self.register_disposable(Disposable(self.memory_ready.subscribe(self._on_ready)))
         self._thread = threading.Thread(
-            target=self._publish_recording,
+            target=self._publish_when_ready,
             name="video-recording-source",
             daemon=True,
         )
@@ -74,15 +101,35 @@ class VideoRecordingSource(Module):
     @rpc
     def stop(self) -> None:
         self._stop.set()
+        self._ready.set()
         thread = self._thread
         if thread is not None:
             thread.join(timeout=4.0)
         self._thread = None
         super().stop()
+        if self._error is not None:
+            raise self._error
 
     def publish_recording(self) -> int:
         """Publish every sampled frame. Tests call this without a worker loop."""
         return self._publish_recording()
+
+    def _on_ready(self, ready: bool) -> None:
+        if ready:
+            self._ready.set()
+
+    def _publish_when_ready(self) -> None:
+        while not self._stop.is_set():
+            if self._ready.wait(0.1):
+                break
+        if self._stop.is_set():
+            return
+        try:
+            self._publish_recording()
+            if not self._stop.is_set():
+                self.recording_done.publish(True)
+        except Exception as error:
+            self._error = error
 
     def _publish_recording(self) -> int:
         config = self._library_config()
@@ -91,12 +138,12 @@ class VideoRecordingSource(Module):
         elif self.config.video_path:
             frames = iter_video_frames(self.config.video_path, config)
         else:
-            return 0
+            raise ValueError("frames_dir or video_path is required")
         count = 0
         for stamp, image in frames:
             if self._stop.is_set():
                 break
-            image.ts = stamp
+            image.ts = stamp + RECORDING_STAMP_ORIGIN_S
             self.color_image.publish(image)
             count += 1
         return count

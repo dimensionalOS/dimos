@@ -55,15 +55,17 @@ def skills(tmp_path: Path) -> Iterator[VideoMemorySkillContainer]:
         keyframes_per_segment=1,
         embed_backend="hash",
     )
-    rgb = np.zeros((8, 8, 3), dtype=np.uint8)
-    rgb[:, :] = (9, 8, 7)
-    builder.ingest_image(Image.from_numpy(rgb, format=ImageFormat.RGB, ts=0.0))
-    builder.finish_library()
     module = VideoMemorySkillContainer()
-    module._memory = _Memory(builder)
-    yield module
-    module.stop()
-    builder.stop()
+    try:
+        rgb = np.zeros((8, 8, 3), dtype=np.uint8)
+        rgb[:, :] = (9, 8, 7)
+        builder.ingest_image(Image.from_numpy(rgb, format=ImageFormat.RGB, ts=0.0))
+        builder.finish_library()
+        module._memory = _Memory(builder)
+        yield module
+    finally:
+        module.stop()
+        builder.stop()
 
 
 def test_search_memory_skill_returns_json_hits(skills: VideoMemorySkillContainer) -> None:

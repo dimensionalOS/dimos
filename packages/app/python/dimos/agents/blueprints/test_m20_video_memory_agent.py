@@ -52,7 +52,10 @@ def test_composed_blueprint_joins_m20_camera_and_video_memory() -> None:
     assert decoder_type is Image
     assert memory_topic == decoder_topic
     assert memory_type is decoder_type
-    assert {stream.name for stream in VideoMemoryBuilder.module_info().inputs} == {"color_image"}
+    assert {stream.name for stream in VideoMemoryBuilder.module_info().inputs} == {
+        "color_image",
+        "recording_done",
+    }
 
 
 def test_video_memory_preset_keeps_the_patrol_choice_and_pins_vendor() -> None:

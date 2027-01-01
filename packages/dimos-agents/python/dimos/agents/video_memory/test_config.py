@@ -15,6 +15,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from dimos.agents.video_memory.captions import caption_prompt, enforce_caption
 from dimos.agents.video_memory.config import (
     VideoMemoryLibraryConfig,
@@ -100,3 +102,8 @@ def test_load_library_config_reads_nested_extract_and_caption(tmp_path: Path) ->
     assert config.text_max_length == 32
     assert config.image_query_max_length == 16
     assert config.vector_file == "index.npz"
+
+
+def test_zero_rrf_offset_is_rejected() -> None:
+    with pytest.raises(ValueError, match="rrf_offset must be positive"):
+        VideoMemoryLibraryConfig(rrf_offset=0)

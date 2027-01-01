@@ -16,6 +16,8 @@ import base64
 from collections.abc import Sequence
 from io import BytesIO
 from pathlib import Path
+import sys
+from types import ModuleType
 
 import numpy as np
 from numpy.typing import NDArray
@@ -24,7 +26,7 @@ import pytest
 
 from dimos.agents.video_memory.captions import SegmentWindow, captioner_from_model
 from dimos.agents.video_memory.config import VideoMemoryLibraryConfig
-from dimos.agents.video_memory.embed import HashEmbedder, load_embedder
+from dimos.agents.video_memory.embed import HashEmbedder, LocalModelEmbedder, load_embedder
 from dimos.agents.video_memory.library import VideoMemoryLibrary
 from dimos.agents.video_memory.lookup import retrieve_for_question
 from dimos.agents.video_memory.vectors import fuse_rankings
@@ -133,25 +135,41 @@ def test_auto_backend_falls_back_when_local_models_are_missing(
 def test_local_backend_does_not_download_missing_models(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def missing(_config: VideoMemoryLibraryConfig) -> None:
-        raise OSError("local model files are missing")
+    pytest.importorskip("torch")
+    seen: list[bool] = []
 
-    monkeypatch.setattr(
-        "dimos.agents.video_memory.embed.LocalModelEmbedder",
-        missing,
-    )
+    class _Loaded:
+        def eval(self) -> "_Loaded":
+            return self
+
+    class _Factory:
+        result: object = object()
+
+        @staticmethod
+        def from_pretrained(*_args: object, **kwargs: object) -> object:
+            seen.append(bool(kwargs.get("local_files_only")))
+            return _Factory.result
+
+    fake = ModuleType("transformers")
+    fake.AutoTokenizer = _Factory
+    fake.AutoModel = _Factory
+    fake.AutoProcessor = _Factory
+    monkeypatch.setitem(sys.modules, "transformers", fake)
+    _Factory.result = _Loaded()
     config = VideoMemoryLibraryConfig(
         text_model="missing-local/text-encoder",
         image_model="missing-local/image-encoder",
         embed_backend="local",
     )
-    with pytest.raises(OSError, match="local model files are missing"):
-        load_embedder(config)
+    LocalModelEmbedder(config)
+    assert seen == [True, True, True, True]
 
 
 def test_rrf_uses_the_configured_offset() -> None:
-    fused = fuse_rankings([[2, 1], [1, 2]], offset=10, limit=2)
-    assert fused == [1, 2]
+    assert fuse_rankings([[0, 1], [2, 1]], offset=1, limit=1) == [0]
+    assert fuse_rankings([[0, 1], [2, 1]], offset=10, limit=1) == [1]
+    with pytest.raises(ValueError, match="rrf offset must be positive"):
+        fuse_rankings([[1]], offset=0, limit=1)
 
 
 def test_library_writes_vectors_and_restores_them(tmp_path: Path) -> None:
@@ -193,6 +211,47 @@ def test_library_writes_vectors_and_restores_them(tmp_path: Path) -> None:
     assert restored.snapshot()["vectors"]["text_rows"] == snapshot["vectors"]["text_rows"]
 
 
+def test_restore_rebuilds_when_auto_falls_back_to_hash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def missing(_config: VideoMemoryLibraryConfig) -> None:
+        raise OSError("local model files are missing")
+
+    monkeypatch.setattr("dimos.agents.video_memory.embed.LocalModelEmbedder", missing)
+    stored = VideoMemoryLibraryConfig(
+        fps=2.0,
+        long_side=16,
+        keyframe_group=2,
+        keyframes_per_segment=2,
+        embed_backend="hash",
+        hash_dim=4,
+    )
+    library = VideoMemoryLibrary(
+        stored,
+        tmp_path,
+        persist=True,
+        captioner=_color_caption,
+        embedder=FakeEmbedder(),
+    )
+    for index in range(4):
+        library.ingest_image(_color_image(stored.seconds(index), (200, 20, 20)))
+    library.finish()
+
+    current = VideoMemoryLibraryConfig(
+        fps=2.0,
+        long_side=16,
+        keyframe_group=2,
+        keyframes_per_segment=2,
+        embed_backend="auto",
+        hash_dim=64,
+    )
+    restored = VideoMemoryLibrary(current, tmp_path, persist=True)
+    assert restored.restore() is True
+    payload = restored.retrieve("mug")
+    assert payload["fused"]
+    assert payload["backend"] == "hash"
+
+
 def test_retrieve_fuses_keyword_text_and_image_ranks(tmp_path: Path) -> None:
     config = VideoMemoryLibraryConfig(
         fps=2.0,
@@ -224,6 +283,9 @@ def test_retrieve_fuses_keyword_text_and_image_ranks(tmp_path: Path) -> None:
     assert retrieved["image"][0] == 0
     assert retrieved["fused"][0] == 0
     assert retrieved["segments"][0]["summary"] == "crimson cup"
+    without_finish = library.retrieve("seat", k=2)
+    assert without_finish["text"][0] == 1
+    assert 1 in without_finish["fused"]
 
     payload = retrieve_for_question(library, "mug")
     assert payload["fused"][0] == 0

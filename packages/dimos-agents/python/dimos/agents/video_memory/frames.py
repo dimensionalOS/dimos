@@ -27,6 +27,8 @@ from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 
 _SAMPLE_SLACK_S = 1e-3
 _JPEG_SUFFIXES = {".jpg", ".jpeg"}
+# Image LCM decode replaces stamps below one second with wall time.
+RECORDING_STAMP_ORIGIN_S = 1.0
 
 
 def resize_to_long_side(image: Image, config: VideoMemoryLibraryConfig) -> Image:
@@ -88,10 +90,20 @@ def iter_video_frames(
 
     next_t = 0.0
     last_t = 0.0
+    frame_index = 0
     with av.open(str(path)) as container:
+        stream = container.streams.video[0]
+        rate = float(stream.average_rate) if stream.average_rate else 0.0
+        step = 1.0 / rate if rate > 0.0 else config.frame_interval_s
         for frame in container.decode(video=0):
-            stamp = float(frame.time) if frame.time is not None else last_t
+            if frame.time is not None:
+                stamp = float(frame.time)
+            elif frame_index == 0:
+                stamp = 0.0
+            else:
+                stamp = last_t + step
             last_t = stamp
+            frame_index += 1
             if stamp + _SAMPLE_SLACK_S < next_t:
                 continue
             rgb = frame.to_ndarray(format="rgb24")
