@@ -36,8 +36,8 @@ from dimos.sim2.scene import (
     scene_usd,
     spawn_volume_paths,
 )
-from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.test_projection import acquisition
+from dimos.sim2.utils.sampling import Acquisition
 from dimos.utils.usd_utils import lfs
 from dimos.utils.usd_utils.frames import usd_frame_names
 from dimos.utils.usd_utils.layers import usd_under_namespace

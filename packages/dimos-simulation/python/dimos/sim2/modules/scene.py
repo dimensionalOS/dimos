@@ -28,7 +28,7 @@ from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.sim2.modules.sensor import SimSensor
 from dimos.sim2.projection import ROBOT, DeviceState
 from dimos.sim2.scene import scene_spawn_points
-from dimos.sim2.sensors.sampling import Acquisition
+from dimos.sim2.utils.sampling import Acquisition
 
 
 class SimSceneConfig(HardwareModuleConfig):
