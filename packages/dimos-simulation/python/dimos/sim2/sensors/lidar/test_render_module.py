@@ -224,7 +224,7 @@ def test_two_mounted_lidars_publish_their_own_sweeps_in_their_own_frames(lidars)
         [
             lidars.get_instance(d.instance_name)
             for d in lidars.list_modules()
-            if "get_usd" in d.rpc_names
+            if "attached_to" in d.rpc_names
         ]
     )
     messages = {side: Queue() for side in ("left", "right")}
