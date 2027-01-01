@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -1260,3 +1260,31 @@ def test_parsers_take_the_answer_after_an_explanation() -> None:
         first_number("none")
     with pytest.raises(ValueError, match="not a yes/no"):
         yes_no("maybe\n\nunclear")
+
+
+def test_runner_records_individual_batch_verdicts(dataset: str, tmp_path: Path) -> None:
+    outcomes = {"cube/1": False, "cube/2": True}
+    case = EvalCase(
+        id="batch",
+        inputs="pick",
+        environment=FakeEnvironment(Path(dataset), []),
+        grade=lambda _: 0.5,
+        verdicts=lambda _: outcomes,
+    )
+    runner = EvalRunner(out_dir=tmp_path)
+    (result,) = runner.run([case], FakeAgent())
+    assert result.score == 0.5 and result.verdicts == outcomes
+    assert json.loads((runner.run_dir / "results.jsonl").read_text())["verdicts"] == outcomes
+
+
+def test_inconsistent_batch_is_an_evaluator_error(dataset: str, tmp_path: Path) -> None:
+    case = EvalCase(
+        id="batch",
+        inputs="pick",
+        environment=FakeEnvironment(Path(dataset), []),
+        grade=lambda _: 1.0,
+        verdicts=lambda _: {"cube/1": False},
+    )
+    (result,) = EvalRunner(out_dir=tmp_path).run([case], FakeAgent())
+    assert "disagree" in result.error
+    assert result.verdicts is None
