@@ -392,6 +392,9 @@ detect_gpu() {
     elif has_cmd nvidia-smi && nvidia-smi --query-gpu=name --format=csv,noheader >/dev/null 2>&1; then
         DETECTED_GPU="nvidia"
         DETECTED_CUDA="$(nvidia-smi 2>/dev/null | grep -oP 'CUDA Version: \K[0-9.]+' || echo "")"
+    elif { [[ -e /dev/kfd ]] || [[ -e /dev/dxg ]]; } && has_cmd rocminfo; then
+        # /dev/kfd on native Linux, /dev/dxg on WSL2 with ROCm.
+        DETECTED_GPU="amd"
     else
         DETECTED_GPU="none"
     fi
@@ -438,6 +441,10 @@ print_sysinfo() {
         nvidia)
             local gpu_name; gpu_name="$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1 || echo "NVIDIA GPU")"
             gpu_display="${gpu_name} (CUDA ${DETECTED_CUDA})" ;;
+        amd)
+            local rocm_name
+            rocm_name="$(rocminfo 2>/dev/null | awk -F': *' '/Marketing Name:/ {print $2; exit}' || true)"
+            gpu_display="${rocm_name:-AMD ROCm GPU}" ;;
         apple-silicon) gpu_display="Apple Silicon (Metal/MPS)" ;;
         none)          gpu_display="CPU only" ;;
     esac
