@@ -871,6 +871,7 @@ def test_suites_and_agents_importable() -> None:
         "dimcode",
         "dimos_agent",
         "policy",
+        "rollout",
     }
     required = {"dimos.evals.agents.policy": ["policy_path=unused", 'joint_names=["j0"]']}
     for module_name in agents:

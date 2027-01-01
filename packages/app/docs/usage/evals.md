@@ -561,6 +561,25 @@ with Pi and `--set no_dimos=true --set max_steps=120`.
 recorded body poses. See `README.md` in the downloaded `robosuite` data
 package for tasks, scene setup and usage; use `--tags <scene>` to select a case.
 
+### Evaluate a named rollout provider
+
+Use `dimos.evals.agents.rollout` for a behavior already configured in a blueprint.
+The existing LeRobot subject keeps its own launch settings and uses the same
+`RolloutControlSpec` client for task selection, preflight, start, status and stop.
+
+For a submitted candidate, use `TrialEnvironment(configure)` as the case environment.
+The suite's `configure(trial)` builds the simulation blueprint with the submitted
+`trial.artifact` and writes evidence under `trial.directory`. Return
+`RolloutEnvironment(blueprint, artifacts, instance_name="picker")`, where
+`picker` is the explicit instance name in that blueprint. Worker settings come
+from the blueprint. The rollout client receives the provider name and the case
+instruction. The grader gets the declared artifacts after shutdown.
+
+Pass `--bind-trial` to the Autoresearch evaluator. A pinned trial requires the
+provider to report the submitted candidate digest and confirm stop. A mismatch or
+unconfirmed stop is an execution error. Inspect `rollout_status.jsonl` in the
+case directory for the observed status changes. The task grader decides success.
+
 ### Hardware
 
 `HardwareEnvironment` runs a real robot the same way: it launches `dimos --record
