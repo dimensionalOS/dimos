@@ -72,7 +72,7 @@ def composed(deployment):
         [
             deployment.get_instance(descriptor.instance_name)
             for descriptor in deployment.list_modules()
-            if "get_usd" in descriptor.rpc_names
+            if "attached_to" in descriptor.rpc_names
         ]
     )
 
