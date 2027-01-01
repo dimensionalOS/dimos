@@ -169,11 +169,17 @@ class mjtGeom:
 class mjtTexture:
     mjTEXTURE_2D: int
 
+class mjtColorSpace:
+    mjCOLORSPACE_LINEAR: int
+    mjCOLORSPACE_SRGB: int
+
 class mjtBuiltin:
     mjBUILTIN_CHECKER: int
 
 class mjtTextureRole:
     mjTEXROLE_RGB: int
+    mjTEXROLE_NORMAL: int
+    mjTEXROLE_ROUGHNESS: int
 
 class mjtLightType:
     mjLIGHT_DIRECTIONAL: int

@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -33,7 +33,7 @@ from dimos.utils.usd_utils.frames import SPAWN_API
 from dimos.utils.usd_utils.pxr import Prim, Stage
 
 if TYPE_CHECKING:
-    from pxr import UsdGeom
+    from pxr import UsdGeom, UsdShade
 
 Vec = tuple[float, float, float]
 
@@ -218,7 +218,10 @@ def _panel_shape(prim: Prim) -> None:
 
 
 def bind_solid_finishes(stage: Stage, palette: dict[str, tuple[Vec, float, float]]) -> None:
-    """Bind Preview Surface to solids matching the palette of names to (RGB, roughness, metallic)."""
+    """Replace matching constant display colors with named (RGB, roughness, metallic) finishes.
+
+    The palette match consumes the display color so MuJoCo renders subsequent material edits.
+    """
     from pxr import Gf, Sdf, UsdGeom, UsdShade
 
     materials = {}
@@ -239,12 +242,17 @@ def bind_solid_finishes(stage: Stage, palette: dict[str, tuple[Vec, float, float
         )
         materials[rgb] = material
     for prim in list(stage.Traverse()):
-        colors = prim.GetAttribute("primvars:displayColor").Get()
+        primvars = UsdGeom.PrimvarsAPI(prim)
+        display = primvars.GetPrimvar("displayColor")
+        if not display or display.GetInterpolation() != UsdGeom.Tokens.constant:
+            continue
+        colors = display.Get()
         if not colors or len(colors) != 1 or colors[0] not in materials:
             continue
         if prim.IsA(UsdGeom.Cube):
             _panel_shape(prim)
         UsdShade.MaterialBindingAPI.Apply(prim).Bind(materials[colors[0]])
+        primvars.RemovePrimvar("displayColor")
 
 
 def sphere_light(
@@ -262,6 +270,52 @@ def sphere_light(
     UsdLux.ShadowAPI.Apply(lamp.GetPrim()).CreateShadowEnableAttr(shadows)
 
 
+def _uv_texture(
+    stage: Stage, root: str, name: str, asset: str, color_space: str
+) -> UsdShade.Shader:
+    from pxr import Sdf, UsdShade
+
+    reader = UsdShade.Shader.Define(stage, root + "/st")
+    reader.CreateIdAttr("UsdPrimvarReader_float2")
+    reader.CreateInput("varname", Sdf.ValueTypeNames.String).Set("st")
+    texture = UsdShade.Shader.Define(stage, f"{root}/{name}")
+    texture.CreateIdAttr("UsdUVTexture")
+    texture.CreateInput("file", Sdf.ValueTypeNames.Asset).Set(Sdf.AssetPath(asset))
+    for axis in ["wrapS", "wrapT"]:
+        texture.CreateInput(axis, Sdf.ValueTypeNames.Token).Set("repeat")
+    texture.CreateInput("sourceColorSpace", Sdf.ValueTypeNames.Token).Set(color_space)
+    texture.CreateInput("st", Sdf.ValueTypeNames.Float2).ConnectToSource(
+        reader.CreateOutput("result", Sdf.ValueTypeNames.Float2)
+    )
+    return texture
+
+
+def surface_maps(
+    stage: Stage,
+    material_path: str,
+    *,
+    normal_map: str | None = None,
+    roughness_map: str | None = None,
+) -> None:
+    """Add tangent-space RGB (+Y) and grayscale roughness to a Preview Surface using st UVs."""
+    from pxr import Sdf, UsdShade
+
+    shader, _, _ = UsdShade.Material.Get(stage, material_path).ComputeSurfaceSource()
+    if normal_map is not None:
+        normal = _uv_texture(stage, material_path, "normal", normal_map, "raw")
+        # UsdPreviewSurface expects signed normals, stored as unsigned RGB in the file.
+        normal.CreateInput("scale", Sdf.ValueTypeNames.Float4).Set((2, 2, 2, 1))
+        normal.CreateInput("bias", Sdf.ValueTypeNames.Float4).Set((-1, -1, -1, 0))
+        shader.CreateInput("normal", Sdf.ValueTypeNames.Normal3f).ConnectToSource(
+            normal.CreateOutput("rgb", Sdf.ValueTypeNames.Float3)
+        )
+    if roughness_map is not None:
+        roughness = _uv_texture(stage, material_path, "roughness", roughness_map, "raw")
+        shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).ConnectToSource(
+            roughness.CreateOutput("r", Sdf.ValueTypeNames.Float)
+        )
+
+
 def painted_face(
     stage: Stage,
     path: str,
@@ -270,8 +324,11 @@ def painted_face(
     down: Vec,
     asset: str,
     repeat: tuple[float, float] = (1.0, 1.0),
+    *,
+    normal_map: str | None = None,
+    roughness_map: str | None = None,
 ) -> None:
-    """Add a textured face from its top left, two span vectors, image path and UV repeats."""
+    """Add a face with sRGB albedo and optional linear surface maps sharing its UV repeats."""
     from pxr import Gf, Sdf, Tf, UsdGeom, UsdShade
 
     root = path + "/" + Tf.MakeValidIdentifier(Path(asset).stem.capitalize()) + "Finish"
@@ -280,18 +337,7 @@ def painted_face(
     shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(0.6)
     shader.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(0.0)
     shader.CreateInput("opacity", Sdf.ValueTypeNames.Float).Set(1.0)
-    reader = UsdShade.Shader.Define(stage, root + "/st")
-    reader.CreateIdAttr("UsdPrimvarReader_float2")
-    reader.CreateInput("varname", Sdf.ValueTypeNames.String).Set("st")
-    texture = UsdShade.Shader.Define(stage, root + "/albedo")
-    texture.CreateIdAttr("UsdUVTexture")
-    texture.CreateInput("file", Sdf.ValueTypeNames.Asset).Set(Sdf.AssetPath(asset))
-    for axis in ["wrapS", "wrapT"]:
-        texture.CreateInput(axis, Sdf.ValueTypeNames.Token).Set("repeat")
-    texture.CreateInput("sourceColorSpace", Sdf.ValueTypeNames.Token).Set("sRGB")
-    texture.CreateInput("st", Sdf.ValueTypeNames.Float2).ConnectToSource(
-        reader.CreateOutput("result", Sdf.ValueTypeNames.Float2)
-    )
+    texture = _uv_texture(stage, root, "albedo", asset, "sRGB")
     shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).ConnectToSource(
         texture.CreateOutput("rgb", Sdf.ValueTypeNames.Float3)
     )
@@ -299,6 +345,7 @@ def painted_face(
     material.CreateSurfaceOutput().ConnectToSource(
         shader.CreateOutput("surface", Sdf.ValueTypeNames.Token)
     )
+    surface_maps(stage, root, normal_map=normal_map, roughness_map=roughness_map)
 
     p = np.array(origin)
     a, b = np.array(right), np.array(down)

@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -34,7 +34,7 @@ from dimos.utils.usd_utils.assets import (
 )
 from dimos.utils.usd_utils.frames import named_frame_paths, world_frame_prims
 from dimos.utils.usd_utils.lfs import pull_lfs_files, pull_usd_assets
-from dimos.utils.usd_utils.pxr import layer_from, load_pxr, open_stage
+from dimos.utils.usd_utils.pxr import Stage, layer_from, load_pxr, open_stage
 from dimos.utils.usd_utils.skeleton import usd_skeleton_problems
 
 USD_SUFFIXES = frozenset({".usd", ".usda", ".usdc", ".usdz"})
@@ -259,8 +259,33 @@ def add_named_sites(spec: mujoco.MjSpec, layer: Path) -> None:
         )
 
 
-def _bind_names(spec: mujoco.MjSpec, scene: UsdModel) -> None:
-    prims = world_frame_prims(open_stage(scene.usd, root=scene.asset_root))
+def _bind_normals(spec: mujoco.MjSpec, stage: Stage) -> None:
+    """MuJoCo 4.2 reads diffuse, metallic and roughness from Preview Surface but omits normal."""
+    from pxr import UsdShade
+
+    for material in spec.materials:
+        shader, _, _ = UsdShade.Material.Get(stage, material.name).ComputeSurfaceSource()
+        normal = shader.GetInput("normal")
+        if not normal:
+            continue
+        for output in normal.GetValueProducingAttributes(shaderOutputsOnly=True):
+            texture = UsdShade.Shader(output.GetPrim())
+            if texture.GetIdAttr().Get() != "UsdUVTexture":
+                continue
+            name = str(texture.GetPath())
+            if spec.texture(name) is None:
+                (asset,) = texture.GetInput("file").GetValueProducingAttributes()
+                spec.add_texture(
+                    name=name,
+                    type=mujoco.mjtTexture.mjTEXTURE_2D,
+                    colorspace=mujoco.mjtColorSpace.mjCOLORSPACE_LINEAR,
+                    file=asset.Get().resolvedPath,
+                )
+            material.textures[mujoco.mjtTextureRole.mjTEXROLE_NORMAL] = name
+
+
+def _bind_names(spec: mujoco.MjSpec, stage: Stage) -> None:
+    prims = world_frame_prims(stage)
     frames = {path: name for name, path in prims.items()}
     names = {}
     for kind in ("bodies", "joints", "sites", "cameras"):
@@ -338,7 +363,9 @@ def build_scene(
         add_named_sites(spec, Path(str(local.source_path)))
     else:
         apply_sliding_friction(spec, Path(str(local.source_path)))
-    _bind_names(spec, local)
+    stage = open_stage(local.usd, root=local.asset_root)
+    _bind_normals(spec, stage)
+    _bind_names(spec, stage)
     spec.option.timestep = dt_ns / 1e9
     spec.option.gravity = gravity_world
     spec.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST

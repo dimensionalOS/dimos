@@ -111,7 +111,16 @@ revision against the same views, inventory and interaction plans.
 - `box`, `cylinder` and `turned` take a color for visible geometry or `None`
   for a guide collider. Use `bind_solid_finishes` to assign Preview Surface
   materials to matching solid colors. Use `painted_face` for a measured
-  texture and UV repeats.
+  texture and UV repeats. Binding a matching solid finish removes its
+  constant display color so subsequent material edits reach the camera.
+  Leave per-vertex color sets on geometry that needs them.
+- Use `painted_face(..., normal_map="grain.png", roughness_map="matte.png")`
+  or `surface_maps(stage, material_path, normal_map="grain.png")` for
+  textured Preview Surface materials. Use scene-relative files and the
+  same UVs as albedo. Supply linear RGB tangent normals (+Y up, encoded
+  in 0–1) and linear roughness in the red channel. Check the exported scene
+  under a second light direction. Model lips, holes, mating surfaces and
+  collision shapes explicitly. A shading normal cannot change depth or contact.
 - Add a `sphere_light` per emitter. Keep its absolute path for `relight`
   groups and choose whether it casts shadows.
 - Call `body` on a group to give all its colliders one free body. Set the

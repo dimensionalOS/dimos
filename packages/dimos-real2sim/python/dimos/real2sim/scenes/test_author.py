@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -15,6 +15,9 @@
 from math import pi
 from pathlib import Path
 
+import cv2
+import mujoco
+import numpy as np
 import pytest
 
 pytest.importorskip("mujoco._usd")
@@ -23,8 +26,11 @@ pytest.importorskip("pxr")
 from dimos.real2sim.scenes import author
 from dimos.real2sim.scenes.package import pack_scene
 from dimos.real2sim.scenes.passage import Passage, probe
+from dimos.real2sim.scenes.photometry import photo_camera
 from dimos.real2sim.scenes.usd_scene import build_scene, compile_scene, scene_usd
+from dimos.real2sim.survey.landmarks import CameraView
 from dimos.utils.usd_utils.frames import usd_frame_names
+from dimos.utils.usd_utils.pxr import Stage
 
 
 def test_packaged_container_accepts_a_centered_part_and_blocks_an_offset_one(
@@ -96,7 +102,7 @@ def test_sensor_import_omits_mount_volumes_and_independent_contacts(tmp_path: Pa
     assert physics.geom("/world/shaft/contact_2").size[0] == pytest.approx(0.04)
 
 
-def test_palette_preserves_existing_geometry_and_unrelated_colors() -> None:
+def test_palette_allows_material_edits_and_preserves_unrelated_colors(tmp_path: Path) -> None:
     stage = author.new_stage()
     author.box(stage, "/world/panel", (0, 0, 0), (1, 1, 1), (0, 1, 0))
     author.box(stage, "/world/label", (0, 0, 1), (1, 1, 0.1), (1, 0, 0))
@@ -104,7 +110,96 @@ def test_palette_preserves_existing_geometry_and_unrelated_colors() -> None:
     panel.GetAttribute("size").Set(2.0)
 
     author.bind_solid_finishes(stage, {"green": ((0, 1, 0), 0.3, 0)})
+    surface = stage.GetPrimAtPath("/world/Looks/green/surface")
+    surface.GetAttribute("inputs:diffuseColor").Set((0.125, 0.25, 0.5))
+    layer = tmp_path / "edited.usda"
+    stage.GetRootLayer().Export(str(layer))
+    spec = build_scene(scene_usd(layer), kinematic=True)
 
     assert max(p[2] for p in panel.GetAttribute("points").Get()) == 1
-    assert str(panel.GetRelationship("material:binding").GetTargets()[0]) == "/world/Looks/green"
-    assert not stage.GetPrimAtPath("/world/label").GetRelationship("material:binding")
+    geom = spec.geom("/world/panel")
+    assert geom.material == "/world/Looks/green"
+    # A non-default geom color overrides the material in MuJoCo.
+    np.testing.assert_array_equal(geom.rgba, spec.default.geom.rgba)
+    np.testing.assert_array_equal(spec.material(geom.material).rgba, [0.125, 0.25, 0.5, 1])
+    np.testing.assert_array_equal(spec.geom("/world/label").rgba, [1, 0, 0, 1])
+
+
+@pytest.fixture
+def panel(tmp_path: Path) -> tuple[Stage, Path]:
+    assets = tmp_path / "source"
+    assets.mkdir()
+    assert cv2.imwrite(str(assets / "oak.png"), np.full((8, 8, 3), 140, np.uint8))
+    assert cv2.imwrite(str(assets / "grain.png"), np.full((8, 8, 3), (230, 128, 205), np.uint8))
+    assert cv2.imwrite(str(assets / "matte.png"), np.full((8, 8), 185, np.uint8))
+    stage = author.new_stage()
+    author.painted_face(
+        stage,
+        "/world/panel",
+        (-1, 1, 0),
+        (2, 0, 0),
+        (0, -2, 0),
+        "oak.png",
+        roughness_map="matte.png",
+    )
+    return stage, assets
+
+
+def test_packaged_surface_maps_keep_linear_channels_and_decode_signed_normals(
+    panel: tuple[Stage, Path], tmp_path: Path
+) -> None:
+    stage, assets = panel
+    material = "/world/panel/OakFinish"
+    author.surface_maps(stage, material, normal_map="grain.png")
+    layer = assets / "panel.usda"
+    stage.GetRootLayer().Export(str(layer))
+    archive = tmp_path / "panel.usdz"
+    pack_scene(layer, archive)
+    assets.rename(tmp_path / "moved")
+
+    scene = scene_usd(archive)
+    model = compile_scene(scene)
+    roles = model.mat_texid[model.geom("/world/panel").matid[0]]
+    normal = roles[mujoco.mjtTextureRole.mjTEXROLE_NORMAL]
+    rough = roles[mujoco.mjtTextureRole.mjTEXROLE_ROUGHNESS]
+    color = roles[mujoco.mjtTextureRole.mjTEXROLE_RGB]
+    assert {normal, rough, color} == {0, 1, 2}
+    assert model.tex_colorspace[color] == mujoco.mjtColorSpace.mjCOLORSPACE_SRGB
+    assert (
+        model.tex_colorspace[normal]
+        == model.tex_colorspace[rough]
+        == mujoco.mjtColorSpace.mjCOLORSPACE_LINEAR
+    )
+    assert model.tex_data[model.tex_adr[rough]] == 185
+    start = model.tex_adr[normal]
+    np.testing.assert_array_equal(model.tex_data[start : start + 3], [205, 128, 230])
+    texture = stage.GetPrimAtPath(material + "/normal")
+    assert tuple(texture.GetAttribute("inputs:scale").Get()) == (2, 2, 2, 1)
+    assert tuple(texture.GetAttribute("inputs:bias").Get()) == (-1, -1, -1, 0)
+
+
+@pytest.mark.self_hosted
+def test_normal_map_changes_filament_shading_without_displacing_surface(
+    panel: tuple[Stage, Path],
+) -> None:
+    stage, assets = panel
+    author.sphere_light(stage, "/world/lamp", (1.5, 0, 1.5), 0.05, 1, (1, 1, 1), shadows=False)
+    view = CameraView(
+        width=64,
+        height=64,
+        intrinsics=(64, 32, 32, 0),
+        center=(0, 0, 2),
+        camera_from_world=((1, 0, 0), (0, -1, 0), (0, 0, -1)),
+    )
+    plain = assets / "plain.usda"
+    stage.GetRootLayer().Export(str(plain))
+    with photo_camera(scene_usd(plain), view) as render:
+        original, depth = render(view)
+    author.surface_maps(stage, "/world/panel/OakFinish", normal_map="grain.png")
+    mapped = assets / "mapped.usda"
+    stage.GetRootLayer().Export(str(mapped))
+    with photo_camera(scene_usd(mapped), view) as render:
+        shaded, mapped_depth = render(view)
+    np.testing.assert_array_equal(mapped_depth, depth)
+    assert depth[32, 32] == pytest.approx(2, abs=1e-4)
+    assert np.abs(shaded.astype(float) - original).mean() > 2

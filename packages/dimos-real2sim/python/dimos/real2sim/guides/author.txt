@@ -152,6 +152,8 @@ dimos real2sim probe scene.usda passage.json probe01.json
   samples at their measured repeat size. Never bake movable items into
   supports. Check `surface_colors` for each fitted shape. These samples
   include shading. Assign editable Preview Surface materials to solids.
+  Use `surface_maps` for linear tangent normals and roughness only where the
+  surface has UVs. Verify that thin silhouettes and contact geometry survive.
   Use `relight` to fit grouped light powers, then inspect the raw
   full-resolution render, shadows and newly exposed surfaces.
 - `probe` sweeps the named free body and checks support after release.
