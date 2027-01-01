@@ -39,7 +39,7 @@ from dimos.msgs.raw.world_msgs.BodyState import BodyState
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.JointState import JointState
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
-from dimos.sim2.cbor import validate_cbor_entries
+from dimos.sim2.utils.cbor import validate_cbor_entries
 
 Rows: TypeAlias = NDArray[np.float64]
 BODY_WIDTH = 19
