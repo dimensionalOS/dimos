@@ -88,14 +88,31 @@ def nvidia_smi_gpus(output: str | None = None) -> list[Gpu]:
 
 
 def rocminfo_gpus(output: str | None = None) -> list[Gpu]:
-    """GPU marketing names reported by rocminfo on AMD ROCm hosts."""
+    """GPU marketing names from rocminfo agent blocks; CPU agents are ignored."""
     if output is None:
         try:
             output = subprocess.run(ROCMINFO, capture_output=True, text=True, timeout=10).stdout
         except (OSError, subprocess.TimeoutExpired):
             return []
-    return [Gpu(line.split(":", 1)[1].strip())
-            for line in output.splitlines() if "Marketing Name:" in line]
+    gpus: list[Gpu] = []
+    block: list[str] = []
+
+    def flush(b: list[str]) -> None:
+        if not any(line.split(":", 1)[1].strip() == "GPU"
+                   for line in b if line.strip().startswith("Device Type:")):
+            return
+        for line in b:
+            if "Marketing Name:" in line and (name := line.split(":", 1)[1].strip()):
+                gpus.append(Gpu(name))
+
+    for line in output.splitlines():
+        if line.startswith("*******"):
+            flush(block)
+            block = []
+        else:
+            block.append(line)
+    flush(block)
+    return gpus
 
 
 def gpu_tags() -> dict[str, str]:
@@ -103,15 +120,20 @@ def gpu_tags() -> dict[str, str]:
         return {}
     if Path("/etc/nv_tegra_release").exists():
         return {"gpu": "jetson", Tag.gpu_count.value: "1"}
+    rocm = rocminfo_gpus() if Path("/dev/kfd").exists() else []
+    nvidia = nvidia_smi_gpus() if any(Path(p).exists() for p in GPU_DEVICES[:3]) else []
+    if rocm or nvidia:
+        gpus = rocm + nvidia
+        top = max(gpus, key=lambda g: g.mem_gb or 0)
+        out = {"gpu": top.name, Tag.gpu_count.value: str(len(gpus))}
+        if top.mem_gb is not None:
+            out[Tag.gpu_mem.value] = str(top.mem_gb)
+        return out
     if Path("/dev/kfd").exists():
-        gpus = rocminfo_gpus() or [Gpu("AMD")]
-        return {"gpu": gpus[0].name, Tag.gpu_count.value: str(len(gpus))}
-    gpus = nvidia_smi_gpus() or [Gpu("")]
-    top = max(gpus, key=lambda g: g.mem_gb or 0)
-    out = {"gpu": top.name, Tag.gpu_count.value: str(len(gpus))}
-    if top.mem_gb is not None:
-        out[Tag.gpu_mem.value] = str(top.mem_gb)
-    return out
+        # /dev/kfd can be mounted in containers with no usable GPU; do not advertise one.
+        return {}
+    # Legacy device-node fallback (nvidia-smi absent/broken on a NVIDIA node).
+    return {"gpu": "", Tag.gpu_count.value: "1"}
 
 
 def as_tags(items: Iterable[str]) -> dict[str, str]:
