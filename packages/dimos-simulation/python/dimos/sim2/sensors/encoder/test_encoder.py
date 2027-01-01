@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from contextlib import ExitStack
+
 import numpy as np
 import pytest
 
@@ -89,21 +91,28 @@ def test_selected_encoder_uses_numeric_id_across_wire_and_row_permutation(number
     assert sample.velocity == pytest.approx([0.4])
 
 
-def test_imu_and_encoder_share_the_physics_tick_on_the_wire(poses, encoder, world, mocker):
+async def test_imu_and_encoder_share_the_physics_tick_on_the_wire(poses, encoder, world, mocker):
     imu = SimImuModule(
         usd=world,
         sensor=ImuConfig("world/world/left_mount/cartesian_pusher/base_link/carriage/tool/imu"),
     )
-    try:
+    with ExitStack() as cleanup:
+        cleanup.callback(imu.dispose)
         imu.world = mocker.Mock()
         imu.world.simulation_config.return_value = {"sim_gravity_world": (0, 0, -9.81)}
         imu.build()
         truth = poses(time_ns=1_126_000_000)
-        stamp = WireJointState.lcm_decode(encoder.measure(truth).lcm_encode()).header.stamp
-        imu_stamp = WireImu.lcm_decode(imu.measure(truth).lcm_encode()).header.stamp
+        joints, readings = [], []
+        mocker.patch.object(imu.tf, "publish")
+        cleanup.callback(encoder.joint_state.subscribe(joints.append))
+        cleanup.callback(imu.imu.subscribe(readings.append))
+        await encoder.handle_observations(truth)
+        await imu.handle_observations(truth)
+        (joint_state,) = joints
+        (reading,) = readings
+        stamp = WireJointState.lcm_decode(joint_state.lcm_encode()).header.stamp
+        imu_stamp = WireImu.lcm_decode(reading.lcm_encode()).header.stamp
         assert (stamp.sec, stamp.nsec) == (imu_stamp.sec, imu_stamp.nsec) == (1, 126_000_000)
-    finally:
-        imu.dispose()
 
 
 def test_encoder_noise_is_independent_of_the_imu_stream(poses):

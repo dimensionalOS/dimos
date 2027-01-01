@@ -31,7 +31,6 @@ from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.sim2.description import sensor_model
 from dimos.sim2.modules.sensor import SimSensor, SimSensorConfig
-from dimos.sim2.projection import public_measurement
 from dimos.sim2.state import EntityIds, wall_time_ns
 from dimos.sim2.utils.publication import PublicationRate
 from dimos.sim2.utils.sampling import Acquisition, same_acquisition
@@ -51,7 +50,6 @@ class ImuConfig:
 
 class ImuModuleConfig(SimSensorConfig):
     sensor: ImuConfig
-    publish_sim_time: bool = False
 
     @model_validator(mode="before")
     @classmethod
@@ -64,11 +62,8 @@ class ImuModuleConfig(SimSensorConfig):
 
 
 class SimImuModule(SimSensor):
-    """Both streams carry the same reading at the WorldState acquisition time."""
-
     config: ImuModuleConfig
     imu: Out[Imu]
-    sim_imu: Out[Imu]
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -139,7 +134,5 @@ class SimImuModule(SimSensor):
         sample = self.measure(truth)
         if sample is not None:
             self.publish_moving_tf(sample.ts)
-            if self.config.publish_sim_time:
-                self.sim_imu.publish(sample)
-            self.imu.publish(public_measurement(truth, sample))
+            self.imu.publish(sample)
             self._publication_rate.published()
