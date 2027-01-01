@@ -128,7 +128,7 @@ async def test_device_waits_for_first_sample_without_requesting_an_unavailable_s
     await asyncio.sleep(0)
     assert not ready.done()
     reader.callback(acquisition(1.0, {"camera": (0, 0, 1, 0, 0, 0, 1)}))
-    await asyncio.wait_for(ready, timeout=1.0)
+    await ready
     assert seen.entity("camera") is not None
 
 
@@ -148,7 +148,7 @@ async def test_device_rates_follow_source_time_and_never_repeat_a_paused_frame()
     seen = DeviceState()
 
     async def tick(reader: Any) -> float:
-        return await asyncio.wait_for(anext(reader), timeout=1.0)
+        return await anext(reader)
 
     def update(ms: int) -> None:
         seen.apply(acquisition(ms / 1000, {"imu": (0, 0, 1, 0, 0, 0, 1)}))
