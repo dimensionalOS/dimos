@@ -28,11 +28,11 @@ from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.publication import PublicationRate
 from dimos.sim2.sensors.camera.config import CameraConfig, CameraRenderer
 from dimos.sim2.sensors.poses import PoseSensorConfig, _PoseSensorModule
 from dimos.sim2.sensors.sampling import Acquisition
 from dimos.sim2.state import wall_time_ns
+from dimos.sim2.utils.publication import PublicationRate
 
 
 class CameraRenderConfig(PoseSensorConfig):

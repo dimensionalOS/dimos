@@ -22,7 +22,6 @@ from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.hardware.hardware_module import Mounts
 from dimos.msgs.sensor_msgs.Imu import Imu
-from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.modules.hardware import SimHardwareModule
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
@@ -35,6 +34,7 @@ from dimos.sim2.sensors.imu.modules.imu import ImuConfig, SimImuModule
 from dimos.sim2.sensors.lidar.config import LidarConfig
 from dimos.sim2.sensors.lidar.modules.lidar import SimLidarModule
 from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
+from dimos.sim2.utils.poses import poses_by_id
 from dimos.utils.testing.waiting import wait_until
 
 pytestmark = pytest.mark.self_hosted

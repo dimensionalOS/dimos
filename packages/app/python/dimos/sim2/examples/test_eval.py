@@ -33,10 +33,10 @@ from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.robot.assets.model import UsdModel
 import dimos.sim2.description
-from dimos.sim2.geometry.poses import poses_by_id
 from dimos.sim2.modules.sim import SimModule
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.state import EntityIds, source_id, wall_time_ns
+from dimos.sim2.utils.poses import poses_by_id
 from dimos.utils.testing.waiting import wait_until
 
 if TYPE_CHECKING:

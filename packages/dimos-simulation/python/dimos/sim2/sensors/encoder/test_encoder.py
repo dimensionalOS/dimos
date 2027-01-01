@@ -53,7 +53,7 @@ async def test_rate_warning_counts_encoder_outputs_rather_than_input_observation
     encoder, poses, publication_clock, mocker
 ):
     publish = mocker.patch.object(encoder.joint_state, "publish")
-    warning = mocker.patch("dimos.sim2.publication.logger.warning")
+    warning = mocker.patch("dimos.sim2.utils.publication.logger.warning")
     for tick in range(20):
         await encoder.handle_observations(poses(time_ns=tick * 1_000_000))
     assert publish.call_count == 10

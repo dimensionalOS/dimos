@@ -138,7 +138,7 @@ async def test_rate_warning_counts_only_successfully_published_imu_samples(
 ):
     mocker.patch.object(imu, "_tf")  # TF transport is outside this publication-rate check.
     publish = mocker.patch.object(imu.imu, "publish")
-    warning = mocker.patch("dimos.sim2.publication.logger.warning")
+    warning = mocker.patch("dimos.sim2.utils.publication.logger.warning")
     for tick in range(10):
         await imu.handle_observations(poses(time_ns=tick * 5_000_000))
     publish.side_effect = RuntimeError("transport failed")
