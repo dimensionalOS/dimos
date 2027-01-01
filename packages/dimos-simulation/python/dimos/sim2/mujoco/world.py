@@ -21,8 +21,8 @@ import mujoco
 
 from dimos.sim2.devices import SimulatedRobot, validate
 from dimos.sim2.geometry.mujoco import add_named_sites, register_usd_reader
-from dimos.sim2.mujoco.names import resolved, shorten
 from dimos.sim2.scene import spawn_volume_paths
+from dimos.sim2.utils.mujoco_names import resolved, shorten
 from dimos.utils.usd_utils.frames import world_frame_prims
 from dimos.utils.usd_utils.pxr import load_pxr
 
