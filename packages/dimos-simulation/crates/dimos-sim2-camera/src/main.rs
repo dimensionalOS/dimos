@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 
 use dimos_module::lcm_msgs::foxglove_msgs::CompressedVideo;
 use dimos_module::lcm_msgs::sensor_msgs::CameraInfo;
-use dimos_module::lcm_msgs::std_msgs::Header;
+use dimos_module::lcm_msgs::std_msgs::{Bool, Header};
 use dimos_module::lcm_msgs::world_msgs::WorldState;
 use dimos_module::{native_config, run_with_transport, Input, Module, Output};
 use dimos_sim2_camera::acquisition::Acquisition;
@@ -84,6 +84,8 @@ struct Config {
 enum Produced {
     Video(CompressedVideo),
     Info(Box<CameraInfo>),
+    // Once, when the worker has tried to load the scene: whether it can draw.
+    Loaded(bool),
 }
 
 /// The latest mirrored WorldState, written by the async handler and read by the render worker thread.
@@ -100,6 +102,9 @@ struct Sim2Camera {
     color_image: Output<CompressedVideo>,
     #[output(encode = CameraInfo::encode)]
     camera_info: Output<CameraInfo>,
+    /// Sent once: whether the scene loaded, so the world can start once every sensor can publish.
+    #[output(encode = Bool::encode)]
+    camera_loaded: Output<Bool>,
     #[config]
     config: Config,
     mirror: WorldMirror,
@@ -142,11 +147,13 @@ impl Sim2Camera {
         }));
         let color_image = self.color_image.clone();
         let camera_info = self.camera_info.clone();
+        let camera_loaded = self.camera_loaded.clone();
         tokio::spawn(async move {
             while let Some(produced) = results_rx.recv().await {
                 let result = match produced {
                     Produced::Video(packet) => color_image.publish(&packet).await,
                     Produced::Info(info) => camera_info.publish(&*info).await,
+                    Produced::Loaded(data) => camera_loaded.publish_once_heard(&Bool { data }),
                 };
                 if let Err(error) = result {
                     tracing::warn!("camera frame not sent: {error}");
@@ -240,7 +247,6 @@ fn render_worker(
     wake: std::sync::mpsc::Receiver<()>,
     results: tokio::sync::mpsc::Sender<Produced>,
 ) -> Result<(), String> {
-    ffmpeg_next::init().map_err(|e| e.to_string())?;
     let setup = CameraSetup {
         usd: config.usd.clone(),
         bodies: config.bodies.clone(),
@@ -260,7 +266,16 @@ fn render_worker(
         model: DistortionModel::from_ros(&config.distortion_model),
     };
     // I420 from the GPU: the encoder takes it as is, with no RGB to convert on the CPU.
-    let mut renderer = render::load(&setup, &lens, usdcam::render::Format::I420)?;
+    let loaded = ffmpeg_next::init()
+        .map_err(|e| e.to_string())
+        .and_then(|()| render::load(&setup, &lens, usdcam::render::Format::I420));
+    if results
+        .blocking_send(Produced::Loaded(loaded.is_ok()))
+        .is_err()
+    {
+        return Ok(()); // the module stopped: the publish task is gone too.
+    }
+    let mut renderer = loaded?;
     let mount = mount_of(&config);
     let settings = H264Settings {
         encoder: config.h264_encoder.clone(),

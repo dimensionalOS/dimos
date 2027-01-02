@@ -82,15 +82,27 @@ class WaitsForAll(Module):
     def __init__(self, **kwargs: object) -> None:
         super().__init__(**kwargs)
         self._all_started = threading.Event()
+        self._all_ready = threading.Event()
+        self._steady_ready = threading.Event()
 
     @rpc
     def start(self) -> None:
         super().start()
         self.when_modules_started(self._all_started.set)
+        self.when_modules_ready(self._all_ready.set)
+        self.when_modules_ready(self._steady_ready.set, names=["Steady"])
 
     @rpc
     def all_started(self) -> bool:
         return self._all_started.is_set()
+
+    @rpc
+    def all_ready(self) -> bool:
+        return self._all_ready.is_set()
+
+    @rpc
+    def steady_ready(self) -> bool:
+        return self._steady_ready.is_set()
 
 
 @pytest.fixture
@@ -399,4 +411,26 @@ def test_a_module_is_told_once_every_module_deployed_with_it_has_started(watch: 
             wait_until(waiting.all_started, timeout=EVENT_TIMEOUT_S, interval=0.01)
         finally:
             coordinator.stop()
+    assert told_early is False
+
+
+def test_a_module_is_told_once_the_modules_it_waits_on_are_ready(watch: Watch) -> None:
+    coordinator = ModuleCoordinator(
+        g=GlobalConfig(n_workers=0, viewer="none"), module_rpc_namespace="runs/ready/modules"
+    )
+    coordinator.start()
+    try:
+        coordinator.load_blueprint(
+            autoconnect(ReadyLater.blueprint(), Steady.blueprint(), WaitsForAll.blueprint())
+        )
+        waiting = coordinator.get_instance(WaitsForAll)
+        # Waiting on Steady alone, it is told while ReadyLater is not ready yet.
+        wait_until(waiting.steady_ready, timeout=EVENT_TIMEOUT_S, interval=0.01)
+        told_early = waiting.all_ready()
+
+        coordinator.get_instance(ReadyLater).warm_up()
+
+        wait_until(waiting.all_ready, timeout=EVENT_TIMEOUT_S, interval=0.01)
+    finally:
+        coordinator.stop()
     assert told_early is False
