@@ -25,10 +25,10 @@ from dimos.robot.manipulators.xarm.blueprints.basic import (
     SIMULATED,
     xarm_coordinator,
     xarm_gripper_task,
+    xarm_planning_model,
 )
 from dimos.robot.manipulators.xarm.blueprints.teleop import (
     XArmJogCoordinator,
-    _arm_model,
     xarm_jog_task,
 )
 from dimos.robot.manipulators.xarm.config import XARM_ARMS, XArmType
@@ -39,7 +39,7 @@ def _keyboard_teleop(arm: XArmType, *, gripper: bool = True) -> MetaBlueprint:
     """Jog an xArm's end from the keyboard and plan its motions; in MuJoCo under
     ``--simulation``. The Lite 6's gripper has no joint, so it is not driven."""
     dof = XARM_ARMS[arm][0]
-    jog = xarm_jog_task(_arm_model(arm, add_gripper=False), f"link{dof}", timeout=0.0)
+    jog = xarm_jog_task(xarm_planning_model(arm, add_gripper=False), f"link{dof}", timeout=0.0)
     return autoconnect(
         KeyboardTeleopModule.blueprint(),
         xarm_coordinator(
@@ -51,7 +51,7 @@ def _keyboard_teleop(arm: XArmType, *, gripper: bool = True) -> MetaBlueprint:
         ),
         ManipulationModule.blueprint(
             gripper_tasks={"manipulator": "arm_gripper"} if gripper else {},
-            model=_arm_model(arm, add_gripper=True),
+            model=xarm_planning_model(arm, add_gripper=True),
             visualization={"backend": "viser"},
         ),
     )

@@ -16,8 +16,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from dimos.control.connection.connection_module import ConnectionConfig
 from dimos.control.contract.keys import Interface
 from dimos.control.contract.limits import movable_joints
@@ -43,6 +41,7 @@ from dimos.robot.manipulators.xarm.blueprints.basic import (
     XArmCoordinator,
     xarm_coordinator,
     xarm_gripper_task,
+    xarm_planning_model,
 )
 from dimos.robot.manipulators.xarm.config import (
     XARM_ARMS,
@@ -94,12 +93,6 @@ def xarm_jog_task(
             "max_command_tracking_error_deg": 10.0,
         },
     )
-
-
-def _arm_model(arm: XArmType, **kwargs: Any) -> RobotModelConfig:
-    """The arm's planning or IK model, its joints named ``arm/joint1`` ..."""
-    dof, robot_type = XARM_ARMS[arm]
-    return make_xarm_model_config(dof, robot_type=robot_type, robot="arm", **kwargs)
 
 
 coordinator_velocity_xarm6 = autoconnect(
@@ -157,7 +150,7 @@ def _vr_teleop(
                     },
                 ),
                 xarm_jog_task(
-                    _arm_model(arm, add_gripper=False), f"link{dof}", timeout=jog_timeout
+                    xarm_planning_model(arm, add_gripper=False), f"link{dof}", timeout=jog_timeout
                 ),
                 xarm_gripper_task(stream_bind={"gripper_command": "right_gripper_command"}),
                 joint_trajectory_task(
@@ -184,7 +177,7 @@ def _vr_teleop(
 coordinator_teleop_xarm7 = autoconnect(
     _vr_teleop(
         "xarm7",
-        _arm_model(
+        xarm_planning_model(
             "xarm7",
             add_gripper=True,
             tf_extra_links=xarm_link_frames(7),
@@ -197,7 +190,10 @@ coordinator_teleop_xarm7 = autoconnect(
 )
 coordinator_teleop_xarm6 = autoconnect(
     _vr_teleop(
-        "xarm6", _arm_model("xarm6", add_gripper=True), jog_timeout=0.0, trajectory_priority=10
+        "xarm6",
+        xarm_planning_model("xarm6", add_gripper=True),
+        jog_timeout=0.0,
+        trajectory_priority=10,
     )
 )
 
