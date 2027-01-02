@@ -77,4 +77,4 @@ dimos run video-memory-from-recording \
   --videomemorybuilder.embed-backend hash
 ```
 
-Persisted memory lives under the DimOS state directory unless `--videomemorybuilder.memory-dir` is set.
+Persisted memory lives under the dimOS state directory unless `--videomemorybuilder.memory-dir` is set.
