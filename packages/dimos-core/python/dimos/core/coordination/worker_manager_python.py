@@ -75,8 +75,8 @@ class WorkerManagerPython:
             self._stats_monitor.start()
             logger.info("Resource monitor started", topic=RESOURCE_STATS_TOPIC)
 
-    def _spawn_worker(self) -> PythonWorker:
-        worker = PythonWorker()
+    def _spawn_worker(self, *, spawn: bool = False) -> PythonWorker:
+        worker = PythonWorker(spawn=spawn)
         worker.start_process(console_off=self._console_off)
         # Shutdown can take its snapshot while the forkserver starts the child.
         # Either it owns this worker, or we reap it before accepting a deployment.
@@ -111,7 +111,7 @@ class WorkerManagerPython:
             self.start()
 
         self._ensure_capacity_for_dedicated([(module_class, global_config, kwargs)])
-        worker = self._select_worker(dedicated=module_class.dedicated_worker)
+        worker = self._select_worker(module_class)
         return self._deploy_on(worker, (module_class, global_config, kwargs))
 
     def deploy_fresh(
@@ -131,8 +131,8 @@ class WorkerManagerPython:
         if not self._started:
             self.start()
 
-        worker = self._spawn_worker()
-        if module_class.dedicated_worker:
+        worker = self._spawn_worker(spawn=module_class.spawn_worker)
+        if module_class.dedicated_worker or module_class.spawn_worker:
             worker.dedicated = True
         return self._deploy_on(worker, (module_class, global_config, kwargs))
 
@@ -194,7 +194,7 @@ class WorkerManagerPython:
         order = sorted(range(len(specs)), key=lambda i: not specs[i][0].dedicated_worker)
         for i in order:
             module_class, _, _ = specs[i]
-            worker = self._select_worker(dedicated=module_class.dedicated_worker)
+            worker = self._select_worker(module_class)
             worker.reserve_slot()
             workers_by_index[i] = worker
 
@@ -260,9 +260,14 @@ class WorkerManagerPython:
 
         logger.info("All workers shut down")
 
-    def _select_worker(self, dedicated: bool = False) -> PythonWorker:
+    def _select_worker(self, module_class: type[ModuleBase]) -> PythonWorker:
         """Pick a worker for a new module and mark it dedicated if needed."""
-        if dedicated:
+        if module_class.spawn_worker:
+            # The pool's workers come from the forkserver, so this module gets a new one.
+            worker = self._spawn_worker(spawn=True)
+            worker.dedicated = True
+            return worker
+        if module_class.dedicated_worker:
             for w in self._workers:
                 if not w.dedicated and w.module_count == 0:
                     w.dedicated = True
@@ -284,8 +289,11 @@ class WorkerManagerPython:
         If the total number of dedicated modules (already deployed + about to be)
         exceeds half the worker pool, scale up to `2 * total_dedicated` workers.
         """
-        new_dedicated = sum(1 for spec in specs if spec[0].dedicated_worker)
-        already_dedicated = sum(1 for w in self._workers if w.dedicated)
+        # Spawn workers are started per module, so they never take a pool worker.
+        new_dedicated = sum(
+            1 for spec in specs if spec[0].dedicated_worker and not spec[0].spawn_worker
+        )
+        already_dedicated = sum(1 for w in self._workers if w.dedicated and not w.spawn)
         total_dedicated = already_dedicated + new_dedicated
         if total_dedicated == 0:
             return
