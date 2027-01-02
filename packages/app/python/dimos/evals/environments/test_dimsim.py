@@ -43,6 +43,9 @@ def test_dimsim_launch_setup_and_pose(mocker):
             pose = PoseStamped(ts=123, frame_id="world")
             store.stream("odom", PoseStamped).append(pose)
             assert env.latest_pose(store).ts == 123
+            # The clock was set back, and this pose was saved after the other.
+            store.stream("odom", PoseStamped).append(PoseStamped(ts=100, frame_id="world"), ts=100)
+            assert env.latest_pose(store).ts == 100
     finally:
         env.stop()
     client.stop.assert_called_once()

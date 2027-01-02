@@ -40,6 +40,7 @@ from dimos.evals.environments.lib.launch import (
     validate_blueprints,
     wait_connectable,
 )
+from dimos.evals.environments.lib.recorded_poses import last_pose
 from dimos.evals.guide import PYTHON_API_GUIDE
 from dimos.evals.types import RunningEnvironment
 from dimos.robot.raw_robot_bridge_constants import RAW_ENDPOINT
@@ -132,7 +133,7 @@ class LiveEnvironment(Environment):
         """Return achieved pose for settling; raise LookupError before the first sample."""
         if "odom" not in recording.streams:
             raise LookupError("No odometry recorded")
-        return cast("PoseStamped", recording.streams.odom.last().data)
+        return cast("PoseStamped", last_pose(recording.streams.odom))
 
     def preflight(self, agent: EvalSubject) -> None:
         if self.config.attach:

@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import model_validator
 
 from dimos.core.global_config import global_config
+from dimos.evals.environments.lib.recorded_poses import last_pose
 from dimos.evals.environments.sim import Sim, SimConfig
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.simulation.habitat.server import HabitatProp
@@ -180,7 +181,7 @@ class HabitatEnvironment(Sim):
         """Convert recorded odometry to a pose, preserving its frame and timestamp."""
         if "odometry" not in recording.streams:
             raise LookupError("No Habitat odometry recorded")
-        odom = recording.streams.odometry.last().data
+        odom = last_pose(recording.streams.odometry)
         return PoseStamped(
             ts=odom.ts, frame_id=odom.frame_id, position=odom.position, orientation=odom.orientation
         )

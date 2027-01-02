@@ -31,8 +31,8 @@ Every runner invocation writes one `~/.local/state/dimos/evals/run-*/` directory
 | file | what |
 |---|---|
 | `manifest.json` | immutable, versioned run inputs: source, ordered selected case IDs, explicit agent arguments, runner settings, and Git state |
-| `results.jsonl` | one row per case: score, steps, tokens, seconds, `ended_by`, trajectory path |
-| `summary.json` | aggregate outcomes |
+| `results.jsonl` | one row per case, saved as the case ends: score, steps, tokens, seconds, `ended_by`, trajectory path |
+| `summary.json` | aggregate outcomes. A run that was stopped has none |
 | `<case_id>/trajectory.json` | the run in Harbor's [ATIF](https://www.harborframework.com/docs/agents/trajectory-format) format
 | `<case_id>/raw/NNN-request.json`, `NNN-response.json` | the exact payload sent to and received from the provider for every call |
 
@@ -418,6 +418,7 @@ ends when the agent finishes or `timeout_s` hits, the environment stops, and
 
 ```python session=evals ansi=false no-result
 from dimos.evals.environments.dimsim import DimSimEnvironment
+from dimos.evals.environments.lib.recorded_poses import last_pose
 from dimos.evals.scorers import ramp
 from dimos.evals.types import EvalCase, recording
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -428,10 +429,11 @@ BED = Vector3(-3.567, -1.332, 0.0)
 def ended_near_bed(o):
     store = recording(o)
     try:
-        p = store.streams.odom.last().data.position
+        position = last_pose(store.streams.odom).position
     finally:
         store.stop()
-    return ramp((BED - p).length(), band=2.0)
+    on_floor = Vector3(position.x, position.y, 0.0)  # the height may be unknown
+    return ramp((BED - on_floor).length(), band=2.0)
 
 
 go_to_bed = EvalCase(

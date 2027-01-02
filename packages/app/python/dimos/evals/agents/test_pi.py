@@ -158,7 +158,7 @@ def test_run_preserves_retried_tool_exchange_and_matching_traces(
         {
             "role": "assistant",
             "responseId": "answer",
-            "content": [{"type": "text", "text": "42"}],
+            "content": [{"type": "text", "text": "Counted them."}, {"type": "text", "text": "42"}],
             "usage": {"input": 1, "output": 2, "cost": {"total": 0.5}},
         },
     ]
@@ -187,7 +187,7 @@ def test_run_preserves_retried_tool_exchange_and_matching_traces(
     )
 
     assert result.extra.ended_by == "answer"
-    assert result.final_answer == "42"
+    assert result.final_answer == "Counted them. 42"
     assert result.final_metrics == FinalMetrics(
         total_prompt_tokens=11,
         total_completion_tokens=9,
