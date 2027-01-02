@@ -34,6 +34,7 @@ from dimos.msgs.raw.world_msgs.JointState import JointState
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import scene_revision
+from dimos.sim2.physics.backend.mujoco.calibration import apply_values
 from dimos.sim2.physics.backend.mujoco.drives import usd_drives
 from dimos.sim2.physics.backend.mujoco.mounts import Mounts
 from dimos.sim2.physics.backend.mujoco.world import build_scene
@@ -52,6 +53,7 @@ from dimos.sim2.state import (
     entity_id,
 )
 from dimos.sim2.utils.devices import SimulatedRobot, validate
+from dimos.sysid.calibration import Calibration, Value
 
 
 class MujocoBackend:
@@ -67,7 +69,10 @@ class MujocoBackend:
         simulated: Iterable[SimulatedRobot] = (),
         *,
         object_contact_rates: Mapping[str, float] | None = None,
+        calibration: Mapping[str, Calibration] | None = None,
     ) -> None:
+        self.calibration = dict(calibration or {})
+        self.applied: dict[str, tuple[Value, ...]] = {}
         self._mounted: Mounts | None = None
         self._devices: list[SimulatedRobot] = []
         self._object_rates: Mapping[str, float] = {}
@@ -75,10 +80,16 @@ class MujocoBackend:
         self.wall_origin_ns: int | None = None
         self._last_frame: WorldState | None = None
         if scene is not None:
-            self._revision = scene_revision(scene)
             self._sequence = 0
             self.configure_mounts(list(simulated), object_contact_rates or {})
             self.load(scene, 2_000_000)
+
+    def calibration_revision(self, mount: str) -> int:
+        """Pin a device independently of its placement. The empty key binds the whole scene."""
+        if not mount:
+            return self._revision if self._offline else scene_revision(self._scene)
+        devices = {device.robot_id: device.model for device in self._devices}
+        return scene_revision(devices[mount])
 
     def configure_mounts(
         self, devices: list[SimulatedRobot], object_contact_rates: Mapping[str, float]
@@ -98,6 +109,9 @@ class MujocoBackend:
     def load(
         self, scene: UsdModel, dt_ns: int, gravity_world: tuple[float, float, float] = (0, 0, -9.81)
     ) -> None:
+        self._scene = scene
+        if self._offline:
+            self._revision = scene_revision(scene)
         self.usd = scene.usd
         body_frames: dict[str, str] = {}
         spec = build_scene(
@@ -109,6 +123,18 @@ class MujocoBackend:
         )
         self.model = self._compile_model(spec)
         self.data = mujoco.MjData(self.model)
+        self.applied.clear()
+        assigned: set[tuple[str, str]] = set()
+        for mount, profile in self.calibration.items():
+            if profile.model_revision != self.calibration_revision(mount):
+                raise ValueError(f"Calibration for {profile.unit} belongs to a different model")
+            applied = apply_values(self.model, self.data, profile.values, mount)
+            for entry in applied:
+                key = (entry.target, entry.property)
+                if key in assigned:
+                    raise ValueError(f"Overlapping calibrations for {key}")
+                assigned.add(key)
+            self.applied[mount] = applied
         root = scene.source_path.parent if scene.source_path else None
 
         self.body_ids = tuple(
