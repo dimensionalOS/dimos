@@ -19,10 +19,15 @@ driven against the FOPDT sim plant -> benchmark records odom -> completion fires
 
 from __future__ import annotations
 
+from dataclasses import MISSING, asdict
 from itertools import count
+import json
+import math
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from pytest_mock import MockerFixture
 
 from dimos.control.benchmarking.benchmark import (
     BATTERIES,
@@ -40,7 +45,8 @@ from dimos.control.benchmarking.plant import (
     TwistBasePlantSim,
 )
 from dimos.control.benchmarking.score import load_recordings, score_dir, score_recordings
-from dimos.control.benchmarking.tuning import TuningConfig
+from dimos.control.benchmarking.scoring import ExecutedTrajectory, TrajectoryTick, score_run
+from dimos.control.benchmarking.tuning import OperatingPoint, TuningConfig, invert_tolerance
 from dimos.control.task import CoordinatorState, JointStateSnapshot
 from dimos.control.tasks.rpp_path_follower_task.rpp_path_follower_task import (
     DEFAULT_ARTIFACT_PATH,
@@ -127,31 +133,178 @@ def test_malformed_recording_is_skipped_not_fatal(tmp_path):
     assert len(opm.points) == 1
 
 
+def test_recommended_speed_must_pass_on_every_path() -> None:
+    points = [
+        OperatingPoint("line", 0.3, 0.08, 0.0, True),
+        OperatingPoint("line", 0.5, 0.0, 0.0, False),
+        OperatingPoint("line", 0.7, 0.0, 0.0, True),
+        OperatingPoint("bend", 0.3, 0.0, 0.0, True),
+        OperatingPoint("bend", 0.5, 0.0, 0.0, True),
+    ]
+    strict, loose = invert_tolerance(points, [5, 10])
+    assert strict.max_speed is None
+    assert (loose.max_speed, loose.binding_path) == (0.3, "line")
+
+
+def _recording(
+    path_name: str,
+    speed: float,
+    *,
+    arrived: bool = True,
+    reason: str = "goal+stop",
+    y_offset: float = 0.0,
+) -> RunRecording:
+    rec = RunRecording.from_path(
+        robot="go2",
+        path_name=path_name,
+        speed=speed,
+        reference=straight_line(length=2.0),
+        goal_tolerance=0.25,
+        velocity_threshold=0.05,
+        timeout=60.0,
+    )
+    rec.arrived = arrived
+    rec.reason = reason
+    rec.ticks = [
+        [tick_index * 0.1, tick_index * 0.1, y_offset, 0.0, speed, 0.0, 0.0]
+        for tick_index in range(20)
+    ]
+    return rec
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    ("reason", "bad_tick", "expected"),
+    [
+        ("timeout", None, (0.3, "straight_line")),
+        ("timeout", 0, (0.3, "straight_line")),
+        ("timeout", -1, (0.3, "straight_line")),
+        ("operator_stopped", -1, (0.5, "bend")),
+        ("goal+stop", -1, (None, None)),
+    ],
+)
+def test_failed_repeat(
+    reverse: bool,
+    reason: str,
+    bad_tick: int | None,
+    expected: tuple[float | None, str | None],
+) -> None:
+    repeat = _recording("straight_line", 0.5, arrived=reason == "goal+stop", reason=reason)
+    repeat.ticks[-2][1] = 0.125  # segment 2, before losing localization
+    if bad_tick is not None:
+        repeat.ticks[bad_tick][1] = math.nan
+    recs = [
+        _recording("straight_line", 0.5),
+        repeat,
+        _recording("bend", 0.5),
+        _recording("straight_line", 0.3),
+        _recording("bend", 0.3),
+    ]
+    if reverse:
+        recs.reverse()
+
+    opm, runs = score_recordings(recs, tolerances_cm=[10])
+    (row,) = opm.tolerance_inversion
+    assert (row.max_speed, row.binding_path) == expected
+    timed_out = reason == "timeout"
+    assert [(point.path, point.speed) for point in opm.points if not point.arrived] == (
+        [("straight_line", 0.5)] if timed_out else []
+    )
+    assert all(math.isfinite(point.cte_rms) for point in opm.points)
+    assert [run["reason"] for run in runs if not run["arrived"]] == (
+        ["timeout"] if timed_out else []
+    )
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_score_dir_logs_exact_speed(tmp_path: Path, mocker: MockerFixture, reverse: bool) -> None:
+    recordings = [
+        _recording(path, speed) for path in ("straight_line", "bend") for speed in (0.375, 0.38)
+    ]
+    failed = _recording("straight_line", 0.38, arrived=False, reason="timeout")
+    recordings.append(failed)
+    if reverse:
+        recordings.reverse()
+    for index, recording in enumerate(recordings):
+        recording.to_json(tmp_path / f"{index}.json")
+    log = mocker.patch("dimos.control.benchmarking.score.logger.info")
+
+    score_dir(tmp_path, tolerances_cm=[10], plots=False)
+    saved = json.loads((tmp_path / "go2_benchmark_scores.json").read_text())
+    (row,) = saved["tolerance_inversion"]
+    assert row["max_speed"] == 0.375
+    (recommendation,) = [call.args[0] for call in log.call_args_list if "run at " in call.args[0]]
+    assert f"run at {row['max_speed']} m/s" in recommendation
+    assert f"run at {failed.speed} m/s" not in recommendation
+
+
+@pytest.mark.parametrize("ticks", [[], [[0.0, math.nan, 0.0, 0.0, 0.5, 0.0, 0.0]]])
+def test_unmeasurable_timeout_cannot_remove_a_required_path(
+    tmp_path: Path, ticks: list[list[float]]
+) -> None:
+    _recording("bend", 0.5).to_json(tmp_path / "good.json")
+    failed = _recording("straight_line", 0.5, arrived=False, reason="timeout")
+    failed.ticks = ticks
+    failed.to_json(tmp_path / "failed.json")
+    (row,) = score_dir(tmp_path, tolerances_cm=[10], plots=False).tolerance_inversion
+    assert (row.max_speed, row.binding_path) == (None, None)
+
+
+def test_invalid_position_cannot_turn_into_a_pass(tmp_path: Path, mocker) -> None:
+    invalid = asdict(_recording("straight_line", 0.5))
+    invalid["ticks"][-1][1] = None
+    (tmp_path / "invalid.json").write_text(json.dumps(invalid))
+    _recording("straight_line", 0.5, y_offset=0.04).to_json(tmp_path / "valid.json")
+    log = mocker.patch("dimos.control.benchmarking.score.logger.info")
+
+    score_dir(tmp_path, tolerances_cm=[10], plots=False)
+    data = json.loads((tmp_path / "go2_benchmark_scores.json").read_text())
+    (row,) = data["tolerance_inversion"]
+    assert (row["max_speed"], row["binding_path"]) == (None, None)
+    (point,) = data["points"]
+    assert point["cte_max"] == pytest.approx(0.04)
+    log.assert_any_call("  tolerance 10 cm: insufficient trial data to recommend a speed")
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_repeat_must_meet_each_tolerance(reverse: bool) -> None:
+    recs = [
+        _recording("straight_line", 0.5),
+        _recording("straight_line", 0.5, y_offset=0.15),
+        _recording("bend", 0.5),
+    ]
+    if reverse:
+        recs.reverse()
+    opm, _ = score_recordings(recs, tolerances_cm=[10, 20])
+    strict, loose = opm.tolerance_inversion
+    assert (strict.max_speed, strict.binding_path) == (None, None)
+    assert (loose.max_speed, loose.binding_path) == (0.5, "bend")
+
+
 def test_operator_stopped_run_is_excluded_from_scores(tmp_path, mocker):
     for reason, speed in (("goal+stop", 0.5), ("timeout", 0.7), ("operator_stopped", 0.3)):
-        path = tmp_path / f"{reason}.json"
-        _write_recording(
-            path,
-            name=reason,
-            ticks=[[i * 0.1, i * 0.1, 0.0, 0.0, 0.5, 0.0, 0.0] for i in range(20)],
-        )
-        rec = RunRecording.from_json(path)
-        rec.reason = reason
-        rec.arrived = reason == "goal+stop"
-        rec.speed = speed
-        rec.to_json(path)
-
-    opm, runs = score_recordings(load_recordings(tmp_path), tolerances_cm=[10])
-    assert [(p.path, p.arrived) for p in opm.points] == [
-        ("goal+stop", True),
-        ("timeout", False),
-    ]
-    assert [run["reason"] for run in runs] == ["goal+stop", "timeout"]
-    assert opm.speeds == [0.5, 0.7]
+        rec = _recording("straight_line", speed, arrived=reason == "goal+stop", reason=reason)
+        data = asdict(rec)
+        if reason == "operator_stopped":
+            del data["reference"], data["ticks"]
+        elif reason == "timeout":
+            del data["schema"]
+        (tmp_path / f"{reason}.json").write_text(json.dumps(data))
 
     log = mocker.patch("dimos.control.benchmarking.score.logger.info")
-    assert score_dir(tmp_path, tolerances_cm=[10], plots=False) == opm
+    saved = score_dir(tmp_path, tolerances_cm=[10], plots=False)
     log.assert_any_call(f"scored 2 run(s) -> {tmp_path / 'go2_benchmark_scores.json'}")
+
+    # Reload the trials alongside the scorer's own JSON.
+    recs = load_recordings(tmp_path)
+    assert [rec.reason for rec in recs] == ["goal+stop", "operator_stopped", "timeout"]
+    opm, runs = score_recordings(recs, tolerances_cm=[10])
+    assert opm == saved
+    assert [(point.speed, point.arrived) for point in opm.points] == [(0.5, True), (0.7, False)]
+    assert [run["reason"] for run in runs] == ["goal+stop", "timeout"]
+    assert opm.speeds == [0.5, 0.7]
+    (row,) = opm.tolerance_inversion
+    assert (row.max_speed, row.binding_path) == (0.5, "straight_line")
 
 
 @pytest.fixture(params=["stream", "auto"])
@@ -221,31 +374,60 @@ def test_operator_stop_during_speed_settling_cancels_run_before_path(benchmark):
 
 
 @pytest.mark.parametrize(
-    "corruption", ["string_speed", "inf_speed", "empty_reference", "empty_ticks"]
+    ("field", "value", "expected"),
+    [
+        pytest.param("speed", "fast", (0.5, "straight_line"), id="string_speed"),
+        pytest.param("speed", math.inf, (0.5, "straight_line"), id="inf_speed"),
+        pytest.param("reference", [], (None, None), id="empty_reference"),
+        pytest.param("ticks", [], (None, None), id="empty_ticks"),
+        pytest.param("reference", MISSING, (None, None), id="omitted_reference"),
+        pytest.param("ticks", MISSING, (None, None), id="omitted_ticks"),
+        pytest.param("timeout", MISSING, (0.5, "straight_line"), id="missing_required_metadata"),
+    ],
 )
-def test_unscoreable_recording_is_skipped(tmp_path, corruption):
-    """A string speed breaks the sort; an infinite speed forges the max-safe
-    speed; an empty reference or empty tick trace scores as a perfect run. All
-    skipped at load."""
-    import json
-
-    good_ticks = [[i * 0.1, i * 0.1, 0.0, 0.0, 0.5, 0.0, 0.0] for i in range(20)]
-    _write_recording(tmp_path / "go2_good_v0.50_000.json", name="straight_line", ticks=good_ticks)
-    bad = tmp_path / "go2_bad_001.json"
-    _write_recording(bad, name="straight_line", ticks=good_ticks)
-    data = json.loads(bad.read_text())
-    if corruption == "string_speed":
-        data["speed"] = "fast"
-    elif corruption == "inf_speed":
-        data["speed"] = float("inf")
-    elif corruption == "empty_reference":
-        data["reference"] = []
+def test_unscoreable_recording_is_skipped(tmp_path, field, value, expected):
+    """An empty repeat at a known speed withholds the recommendation."""
+    _recording("straight_line", 0.5, y_offset=0.04).to_json(tmp_path / "good.json")
+    bad = asdict(_recording("straight_line", 0.5))
+    if value is MISSING:
+        del bad[field]
     else:
-        data["ticks"] = []
-    bad.write_text(json.dumps(data))
+        bad[field] = value
+    (tmp_path / "bad.json").write_text(json.dumps(bad))
+
+    score_dir(tmp_path, tolerances_cm=[10], plots=False)
+    saved = json.loads((tmp_path / "go2_benchmark_scores.json").read_text())
+    (point,) = saved["points"]
+    assert point["cte_max"] == pytest.approx(0.04)
+    (row,) = saved["tolerance_inversion"]
+    assert (row["max_speed"], row["binding_path"]) == expected
+
+
+@pytest.mark.parametrize("missing_reason", ["goal+stop", "timeout"])
+def test_empty_repeat_withholds_slower_speed_after_timeout(
+    tmp_path: Path, missing_reason: str
+) -> None:
+    _recording("straight_line", 0.3).to_json(tmp_path / "slow.json")
+    _recording("straight_line", 0.5).to_json(tmp_path / "fast.json")
+    failed = _recording("straight_line", 0.5, arrived=False, reason="timeout")
+    failed.to_json(tmp_path / "timeout.json")
+    if missing_reason == "timeout":
+        missing = asdict(failed)
+        del missing["reference"], missing["ticks"], missing["schema"]
+        (tmp_path / "empty.json").write_text(json.dumps(missing))
+    else:
+        repeat = _recording("straight_line", 0.5)
+        repeat.ticks = []
+        repeat.to_json(tmp_path / "empty.json")
 
     opm = score_dir(tmp_path, tolerances_cm=[10], plots=False)
-    assert len(opm.points) == 1
+    assert sorted((point.speed, point.arrived) for point in opm.points) == [
+        (0.3, True),
+        (0.5, False),
+        (0.5, True),
+    ]
+    (row,) = opm.tolerance_inversion
+    assert (row.max_speed, row.binding_path) == (None, None)
 
 
 def test_path_set_is_the_full_battery():
@@ -279,6 +461,20 @@ def test_battery_registry_selects_fullpose_paths():
     assert max(p.position.y for p in crab.poses) > 1.0
     # "all" = tangent-heading battery + full-pose battery.
     assert set(BATTERIES["all"]()) == set(path_set()) | set(fullpose)
+
+
+@pytest.mark.parametrize("start", [_pose(), _pose(0.01, 0.01, 0.2)])
+def test_square_scores_the_arrival_heading_at_the_shared_endpoint(start: PoseStamped) -> None:
+    path = shift_path_to_start_at_pose(path_set()["square"], start)
+    executed = ExecutedTrajectory(
+        ticks=[
+            TrajectoryTick(tick_index * 0.1, pose, Twist(), Twist())
+            for tick_index, pose in enumerate(path.poses)
+        ]
+    )
+    assert score_run(path, executed).heading_err_max == pytest.approx(0.0)
+    executed.ticks[-1].pose = path.poses[0]
+    assert score_run(path, executed).heading_err_max == pytest.approx(math.pi / 2)
 
 
 def test_anchor_shifts_path_to_pose():

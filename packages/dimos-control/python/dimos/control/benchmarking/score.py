@@ -46,6 +46,10 @@ logger = setup_logger()
 def _executed_from_recording(rec: RunRecording) -> ExecutedTrajectory:
     ticks: list[TrajectoryTick] = []
     for t, x, y, yaw, cvx, cvy, cwz in rec.ticks:
+        # A failed run can still supply partial diagnostics before losing localization.
+        # Never discard a bad position to make a successful run look within tolerance.
+        if not rec.arrived and not (math.isfinite(x) and math.isfinite(y)):
+            continue
         ticks.append(
             TrajectoryTick(
                 t=t,
@@ -58,14 +62,11 @@ def _executed_from_recording(rec: RunRecording) -> ExecutedTrajectory:
                 actual_twist=Twist(),
             )
         )
+    if len(ticks) != len(rec.ticks):
+        logger.warning(
+            "partial trajectory for failed run", path=rec.path, speed=rec.speed, reason=rec.reason
+        )
     return ExecutedTrajectory(ticks=ticks, arrived=rec.arrived)
-
-
-def _looks_like_recording(data: object) -> bool:
-    """A run recording has a trace + a reference + the schema tag. Other JSONs in
-    the directory (old operating-point maps, this scorer's own output, etc.) lack
-    these and are skipped silently."""
-    return isinstance(data, dict) and {"ticks", "reference", "schema"} <= data.keys()
 
 
 def load_recordings(recordings_dir: str | Path) -> list[RunRecording]:
@@ -76,21 +77,11 @@ def load_recordings(recordings_dir: str | Path) -> list[RunRecording]:
     skipped = 0
     for f in sorted(d.glob("*.json")):
         try:
-            data = json.loads(f.read_text())
-        except json.JSONDecodeError:
-            skipped += 1
-            continue
-        if not _looks_like_recording(data):
-            skipped += 1
-            continue
-        try:
-            rec = RunRecording(**data)
+            # Let the recording reader supply defaults for omitted trajectory fields.
+            rec = RunRecording.from_json(f)
             rec.speed = float(rec.speed)
-            # A non-finite speed can be picked as the max "safe" speed, and an
-            # empty reference scores as a perfect zero-CTE run — both would forge
-            # the recommendation. Reject rather than score.
-            if not math.isfinite(rec.speed) or not rec.reference or not rec.ticks:
-                raise ValueError("non-finite speed, empty reference, or empty tick trace")
+            if not math.isfinite(rec.speed):
+                raise ValueError("non-finite speed")
         except (TypeError, ValueError):
             skipped += 1
             continue
@@ -106,6 +97,7 @@ def score_recordings(
     """Score every recording into an operating-point map + per-run diagnostics."""
     points: list[OperatingPoint] = []
     runs: list[dict[str, Any]] = []
+    incomplete = False
     for rec in recs:
         if rec.reason == OPERATOR_STOPPED:
             logger.info("skipping operator-stopped run", path=rec.path, speed=rec.speed)
@@ -113,7 +105,11 @@ def score_recordings(
         try:
             ref = rec.reference_path()
             executed = _executed_from_recording(rec)
+            if not ref.poses or not executed.ticks:
+                raise ValueError("no usable trajectory")
             s = score_run(ref, executed)
+            if not math.isfinite(s.cte_rms) or not math.isfinite(s.heading_err_rms):
+                raise ValueError("non-finite tracking error")
             run = {
                 "path": rec.path,
                 "speed": rec.speed,
@@ -126,9 +122,12 @@ def score_recordings(
                 "ref": [(p[0], p[1]) for p in rec.reference],
                 "exec": [(tk[1], tk[2]) for tk in rec.ticks],
             }
-        except (ValueError, TypeError, IndexError) as e:
+        except (ValueError, TypeError, IndexError, OverflowError) as e:
+            # Arrival alone cannot establish that this repeat stayed within tolerance.
+            incomplete = True
             logger.warning(
-                f"skipping malformed recording (path={rec.path!r}, speed={rec.speed}): {e}"
+                f"skipping malformed recording (path={rec.path!r}, speed={rec.speed}, "
+                f"reason={rec.reason!r}): {e}"
             )
             continue
         points.append(
@@ -144,7 +143,17 @@ def score_recordings(
         )
         runs.append(run)
     speeds = sorted({p.speed for p in points})
-    inversion = invert_tolerance(points, tolerances_cm)
+    if incomplete:
+        logger.warning("withholding speed recommendations because a trial could not be scored")
+    inversion = invert_tolerance([] if incomplete else points, tolerances_cm)
+    for row in inversion:
+        if incomplete or not points:
+            result = "insufficient trial data to recommend a speed"
+        elif row.max_speed is None:
+            result = "no tested speed passed on every path"
+        else:
+            result = f"run at {row.max_speed} m/s (binding path: {row.binding_path})"
+        logger.info(f"  tolerance {row.tol_cm:g} cm: {result}")
     return OperatingPointMap(speeds=speeds, points=points, tolerance_inversion=inversion), runs
 
 
@@ -260,16 +269,6 @@ def score_dir(
     out_json = Path(out_path) if out_path else d / f"{robot}_benchmark_scores.json"
     out_json.write_text(json.dumps(asdict(opm), indent=2))
     logger.info(f"scored {len(runs)} run(s) -> {out_json}")
-    for row in opm.tolerance_inversion:
-        if row.max_speed is None:
-            logger.info(
-                f"  tolerance {row.tol_cm:g} cm: NO tested speed keeps every path within tolerance"
-            )
-        else:
-            logger.info(
-                f"  tolerance {row.tol_cm:g} cm: run at {row.max_speed:.2f} m/s "
-                f"(binding path: {row.binding_path})"
-            )
 
     if plots:
         try:
