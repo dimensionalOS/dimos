@@ -23,9 +23,11 @@ members = [
     "packages/dimos-mapping/crates/dim-slam-module",
     "packages/dimos-mapping/crates/dimos-voxel-ray-tracing",
     "packages/dimos-mapping/crates/dimos-voxel-ray-tracing/py",
+    "packages/dimos-navigation/crates/dimos-gsc-pgo",
     "packages/dimos-navigation/crates/dimos-local-planner",
     "packages/dimos-navigation/crates/dimos-mls-planner",
     "packages/dimos-navigation/crates/dimos-mls-planner/py",
+    "packages/dimos-navigation/crates/dimos-scan-context",
     "packages/dimos-navigation/crates/dimos-trajectory-follower",
     "packages/dimos-perception/crates/dimos-depth2depth-cloud",
     "packages/dimos-perception/crates/dimos-fiducial-detector",
@@ -53,6 +55,7 @@ openusd-schemas = { version = "0.9", default-features = false }
 pyo3 = "0.25"
 rayon = "1"
 robosense-airy = "0.1.4"
+rusqlite = "0.40.2"
 serde = "1"
 serde_json = "1"
 socket2 = "0.6"
