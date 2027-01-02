@@ -59,6 +59,7 @@ def load_pxr() -> Pxr:
                     UsdGeom,
                     UsdLux,
                     UsdPhysics,
+                    UsdShade,
                     UsdSkel,
                     UsdUtils,
                     Vt,
@@ -74,6 +75,7 @@ def load_pxr() -> Pxr:
                 UsdGeom=UsdGeom,
                 UsdLux=UsdLux,
                 UsdPhysics=UsdPhysics,
+                UsdShade=UsdShade,
                 UsdSkel=UsdSkel,
                 UsdUtils=UsdUtils,
                 Vt=Vt,
@@ -98,6 +100,7 @@ class Pxr:
     UsdGeom: ModuleType
     UsdLux: ModuleType
     UsdPhysics: ModuleType
+    UsdShade: ModuleType
     UsdSkel: ModuleType
     UsdUtils: ModuleType
     Vt: ModuleType
