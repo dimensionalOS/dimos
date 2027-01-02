@@ -29,6 +29,12 @@ if TYPE_CHECKING:
 
     from dimos.types.timestamped import Timestamped
 
+
+def validate_replay_speed(speed: float) -> None:
+    if not 0 < speed < float("inf"):
+        raise ValueError("Replay speed must be finite and positive")
+
+
 T = TypeVar("T", bound="Timestamped")
 
 
@@ -267,6 +273,7 @@ class TimeSeriesStore(Generic[T], ABC):
         loop: bool = False,
     ) -> Iterator[T]:
         """Iterate data, sleeping to match original timing."""
+        validate_replay_speed(speed)
         prev_ts: float | None = None
         for ts, data in self.iterate_items(
             seek=seek, duration=duration, from_timestamp=from_timestamp, loop=loop

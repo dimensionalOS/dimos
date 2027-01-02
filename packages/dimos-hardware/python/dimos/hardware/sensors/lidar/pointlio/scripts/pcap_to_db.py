@@ -46,6 +46,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from dimos.utils.data import generated_sibling, get_data, is_reference, writable_data_path
+from dimos.utils.timeseries.base import validate_replay_speed
 
 if TYPE_CHECKING:
     from dimos.core.coordination.blueprints import MetaBlueprint
@@ -527,6 +528,10 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     if not args.pcap:
         parser.error("--pcap is required")
+    try:
+        validate_replay_speed(args.rate)
+    except ValueError as exc:
+        parser.error(f"--rate: {exc}")
     return _run(args)
 
 

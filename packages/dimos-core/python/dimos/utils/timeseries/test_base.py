@@ -52,6 +52,13 @@ testdata: list[tuple[object, str]] = [
 class TestTimeSeriesStore:
     """Parametrized tests for all TimeSeriesStore implementations."""
 
+    @pytest.mark.parametrize("speed", [0.0, -1.0, float("nan"), float("inf")])
+    def test_iterate_realtime_rejects_invalid_speed(self, store_factory, store_name, speed):
+        store = store_factory()
+        store.save(SampleData("a", 1.0))
+        with pytest.raises(ValueError, match="speed"):
+            next(store.iterate_realtime(speed=speed))
+
     def test_save_and_load(self, store_factory, store_name):
         store = store_factory()
         store.save(SampleData("data_at_1", 1.0))

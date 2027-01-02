@@ -59,7 +59,7 @@ class ReplayModuleConfig(ModuleConfig):
     # A recording path, a data reference or name, or a directory: its newest recording.
     dataset: str = ""
     topics: str = "*"
-    speed: float = 1.0
+    speed: float = Field(default=1.0, gt=0.0, allow_inf_nan=False)
     loop: bool = False
     # Shut the run down once every replayed stream has ended.
     exit_on_end: bool = False

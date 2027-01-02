@@ -101,6 +101,9 @@ def timed_playback(
 
     Source failures close the iterator before notifying on_error.
     """
+    from dimos.utils.timeseries.base import validate_replay_speed
+
+    validate_replay_speed(speed)
 
     def subscribe(
         observer: ObserverBase[T],

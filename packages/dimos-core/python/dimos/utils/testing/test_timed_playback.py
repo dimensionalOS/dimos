@@ -50,11 +50,17 @@ def frames() -> Iterator[tuple[float, str]]:
     return iter([(0.0, "a"), (0.0, "b"), (100.0, "c")])
 
 
+@pytest.mark.parametrize("speed", [0.0, -1.0, float("nan"), float("inf")])
+def test_timed_playback_rejects_invalid_speed_before_subscription(speed: float) -> None:
+    with pytest.raises(ValueError, match="speed"):
+        timed_playback(frames, speed=speed)
+
+
 def test_emission_before_its_timer_is_stored_does_not_stop_the_replay() -> None:
     scheduler = EagerScheduler()
     received: list[str] = []
     completed: list[bool] = []
-    with timed_playback(frames).subscribe(
+    with timed_playback(frames, speed=0.5).subscribe(
         received.append, on_completed=lambda: completed.append(True), scheduler=scheduler
     ):
         assert received == ["a", "b"]

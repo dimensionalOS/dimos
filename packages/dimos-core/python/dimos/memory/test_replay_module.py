@@ -21,6 +21,7 @@ import time
 from typing import Any
 from unittest import mock
 
+from pydantic import ValidationError
 import pytest
 from pytest_mock import MockerFixture
 from reactivex import interval
@@ -29,13 +30,19 @@ from reactivex.testing import TestScheduler
 
 from dimos.constants import HUNG_TEST_TIMEOUT
 from dimos.core.stream import Out
-from dimos.memory.replay_module import recorded_rerun_config, replay_module
+from dimos.memory.replay_module import ReplayModuleConfig, recorded_rerun_config, replay_module
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.memory.type.observation import Observation
 from dimos.memory.utils.time_window import RecordingWindow
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.robot.all_blueprints import all_blueprints
 from dimos.utils.testing.install import link_dimos
+
+
+@pytest.mark.parametrize("speed", [0.0, -1.0, float("nan"), float("inf")])
+def test_replay_config_rejects_invalid_speed(speed: float) -> None:
+    with pytest.raises(ValidationError, match="speed"):
+        ReplayModuleConfig(speed=speed)
 
 
 @pytest.fixture
@@ -64,7 +71,7 @@ def test_ports_come_from_the_recording(recording: str) -> None:
 
 def test_module_publishes_recorded_messages(recording: str) -> None:
     cls = replay_module(recording)
-    module = cls(dataset=recording)
+    module = cls(dataset=recording, speed=0.5)
     got: dict[str, list[float]] = {"odom": [], "goal": []}
     module.outputs["odom"].subscribe(lambda m: got["odom"].append(m.ts))
     module.outputs["goal"].subscribe(lambda m: got["goal"].append(m.ts))
