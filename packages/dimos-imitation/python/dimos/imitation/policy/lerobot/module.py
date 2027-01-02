@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Protocol, TypedDict
+from typing import Protocol
 
 from pydantic import Field, field_validator
 
@@ -34,6 +34,10 @@ from dimos.experimental.isolated_python.module import (
 from dimos.msgs.sensor_msgs.Image import Image
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.msgs.trajectory_msgs.JointTrajectory import JointTrajectory
+from dimos.protocols.rollout import (
+    RolloutControlSpec as RolloutControlSpec,
+    RolloutStatus as RolloutStatus,
+)
 from dimos.spec.utils import Spec
 from dimos.teleop.webxr.controller_types import BUTTON_ALIASES, Buttons
 
@@ -46,34 +50,6 @@ class PolicyControlSpec(Spec, Protocol):
     def cancel_trajectory(self) -> TrajectoryCancellationResult: ...
 
     def list_tasks(self) -> list[str]: ...
-
-
-class RolloutStatus(TypedDict):
-    """Operator-facing state of the configured policy rollout."""
-
-    active: bool
-    policy_path: str
-    task: str
-    device: str | None
-    policy_ready: bool
-    observations_ready: bool
-    chunks_accepted: int
-    last_error: str | None
-    """The latest problem of any kind, for the operator."""
-    rollout_error: str | None
-    """Why the rollout ended by itself: the policy or its trajectory failed."""
-    stop_error: str | None
-    """Why the halt is not confirmed: the worker did not stop or the cancel failed."""
-
-
-class RolloutControlSpec(Spec, Protocol):
-    """The existing policy's operator controls, discoverable by attached clients."""
-
-    def preflight_rollout(self) -> RolloutStatus: ...
-    def start_rollout(self) -> RolloutStatus: ...
-    def stop_rollout(self) -> RolloutStatus: ...
-    def rollout_status(self) -> RolloutStatus: ...
-    def set_task(self, task: str) -> RolloutStatus: ...
 
 
 class LeRobotPolicyModuleConfig(IsolatedPythonModuleConfig):

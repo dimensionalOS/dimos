@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -149,7 +149,9 @@ class FakeApp:
 
 def _subject(policy: FakePolicy, app: FakeApp, **config: Any) -> PolicySubject:
     class Connected(PolicySubject):
-        def _connect(self, ready_by: float) -> tuple[Dimos, RolloutControlSpec]:
+        def _connect(
+            self, ready_by: float, instance_name: str | None
+        ) -> tuple[Dimos, RolloutControlSpec]:
             return cast("tuple[Dimos, RolloutControlSpec]", (app, policy))
 
     return Connected(
@@ -183,9 +185,9 @@ def test_the_policy_is_found_by_its_rollout_protocol_whatever_its_name(
     mocker.patch("dimos.porcelain.dimos.Dimos.connect", return_value=app)
     subject = PolicySubject(policy_path="ckpt", joint_names=JOINTS)
 
-    _, policy = subject._connect(time.monotonic() + 5.0)
+    _, policy = subject._connect(time.monotonic() + 5.0, None)
 
-    app.find_module_by_spec.assert_called_once_with(RolloutControlSpec)
+    app.find_module_by_spec.assert_called_once_with(RolloutControlSpec, instance_name=None)
     assert policy is app.find_module_by_spec.return_value
 
 
@@ -300,7 +302,7 @@ class FakeClock:
 
 
 def test_setup_time_is_not_taken_from_the_rollout(tmp_path: Path, mocker: MockerFixture) -> None:
-    mocker.patch("dimos.evals.agents.policy.time", FakeClock())
+    mocker.patch("dimos.evals.agents.rollout.time", FakeClock())
     policy, app = FakePolicy(ready_after=20), FakeApp()
     subject = _subject(policy, app, rollout_s=None, poll_s=1.0)
 
@@ -343,3 +345,58 @@ def test_a_stalled_status_call_does_not_hold_back_the_stop(
     assert policy.calls[-1] == "stop_rollout"
     assert len(stalled.waits) == 1 and stalled.waits[0] <= 30.0
     assert trajectory.extra.ended_by == "answer"
+
+
+def test_verify_candidate_before_start(tmp_path: Path) -> None:
+    policy, app = FakePolicy(), FakeApp()
+    trajectory = _subject(policy, app, candidate_sha256="a" * 64).run(
+        "pick up the cube", ENV, tmp_path, timeout_s=5.0
+    )
+    assert "Preflight candidate differs" in trajectory.extra.error
+    assert "start_rollout" not in policy.calls
+    assert app.stopped
+
+
+@pytest.mark.parametrize("changed_at", ["start_rollout", "rollout_status", "stop_rollout"])
+def test_pinned_rollout_stops_on_first_candidate_mismatch(
+    tmp_path: Path, mocker: MockerFixture, changed_at: str
+) -> None:
+    mocker.patch("dimos.evals.agents.rollout.time", FakeClock())
+    candidate = "1" * 64
+
+    class ChangedPolicy(FakePolicy):
+        def _now(self, **overrides: Any) -> RolloutStatus:
+            status = super()._now(**overrides)
+            if self.calls[-1] != changed_at:
+                status["candidate_sha256"] = candidate
+            elif changed_at != "start_rollout":
+                status["candidate_sha256"] = "2" * 64
+            return status
+
+    policy, app = ChangedPolicy(stop="cancel_failed"), FakeApp()
+    trajectory = _subject(policy, app, candidate_sha256=candidate).run(
+        "pick", ENV, tmp_path, timeout_s=5.0
+    )
+    remaining = policy.calls[policy.calls.index(changed_at) + 1 :]
+    assert remaining == ([] if changed_at == "stop_rollout" else ["stop_rollout"])
+    assert trajectory.extra.ended_by == "error"
+    assert "Loaded candidate changed" in trajectory.extra.error
+    assert "STOP NOT CONFIRMED: Failed to cancel policy trajectory" in trajectory.extra.error
+    assert app.stopped
+
+
+def test_pinned_rollout_preserves_both_start_and_stop_failure(tmp_path: Path) -> None:
+    candidate = "1" * 64
+
+    class PinnedPolicy(FakePolicy):
+        def _now(self, **overrides: Any) -> RolloutStatus:
+            return super()._now(candidate_sha256=candidate, **overrides)
+
+    policy, app = PinnedPolicy(start_fails=True, stop="cancel_failed"), FakeApp()
+    trajectory = _subject(policy, app, candidate_sha256=candidate).run(
+        "pick", ENV, tmp_path, timeout_s=5.0
+    )
+    assert trajectory.extra.ended_by == "error"
+    assert "RPC call timed out" in trajectory.extra.error
+    assert "STOP NOT CONFIRMED: Failed to cancel policy trajectory" in trajectory.extra.error
+    assert app.stopped

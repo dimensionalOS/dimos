@@ -1,4 +1,4 @@
-# Copyright 2025-2026 Dimensional Inc.
+# Copyright 2025-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -68,6 +68,7 @@ _EXCLUDED_MODULE_NAMES = {
     "DamiaoConnection",
     "FeetechConnection",
     "SimWorld",
+    "SimulationRollout",  # Abstract. Only the configured provider can run.
     "CollectionModule",  # Requires profile-owned ports; compose with collect(profile=...).
 }
 

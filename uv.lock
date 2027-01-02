@@ -3124,6 +3124,7 @@ name = "dimos-imitation"
 version = "0.1.0"
 source = { editable = "packages/dimos-imitation/python" }
 dependencies = [
+    { name = "dimos-contracts" },
     { name = "dimos-control" },
     { name = "dimos-core" },
     { name = "dimos-manipulation" },
@@ -3139,6 +3140,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-control", editable = "packages/dimos-control/python" },
     { name = "dimos-core", editable = "packages/dimos-core/python" },
     { name = "dimos-manipulation", editable = "packages/dimos-manipulation/python" },
