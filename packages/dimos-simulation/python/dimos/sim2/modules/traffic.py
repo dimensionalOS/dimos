@@ -100,6 +100,8 @@ class TrafficSimConfig(SimHardwareConfig):
     command_ttl_s: float = Field(default=0.5, gt=0)
     # How far (m) the runtime keeps agents from the centre of every other robot in the world.
     robot_radius_m: float = Field(default=0.6, gt=0)
+    # Walkers swing their limbs through their look's walk cycle, each limb a body of its own (eight a walker): the world then steps and publishes about seven times as many bodies, which kept an M20 sim with the default crowd from real time; off, a walker glides in its look's standing pose.
+    walk_limbs: bool = False
     # How the runtime's people and cars behave where the traffic map's flow says nothing (body sizes, avoiding, following, parking).
     tuning: TrafficTuning = TrafficTuning()
     # Its hundreds of links are nobody's frames: their poses are the world's, so none go on tf.
@@ -122,7 +124,7 @@ class TrafficSimConfig(SimHardwareConfig):
         for agent in runtime.traffic.agents:
             x, y, z = (float(v) for v in np.array([*agent.xy, agent.z]) - mount)
             bodies.append(AgentBody(agent.name, agent.kind, (x, y, z)))
-        looks, walks = _looks(runtime.traffic)
+        looks, walks = _looks(runtime.traffic, bool(values.get("walk_limbs")))
         text = agents_usd(bodies, settings.seed, looks, walks)
         return {**values, "usd": UsdModel.from_layer(text)}
 
@@ -229,13 +231,14 @@ def _spawns(scene: str, own: str) -> tuple[NDArray[np.float64], NDArray[np.float
     return np.array(rows).reshape(-1, CIRCLE_COLUMNS), mount
 
 
-def _looks(traffic: Traffic) -> tuple[dict[str, list[str]], dict[str, Walk]]:
-    """The scene's look paths per agent kind (traffic map look classes: vehicle -> car, pedestrian -> pedestrian) and the walk cycle of each look that has one."""
+def _looks(traffic: Traffic, walk_limbs: bool) -> tuple[dict[str, list[str]], dict[str, Walk]]:
+    """The scene's look paths per agent kind (traffic map look classes: vehicle -> car, pedestrian -> pedestrian) and, with ``walk_limbs``, the walk cycle of each look that has one."""
     kinds = {"vehicle": "car", "pedestrian": "pedestrian"}
     looks: dict[str, list[str]] = {}
     for look in traffic.map.looks:
         looks.setdefault(kinds.get(look.kind, look.kind), []).append(look.path)
-    return looks, {look.path: look.walk for look in traffic.map.looks if look.walk is not None}
+    walks = {look.path: look.walk for look in traffic.map.looks if look.walk is not None}
+    return looks, walks if walk_limbs else {}
 
 
 class TrafficSim(SimHardwareModule):
@@ -337,7 +340,7 @@ class _Mover:
         self.traffic = owner._placed.traffic
         self.period = 1.0 / config.rate_hz
         # walkers whose look has a walk cycle: their limbs swing through it at a phase their speed advances
-        looks, walks = _looks(self.traffic)
+        looks, walks = _looks(self.traffic, config.walk_limbs)
         self.walking = {
             a.name: walks[look]
             for a, (look, _) in zip(
