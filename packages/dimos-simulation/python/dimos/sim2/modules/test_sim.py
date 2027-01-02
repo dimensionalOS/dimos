@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -954,3 +954,43 @@ def test_the_world_usd_is_served_while_physics_is_still_compiling(mujoco_usd, wo
         compiled.set()
         starting.join()
         module.stop()
+
+
+def test_the_world_neither_steps_nor_publishes_until_every_sensor_has_loaded_it(world, mocker):
+    mocker.patch.object(Module, "start")
+    module = SimModule(backend=MujocoBackend, deployed_modules=("scene", "camera", "agent"))
+    for stream in ("actions", "observations", "changes", "epoch"):
+        mocker.patch.object(module, stream)
+    published = threading.Event()
+    module.observations.publish.side_effect = lambda _: published.set()
+    watchers: list = []
+    mocker.patch.object(module, "watch_modules", side_effect=watchers.append)
+    mocker.patch("dimos.sim2.modules.sim.compose_scene", return_value=world)
+
+    def event(kind: str, name: str, rpcs: tuple[str, ...] = ()) -> ModuleEvent:
+        return ModuleEvent(event=kind, name=name, rpc_name=name, timestamp=0, rpcs=rpcs)
+
+    composing = threading.Thread(
+        target=lambda: [
+            watchers[0](event("module_started", name, rpcs))
+            for name, rpcs in [("scene", ()), ("camera", ("has_loaded_world",)), ("agent", ())]
+        ]
+    )
+    try:
+        module.start()
+        composing.start()
+        # Built, and its world served to the camera, but the camera has not loaded it yet.
+        module._ready.result()
+        assert module.get_world_usd() == world.usd
+        stepped_before = module.status()["sim_time_ns"]
+        module.observations.publish.assert_not_called()
+        module.epoch.publish.assert_not_called()
+
+        # A module that is no sensor (the agent) never holds the world back.
+        watchers[1](event("module_ready", "camera", ("has_loaded_world",)))
+        published.wait()
+        module.epoch.publish.assert_called_once()
+    finally:
+        module.stop()
+        composing.join()
+    assert stepped_before == 0
