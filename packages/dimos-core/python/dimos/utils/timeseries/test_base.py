@@ -214,6 +214,28 @@ class TestTimeSeriesStore:
         items = list(store.iterate(from_timestamp=12.0))
         assert items == [SampleData("c", 12.0), SampleData("d", 13.0)]
 
+    def test_adjacent_clips_share_the_same_boundary(self, store_factory, store_name):
+        from math import nextafter
+
+        store = store_factory()
+        before = SampleData("before", nextafter(1.2, 0.0))
+        edge = SampleData("edge", 1.2)
+        store.save(SampleData("start", 1.0), before, edge)
+
+        assert list(store.iterate_items(seek=0.1, duration=0.1)) == [(before.ts, before)]
+        assert list(store.iterate_items(seek=0.2)) == [(edge.ts, edge)]
+
+    def test_loop_stops_after_an_empty_pass(self, store_factory, store_name, mocker):
+        store = store_factory()
+        frame = SampleData("only", 1.0)
+        store.save(frame)
+        rows = store.iterate_items(loop=True)
+        assert next(rows) == next(rows) == (1.0, frame)
+
+        # The next pass is empty. Fail immediately if the reader spins.
+        mocker.patch.object(store, "_iter_items", side_effect=[iter(()), AssertionError("retried")])
+        assert next(rows, None) is None
+
     def test_variadic_save(self, store_factory, store_name):
         store = store_factory()
 

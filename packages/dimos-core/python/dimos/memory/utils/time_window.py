@@ -53,8 +53,25 @@ class RecordingWindow:
         first_ts = recording_start(store)
         if first_ts is None:
             return cls()
-        start = first_ts + seek
-        return cls(start, inf if duration is None else start + duration)
+        return cls.from_start(first_ts, seek, duration)
+
+    @classmethod
+    def from_start(
+        cls,
+        first: float,
+        seek: float | None,
+        duration: float | None,
+        from_timestamp: float | None = None,
+    ) -> RecordingWindow:
+        """An absolute start overrides a seek relative to the first timestamp."""
+        if from_timestamp is not None:
+            return cls(from_timestamp, inf if duration is None else from_timestamp + duration)
+        if seek is None and duration is None:
+            return cls()
+        seek = seek or 0.0
+        # Match the next clip's start exactly, even when (first + seek) + duration rounds up.
+        end = inf if duration is None else first + (seek + duration)
+        return cls(first + seek, end)
 
     def apply(self, stream: Stream[T]) -> Stream[T]:
         if self == RecordingWindow():

@@ -22,6 +22,8 @@ from typing import TYPE_CHECKING, Generic, TypeVar
 import reactivex as rx
 from reactivex import operators as ops
 
+from dimos.memory.utils.time_window import RecordingWindow
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
@@ -225,24 +227,19 @@ class TimeSeriesStore(Generic[T], ABC):
     ) -> Iterator[tuple[float, T]]:
         """Iterate over (timestamp, data) tuples with optional seek/duration."""
         first = self.first_timestamp()
-        if first is None:
+        if first is None or duration == 0:
             return
 
-        if from_timestamp is not None:
-            start = from_timestamp
-        elif seek is not None:
-            start = first + seek
-        else:
-            start = None
-
-        end = None
-        if duration is not None:
-            start_ts = start if start is not None else first
-            end = start_ts + duration
+        window = RecordingWindow.from_start(first, seek, duration, from_timestamp)
+        start = window.start if seek is not None or from_timestamp is not None else None
+        end = window.end if duration is not None else None
 
         while True:
-            yield from self._iter_items(start=start, end=end)
-            if not loop:
+            emitted = False
+            for item in self._iter_items(start=start, end=end):
+                emitted = True
+                yield item
+            if not loop or not emitted:
                 break
 
     def iterate(

@@ -14,6 +14,8 @@
 
 from __future__ import annotations
 
+from math import nextafter
+
 import pytest
 
 from dimos.memory.store.base import Store
@@ -48,6 +50,19 @@ def test_window_is_measured_from_the_recording_start(
 
     assert [obs.ts for obs in window.apply(early)] == expected_early
     assert [obs.ts for obs in window.apply(late)] == expected_late
+
+
+def test_adjacent_windows_share_the_same_boundary(session: Store) -> None:
+    stream = session.stream("odom", str)
+    before = nextafter(1.2, 0.0)
+    for ts in (1.0, before, 1.2):
+        stream.append("frame", ts=ts)
+
+    # (1.0 + 0.1) + 0.1 rounds past 1.2, the start of the next clip.
+    left = RecordingWindow.from_store(session, 0.1, 0.1)
+    right = RecordingWindow.from_store(session, 0.2, None)
+    assert [obs.ts for obs in left.apply(stream)] == [before]
+    assert [obs.ts for obs in right.apply(stream)] == [1.2]
 
 
 def test_no_seek_or_duration_leaves_the_stream_untouched(session: Store) -> None:

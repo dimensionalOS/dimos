@@ -89,6 +89,10 @@ def dataset_path(name: str, *, explicit: bool = True) -> str:
         return ""
 
 
+def _all_at(stream: Stream[Any], ts: float) -> bool:
+    return stream.time_range(ts, ts).count() == stream.count()
+
+
 def _wire_type(t: type) -> type:
     """The class that owns *t*'s ``msg_name``: the type a port must declare so a consumer
     of the base message shares its topic (unitree ``Odometry`` -> ``PoseStamped``)."""
@@ -189,7 +193,18 @@ class ReplayModule(Module):
         # constant stamped at import, often long before the run) is republished at
         # 1 Hz instead of replayed, and does not start the timeline: otherwise the
         # replay would spend that lead time emitting nothing.
-        static = {n for n, (first, last) in bounds.items() if first == last and rows[n].count() > 1}
+        # A one-shot clip can isolate tied frames from a moving stream. Play them all.
+        static = {
+            n
+            for n, (first, last) in bounds.items()
+            if first == last
+            and rows[n].count() > 1
+            and (
+                self.config.loop
+                or window == RecordingWindow()
+                or _all_at(store.stream(sources[n]), first)
+            )
+        }
         self._static = [(self.outputs[n], rows[n].first().data) for n in static]
         self._rows = {n: r for n, r in rows.items() if n not in static}
         timed = [bounds[n] for n in self._rows if n in bounds]
