@@ -29,9 +29,11 @@ dependencies = [
     "dimos-mapping==0.1.0",
     "cbor2",
     "eclipse-zenoh", # habitat/server.py, which Habitat's own Python runs
+    "matplotlib", # the traffic map's top-down check image (sim2/traffic/plot.py)
     "mjcf-to-urdf>=0.1.1", # robot/assets/mjcf.py
     "mujoco>=3.3.4; sys_platform != 'darwin' or platform_machine != 'x86_64'",
     "mujoco>=3.3.4,<4; sys_platform == 'darwin' and platform_machine == 'x86_64'", # MuJoCo 4 has no Intel Mac wheels
+    "numba>=0.60.0", # the traffic runtime's velocity scoring (sim2/traffic/agents.py). 0.60 is the first version supporting Python 3.12
     "numpy",
     "Pillow",
     "pydantic",
