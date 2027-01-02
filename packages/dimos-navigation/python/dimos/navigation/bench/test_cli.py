@@ -45,7 +45,8 @@ def test_a_command_without_the_simulation(command: str, tmp_path: Path, uninstal
 def test_the_episode_driver_without_the_simulation(
     monkeypatch: pytest.MonkeyPatch, uninstall
 ) -> None:
-    uninstall("dimos-simulation", "dimos.simulation.scenes.mjcf", "mujoco")
+    """driver.py's only eager simulation import is SimWorldSpec; ground_truth (mujoco) loads lazily, once an episode runs."""
+    uninstall("dimos-simulation", "dimos.simulation.sim_world.world_spec")
     for name in ("driver", "ground_truth"):
         monkeypatch.delitem(sys.modules, f"dimos.navigation.bench.{name}", raising=False)
 

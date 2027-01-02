@@ -40,9 +40,6 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Path import Path as PathMsg
 from dimos.msgs.std_msgs.Bool import Bool
 from dimos.msgs.std_msgs.String import String
-from dimos.navigation.bench.ground_truth import Envelope, GroundTruth
-from dimos.navigation.bench.scorer import GOAL_ECHO_M, Commands, Poses, no_progress, stalled
-from dimos.navigation.bench.suite import Manifest
 from dimos.simulation.sim_world.world_spec import SimWorldSpec
 from dimos.utils.logging_config import setup_logger
 
@@ -89,6 +86,8 @@ class EpisodeDriver(Module):
     @rpc
     def start(self) -> None:
         super().start()
+        from dimos.navigation.bench.suite import Manifest
+
         manifest = Manifest.load(self.config.manifest)
         self._rules = manifest.rules
         self._case = manifest.case(self.config.case_id)
@@ -122,6 +121,8 @@ class EpisodeDriver(Module):
             self._recent.popleft()
 
     def _on_goal(self, msg: PoseStamped) -> None:
+        from dimos.navigation.bench.scorer import GOAL_ECHO_M
+
         if np.linalg.norm(np.subtract((msg.x, msg.y, msg.z), self._case.goal)) <= GOAL_ECHO_M:
             self._echo = self._echo if self._echo is not None else msg.ts
 
@@ -144,6 +145,8 @@ class EpisodeDriver(Module):
             self._write({"reason": "driver_error"})
 
     def _episode(self) -> dict[str, object]:
+        from dimos.navigation.bench.ground_truth import Envelope, GroundTruth
+
         case, rules = self._case, self._rules
         self._world.load_scene(case.family, case.seed, case.params)
         shape = self._world.shape()
@@ -212,6 +215,8 @@ class EpisodeDriver(Module):
 
     def _stuck_or_stalled(self, t0: float, now: float) -> str | None:
         """The scorer's stuck, dithering and stalled rules over the windows the callbacks keep."""
+        from dimos.navigation.bench.scorer import Commands, Poses, no_progress, stalled
+
         recent, commands = list(self._recent), list(self._commands)
         poses = Poses(
             np.array([t for t, _, _ in recent]),

@@ -35,6 +35,7 @@ from pydantic import Field
 import reactivex as rx
 from reactivex import Observable, Subject, operators as ops
 
+from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import IO, In, Out
@@ -188,32 +189,63 @@ class PremapModule(Module):
         self._refusals = 0
         # Stamp of the cloud the last accepted fix came from
         self._fix_ts: float | None = None
+        # Set once the premap (and named locations) have finished loading, successfully or not
+        self._premap_ready = threading.Event()
+        self._premap_error: Exception | None = None
+        self._premap_thread: threading.Thread | None = None
 
     @rpc
     def start(self) -> None:
         super().start()
-        if self.config.map_file:
-            self._resolve_map(self.config.map_file)
         self._start_tf()
-        self.open_locations()
-        # Clients connected before start() would otherwise never hear the list
-        self.named_locations.publish(self.locations_snapshot())
         if not self.config.map_file:
+            self.open_locations()
+            # Clients connected before start() would otherwise never hear the list
+            self.named_locations.publish(self.locations_snapshot())
             if self.config.new_map:
                 logger.info("Relocalization: new map, this run's world frame is the map frame")
                 self.submit(self._identity(), "new map")
             else:
                 logger.info("Relocalization module disabled (no map_file configured)")
+            self._premap_ready.set()
             return
-        self._load_premap(self.config.map_file)
-        logger.info(f"Relocalization module started: map_file={self.config.map_file!r}")
         if self.config.live_cloud != "none":
             self._start_matching()
+        self._premap_thread = threading.Thread(
+            target=self._load_map, args=(self.config.map_file,), daemon=True
+        )
+        self._premap_thread.start()
 
-    def _start_matching(self) -> None:
+    @rpc
+    def stop(self) -> None:
+        if self._premap_thread is not None:
+            self._premap_thread.join(timeout=DEFAULT_THREAD_JOIN_TIMEOUT)
+        super().stop()
+
+    def _load_map(self, map_file: str) -> None:
+        """Resolves the map, named locations and the premap cloud off the start() path; requests wait on ``_premap_ready``."""
+        try:
+            self._resolve_map(map_file)
+            self.open_locations()
+            # Clients connected before this would otherwise never hear the list
+            self.named_locations.publish(self.locations_snapshot())
+            self._load_premap(map_file)
+            logger.info(f"Relocalization module started: map_file={map_file!r}")
+            if self.config.live_cloud != "none":
+                self._build_relocalizer()
+        except Exception as e:
+            logger.exception("Relocalization: failed to load the premap")
+            self._premap_error = e
+        finally:
+            self._premap_ready.set()
+
+    def _build_relocalizer(self) -> None:
         assert self.premap is not None
         # Premap preprocessing is the dominant cost, paid once here.
         self._relocalizer = CloudRelocalizer(self.premap.pointcloud, self.config.relocalize)
+
+    def _start_matching(self) -> None:
+        """Wires the live-cloud subscription; ``_relocalize`` waits for the premap to load."""
         interval = self.config.match_interval_s
         throttle = [ops.throttle_first(interval)] if interval > 0 else []
         self.register_disposable(
@@ -363,6 +395,10 @@ class PremapModule(Module):
         return not matches_live_map or len(msg) >= self.config.min_local_points
 
     def _relocalize(self, msg: PointCloud2) -> None:
+        self._premap_ready.wait()
+        if self._premap_error is not None:
+            logger.error(f"relocalize skipped: premap failed to load: {self._premap_error}")
+            return
         assert self._relocalizer is not None
         t0 = time.monotonic()
         # The cloud is in the frame its mapper works in: world, or the map frame the fixes move
@@ -589,6 +625,11 @@ class PremapModule(Module):
     @rpc
     def location(self, name: str) -> PoseStamped:
         """The named location's pose in the map frame. Raises LookupError for an unknown name."""
+        self._premap_ready.wait()
+        if self._premap_error is not None:
+            raise RuntimeError(
+                f"premap failed to load: {self._premap_error}"
+            ) from self._premap_error
         with self._lock:
             pose = self._locations.get(name)
             if pose is None:

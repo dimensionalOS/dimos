@@ -73,6 +73,7 @@ def begin(module: PremapModule) -> None:
     module.named_locations.publish(module.locations_snapshot())
     if module.config.new_map:
         module.submit(module._identity(), "new map")
+    module._premap_ready.set()  # the real start() does this once its background load finishes
 
 
 def at(x: float, y: float, frame_id: str, yaw: float = 0.0) -> PoseStamped:
