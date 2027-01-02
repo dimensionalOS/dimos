@@ -74,6 +74,7 @@ onnx = [
 [dependency-groups]
 tests = [
     "dimos-unitree[onnx]==0.1.0",
+    "dimos-core[usd]==0.1.0",  # Dex1 hardware geometry and joint transforms
 ]
 
 [project.urls]
@@ -89,6 +90,7 @@ include = [
     "dimos/**/*.py",
     "dimos/**/blueprints/**/*.toml",
     "dimos/**/*.urdf",
+    "dimos/hardware/end_effectors/unitree/dex1/assets/*",
     "dimos/**/*.xml",
     "dimos/**/*.yaml",
 ]

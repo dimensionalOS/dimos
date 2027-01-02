@@ -1,0 +1,137 @@
+#usda 1.0
+(
+    defaultPrim = "dex1"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "dex1"
+{
+    def Xform "base" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+    )
+    {
+        point3f physics:centerOfMass = (0.043853, -0.0001306, 0.000014003)
+        float3 physics:diagonalInertia = (0.00003936393, 0.00005860844, 0.00007484363)
+        float physics:mass = 0.19138
+        quatf physics:principalAxes = (0.7071781, 0.0028806534, -0.70701706, 0.0041986746)
+
+        def Mesh "visual" (
+            assetInfo = {
+                string version = "sha256:5b1957bf3923a21a755a4a19826ce55453a2c9e48f8f905da84eccc188c98041"
+            }
+            prepend references = @base_visual.usdc@
+        )
+        {
+        }
+
+        def Mesh "collision" (
+            prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+            assetInfo = {
+                string version = "sha256:5b1957bf3923a21a755a4a19826ce55453a2c9e48f8f905da84eccc188c98041"
+            }
+            prepend references = @base_collision.usdc@
+        )
+        {
+            uniform token physics:approximation = "convexHull"
+            uniform token purpose = "guide"
+        }
+
+        def Xform "finger_1" (
+            prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+        )
+        {
+            point3f physics:centerOfMass = (0.073453, -0.011173, 0.0086355)
+            float3 physics:diagonalInertia = (0.000014524419, 0.000025569347, 0.000036051235)
+            float physics:mass = 0.086783
+            quatf physics:principalAxes = (0.6899739, -0.02252561, -0.019966533, 0.72320807)
+
+            def Mesh "visual" (
+                assetInfo = {
+                    string version = "sha256:6a122aa0e25e938dc6f6e9cba8793499284cc58039d52c575614194d2158a411"
+                }
+                prepend references = @finger_1_visual.usdc@
+            )
+            {
+            }
+
+            def Mesh "collision" (
+                prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+                assetInfo = {
+                    string version = "sha256:88c9b5494d68fb65c708bbef33bd04200baca71c65d0178224cdd05e50f9a3c5"
+                }
+                prepend references = @finger_1_collision.usdc@
+            )
+            {
+                uniform token physics:approximation = "convexHull"
+                uniform token purpose = "guide"
+            }
+        }
+
+        def Xform "finger_2" (
+            prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+        )
+        {
+            point3f physics:centerOfMass = (0.073453, 0.011173, -0.0086355)
+            float3 physics:diagonalInertia = (0.000014524419, 0.000025569347, 0.000036051235)
+            float physics:mass = 0.086783
+            quatf physics:principalAxes = (0.72320807, 0.019966533, 0.02252561, 0.6899739)
+
+            def Mesh "visual" (
+                assetInfo = {
+                    string version = "sha256:f63745275bd759bc90dce42b10a84e45918173798d135c6cd11b17fded9df71e"
+                }
+                prepend references = @finger_2_visual.usdc@
+            )
+            {
+            }
+
+            def Mesh "collision" (
+                prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+                assetInfo = {
+                    string version = "sha256:ef90b314425996ee5789b7c753ed007fb784cfe63326db27bbd0f525d0cb9d82"
+                }
+                prepend references = @finger_2_collision.usdc@
+            )
+            {
+                uniform token physics:approximation = "convexHull"
+                uniform token purpose = "guide"
+            }
+        }
+    }
+
+    def PhysicsPrismaticJoint "finger_1_joint" (
+        prepend apiSchemas = ["PhysicsDriveAPI:linear"]
+    )
+    {
+        float drive:linear:physics:damping = 10
+        float drive:linear:physics:maxForce = 20
+        float drive:linear:physics:stiffness = 1000
+        uniform token drive:linear:physics:type = "force"
+        uniform token physics:axis = "Y"
+        rel physics:body0 = </dex1/base>
+        rel physics:body1 = </dex1/base/finger_1>
+        quatf physics:localRot0 = (0, 0, 0, 1)
+        quatf physics:localRot1 = (0, 0, 0, 1)
+        float physics:lowerLimit = -0.02
+        float physics:upperLimit = 0.0245
+    }
+
+    def PhysicsPrismaticJoint "finger_2_joint" (
+        prepend apiSchemas = ["MjcEqualityJointAPI", "PhysicsDriveAPI:linear"]
+    )
+    {
+        float drive:linear:physics:damping = 10
+        float drive:linear:physics:maxForce = 20
+        float drive:linear:physics:stiffness = 1000
+        uniform token drive:linear:physics:type = "force"
+        custom float newton:mimicCoef0 = 0
+        custom float newton:mimicCoef1 = 1
+        custom rel newton:mimicJoint = </dex1/finger_1_joint>
+        uniform token physics:axis = "Y"
+        rel physics:body0 = </dex1/base>
+        rel physics:body1 = </dex1/base/finger_2>
+        float physics:lowerLimit = -0.02
+        float physics:upperLimit = 0.0245
+    }
+}

@@ -2729,10 +2729,6 @@ requires-dist = [
     { name = "dimos-web", editable = "packages/dimos-web/python" },
     { name = "fastapi", specifier = ">=0.115.6" },
     { name = "faster-whisper", marker = "extra == 'whisper'", specifier = ">=1.0.0" },
-    { name = "torch", marker = "platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'graph'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'graph') or (sys_platform == 'win32' and extra == 'graph')", index = "https://download.pytorch.org/whl/cu128" },
-    { name = "torch", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux' and extra == 'graph') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'graph')" },
-    { name = "transformers", marker = "extra == 'graph'" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "langchain", specifier = ">=1.2.11,<2" },
     { name = "langchain-core" },
@@ -2755,6 +2751,10 @@ requires-dist = [
     { name = "terminaltexteffects", specifier = "==0.12.2" },
     { name = "textual" },
     { name = "textual-serve", specifier = ">=1.1.1,<2" },
+    { name = "torch", marker = "platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'graph'", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torch", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'graph') or (sys_platform == 'win32' and extra == 'graph')", index = "https://download.pytorch.org/whl/cu128" },
+    { name = "torch", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux' and extra == 'graph') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'graph')" },
+    { name = "transformers", marker = "extra == 'graph'" },
     { name = "typer" },
     { name = "typing-extensions" },
     { name = "uvicorn" },
@@ -3710,6 +3710,7 @@ onnx = [
 
 [package.dev-dependencies]
 tests = [
+    { name = "dimos-core", extra = ["usd"] },
     { name = "dimos-unitree", extra = ["onnx"] },
 ]
 
@@ -3747,7 +3748,10 @@ requires-dist = [
 provides-extras = ["dds", "onnx"]
 
 [package.metadata.requires-dev]
-tests = [{ name = "dimos-unitree", extras = ["onnx"], editable = "packages/dimos-unitree/python" }]
+tests = [
+    { name = "dimos-core", extras = ["usd"], editable = "packages/dimos-core/python" },
+    { name = "dimos-unitree", extras = ["onnx"], editable = "packages/dimos-unitree/python" },
+]
 
 [[package]]
 name = "dimos-viewer"
@@ -14719,7 +14723,7 @@ test-tools = [
     { name = "traitlets" },
 ]
 tests = [
-    { name = "app", extra = ["cpu"] },
+    { name = "app", extra = ["cpu", "scene"] },
     { name = "app", extra = ["dds"], marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
     { name = "build" },
     { name = "click" },
@@ -14760,7 +14764,7 @@ tests = [
     { name = "watchdog" },
 ]
 tests-self-hosted = [
-    { name = "app", extra = ["cpu", "yolo"] },
+    { name = "app", extra = ["cpu", "scene", "yolo"] },
     { name = "app", extra = ["dds"], marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
     { name = "build" },
     { name = "click" },
@@ -14905,6 +14909,7 @@ tests = [
     { name = "app", editable = "packages/app/python" },
     { name = "app", extras = ["cpu"], editable = "packages/app/python" },
     { name = "app", extras = ["dds"], marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", editable = "packages/app/python" },
+    { name = "app", extras = ["scene"], editable = "packages/app/python" },
     { name = "build", specifier = ">=1.2.2" },
     { name = "click", specifier = ">=8.3" },
     { name = "coverage", specifier = ">=7.0" },
@@ -14947,6 +14952,7 @@ tests-self-hosted = [
     { name = "app", editable = "packages/app/python" },
     { name = "app", extras = ["cpu"], editable = "packages/app/python" },
     { name = "app", extras = ["dds"], marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", editable = "packages/app/python" },
+    { name = "app", extras = ["scene"], editable = "packages/app/python" },
     { name = "app", extras = ["yolo"], editable = "packages/app/python" },
     { name = "build", specifier = ">=1.2.2" },
     { name = "click", specifier = ">=8.3" },

@@ -112,7 +112,7 @@ class ConnectionModule(Module, ABC):
                 )))
 
     Readings are the module's own: publish them from wherever the SDK
-    delivers them, stamped with ``frame``. Once a command is accepted, if no
+    delivers them, stamped with ``reading_frame``. Once a command is accepted, if no
     other is within ``deadman_timeout_s``, ``halt`` is called once. To close
     the hardware, override ``stop`` and close it after ``super().stop()``.
     """
@@ -262,7 +262,7 @@ class ConnectionModule(Module, ABC):
             seq = self._command_seq
         self._on_loop(lambda: self._arm_deadman(seq))
 
-    def frame(self, name: str) -> str:
+    def reading_frame(self, name: str) -> str:
         """The frame to stamp a reading with: ``name`` behind ``frame_id_prefix``,
         e.g. "go2b/odom", or just "odom" without one."""
         return f"{self.frame_id_prefix}/{name}" if self.frame_id_prefix else name
