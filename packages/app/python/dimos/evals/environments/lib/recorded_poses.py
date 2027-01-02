@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 import math
 from typing import TYPE_CHECKING, Any
 
@@ -25,6 +26,10 @@ if TYPE_CHECKING:
     from dimos.msgs.geometry_msgs.Quaternion import Quaternion
     from dimos.msgs.geometry_msgs.Transform import Transform
     from dimos.msgs.geometry_msgs.Vector3 import Vector3
+
+
+# Whether the grader found each requested body. A shared recording can grow after grading.
+bodies_asked_for: ContextVar[dict[str, bool]] = ContextVar("bodies_asked_for")
 
 
 def is_finite_pose(position: Vector3, rotation: Quaternion) -> bool:
@@ -55,6 +60,9 @@ def first_body_transform(recording: Store, body: str) -> Transform:
 
 def body_transforms(recording: Store, *bodies: str, newest: bool = True) -> tuple[Transform, ...]:
     """Return the requested transforms in order from one complete, finite observation."""
+    asked = bodies_asked_for.get({})
+    for body in bodies:
+        asked.setdefault(body, False)
     if "body_poses" not in recording.streams:
         raise LookupError("No body_poses recorded")
     # In the order they were saved. If the clock is set back during a run, the timestamps are not.
@@ -64,6 +72,7 @@ def body_transforms(recording: Store, *bodies: str, newest: bool = True) -> tupl
             name = transform.child_frame_id
             if name not in bodies or not is_finite_pose(transform.translation, transform.rotation):
                 continue
+            asked[name] = True
             frame.setdefault(name, transform)
             if all(body in frame for body in bodies):
                 return tuple(frame[body] for body in bodies)
