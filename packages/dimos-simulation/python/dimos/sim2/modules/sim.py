@@ -142,6 +142,9 @@ class SimModule(Module):
         self._composed: Future[None] = Future()
         # Set once every sensor has loaded the world: until then physics is built but neither steps nor publishes.
         self._released = threading.Event()
+        if not self.config.deployed_modules:
+            # Outside a blueprint no sensor can hold it back.
+            self._released.set()
         self._first_sample = threading.Event()
         self._physics: threading.Thread | None = None
         self._waker: Waker | None = None
