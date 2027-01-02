@@ -22,22 +22,51 @@ from dimos.e2e_tests.dimos_cli_call import DimosCliCall
 from dimos.evals.environments.hardware import HardwareEnvironment
 from dimos.evals.environments.live import LiveEnvironment
 from dimos.evals.scorers import human
+from dimos.evals.types import OperatorAnswer
 
 
-def environment(**kwargs):
-    return HardwareEnvironment(blueprint=["xarm-grasp"], task="pick the cup", **kwargs)
+def environment(*, task="pick the cup", **kwargs):
+    return HardwareEnvironment(blueprint=["xarm-grasp"], task=task, **kwargs)
 
 
-def test_robot_does_not_start_until_the_operator_confirms(mocker):
-    prompts = []
-    mocker.patch("builtins.input", side_effect=lambda text: prompts.append(text) or "n")
-    launch = mocker.patch.object(LiveEnvironment, "start")
+@pytest.fixture
+def launch(mocker):
+    return mocker.patch.object(LiveEnvironment, "start")
 
-    with pytest.raises(RuntimeError, match="did not confirm"):
-        environment().start(())
 
-    assert "pick the cup" in prompts[0]
+@pytest.mark.parametrize("typed", [["n"], ["y", "yes", " N "]])
+def test_n_skips_the_task_without_starting_the_robot(mocker, launch, typed):
+    read = mocker.patch("builtins.input", side_effect=typed)
+
+    with pytest.raises(RuntimeError, match="^operator did not confirm the robot is ready$"):
+        environment(task="place the cup").start(())
+
+    assert read.call_count == len(typed)
+    assert all("place the cup" in call.args[0] for call in read.call_args_list)
     launch.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "typed",
+    [
+        ["start"],
+        [" StArT "],
+        ["y", "start"],
+        ["yes", "yes please", "y n", "not ready", "not yes", "start"],
+        ["", "a", "h", "u", "star", "restart", "start!", "start"],
+    ],
+)
+def test_start_launches_the_robot_once(mocker, launch, typed):
+    read = mocker.patch("builtins.input", side_effect=typed)
+
+    assert environment().start(("arm",), requires_mcp=True) is launch.return_value
+    launch.assert_called_once_with(("arm",), requires_mcp=True)
+    assert read.call_count == len(typed)
+    for call in read.call_args_list:
+        prompt = call.args[0]
+        assert "pick the cup" in prompt
+        assert "Is the scene reset and the robot ready, with the area clear?" in prompt
+        assert prompt.endswith("Type start to begin, or n to skip: ")
 
 
 def test_stop_halts_the_robot_before_releasing_it(mocker):
@@ -182,10 +211,20 @@ def test_dimos_is_stopped_like_dimos_stop_then_killed_if_it_hangs(mocker, stops_
     proc.stop.assert_called_once()
 
 
-@pytest.mark.parametrize(("answer", "score"), [("y", 1.0), ("n", 0.0), ("", 0.0)])
-def test_human_grade_is_the_operators_verdict(mocker, answer, score):
-    mocker.patch("builtins.input", return_value=answer)
+@pytest.mark.parametrize(
+    ("typed", "answer"),
+    [
+        (["a"], OperatorAnswer.WITHOUT_HELP),
+        ([" H "], OperatorAnswer.WITH_HELP),
+        (["", "y", "n"], OperatorAnswer.NO),  # it asks until it gets one of the four
+        (["u"], OperatorAnswer.UNKNOWN),
+    ],
+)
+def test_human_grade_is_what_the_operator_saw(mocker, typed, answer):
+    read = mocker.patch("builtins.input", side_effect=typed)
     outcome = MagicMock()
     outcome.trajectory.final_answer = "Holding the cup."
 
-    assert human("pick the cup")(outcome) == score
+    assert human("pick the cup")(outcome) == answer
+    assert read.call_count == len(typed)
+    assert all("pick the cup" in call.args[0] for call in read.call_args_list)

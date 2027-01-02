@@ -40,6 +40,7 @@ from dimos.evals.constants import DENIED
 from dimos.evals.types import (
     EvalCase,
     EvalResult,
+    OperatorAnswer,
     Outcome,
     Suite,
     Trajectory,
@@ -62,6 +63,8 @@ class RunSummary:
     mean_score: float
     pass_rate: float
     errors: int
+    helped: int  # done, but the operator had to help
+    unknown: int  # the operator couldn't tell, also counted in errors
     duration_s: float
     cost_usd: float | None
 
@@ -80,6 +83,8 @@ def summarize(results: Sequence[EvalResult]) -> RunSummary:
         mean_score=sum(r.score for r in judged) / k if k else 0.0,
         pass_rate=sum(r.passed for r in judged) / k if k else 0.0,
         errors=n - k,
+        helped=sum(result.operator_answer == OperatorAnswer.WITH_HELP for result in results),
+        unknown=sum(result.operator_answer == OperatorAnswer.UNKNOWN for result in results),
         duration_s=sum(r.duration_s for r in results),
         cost_usd=total_cost(r.cost_usd for r in results),
     )
@@ -213,10 +218,23 @@ class EvalRunner(Configurable):
                     agent_duration_s=agent_duration_s,
                     error=f"missing artifacts: {missing}",
                 )
-            score = case.grade(Outcome(trajectory=trajectory, artifacts=env.artifacts))
-            return self._result(
-                case, t0, trajectory, agent_duration_s=agent_duration_s, score=score
+            grade = case.grade(Outcome(trajectory=trajectory, artifacts=env.artifacts))
+            if not isinstance(grade, OperatorAnswer):
+                return self._result(
+                    case, t0, trajectory, agent_duration_s=agent_duration_s, score=grade
+                )
+            unknown = grade == OperatorAnswer.UNKNOWN
+            result = self._result(
+                case,
+                t0,
+                trajectory,
+                agent_duration_s=agent_duration_s,
+                score=float(grade == OperatorAnswer.WITHOUT_HELP),
+                error="not measured: the operator couldn't tell" if unknown else "",
             )
+            # The answer alone decides, whatever the threshold of the case.
+            passed = grade == OperatorAnswer.WITHOUT_HELP
+            return replace(result, passed=passed, operator_answer=grade)
         except Exception as e:
             return self._result(
                 case, t0, trajectory, agent_duration_s=agent_duration_s, error=repr(e)

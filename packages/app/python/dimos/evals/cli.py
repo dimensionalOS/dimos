@@ -139,6 +139,7 @@ def run(
         return
 
     from dimos.evals.runner import EvalRunner, summarize
+    from dimos.evals.types import OperatorAnswer
 
     cases = importlib.import_module(suite).SUITE
     kwargs = agent_kwargs(set_)
@@ -162,16 +163,23 @@ def run(
         provenance=run_provenance({"kind": "suite_module", "value": suite}, agent, kwargs),
     )
 
-    for r in results:
-        status = "ERROR" if r.error else ("PASS" if r.passed else "fail")
-        detail = r.error or (f"score={r.score:.2f} steps={r.steps} answer={r.final_answer[:60]!r}")
-        typer.echo(f"{status:5} {r.case_id:30} {detail} ({r.duration_s:.1f}s)")
-    s = summarize(results)
+    for result in results:
+        status = "ERROR" if result.error else ("PASS" if result.passed else "fail")
+        if result.operator_answer == OperatorAnswer.WITH_HELP:
+            status = "HELPED"
+        detail = result.error or (
+            f"score={result.score:.2f} steps={result.steps} answer={result.final_answer[:60]!r}"
+        )
+        typer.echo(f"{status:6} {result.case_id:30} {detail} ({result.duration_s:.1f}s)")
+    summary = summarize(results)
+    operator = ""
+    if summary.helped or summary.unknown:
+        operator = f"| helped {summary.helped} | couldn't tell {summary.unknown} "
     typer.echo(
-        f"\n{s.n} cases | mean {s.mean_score:.2f} | pass {s.pass_rate:.0%} "
-        f"| errors {s.errors} | {s.duration_s:.0f}s | {runner.run_dir}"
+        f"\n{summary.n} cases | mean {summary.mean_score:.2f} | pass {summary.pass_rate:.0%} {operator}"
+        f"| errors {summary.errors} | {summary.duration_s:.0f}s | {runner.run_dir}"
     )
-    if s.errors or not s.n:
+    if summary.errors or not summary.n:
         raise typer.Exit(1)
 
 
