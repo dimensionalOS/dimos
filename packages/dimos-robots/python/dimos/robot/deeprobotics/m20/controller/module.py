@@ -24,8 +24,8 @@ calibration match the vendor URDF/MJCF (``fl_hipx_joint`` ...).
   without holding or moving anything. ``policy=True`` runs rl_deploy's state machine and ONNX runners
   (``rust/m20_controller.toml``) on the bus, driven by ``cmd_vel`` (m/s, rad/s), ``motion_cmd`` (passive, stand,
   rl_control, lie_down, joint_damping) and ``gait_cmd`` (vendor gait code), on the body IMU from ``imu``. Gains reach
-  the motors only with ``allow_gains=True``; off (the default) every command that holds a joint goes out as the
-  sitting command, so the state machine runs but nothing moves. Never turn it on without an operator's go.
+  the motors only with ``allow_gains=True`` (the default); off, every command that holds a joint goes out as the
+  sitting command, so the state machine runs but nothing moves.
 - Docking (policy): ``dock()`` / ``undock()`` run the vendor charge_manager's sequence inside the controller
   (``rust/src/dock``, with the vendor's own ``charge_manager.toml``) on the dock pose and the obstacle check from
   ``M20DockDetector`` (``dock_pose``, ``dock_obstacle``) and the packs' charge MOS; ``charge_status()`` is its
@@ -212,8 +212,8 @@ class M20ControllerConfig(NativeModuleConfig):
     progress_log_replies: int = Field(default=5000, ge=1)
     # run the walking policy on the bus (off: the zero-gain sitting command only)
     policy: bool = False
-    # policy: let commands carrying kp / kd reach the motors; never on without an operator's go
-    allow_gains: bool = False
+    # policy: let commands carrying kp / kd reach the motors (off: every hold goes out as the sitting command)
+    allow_gains: bool = True
     # policy: an m20_controller.toml path on the board ("" = the one built into the binary)
     controller_config: str = ""
     # policy: the M20 walking policies (ONNX) ("" = /var/opt/robot/data/m20_policies, else ~/.cache/dimos/m20_policies)

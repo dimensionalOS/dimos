@@ -140,8 +140,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Write the m20-controller service's launch line (launch.json)."
     )
-    parser.add_argument(
-        "--allow-gains", action="store_true", help="let commands with kp / kd reach the motors"
+    gains = parser.add_mutually_exclusive_group()
+    gains.add_argument(
+        "--no-gains",
+        dest="allow_gains",
+        action="store_false",
+        help="keep commands with kp / kd off the motors (the controller runs, nothing moves)",
+    )
+    # the default; still taken so existing install.sh --allow-gains lines keep working
+    gains.add_argument(
+        "--allow-gains", dest="allow_gains", action="store_true", help=argparse.SUPPRESS
     )
     parser.add_argument(
         "--policy-dir",

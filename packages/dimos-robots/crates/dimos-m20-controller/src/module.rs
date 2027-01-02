@@ -18,7 +18,7 @@
 //!   - `policy` on: rl_deploy's state machine and ONNX runners at 1 kHz (m20_controller.toml), driven by `cmd_vel`
 //!     (metric, through each runner's REAL_STEER divisor), `motion_cmd` (passive, stand, rl_control, lie_down,
 //!     joint_damping) and `gait_cmd` (vendor gait code), on the body IMU from `imu`. Gains reach the motors only
-//!     with `allow_gains`; off (the default) every command that holds a joint goes out as the sitting command.
+//!     with `allow_gains` (the default); off, every command that holds a joint goes out as the sitting command.
 //!   - docking (policy on): `dock_cmd` ("dock", "undock", "cancel") runs charge_manager's sequence (crate::dock)
 //!     on the dock pose from `dock_pose` (m20_dock_detector_module) and the packs' charge MOS; `dock_state` is its
 //!     status as JSON.
@@ -78,7 +78,7 @@ pub struct Config {
     progress_log_replies: u64,
     /// run the walking policy (state machine + ONNX runners) on the bus; off sends only the sitting command.
     policy: bool,
-    /// policy: let commands carrying kp / kd onto the motors. Never on without an operator's go.
+    /// policy: let commands carrying kp / kd onto the motors.
     allow_gains: bool,
     /// policy: an m20_controller.toml path; empty uses the one built in.
     controller_config: String,
@@ -1501,9 +1501,9 @@ mod tests {
     }
 
     #[test]
-    fn the_built_in_config_loads_with_gains_off() {
+    fn the_built_in_config_loads_with_gains_on() {
         let cfg = load_controller_config("").unwrap();
-        assert!(!cfg.ecan.allow_gains);
+        assert!(cfg.ecan.allow_gains);
     }
 
     fn module_config(command_timeout_s: f64) -> Config {

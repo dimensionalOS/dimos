@@ -738,7 +738,7 @@ pub struct Ecan {
     pub direction: Vec<f64>,
     // send the BMS charge-enable request (0xb3) in place of the next joint commands, as rl_deploy does
     pub charge_enable: bool,
-    // bus only: let kp / kd onto the motor bus (off: all gains zero, it cannot move); needs an operator's go on a robot
+    // bus only: let kp / kd onto the motor bus (off: all gains zero, it cannot move)
     pub allow_gains: bool,
     // bus only: stream every frame here in ecan_tap.so's format, for a tap reader; empty = off
     pub tap_socket: String,
@@ -761,7 +761,7 @@ impl Default for Ecan {
             position_offset: vendor_calibration().0,
             direction: vendor_calibration().1,
             charge_enable: false,
-            allow_gains: false,
+            allow_gains: true,
             tap_socket: "/var/opt/robot/data/ecan_capture/live.sock".into(),
         }
     }

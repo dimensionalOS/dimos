@@ -82,8 +82,8 @@ dimos run m20 --choice M20Mode=rust
 
 The M20 controller (`m20/controller`) on AOS owns the motor bus in place of rl_deploy and runs its walking policy
 (rl_deploy's state machine and ONNX runners) on `cmd_vel`, `motion_cmd` (passive, stand, rl_control, lie_down,
-joint_damping) and `gait_cmd`. It refuses the bus while rl_deploy runs (a vendor-mode boot). Its gains stay off
-(`allow_gains`) until an operator turns them on, so out of the box it runs the state machine without moving anything.
+joint_damping) and `gait_cmd`. It refuses the bus while rl_deploy runs (a vendor-mode boot). Its gains are on by
+default; `allow_gains=false` runs the state machine without moving anything.
 It also serves the joint state and batteries, with the charge-enable request while docked.
 
 Offline: the crate `dimos-m20-controller` has the MuJoCo backend and its tests (`cargo test`), and the dry-run

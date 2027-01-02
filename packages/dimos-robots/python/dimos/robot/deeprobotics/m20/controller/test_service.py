@@ -17,11 +17,14 @@
 import json
 from typing import get_type_hints
 
+import pytest
+
 from dimos.robot.deeprobotics.m20.controller.module import M20Controller, M20ControllerConfig
 from dimos.robot.deeprobotics.m20.controller.service import (
     SERVICE_PREFIX,
     M20ControllerClient,
     launch_line,
+    main,
     ports,
 )
 
@@ -33,6 +36,14 @@ def test_the_launch_line_puts_every_port_under_the_service_prefix() -> None:
     assert blob["topics"]["cmd_vel"] == SERVICE_PREFIX + "cmd_vel/geometry_msgs.Twist"
     assert blob["config"]["policy"] is True
     assert "navigation_terrain" not in blob["config"]
+
+
+@pytest.mark.parametrize(
+    "flags,gains", [([], True), (["--allow-gains"], True), (["--no-gains"], False)]
+)
+def test_install_flags_set_the_launched_gains(flags: list[str], gains: bool, capsys) -> None:
+    main(flags)
+    assert json.loads(capsys.readouterr().out)["config"]["allow_gains"] is gains
 
 
 def test_the_client_has_the_controllers_ports() -> None:

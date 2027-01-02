@@ -394,7 +394,7 @@ _m20_vendor = (
 )
 
 _m20_rust = autoconnect(
-    # the motor bus, batteries and walking policy on AOS; gains reach the motors only once an operator allows them
+    # the motor bus, batteries and walking policy on AOS
     M20Controller.blueprint(
         policy=True,
         # the vendor bridge's cmd_vel timeout (it resends at 10 Hz, so rl_deploy's 0.15 s never fires)
