@@ -15,10 +15,13 @@
 # This file is auto-generated. Do not edit manually.
 # Run `pytest packages/app/python/dimos/robot/test_all_blueprints_generation.py` to regenerate.
 
-all_blueprints: dict[str, str] = {}
+all_blueprints: dict[str, str] = {
+    "sim2-basic": "dimos.sim2.examples.blueprints.basic:sim2_basic",
+}
 
 
 all_modules: dict[str, str] = {
+    "basic-scene": "dimos.sim2.examples.modules.scene.BasicScene",
     "habitat-connection": "dimos.simulation.habitat.connection.HabitatConnection",
     "logistics": "dimos.sim2.modules.scene.Logistics",
     "mujoco-arm-connection": "dimos.simulation.engines.mujoco_arm_connection.MujocoArmConnection",

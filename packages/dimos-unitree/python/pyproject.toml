@@ -89,6 +89,7 @@ include = [
     "dimos/**/*.py",
     "dimos/**/blueprints/**/*.toml",
     "dimos/**/*.urdf",
+    "dimos/**/*.usda",
     "dimos/**/*.xml",
     "dimos/**/*.yaml",
 ]
