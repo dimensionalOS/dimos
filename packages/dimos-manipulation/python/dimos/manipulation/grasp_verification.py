@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import threading
 import time
 
 from pydantic import Field, model_validator
@@ -105,6 +106,9 @@ def await_gripper_settle(
     config: GraspVerificationConfig,
     *,
     arrival_tolerance: float | None = None,
+    blocked_after: float | None = None,
+    before: float | None = None,
+    stop: threading.Event | None = None,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
 ) -> GripperSettle:
@@ -123,11 +127,17 @@ def await_gripper_settle(
     driven to its mechanical stop always halts short of the commanded extreme --
     the xArm rests at 0.988 of a nominal 850 count -- so the open path must pass
     the band that decides whether where the jaws stopped counts as open.
+
+    ``blocked_after`` (seconds) also counts still jaws as settled once that long
+    has passed without travel: jaws already at a stop or on an object never move.
+
+    ``before`` is the opening read ahead of the command, so travel up to the first
+    poll counts. Setting ``stop`` ends the wait at once, unsettled.
     """
     reached = config.settle_tolerance if arrival_tolerance is None else arrival_tolerance
     start = clock()
     deadline = start + config.timeout
-    first: float | None = None
+    first = before
     last: float | None = None
     stable = 0
     moved = False
@@ -145,13 +155,18 @@ def await_gripper_settle(
                 moved = True
             last = position
             arrived = abs(position - target) <= reached
-            if stable >= config.settle_samples and (moved or arrived):
+            blocked = blocked_after is not None and clock() - start >= blocked_after
+            if stable >= config.settle_samples and (moved or arrived or blocked):
                 return GripperSettle(True, position, moved, clock() - start)
 
         now = clock()
         if now >= deadline:
             return GripperSettle(False, last, moved, now - start)
-        sleep(min(config.poll_interval, deadline - now))
+        pause = min(config.poll_interval, deadline - now)
+        if stop is None:
+            sleep(pause)
+        elif stop.wait(pause):
+            return GripperSettle(False, last, moved, clock() - start)
 
 
 def grasp_failure(settle: GripperSettle, config: GraspVerificationConfig) -> str | None:

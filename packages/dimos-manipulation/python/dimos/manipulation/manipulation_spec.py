@@ -92,19 +92,22 @@ class ObjectBox:
 
 @dataclass(frozen=True, repr=False)
 class PlanningGroupInfo:
-    """Public planning-group capability metadata."""
+    """Public planning-group capability metadata. ``grasp_point`` is where the
+    point midway between the finger pads sits in the tip frame, metres; None
+    when the robot's gripper config names no grasp frame."""
 
     id: PlanningGroupID
     joint_names: tuple[str, ...]
     base_frame: str
     tip_frame: str | None
     has_gripper: bool
+    grasp_point: tuple[float, float, float] | None = None
 
     def __repr__(self) -> str:
         return (
             f"PlanningGroupInfo({self.id!r}, joints={self.joint_names!r}, "
             f"base={self.base_frame!r}, tip={self.tip_frame!r}, "
-            f"gripper={self.has_gripper})"
+            f"gripper={self.has_gripper}, grasp_point={self.grasp_point!r})"
         )
 
 
@@ -211,7 +214,10 @@ class CommandResult:
 
 @dataclass(frozen=True, repr=False)
 class MoveResult:
-    """Planning and execution outcomes for an immediate linear move."""
+    """Outcomes for a linear move. A plan-only request leaves execution unset.
+
+    Check ``plan.succeeded`` for planning alone and ``succeeded`` for the whole move.
+    """
 
     plan: PlanResult
     execution: ExecutionResult | None
@@ -272,6 +278,8 @@ class ManipulationSpec(Spec, Protocol):
         speed_scale: float | None = None,
         blocking: bool = True,
         timeout: float | None = None,
+        *,
+        plan_only: bool = False,
     ) -> MoveResult: ...
 
     def show_grasp_proposals(self, candidates: GraspCandidateArray) -> None: ...

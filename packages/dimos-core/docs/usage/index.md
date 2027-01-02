@@ -11,3 +11,4 @@ This page explains general dimOS concepts that you'd use to build applications: 
 - [RPC](/packages/dimos-core/docs/usage/blueprints.md#calling-the-methods-of-other-modules): how one module can call a method on another module (arguments get serialized to JSON-like binary data).
 - [Skills](/packages/dimos-core/docs/usage/blueprints.md#defining-skills): An RPC function, except it can be called by an AI agent (a tool for an AI).
 - [Agents](/packages/dimos-agents/docs/usage/agent.md): AI that has an objective, access to stream data, and is capable of calling skills as tools.
+- [Autoresearch](/packages/app/docs/usage/autoresearch/index.md) lets an agent compare candidates against a baseline and export the winner as a skill.

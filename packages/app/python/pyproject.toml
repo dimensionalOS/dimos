@@ -48,6 +48,7 @@ dependencies = [
     "av", # the preview of a cloud recording (cloud/preview.py)
     "eclipse-zenoh",
     "fastapi", # the gateway
+    "filelock", # the locks of a session (autoresearch/session.py)
     "jsonlines>=4,<5", # the VQA suites (evals/vqa/suite.py)
     "keyring>=25,<26", # the token of the cloud (cloud/auth.py)
     "langchain-core",

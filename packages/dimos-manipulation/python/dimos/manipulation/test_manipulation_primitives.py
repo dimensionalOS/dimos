@@ -118,6 +118,20 @@ def test_move_linear_uses_world_relative_target_and_default_speed(
     execute.assert_called_once_with(blocking=False, timeout=None, plan_id=generated.plan_id)
 
 
+def test_linear_plan_only_leaves_dispatch_to_the_caller(module_factory, mocker):
+    module = module_factory()
+    _set_groups(module, _model())
+    generated = _plan()
+    mocker.patch.object(module, "generate_cartesian_plan", return_value=generated)
+    execute = mocker.spy(module, "execute")
+
+    result = module.move_linear(dz=0.01, plan_only=True)
+
+    assert result.plan.plan is generated
+    assert result.execution is None
+    execute.assert_not_called()
+
+
 def test_get_state_returns_every_group_with_presets(module_factory) -> None:
     module = module_factory()
     _set_groups(module, _model(home=[0.3]))

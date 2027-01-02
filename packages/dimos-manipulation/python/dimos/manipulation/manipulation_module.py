@@ -995,8 +995,10 @@ class ManipulationModule(Module):
         speed_scale: float | None = None,
         blocking: bool = True,
         timeout: float | None = None,
+        *,
+        plan_only: bool = False,
     ) -> MoveResult:
-        """Move one end effector by a world-frame translation."""
+        """Translate in the world frame, or leave the plan pending for explicit execution."""
         delta = (float(dx), float(dy), float(dz))
         if not all(math.isfinite(value) for value in delta):
             plan_result = PlanResult(PlanStatus.INVALID_TARGET, "delta must be finite")
@@ -1028,6 +1030,8 @@ class ManipulationModule(Module):
             plan_result = self._planning_failure()
             return MoveResult(plan_result, None, delta, check_collision)
         plan_result = PlanResult(PlanStatus.SUCCEEDED, plan.message, plan)
+        if plan_only:
+            return MoveResult(plan_result, None, delta, check_collision)
         execution = self.execute(blocking=blocking, timeout=timeout, plan_id=plan.plan_id)
         return MoveResult(plan_result, execution, delta, check_collision)
 
@@ -1086,6 +1090,7 @@ class ManipulationModule(Module):
                 base_frame=group.base_link,
                 tip_frame=group.tip_link,
                 has_gripper=self._group_gripper_task(group) is not None,
+                grasp_point=self._grasp_point(group),
             )
             for group in self._world_monitor.planning_groups.list()
         )
@@ -1106,6 +1111,24 @@ class ManipulationModule(Module):
                 links += [j.child_link for j in joints if j.parent_link == parent]
             return links[1:]
         return []
+
+    def _grasp_point(self, group: PlanningGroup) -> tuple[float, float, float] | None:
+        """Where the gripper's grasp frame sits in the group's tip frame, metres;
+        None without a grasp frame or when it is not fixed to the tip."""
+        gripper = self.config.model.gripper
+        if gripper is None or gripper.grasp_frame is None or group.tip_link is None:
+            return None
+        parents = {joint.child_link: joint for joint in self.config.model.model.load().joints}
+        frame, tip_from_grasp = gripper.grasp_frame, np.eye(4)
+        while frame != group.tip_link:
+            joint = parents.get(frame)
+            if joint is None or joint.type != "fixed":
+                return None
+            # Walk up the fixed joints: tip_from_grasp = parent_from_child @ child_from_grasp.
+            tip_from_grasp = joint.origin() @ tip_from_grasp
+            frame = joint.parent_link
+        x, y, z = tip_from_grasp[:3, 3]
+        return (float(x), float(y), float(z))
 
     def _group_joint_presets(self, group: PlanningGroup) -> dict[str, JointState]:
         config = self.config.model
