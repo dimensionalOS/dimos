@@ -1,4 +1,4 @@
-# Copyright 2025-2026 Dimensional Inc.
+# Copyright 2025-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -16,6 +16,7 @@ from datetime import datetime
 import time
 
 from dimos.msgs.std_msgs.Header import Header
+from dimos.types.timestamped import Timestamped
 
 
 def test_header_initialization_methods() -> None:
@@ -96,3 +97,10 @@ def test_header_string_representation() -> None:
     assert "seq=10" in repr_str
     assert "Time(sec=100, nsec=500000000)" in repr_str
     assert "frame_id='map'" in repr_str
+
+
+def test_transform_headers_and_sensor_stamps_round_identically() -> None:
+    for stamp in (1.126, 1_750_000_000_123_456_789 / 1e9, 1.9999999999):
+        header = Header(stamp, "imu")
+        assert [header.stamp.sec, header.stamp.nsec] == Timestamped(stamp).ros_timestamp()
+    assert Timestamped(1.9999999999).ros_timestamp() == [2, 0]

@@ -23,6 +23,7 @@ all_modules: dict[str, str] = {
     "mujoco-arm-connection": "dimos.simulation.engines.mujoco_arm_connection.MujocoArmConnection",
     "mujoco-sim-module": "dimos.simulation.engines.mujoco_sim_module.MujocoSimModule",
     "sim-imu-module": "dimos.sim2.sensors.imu.modules.imu.SimImuModule",
+    "sim-joint-encoder-module": "dimos.sim2.sensors.encoder.modules.encoder.SimJointEncoderModule",
     "sim-module": "dimos.sim2.modules.sim.SimModule",
     "sim-scene": "dimos.sim2.modules.scene.SimScene",
     "sim-sensor": "dimos.sim2.modules.sensor.SimSensor",

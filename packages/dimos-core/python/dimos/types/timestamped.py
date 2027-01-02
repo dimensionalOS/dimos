@@ -1,4 +1,4 @@
-# Copyright 2025-2026 Dimensional Inc.
+# Copyright 2025-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -97,6 +97,13 @@ def to_datetime(ts: TimeLike, tz=None) -> datetime:  # type: ignore[no-untyped-d
         return datetime.fromtimestamp(timestamp).astimezone()
 
 
+def split_timestamp(timestamp: float) -> tuple[int, int]:
+    """Round a float once to a normalized seconds and nanoseconds pair."""
+    seconds = int(timestamp)
+    carry, nanos = divmod(round((timestamp - seconds) * 1_000_000_000), 1_000_000_000)
+    return seconds + carry, nanos
+
+
 class Timestamped:
     ts: float
 
@@ -108,9 +115,7 @@ class Timestamped:
 
     def ros_timestamp(self) -> list[int]:
         """Convert timestamp to ROS-style list [sec, nanosec]."""
-        sec = int(self.ts)
-        nanosec = int((self.ts - sec) * 1_000_000_000)
-        return [sec, nanosec]
+        return list(split_timestamp(self.ts))
 
 
 T = TypeVar("T", bound=Timestamped)

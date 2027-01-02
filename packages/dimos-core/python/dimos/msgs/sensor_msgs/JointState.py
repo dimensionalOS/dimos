@@ -1,4 +1,4 @@
-# Copyright 2025-2026 Dimensional Inc.
+# Copyright 2025-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -24,11 +24,6 @@ from dimos.types.timestamped import Timestamped
 JointStateConvertable: TypeAlias = dict[str, list[str] | list[float]] | LCMJointState
 
 _FIELDS = ("ts", "frame_id", "name", "position", "velocity", "effort")
-
-
-def sec_nsec(ts):  # type: ignore[no-untyped-def]
-    s = int(ts)
-    return [s, int((ts - s) * 1_000_000_000)]
 
 
 def _fields_of(source: Any) -> tuple[Any, ...]:
@@ -96,7 +91,7 @@ class JointState(Timestamped):
 
     def lcm_encode(self) -> bytes:
         lcm_msg = LCMJointState()
-        [lcm_msg.header.stamp.sec, lcm_msg.header.stamp.nsec] = sec_nsec(self.ts)  # type: ignore[no-untyped-call]
+        [lcm_msg.header.stamp.sec, lcm_msg.header.stamp.nsec] = self.ros_timestamp()
         lcm_msg.header.frame_id = self.frame_id
         lcm_msg.name_length = len(self.name)
         lcm_msg.name = self.name
