@@ -6,6 +6,7 @@ window.onerror = (msg, url, line, col, error) => {
 
 import { geometry_msgs, std_msgs, sensor_msgs } from "https://esm.sh/jsr/@dimos/msgs@0.1.4";
 import { captureBody } from "./webxr_body.mjs";
+import { scheduleTrackingFrame } from "./tracking_timing.mjs";
 
 // WebSocket and WebXR state
 let ws = null;
@@ -13,9 +14,9 @@ let xrSession = null;
 let xrRefSpace = null;
 let xrBodyRefSpace = null;
 let xrBodyRefSpaceType = null;
+let xrBodySpaceGeneration = 0;
 let gl = null;
-let lastSendTime = 0;
-const sendInterval = 1000 / 80; // ~80Hz target
+let nextTrackingDeadline = null;
 let webXRClientConfig = null;
 const sessionModeSupport = new Map();
 const handSelectActive = new Map();
@@ -448,14 +449,13 @@ function renderCollectionHud(view, viewport) {
     gl.disable(gl.BLEND);
 }
 
-function sendPose(handedness, pose) {
+function sendPose(frameId, pose, nowMs) {
     const pos = pose.transform.position;
     const rot = pose.transform.orientation;
-    const nowMs = Date.now();
     const poseStamped = new geometry_msgs.PoseStamped({
         header: new std_msgs.Header({
             stamp: new std_msgs.Time({ sec: Math.floor(nowMs / 1000), nsec: (nowMs % 1000) * 1_000_000 }),
-            frame_id: handedness
+            frame_id: frameId
         }),
         pose: new geometry_msgs.Pose({
             position: new geometry_msgs.Point({ x: pos.x, y: pos.y, z: pos.z }),
@@ -485,12 +485,20 @@ function sendJoy(handedness, axes, buttons) {
 }
 
 // Send raw controller and wrist tracking data (no processing - done in Python)
-function processTracking(time, frame) {
-    // Rate limit tracking data
-    if (time - lastSendTime < sendInterval) {
-        return;
+function processTracking(time, frame, viewerPose) {
+    const schedule = scheduleTrackingFrame(time, nextTrackingDeadline);
+    nextTrackingDeadline = schedule.nextDeadline;
+    if (!schedule.send) return;
+
+    // Drop a whole batch when the previous one is still queued, not individual
+    // joints or buttons. Replaying old input after congestion is unsafe.
+    if (!ws || ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > 0) return;
+
+    // The three-point reference joins poses by the frame's acquisition time.
+    const captureMs = Math.floor(performance.timeOrigin + time);
+    if (webXRClientConfig.send_head_pose && viewerPose) {
+        sendPose('head', viewerPose, captureMs);
     }
-    lastSendTime = time;
 
     // Process controller and hand input sources.
     for (const inputSource of frame.session.inputSources) {
@@ -512,7 +520,7 @@ function processTracking(time, frame) {
                 thumb.z - middle.z,
             ) < GRIPPER_PINCH_DISTANCE_METERS;
 
-            sendPose(handedness, wristPose);
+            sendPose(handedness, wristPose, captureMs);
             // Index pinch selects arm tracking; middle pinch closes the gripper.
             sendJoy(
                 handedness,
@@ -527,7 +535,7 @@ function processTracking(time, frame) {
         const pose = frame.getPose(trackingSpace, xrRefSpace);
         if (!pose) continue;
 
-        sendPose(handedness, pose);
+        sendPose(handedness, pose, captureMs);
 
         // Send Joy message with all buttons and axes
         const gamepad = inputSource.gamepad;
@@ -570,7 +578,7 @@ function processTracking(time, frame) {
             ws.send(JSON.stringify({
                 type: 'body_tracking_snapshot',
                 capture_time_s: (performance.timeOrigin + time) / 1000,
-                frame_id: xrBodyRefSpaceType,
+                frame_id: `${xrBodyRefSpaceType}:${xrBodySpaceGeneration}`,
                 joints,
             }));
         }
@@ -582,7 +590,8 @@ function onXRFrame(time, frame) {
     if (!xrSession) return;
     xrSession.requestAnimationFrame(onXRFrame);
     // Process and send tracking data
-    processTracking(time, frame);
+    const pose = frame.getViewerPose(xrRefSpace);
+    processTracking(time, frame, pose);
 
     const glLayer = xrSession.renderState.baseLayer;
     gl.bindFramebuffer(gl.FRAMEBUFFER, glLayer.framebuffer);
@@ -595,7 +604,6 @@ function onXRFrame(time, frame) {
     }
     if (videoReady) updateVideoModelMatrix();
     updateHudTexture();
-    const pose = frame.getViewerPose(xrRefSpace);
     if (pose) {
         if (!hudPlaced) placeCollectionHud(pose);
         for (const view of pose.views) {
@@ -632,7 +640,7 @@ async function startWebXRSession(clientConfig) {
 
         xrSession = session;
         hudPlaced = false;
-        lastSendTime = 0;
+        nextTrackingDeadline = null;
 
         // Setup WebGL layer
         const glLayer = new XRWebGLLayer(session, gl);
@@ -644,6 +652,7 @@ async function startWebXRSession(clientConfig) {
         xrRefSpace = await session.requestReferenceSpace('local-floor');
 
         if (clientConfig.body_tracking_mode !== 'off') {
+            xrBodySpaceGeneration++;
             try {
                 xrBodyRefSpace = await session.requestReferenceSpace('bounded-floor');
                 xrBodyRefSpaceType = 'bounded-floor';
@@ -652,6 +661,7 @@ async function startWebXRSession(clientConfig) {
                 xrBodyRefSpace = xrRefSpace;
                 xrBodyRefSpaceType = 'local-floor';
             }
+            xrBodyRefSpace.addEventListener('reset', () => { xrBodySpaceGeneration++; });
         }
 
         setStatus(`WebXR active (${session.mode})`);

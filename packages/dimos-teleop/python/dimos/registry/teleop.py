@@ -34,6 +34,7 @@ all_modules: dict[str, str] = {
     "map-compress-module": "dimos.teleop.hosted.map_compress.MapCompressModule",
     "phone-teleop-module": "dimos.teleop.phone.phone_teleop_module.PhoneTeleopModule",
     "simple-phone-teleop": "dimos.teleop.phone.phone_extensions.SimplePhoneTeleop",
+    "sonic-web-xr-teleop-module": "dimos.teleop.webxr.modules.sonic.SonicWebXRTeleopModule",
     "teleop-recorder": "dimos.teleop.utils.recorder.TeleopRecorder",
     "twist-teleop-module": "dimos.teleop.webxr.extensions.TwistTeleopModule",
     "video-arm-teleop-module": "dimos.teleop.webxr.extensions.VideoArmTeleopModule",
