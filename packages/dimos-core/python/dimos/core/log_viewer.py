@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections import deque
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 import time
 from typing import TYPE_CHECKING
@@ -46,6 +47,8 @@ def resolve_log_path(
         for entry in list_runs(alive_only=False):
             if entry.run_id == run_id:
                 return _log_path_if_exists(entry.log_dir)
+        if Path(run_id).name != run_id or run_id == "..":
+            return None
         return _log_path_if_exists(LOG_DIR / run_id)
 
     # Prefer alive run in this domain, fall back to most recent stopped run.
@@ -92,16 +95,27 @@ def format_line(raw: str, *, json_output: bool = False) -> str:
     return line
 
 
+def is_linked_log(path: Path) -> bool:
+    """Report linked logs as missing at lookup. The opener enforces this again at read time."""
+    return path.parent.is_symlink() or path.is_symlink()
+
+
+def open_run_log(path: str, flags: int) -> int:
+    """Opener for open(): pin the run directory and refuse links at both opens."""
+    file = Path(path)
+    directory = os.open(file.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        return os.open(file.name, flags | os.O_NOFOLLOW, dir_fd=directory)
+    finally:
+        os.close(directory)
+
+
 def read_log(path: Path, count: int | None = 50) -> list[str]:
     """Read last *count* lines from a log file (``None`` = all)."""
-    if count is None:
-        return path.read_text().splitlines(keepends=True)
-    # Only keep the tail — avoids loading the full file into a list.
-    tail: deque[str] = deque(maxlen=count)
-    with open(path) as f:
-        for line in f:
-            tail.append(line)
-    return list(tail)
+    with open(path, opener=open_run_log) as f:
+        if count is None:
+            return f.read().splitlines(keepends=True)
+        return list(deque(f, maxlen=count))
 
 
 def follow_log(
@@ -112,7 +126,7 @@ def follow_log(
     *stop* is an optional callable; when it returns ``True`` the
     generator exits cleanly.
     """
-    with open(path) as f:
+    with open(path, opener=open_run_log) as f:
         history: deque[str] = deque(maxlen=count)
         for line in f:
             if stop is not None and stop():
@@ -132,4 +146,4 @@ def follow_log(
 
 def _log_path_if_exists(log_dir: str | Path) -> Path | None:
     path = Path(log_dir) / "main.jsonl"
-    return path if path.exists() else None
+    return path if not is_linked_log(path) and path.is_file() else None
