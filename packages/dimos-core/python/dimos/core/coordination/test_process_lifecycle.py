@@ -213,6 +213,21 @@ def test_kill_run_processes_tolerates_psutil_errors(mocker: MockerFixture, run_i
     assert kill_run_processes(run_id) == 0
 
 
+def test_kill_run_processes_continues_past_a_system_error_from_environ(
+    mocker: MockerFixture, run_id: str
+) -> None:
+    # psutil's proc_environ has raised SystemError on macOS. The processes around it still match.
+    table = [mocker.MagicMock(spec=psutil.Process) for _ in range(3)]
+    for pid, proc in enumerate(table, start=99999990):
+        proc.info = {"pid": pid}
+        proc.environ.return_value = {DIMOS_RUN_ID_ENV: run_id}
+    table[1].environ.side_effect = SystemError("proc_environ")
+    mocker.patch("psutil.process_iter", return_value=table)
+
+    assert kill_run_processes(run_id) == 2
+    assert [proc.terminate.call_count for proc in table] == [1, 0, 1]
+
+
 def test_wait_for_pid_exit_returns_when_pid_gone():
     # Spawn a short-lived child, wait for it.
     proc = subprocess.Popen(

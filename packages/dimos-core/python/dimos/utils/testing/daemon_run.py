@@ -179,7 +179,12 @@ class Run:
         found = []
         for process in psutil.process_iter():
             try:
-                if process.environ().get(DIMOS_RUN_ID_ENV) == self.run_id:
+                try:
+                    environment = process.environ()
+                except SystemError:
+                    # psutil's proc_environ has raised this on macOS. The process counts as gone.
+                    continue
+                if environment.get(DIMOS_RUN_ID_ENV) == self.run_id:
                     found.append(process)
             except (psutil.Error, OSError):
                 continue

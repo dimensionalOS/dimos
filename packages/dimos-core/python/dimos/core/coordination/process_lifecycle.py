@@ -60,6 +60,9 @@ def _iter_matching_processes(
         except OSError:
             # /proc entry may transiently fail on slow systems.
             continue
+        except SystemError:
+            # psutil's proc_environ has raised this on macOS. The process counts as gone.
+            continue
         if env.get(env_var) == run_id:
             matches.append(proc)
     return matches
