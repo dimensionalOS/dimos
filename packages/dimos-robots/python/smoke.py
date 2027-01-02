@@ -24,7 +24,7 @@ from dimos.simulation.m20_policy_sim.config import load_config
 from dimos.simulation.m20_sim.world import SimM20World
 
 # What a user gets after `pip install dimos-robots`.
-DEFAULT_BLUEPRINTS = ("alfred-nav", "m20", "r1pro-coordinator")
+DEFAULT_BLUEPRINTS = ("alfred-nav", "m20", "r1pro")
 
 if __name__ == "__main__":
     # The R1 Pro talks to its hardware over ROS 2, and this environment has no ROS.

@@ -138,7 +138,7 @@ Expected result: the recording inspect shows one saved episode and the `color_im
 No robot is needed. The first run fetches the R1 Pro URDF from GitHub.
 
 ```bash
-uv run dimos run r1pro-planar-preview
+uv run dimos run r1pro --choice R1ProMode=planar-preview
 ```
 
 * Open the Viser URL from the log. Under Planning Groups select only `moving_base`.

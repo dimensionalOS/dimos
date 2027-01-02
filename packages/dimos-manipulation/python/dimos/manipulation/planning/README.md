@@ -10,7 +10,7 @@ planning from conversion to an executable timed trajectory.
 dimos run lite6-planner-coordinator
 
 # Plan for the mobile, bimanual R1 Pro with fake hardware:
-dimos run r1pro-planar-preview
+dimos run r1pro --choice R1ProMode=planar-preview
 
 # 2. Keyboard teleop with mock arm (single command):
 dimos run keyboard-teleop-xarm7
@@ -329,7 +329,7 @@ accepted.
 | `xarm7-planner-coordinator` | Real xArm7 with coordinator, requires an arm IP |
 | `xarm6-planner-coordinator` | Real xArm6 with coordinator, requires an arm IP |
 | `dual-xarm6-planner-coordinator` | Dual XArm 6-DOF with mock coordinator hardware |
-| `r1pro-planar-preview` | R1 Pro planar base, torso, and both arms with fake hardware |
+| `r1pro --choice R1ProMode=planar-preview` | R1 Pro planar base, torso, and both arms with fake hardware |
 | `xarm-perception-sim` | XArm 7-DOF simulation perception stack |
 
 ## Directory Structure

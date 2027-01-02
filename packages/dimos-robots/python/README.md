@@ -10,7 +10,7 @@ needs `dimos-core`, `dimos-contracts`, `dimos-arms`, `dimos-control`, `dimos-har
 `dimos-mapping`, `dimos-navigation`, `dimos-orchestration` and `dimos-simulation`.
 
 - `dimos run m20` drives the M20, `dimos run alfred-nav` the Alfred base and
-  `dimos run r1pro-coordinator` the R1 Pro.
+  `dimos run r1pro` the R1 Pro.
 - `dimos-robots[onnx]` adds ONNX Runtime for the walking policy of the simulated M20. Install
   `onnxruntime-gpu` in its place for an NVIDIA GPU.
 - The R1 Pro talks to its hardware over ROS 2, which comes with a ROS installation and not

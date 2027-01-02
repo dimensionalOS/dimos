@@ -50,7 +50,7 @@ class UrdfManagerConfig(ModuleConfig):
     # An edge goes out when it moves, at most this often...
     joint_tf_hz: float = Field(default=30.0, gt=0.0)
     # ...and otherwise at this keepalive rate: a tf lookup needs a sample within its time tolerance, so keep
-    # 1 / unchanged_tf_hz under twice the tightest tolerance of the tf readers (0.25 s in r1pro-nav: >= 2 Hz).
+    # 1 / unchanged_tf_hz under twice the tightest tolerance of the tf readers (0.25 s in r1pro's nav mode: >= 2 Hz).
     unchanged_tf_hz: float = Field(default=4.0, gt=0.0)
 
 

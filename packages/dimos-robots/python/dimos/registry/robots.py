@@ -26,10 +26,7 @@ all_blueprints: dict[str, str] = {
     "mid360-pointlio-voxels": "dimos.robot.assembly.blueprints.mid360_pointlio_map:mid360_pointlio_voxels",
     "mid360-realsense-record": "dimos.robot.assembly.mid360_realsense_30:mid360_realsense_record",
     "mid360-realsense-record-with-pcap": "dimos.robot.assembly.mid360_realsense_30:mid360_realsense_record_with_pcap",
-    "r1pro-coordinator": "dimos.robot.galaxea.r1pro.blueprints.basic.r1pro_coordinator:r1pro_coordinator",
-    "r1pro-manipulation": "dimos.robot.galaxea.r1pro.blueprints.manipulation.r1pro_manipulation:r1pro_manipulation",
-    "r1pro-nav": "dimos.robot.galaxea.r1pro.blueprints.navigation.r1pro_nav:r1pro_nav",
-    "r1pro-planar-preview": "dimos.robot.galaxea.r1pro.blueprints.manipulation.r1pro_planar_preview:r1pro_planar_preview",
+    "r1pro": "dimos.robot.galaxea.r1pro.blueprints.r1pro:r1pro",
 }
 
 
