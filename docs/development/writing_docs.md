@@ -1,3 +1,7 @@
+---
+description: "Where dimOS docs live across docs/ and package folders, and how to render Pikchr diagrams, run md-babel-py examples, and update links with bin/doclinks."
+---
+
 # Writing Docs
 
 1. Where to put your docs:

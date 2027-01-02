@@ -1,3 +1,7 @@
+---
+description: "Experimental xArm6 WorldBelief perception stack for on-demand RGB-D object scan and MCP recall, using shared detector, embedding, and 3D object primitives."
+---
+
 # Perception
 
 ## Detections

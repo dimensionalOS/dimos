@@ -1,3 +1,7 @@
+---
+description: "Integrate dimos-cdrgen 0.1.0 with the dimOS CMake toolchain and C++ codec adapters and run integration tests (WIP layer; runtime transports stay unchanged)."
+---
+
 # CDR generation in dimOS
 
 > **WIP: CDR migration.** This page documents the generator integration in

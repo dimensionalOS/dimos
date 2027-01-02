@@ -1,3 +1,7 @@
+---
+description: "Set up SocketCAN or SLCAN for the Piper arm and run coordinator, keyboard teleop, and WebXR blueprints on CAN, in MuJoCo simulation, or with a mock arm."
+---
+
 # Piper Integration
 
 ## Optional SLCAN setup

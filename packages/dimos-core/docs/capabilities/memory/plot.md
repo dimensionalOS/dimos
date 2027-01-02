@@ -1,3 +1,6 @@
+---
+description: "Plot dimOS memory streams as multi-axis time series, find peaks in CLIP similarity and use Space to map them in a top-down XY projection saved as SVG."
+---
 
 ## color cycle
 

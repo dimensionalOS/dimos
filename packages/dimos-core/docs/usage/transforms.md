@@ -1,3 +1,7 @@
+---
+description: "Work with coordinate frames using Transform, chained and inverse lookups on the shared tf topic via self.tfbuffer, and temporal buffering in MultiTBuffer."
+---
+
 # Transforms
 
 ## The Problem: Everything Measures from Its Own Perspective

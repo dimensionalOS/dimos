@@ -1,3 +1,7 @@
+---
+description: "CLI reference for dimos host commands (start, sync, ls, doctor, config, install) and HOST__* settings for distributed Zenoh routers and fragments."
+---
+
 # `dimos host`
 
 | Command | Does |

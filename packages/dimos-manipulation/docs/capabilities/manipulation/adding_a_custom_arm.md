@@ -1,3 +1,7 @@
+---
+description: "Integrate a new manipulator arm with dimOS using Damiao motor configs or a ConnectionModule, plus coordinator, URDF, planning, and Pink IK blueprints."
+---
+
 # How to Integrate a New Manipulator Arm
 
 > Arm built on Damiao motors? Start with [Arms with Damiao motors](#arms-with-damiao-motors) below.
