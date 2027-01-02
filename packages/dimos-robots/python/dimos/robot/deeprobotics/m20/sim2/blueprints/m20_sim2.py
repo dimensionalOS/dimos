@@ -145,9 +145,9 @@ def _lidar_frames(spawn: Mount) -> tuple[str, ...]:
 
 
 class M20CamerasConfig(BaseModel):
-    # The camera twins' size; None: the calibration's, the real cameras' 1080p. Lower it (e.g. 640 x 360) on a laptop, where two rendered 1080p streams starve the physics.
-    width: int | None = Field(default=None, gt=0)
-    height: int | None = Field(default=None, gt=0)
+    # The camera twins' size: the real M20's streams (its Rockchip H.264 driver's size), its calibration scaled to it; None: the calibration's own 1080p. Lower it (e.g. 640 x 360) on a laptop, where two rendered streams starve the physics.
+    width: int | None = Field(default_factory=lambda: RockchipH264CamerasConfig().width, gt=0)
+    height: int | None = Field(default_factory=lambda: RockchipH264CamerasConfig().height, gt=0)
     # 45 Hz, smoother than the real 30 and what the usdcam renderer (0.2.19) sustains for both fisheyes at 1080p (lower it to spare a slow GPU).
     hz: float = Field(default=45.0, gt=0)
     # The cameras' calibrations, one ``<topic>.yaml`` each; point it at a newer calibration of the real cameras.
