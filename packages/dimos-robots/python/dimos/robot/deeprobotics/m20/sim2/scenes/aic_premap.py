@@ -277,7 +277,7 @@ def main() -> None:
         "--scene",
         choices=sorted(AIC_SCENES),
         default="pim",
-        help="which built scene of the block to map: pim (Pim's AIC, the default) or v3966 (ours)",
+        help="which built scene of the block to map: pim (Pim's AIC, the default), pim_upgraded (its upgrade, with traffic) or v3966 (ours)",
     )
     parser.add_argument(
         "--trajectory",

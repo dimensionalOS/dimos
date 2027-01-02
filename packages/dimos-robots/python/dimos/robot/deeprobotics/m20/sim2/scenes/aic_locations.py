@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""An AIC scene's spawn, named locations and walk transform, read from a TOML file: pim_aic_locations.toml (Pim's AIC, the default scene) or aic_loop_locations.toml (our v3966 scene), beside this module."""
+"""An AIC scene's spawn, named locations and walk transform, read from a TOML file: pim_aic_locations.toml (Pim's AIC, the default scene), pim_aic_upgraded_locations.toml (its upgrade, with traffic) or aic_loop_locations.toml (our v3966 scene), beside this module."""
 
 from __future__ import annotations
 
@@ -34,6 +34,8 @@ else:
 
 # Pim's AIC, the default scene.
 AIC_LOCATIONS_FILE = Path(__file__).with_name("pim_aic_locations.toml")
+# Pim's upgraded AIC, with its traffic.
+PIM_AIC_UPGRADED_LOCATIONS_FILE = Path(__file__).with_name("pim_aic_upgraded_locations.toml")
 # Our AIC loop scene, version 3966.
 AIC_LOOP_V3966_LOCATIONS_FILE = Path(__file__).with_name("aic_loop_locations.toml")
 

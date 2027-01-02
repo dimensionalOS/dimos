@@ -30,6 +30,7 @@ from dimos.robot.assets.model import UsdModel
 from dimos.robot.deeprobotics.m20.sim2.scenes.aic_locations import (
     AIC_LOCATIONS_FILE,
     AIC_LOOP_V3966_LOCATIONS_FILE,
+    PIM_AIC_UPGRADED_LOCATIONS_FILE,
     AicLocations,
     load_aic_locations,
     walk_in_scene,
@@ -98,6 +99,8 @@ class AicScene:
     drop: tuple[str, ...] = ()
     # The built scene's top prim name, when the source's collides with a nav frame (see Simplification.root_name).
     root_name: str = ""
+    # The source's own spawn points (prim paths) the build keeps beside the robot's, where they are (the traffic's).
+    kept_spawns: tuple[str, ...] = ()
 
     @property
     def visual_dir(self) -> str:
@@ -154,10 +157,54 @@ AIC_LOOP_V3966 = AicScene(
     drop=("/dimpi5_loop/far",),
 )
 
-AIC_SCENES = {"pim": PIM_AIC, "v3966": AIC_LOOP_V3966}
+PIM_AIC_UPGRADED = AicScene(
+    name="pim_aic_upgraded_v1",
+    source=Path("53e5f136990713fed47597dd743d0568/pim_aic_upgraded_v1") / "scene.usda",
+    # Self-contained (its looks, lights and the traffic's car and walker library), so usdcam draws the published scene itself.
+    looks="53e5f136990713fed47597dd743d0568/pim_aic_upgraded_v1",
+    locations_file=PIM_AIC_UPGRADED_LOCATIONS_FILE,
+    colliders=_ground_policy((("/aic/Pavement/*", "support"),)),
+    # Its M20 spawn moves under the spawns folder (the locations file's), Pim's SidewalkStart is no spawn of ours, and the traffic map is read from the source.
+    drop=("/aic/m20_sidewalk", "/aic/SidewalkStart", "/aic/traffic"),
+    kept_spawns=("/aic/spawns/traffic",),
+)
+
+AIC_SCENES = {"pim": PIM_AIC, "pim_upgraded": PIM_AIC_UPGRADED, "v3966": AIC_LOOP_V3966}
 
 
-def simplification(scene: AicScene, walk: NDArray[np.float64], spawn: Spawn) -> Simplification:
+def kept_spawns(scene: AicScene, source: Path) -> tuple[Spawn, ...]:
+    """``scene``'s kept spawn points as the ``source`` has them: each one's place, heading and volume."""
+    from dimos.sim2.scene import spawn_points
+    from dimos.utils.usd_utils.pxr import load_pxr
+
+    if not scene.kept_spawns:
+        return ()
+    pxr = load_pxr()
+    # Payloads unloaded: the spawn points compose, the meshes never load.
+    stage = pxr.Usd.Stage.Open(str(source), pxr.Usd.Stage.LoadNone)
+    points = {f"/{point.frame}": point for point in spawn_points(stage)}
+    transforms = pxr.UsdGeom.XformCache()
+    kept = []
+    for path in scene.kept_spawns:
+        if path not in points:
+            raise ValueError(f"{source} has no spawn point {path}")
+        world = np.array(transforms.GetLocalToWorldTransform(stage.GetPrimAtPath(path))).T
+        point = points[path]
+        kept.append(
+            Spawn(
+                path=path,
+                translate=tuple(float(v) for v in world[:3, 3]),
+                low=point.low,
+                high=point.high,
+                yaw_deg=float(np.degrees(np.arctan2(world[1, 0], world[0, 0]))),
+            )
+        )
+    return tuple(kept)
+
+
+def simplification(
+    scene: AicScene, walk: NDArray[np.float64], spawn: Spawn, kept: tuple[Spawn, ...] = ()
+) -> Simplification:
     """How ``scene`` is cut down: everything within one Airy range of ``walk`` (x, y, in the scene's frame; what the lidars see from it), visual meshes merged per material in squares an Airy range across, the spawn under its own spawns folder."""
     low, high = walk.min(0) - AIRY_DIM_RANGE_M, walk.max(0) + AIRY_DIM_RANGE_M
     return Simplification(
@@ -166,7 +213,7 @@ def simplification(scene: AicScene, walk: NDArray[np.float64], spawn: Spawn) -> 
         corridor=tuple(map(tuple, walk)),
         corridor_m=AIRY_DIM_RANGE_M,
         merge_cell_m=AIRY_DIM_RANGE_M,
-        spawns=(spawn,),
+        spawns=(spawn, *kept),
         spawns_root=spawn.path.rpartition("/")[0],
         drop=scene.drop,
         colliders=scene.colliders,
@@ -196,6 +243,22 @@ class AicLoop(SimScene):
     config: AicLoopConfig
     # Named here, not read from the scene file, so a blueprint imports without the scene built.
     mounts = Mounts(robot_open=PIM_AIC.locations.spawn.path.lstrip("/"))
+
+
+class AicLoopPimUpgradedConfig(SimSceneConfig):
+    usd: UsdModel = Field(
+        default_factory=lambda: scene_usd(_aic_scene_path(PIM_AIC_UPGRADED)).with_hashes()
+    )
+
+
+class AicLoopPimUpgraded(SimScene):
+    """Pim's upgraded AIC block: its streets, buildings, props and lamps, the M20's spawn point (``robot_open``, on its WestWalk sidewalk) and the one its traffic mounts on (``traffic``, its origin the scene's)."""
+
+    config: AicLoopPimUpgradedConfig
+    mounts = Mounts(
+        robot_open=PIM_AIC_UPGRADED.locations.spawn.path.lstrip("/"),
+        traffic=PIM_AIC_UPGRADED.kept_spawns[0].lstrip("/"),
+    )
 
 
 class AicLoopV3966Config(SimSceneConfig):
@@ -229,7 +292,7 @@ def main() -> None:
         "--scene",
         choices=sorted(AIC_SCENES),
         default="pim",
-        help="which published scene of the block to build: pim (Pim's AIC, the default) or v3966 (ours)",
+        help="which published scene of the block to build: pim (Pim's AIC, the default), pim_upgraded (its upgrade, with traffic) or v3966 (ours)",
     )
     parser.add_argument(
         "--source",
@@ -292,8 +355,11 @@ def main() -> None:
         located.walk_to_scene,
         AIRY_DIM_RANGE_M / 2,
     )
+    source = args.source.expanduser() if args.source else get_data(scene.source)
     how = replace(
-        simplification(scene, walk, replace(located.spawn, low=low, high=high)),
+        simplification(
+            scene, walk, replace(located.spawn, low=low, high=high), kept_spawns(scene, source)
+        ),
         visuals=not args.colliders_only,
         colliders=replace(
             scene.colliders,
@@ -302,7 +368,6 @@ def main() -> None:
             support_tile_m=args.ground_sample_m * args.ground_tile_samples,
         ),
     )
-    source = args.source.expanduser() if args.source else get_data(scene.source)
     # a pinned checkpoint names its version and content hash beside its root layer
     manifest = source.parent / "MANIFEST.json"
     pinned = json.loads(manifest.read_text()) if manifest.exists() else {}
