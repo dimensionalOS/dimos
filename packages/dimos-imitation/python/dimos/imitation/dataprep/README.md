@@ -147,6 +147,13 @@ camera fails the configured source-rate/gap checks. Defaults are
 `min_source_rate_ratio=0.95`, `max_camera_gap_ms=100`, and
 `max_alignment_error_ms=20`. Camera checks use the requested dataset rate.
 
+`inspect --verbose` shows the first ten camera misses per episode. Each miss
+identifies a video feature, its stream and the target time in seconds. Inspect
+JSON and dataset sidecars retain these in `camera_misses` and count additional
+misses in `omitted_camera_misses`. Compare `nearest_error_ms` with `tolerance_ms`.
+The distance is `null` for an empty stream. Misses include targets resolved by
+fill and targets omitted from output. A miss alone does not establish its cause.
+
 In `fill` mode, an out-of-tolerance snapshot can reuse its latest sample at or
 before the target. Targets without an eligible source candidate are omitted
 rather than fabricated. Schema validation still applies: a selected target
@@ -158,6 +165,27 @@ The camera-gap setting does not impose a fill-age limit.
 Quality reports include expected/emitted/filled frame counts, source camera
 rates and maximum gaps, alignment errors, and rejection reasons. Export
 excludes invalid saved episodes and raises an error if none remain.
+
+Use `dimos imitation inspect /path/to/recording --verbose` for per-episode
+camera and command timing or `--json` for the unrounded values in `quality`.
+These diagnostics use the frames selected for emitted samples and do not
+affect acceptance.
+
+- `max_camera_spread_ms` is the largest difference between the earliest and
+  latest selected video timestamps **within one sample**. Views 15 ms before
+  and after the target are 30 ms apart. Without a sample containing at least
+  two distinct video streams, the value is `null` and the CLI omits the row.
+- `reused_video_frames` counts how often each video stream supplies the same
+  source frame as in the previous emitted sample. Multiple features from one
+  stream count once. Reuse can happen within tolerance or during fill.
+  The CLI shows the total across streams.
+- `max_command_age_ms` gives the maximum age for each `joint_position_updates`
+  feature across its configured joints and emitted samples. Age is the dataset
+  timestamp minus the joint's last recorded update time, in milliseconds.
+  Repeating a value refreshes that joint’s time. Starting an episode or
+  updating another joint leaves it unchanged.
+  The CLI shows the maximum across features, including a measured zero. With
+  no emitted held commands the map is empty and the CLI omits the row.
 
 ## Export and provenance
 

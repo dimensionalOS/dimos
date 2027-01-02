@@ -220,6 +220,16 @@ class Sample(BaseModel):
     complementary_info: dict[str, NDArray[Any]] = Field(default_factory=dict)
 
 
+class CameraMiss(BaseModel):
+    """A video feature without an in-tolerance timestamp at a dataset target."""
+
+    feature: str
+    stream: str
+    target_ts: float
+    nearest_error_ms: float | None
+    tolerance_ms: float
+
+
 class EpisodeQualityReport(BaseModel):
     episode_id: str
     valid: bool
@@ -227,7 +237,12 @@ class EpisodeQualityReport(BaseModel):
     expected_frames: int = 0
     emitted_frames: int = 0
     filled_frames: int = 0
+    camera_misses: list[CameraMiss] = Field(default_factory=list)
+    omitted_camera_misses: int = 0
     source_rates_hz: dict[str, float] = Field(default_factory=dict)
     max_gaps_ms: dict[str, float] = Field(default_factory=dict)
     max_alignment_error_ms: float = 0.0
+    max_camera_spread_ms: float | None = None
+    reused_video_frames: dict[str, int] = Field(default_factory=dict)
+    max_command_age_ms: dict[str, float] = Field(default_factory=dict)
     rejection_reasons: list[str] = Field(default_factory=list)
