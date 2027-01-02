@@ -52,6 +52,8 @@ class SqliteStoreConfig(StoreConfig):
     page_size: int = 256
     must_exist: bool = False
     read_only: bool = False
+    # For closed snapshots only. Avoid creating -wal and -shm in the input folder.
+    immutable: bool = False
 
 
 class SqliteStore(Store):
@@ -61,7 +63,9 @@ class SqliteStore(Store):
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
-        if self.config.path != ":memory:" and is_packaged_data(self.config.path):
+        if self.config.immutable or (
+            self.config.path != ":memory:" and is_packaged_data(self.config.path)
+        ):
             self.config.read_only = True
         if (self.config.must_exist or self.config.read_only) and not os.path.exists(
             self.config.path
@@ -88,7 +92,9 @@ class SqliteStore(Store):
     def _open_connection(self, path: str | None = None) -> sqlite3.Connection:
         """Open a connection respecting the store's access mode."""
         disposable, connection = open_disposable_sqlite_connection(
-            self.config.path if path is None else path, read_only=self.config.read_only
+            self.config.path if path is None else path,
+            read_only=self.config.read_only,
+            immutable=self.config.immutable,
         )
         self.register_disposable(disposable)
         return connection
