@@ -124,6 +124,8 @@ class Config(ModuleConfig):
     scan_tf_tolerance_s: float = 0.1
     # Refused ICP refinements in a row before searching the whole premap again; 0 never does
     global_after_refusals: int = 3
+    # ... accepted refinements from such a search's fix, each on a later cloud, before it replaces the held fix (0 takes it at once): amid crowds or traffic a wrong place can clear the threshold once
+    global_confirmations: int = Field(default=1, ge=0)
     # Least time (s) from one match's start to the next, 0 matches back to back
     match_interval_s: float = 1.0
     # relocalize_once off: time constant (s) for easing refinements into the fix, 0 applies them at once
@@ -138,8 +140,9 @@ class PremapModule(Module):
     ``live_cloud="lidar"`` the preset's window of scans (or, with ``lidar_live_map``, its own map of
     the scans, attempted once per sweep of ``attempt_after_frames``). The first fix
     searches the whole premap and places it in the ray tracer; every later one refines the
-    current fix by ICP and only moves ``world -> map``. world_frame must be the frame the
-    ray tracer maps in.
+    current fix by ICP and only moves ``world -> map``. A whole-premap search after refused
+    refinements replaces the held fix only once refinements from its fix on later clouds accept it.
+    world_frame must be the frame the ray tracer maps in.
     """
 
     config: Config
@@ -186,6 +189,9 @@ class PremapModule(Module):
         self._frame_seen_s: dict[str, float] = {}
         self._sweeps_since_attempt = 0
         self._refusals = 0
+        # A whole-premap search's world_frame -> map fix, not yet confirmed, that the next attempts refine instead of the held fix
+        self._candidate: Transform | None = None
+        self._confirmations = 0
         # Stamp of the cloud the last accepted fix came from
         self._fix_ts: float | None = None
 
@@ -374,27 +380,36 @@ class PremapModule(Module):
             return
         n_global = self.config.global_after_refusals
         lost = n_global > 0 and self._refusals >= n_global
+        confirming = self._candidate is not None
         initial_fix = None
-        if not self.config.relocalize_once and self.fix is not None and not lost:
+        if self._candidate is not None:
+            initial_fix = world_to_cloud.inverse() + self._candidate
+        elif not self.config.relocalize_once and self.fix is not None and not lost:
             initial_fix = world_to_cloud.inverse() + self.fix
         try:
             attempt = self._relocalizer.attempt(
                 msg.pointcloud, msg.frame_id, self.map_frame, initial_fix
             )
         except Exception:
-            # a failed match counts as refused, so a fix that left the premap behind is searched for again
-            self._refusals += 1
             logger.exception("relocalize() failed")
+            if confirming:
+                self._refuse_candidate()
+            else:
+                # a failed match counts as refused, so a fix that left the premap behind is searched for again
+                self._refusals += 1
             return
         self.relocalization_strength.publish(Float32(float(attempt.result.fitness)))
         tf = None if attempt.fix is None else world_to_cloud + attempt.fix
         dt = time.monotonic() - t0
         if tf is None:
-            self._refusals += 1
             logger.info(
                 f"relocalize lidar: refused after {dt:.1f}s n_pts={len(msg)} "
                 f"(below fitness_threshold={self.config.relocalize.fitness_threshold})"
             )
+            if confirming:
+                self._refuse_candidate()
+                return
+            self._refusals += 1
             if n_global > 0 and self._refusals == n_global and self.fix is not None:
                 logger.warning(
                     f"relocalize: {n_global} refusals in a row, searching the whole premap again"
@@ -402,10 +417,34 @@ class PremapModule(Module):
             return
         self._refusals = 0
         logger.info(f"relocalize lidar: time_cost={dt:.1f}s n_pts={len(msg)}")
-        if initial_fix is not None:
+        if confirming:
+            self._confirmations += 1
+            if self._confirmations < self.config.global_confirmations:
+                self._candidate = tf
+                return
+            # confirmed, it applies whole, as a whole-premap search's fix does
+            self._candidate = None
+            logger.info("relocalize: the whole-premap search's fix is confirmed")
+        elif initial_fix is None and self.fix is not None and self.config.global_confirmations > 0:
+            # a search while a fix is held: hold its fix back until refinements from it on later clouds agree
+            self._candidate, self._confirmations = tf, 0
+            logger.info(
+                "relocalize: the whole-premap search's fix waits for a refinement to confirm it",
+                translation=str(tf.translation),
+            )
+            return
+        elif initial_fix is not None:
             tf = self._smoothed(tf, msg.ts)
         self._fix_ts = msg.ts
         self.submit(tf, "lidar")
+
+    def _refuse_candidate(self) -> None:
+        """A refinement refused the whole-premap search's fix: the held fix stays, with a fresh run of refinements before the next search."""
+        logger.warning(
+            "relocalize: the whole-premap search's fix was not confirmed, keeping the held fix"
+        )
+        self._candidate = None
+        self._refusals = 0
 
     def _smoothed(self, tf: Transform, ts: float) -> Transform:
         """The current fix moved toward *tf*, further the longer since the last fix."""
