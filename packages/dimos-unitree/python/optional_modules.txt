@@ -8,9 +8,12 @@ dimos.control.sonic.preflight onnxruntime
 dimos.control.sonic.sonic_onnx_runtime onnxruntime
 dimos.control.sonic.sonic_pipeline onnxruntime
 dimos.control.tasks.g1_groot_wbc_task.g1_groot_wbc_task onnxruntime
+dimos.control.tasks.g1_sonic_wbc_task.g1_sonic_wbc_task onnxruntime
 dimos.robot.unitree.g1.blueprints.basic.unitree_g1_groot onnxruntime
+dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_wbc onnxruntime
 dimos.robot.unitree.g1.blueprints.primitive.unitree_g1_groot_wbc onnxruntime
 dimos.robot.unitree.g1.manip_config onnxruntime
+dimos.robot.unitree.g1.modules.sonic_coordinator onnxruntime
 # The rest needs a package that dimos-unitree does not require: dimos.agents.* belongs to
 # dimos-agents, dimos.imitation.* to dimos-imitation, dimos.models.* to dimos-models,
 # dimos.orchestration to dimos-orchestration, dimos.teleop.* to dimos-teleop and

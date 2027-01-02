@@ -27,7 +27,7 @@ from dimos.control._control_test_helpers import fake_arm_model
 from dimos.control.connection.connection_module import ConnectionConfig
 from dimos.control.connection_source import ConnectionSource
 from dimos.control.contract.keys import Interface
-from dimos.control.contract.limits import movable_joints
+from dimos.control.contract.limits import PD_INTERFACES, movable_joints
 from dimos.control.task import ControlMode, MotorCommand
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.sensor_msgs.Imu import Imu
@@ -415,7 +415,7 @@ def test_dropped_holds_are_taken_again_from_the_next_whole_reading() -> None:
 def test_a_robot_it_cannot_drive_is_refused() -> None:
     with pytest.raises(ValueError, match="reports nothing"):
         arm(readings=())
-    with pytest.raises(ValueError, match="arm_motor_command needs stiffness"):
+    with pytest.raises(ValueError, match="told nothing|all five PD interfaces"):
         arm(commands=("motor_command",))
     with pytest.raises(ValueError, match="cannot be held"):
         arm(commands=("position_command",), readings=("odom",))
@@ -475,3 +475,75 @@ def test_joint_feedback_recovery_reanchors_holds_with_a_live_imu(
     source.on_message("imu", Imu(frame_id="imu"))
     assert source.ready_for_control()
     assert source.command({})[f"{J1}/position"] == 0.8
+
+
+def test_motor_commands_keep_positions_and_gains_atomic():
+    declaration = ConnectionConfig(
+        source="arm", model=ARM_MODEL, joint_commands={J1: PD_INTERFACES, J2: PD_INTERFACES}
+    )
+    source = ConnectionSource(declaration, ["motor_command"], ["joint_state"], 1.0)
+    values = {
+        f"{joint}/{field}": value
+        for joint in (J1, J2)
+        for field, value in zip(PD_INTERFACES, (0.25, 0.1, 0.2, 20.0, 2.0), strict=True)
+    }
+    (message,) = source.command_messages(values, 5.0)
+    assert message.port == "motor_command"
+    assert message.message.q == [0.25, 0.25]
+    assert message.message.kp == [20.0, 20.0]
+    assert message.message.kd == [2.0, 2.0]
+    assert message.message.dq == [0.1, 0.1]
+    assert message.message.tau == [0.2, 0.2]
+    del values[f"{J2}/kd"]
+    with pytest.raises(ValueError):
+        source.command_messages(values, 6.0)
+    values[f"{J2}/kd"] = -1.0
+    with pytest.raises(ValueError, match="below"):
+        source.command_messages(values, 7.0)
+
+
+def test_command_limit_introspection_matches_motor_encoder_before_feedback():
+    declaration = ConnectionConfig(
+        source="arm", model=ARM_MODEL, joint_commands={J1: PD_INTERFACES, J2: PD_INTERFACES}
+    )
+    source = ConnectionSource(declaration, ["motor_command"], ["joint_state"], 1.0)
+    effort_limit = source.command_limit(J1, Interface.EFFORT)
+    assert (effort_limit.lo, effort_limit.hi) == (-50.0, 50.0)
+    assert source.command_limit(J1, Interface.POSITION) == source.position_limit(J1)
+    values = {f"{joint}/{field}": 0.0 for joint in (J1, J2) for field in PD_INTERFACES}
+    values[f"{J1}/effort"] = 50.0
+    assert source.command_messages(values, 1.0)[0].message.tau == [50.0, 0.0]
+    values[f"{J1}/effort"] = 50.01
+    with pytest.raises(ValueError, match="above"):
+        source.command_messages(values, 1.0)
+    with pytest.raises(ValueError, match="no declared effort command"):
+        source.command_limit("other/joint1", Interface.EFFORT)
+    with pytest.raises(ValueError, match="no declared effort command"):
+        arm().command_limit(J1, Interface.EFFORT)
+
+
+def test_winning_motor_targets_stay_together_from_arbitration_through_encoding():
+    config = ConnectionConfig(
+        source="arm", model=ARM_MODEL, joint_commands={J1: PD_INTERFACES, J2: PD_INTERFACES}
+    )
+    source = ConnectionSource(config, ["motor_command"], ["joint_state"], 1.0)
+    source.on_message("joint_state", reading(0.1, 0.2))
+    first = MotorCommand(position=0.25, velocity=0.1, effort=0.2, stiffness=20, damping=2)
+    second = MotorCommand(stiffness=10, damping=1)
+
+    def send(a, b):
+        values = source.command(
+            {J2: (b, ControlMode.MOTOR_COMMAND), J1: (a, ControlMode.MOTOR_COMMAND)}
+        )
+        return source.command_messages(values, 1.0)[0].message
+
+    msg = send(first, second)
+    assert (msg.q, msg.dq, msg.tau) == ([0.25, 0.2], [0.1, 0], [0.2, 0])
+    assert (msg.kp, msg.kd) == ([20, 10], [2, 1])
+    assert source.command_messages(source.command({}), 2.0) == []
+    with pytest.raises(ValueError, match="complete"):
+        source.command({J1: (first, ControlMode.MOTOR_COMMAND)})
+    with pytest.raises(ValueError, match="gains"):
+        send(first, MotorCommand(position=0.3))
+    with pytest.raises(ValueError):
+        send(first, MotorCommand(position=float("nan"), stiffness=20, damping=1))
