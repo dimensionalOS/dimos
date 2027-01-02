@@ -3,6 +3,10 @@
 #
 # onnxruntime is in the extra `onnx`. The whole-body policy of the G1 runs on it. The
 # simulated world of the Go2 imports without it and asks for it when it starts.
+dimos.control.sonic.motion_planner onnxruntime
+dimos.control.sonic.preflight onnxruntime
+dimos.control.sonic.sonic_onnx_runtime onnxruntime
+dimos.control.sonic.sonic_pipeline onnxruntime
 dimos.control.tasks.g1_groot_wbc_task.g1_groot_wbc_task onnxruntime
 dimos.robot.unitree.g1.blueprints.basic.unitree_g1_groot onnxruntime
 dimos.robot.unitree.g1.blueprints.primitive.unitree_g1_groot_wbc onnxruntime
