@@ -1,0 +1,26 @@
+[package]
+name = "dimos-sim2-camera"
+version = "0.1.0"
+edition = "2021"
+description = "sim2's camera renderer as a native module: WorldState in, H.264 out (NVENC/VideoToolbox/libx264), drawing with usdcam and no PyO3"
+license = "Apache-2.0"
+
+[lib]
+name = "dimos_sim2_camera"
+
+[[bin]]
+name = "sim2_camera"
+path = "src/main.rs"
+
+[dependencies]
+dimos-module = { workspace = true }
+dimos-sim2-world = { path = "../dimos-sim2-world" }
+usdcam = { version = "0.2.26", default-features = false }
+ffmpeg-next = { version = "=9.1.0", default-features = false, features = ["codec", "format", "software-scaling"] }
+serde = { workspace = true, features = ["derive"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
+tracing = { workspace = true }
+validator = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]
+serde_json = { workspace = true }

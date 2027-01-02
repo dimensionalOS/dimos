@@ -1,0 +1,68 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import asyncio
+from typing import Any
+import zlib
+
+import numpy as np
+
+from dimos.core.stream import Stream, Transport
+from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.msgs.world_msgs.WorldState import WorldState
+from dimos.sim2.sensors.camera.config import CameraConfig
+from dimos.sim2.sensors.camera.modules.camera import SimCameraDevice
+from dimos.sim2.state import BODY_WIDTH, ORIENTATION, POSITION, named_world_state
+
+
+class TfStream(Transport[TFMessage]):
+    def __init__(self) -> None:
+        self.sent: list[TFMessage] = []
+        self.subscribers = 0
+
+    def broadcast(self, selfstream: Stream[TFMessage] | None, value: TFMessage) -> None:
+        self.sent.append(value)
+
+    def subscribe(self, callback: Any, selfstream: Any = None) -> Any:
+        self.subscribers += 1
+        return lambda: None
+
+    def start(self) -> None:
+        pass
+
+    def stop(self) -> None:
+        pass
+
+
+def test_a_device_publishes_its_edges_without_reading_the_tf_stream():
+    device = SimCameraDevice(sensor=CameraConfig("camera_optical"))
+    stream = TfStream()
+    device.tf.transport = stream
+    try:
+        bodies = sorted({name for edge in device.tf_edge_ids for name in edge})
+        rows = np.zeros((len(bodies), BODY_WIDTH))
+        rows[:, ORIENTATION] = (0.0, 0.0, 0.0, 1.0)
+        rows[:, POSITION] = [(0.0, 0.0, height) for height in range(len(bodies))]
+        sample = named_world_state(
+            WorldState(model_revision=zlib.crc32(b"test")),
+            bodies,
+            rows,
+        )
+        asyncio.run(device.handle_observations(sample))
+        published = {(t.frame_id, t.child_frame_id) for m in stream.sent for t in m.transforms}
+        assert published == set(device.tf_edge_ids)
+        # A device that only publishes never subscribes to (and decodes) the system's whole tf stream.
+        assert stream.subscribers == 0
+    finally:
+        device.stop()
