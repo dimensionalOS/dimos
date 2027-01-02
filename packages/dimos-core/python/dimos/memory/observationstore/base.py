@@ -63,6 +63,13 @@ class ObservationStore(Configurable, CompositeResource, Generic[T]):
         """Total payload bytes held here rather than in a blob store, or None if not known."""
         return None
 
+    def try_time_range(self, query: StreamQuery) -> tuple[float, float] | None:
+        """Return selected timestamp bounds, or None to defer to stream iteration.
+
+        An empty selection raises LookupError.
+        """
+        return None
+
     @abstractmethod
     def query(self, q: StreamQuery) -> Iterator[Observation[T]]:
         """Execute query against metadata. Blobs are NOT loaded here."""

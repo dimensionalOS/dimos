@@ -55,7 +55,14 @@ from dimos.memory.errors import InvalidDatasetError
 from dimos.memory.notifier.subject import SubjectNotifier
 from dimos.memory.observationstore.base import ObservationStore, ObservationStoreConfig
 from dimos.memory.store.base import Store, StoreConfig
-from dimos.memory.type.filter import BeforeFilter, NearFilter, StreamQuery, TimeRangeFilter
+from dimos.memory.type.filter import (
+    AfterFilter,
+    AtFilter,
+    BeforeFilter,
+    NearFilter,
+    StreamQuery,
+    TimeRangeFilter,
+)
 from dimos.memory.type.observation import Observation
 from dimos.msgs.helpers import lcm_msg_type, resolve_msg_type
 from dimos.msgs.sensor_msgs.CompressedImage import CompressedImage
@@ -397,6 +404,7 @@ class McapObservationStore(ObservationStore[Any]):
         count: int,
         size_bytes: Callable[[], int],
         observation_uses_publish_time: bool,
+        has_chunk_index: bool = False,
     ) -> None:
         super().__init__(name=name)
         self._path = path
@@ -404,6 +412,7 @@ class McapObservationStore(ObservationStore[Any]):
         self._codec = codec
         self._count = count
         self._size_bytes = size_bytes
+        self._has_chunk_index = has_chunk_index
         # Immutable channel metadata: this store never writes and each iterator
         # owns its own file reader, so timestamp selection has no async state.
         self._observation_uses_publish_time = observation_uses_publish_time
@@ -477,6 +486,28 @@ class McapObservationStore(ObservationStore[Any]):
             return q.apply(it)
         return q.apply(self._iter(end_time=end_time))
 
+    def try_time_range(self, query: StreamQuery) -> tuple[float, float] | None:
+        # Reversing a log-time read preserves time filters, but can change a page
+        # or the input order seen by a predicate. Publish time has no index.
+        time_filters = (AfterFilter, AtFilter, BeforeFilter, TimeRangeFilter)
+        if (
+            not self._has_chunk_index
+            or self._observation_uses_publish_time
+            or query.order_field not in (None, "id", "ts")
+            or query.limit_val is not None
+            or query.offset_val
+            or any(not isinstance(item, time_filters) for item in query.filters)
+        ):
+            return None
+
+        endpoint = replace(query, order_field="ts", order_desc=False, limit_val=1)
+        try:
+            earliest = next(self.query(endpoint))
+            latest = next(self.query(replace(endpoint, order_desc=True)))
+        except StopIteration:
+            raise LookupError("No matching observation") from None
+        return earliest.ts, latest.ts
+
     def count(self, q: StreamQuery) -> int:
         if not q.filters and q.search_text is None and q.search_vec is None:
             n = self._count
@@ -524,6 +555,7 @@ class McapStore(Store):
         self._codecs = dict(codecs or {})
         name_of = {topic: name for name, topic in (streams or {}).items()}  # topic -> override
         summary, statistics = read_summary(self.config.path)
+        self._has_chunk_index = bool(summary.chunk_indexes)
         self._stream_topic: dict[str, str] = {}  # stream name -> topic
         self._available: dict[str, int] = {}  # stream name -> message count
         self._observation_uses_publish_time: dict[str, bool] = {}
@@ -696,6 +728,7 @@ class McapStore(Store):
             count=self._available[name],
             size_bytes=lambda: self._topic_bytes.get(topic, 0),
             observation_uses_publish_time=self._observation_uses_publish_time[name],
+            has_chunk_index=self._has_chunk_index,
         )
         return Backend(
             metadata_store=obs,

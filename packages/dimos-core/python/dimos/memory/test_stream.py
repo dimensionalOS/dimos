@@ -233,6 +233,22 @@ class TestOrderLimitOffset:
         obs = make_stream(5).last()
         assert obs.data == 40
 
+    def test_get_time_range_uses_selected_rows_once(self) -> None:
+        with MemoryStore() as store:
+            stream = store.stream("samples", int)
+            times = [5.0, 1.0, 3.0, 3.0, 9.0]
+            for index, timestamp in enumerate(times):
+                stream.append(index, ts=timestamp)
+
+            assert stream.get_time_range() == (1.0, 9.0)
+            seen: list[float] = []
+            tracked = stream.tap(lambda obs: seen.append(obs.ts))
+            page = tracked.order_by("ts", desc=True).range_seek(1, 4)
+            assert page.get_time_range() == (3.0, 5.0)
+            assert seen == times
+            with pytest.raises(LookupError, match="No matching observation"):
+                stream.limit(0).get_time_range()
+
     def test_first_empty_raises(self, make_stream):
         with pytest.raises(LookupError):
             make_stream(0).first()
