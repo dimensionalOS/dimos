@@ -1,0 +1,35 @@
+[package]
+name = "dimos-scan-context"
+version = "0.1.0"
+edition = "2021"
+description = "scan_context: Scan Context place recognition over lidar keyframes, sending closure candidates"
+license = "Apache-2.0"
+
+[lib]
+name = "dimos_scan_context"
+path = "src/lib.rs"
+
+# The module executable: keyframe clouds in, closure candidates out.
+[[bin]]
+name = "scan-context"
+path = "src/live/main.rs"
+required-features = ["native"]
+
+# Offline: a pgo-eval keyframe-cloud dump in, a closure-candidate file out (the precomputed input `pgo-eval --closure-candidates` takes).
+[[bin]]
+name = "scan-context-offline"
+path = "src/offline/main.rs"
+required-features = ["native"]
+
+[features]
+default = ["native"]
+native = ["dep:dimos-module", "dep:tokio", "dep:serde", "dep:serde_json", "dep:tracing", "dep:validator"]
+
+[dependencies]
+rayon = { workspace = true }
+dimos-module = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "sync"], optional = true }
+serde = { workspace = true, features = ["derive"], optional = true }
+serde_json = { workspace = true, features = ["float_roundtrip"], optional = true }
+tracing = { workspace = true, optional = true }
+validator = { workspace = true, features = ["derive"], optional = true }
