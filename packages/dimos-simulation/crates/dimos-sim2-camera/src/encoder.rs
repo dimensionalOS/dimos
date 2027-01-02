@@ -41,7 +41,9 @@ pub struct H264Settings {
     pub low_latency: bool,
 }
 
-/// One RGB frame ready to encode: capture time (ns since the stream's own epoch) and frame_id.
+/// Bytes a packed RGB24 pixel takes (FFmpeg's RGB24: one byte each of red, green and blue).
+const RGB24_BYTES_PER_PIXEL: usize = 3;
+
 /// How a frame's pixels are laid out.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pixels {
@@ -51,6 +53,7 @@ pub enum Pixels {
     I420,
 }
 
+/// One frame ready to encode: its pixels, capture time (ns since the stream's own epoch) and frame_id.
 pub struct Frame<'a> {
     pub pixels: &'a [u8],
     pub layout: Pixels,
@@ -251,7 +254,12 @@ impl H264Stream {
             Pixels::I420 => i420_picture(frame),
             Pixels::Rgb24 => {
                 let mut rgb = frame::Video::new(Pixel::RGB24, frame.width, frame.height);
-                copy_rows(&mut rgb, 0, frame.pixels, frame.width as usize * 3);
+                copy_rows(
+                    &mut rgb,
+                    0,
+                    frame.pixels,
+                    frame.width as usize * RGB24_BYTES_PER_PIXEL,
+                );
                 let mut picture = frame::Video::empty();
                 self.scaler
                     .as_mut()
