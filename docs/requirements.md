@@ -1,8 +1,8 @@
 # System Requirements
 
-Install dimOS with the [official installer](/docs/installation/index.md). It provisions Python and system dependencies for the supported installation paths.
+Install dimOS with the [official installer](/docs/installation/index.md). It provisions Python and system dependencies for the supported installation paths. [What to install](/docs/installation/packages.md) compares it with the AppImage and the `dimos-*` packages.
 
-Supported Python versions are 3.10 (3.10.12 or newer), 3.11 (3.11.4 or newer), 3.12, 3.13 and 3.14.
+The `main` branch supports Python 3.10 (3.10.12 or newer), 3.11 (3.11.4 or newer), 3.12, 3.13 and 3.14. For dimOS 0.0.16.post1, use 3.10 through 3.12 with the same minimum patch versions.
 
 ## Hardware
 
@@ -16,7 +16,10 @@ Supported Python versions are 3.10 (3.10.12 or newer), 3.11 (3.11.4 or newer), 3
 
 > GPU is optional for basic robot control. Required for perception, VLMs, and AI features.
 
-For `ROSTransport`, use Ubuntu 26.04 with ROS 2 Lyrical. Its packaged `rclpy` extension targets CPython 3.14, the version the dimOS installer provisions. On Ubuntu 24.04, ROS 2 Jazzy's `rclpy` targets CPython 3.12, so create the environment with that version there (`uv venv --python 3.12`). See the [ROS 2 guidance on Python binary compatibility](https://github.com/ros2/ros2_documentation/blob/jazzy/source/How-To-Guides/Using-Python-Packages.rst).
+For [`ROSTransport`](/packages/dimos-core/docs/usage/transports/index.md#using-transports-with-blueprints), match the dimOS interpreter to the [Python version used by ROS 2](https://github.com/ros2/ros2_documentation/blob/jazzy/source/How-To-Guides/Using-Python-Packages.rst). The packaged `rclpy` extension depends on it. On Ubuntu outside Nix, the [installer](/docs/installation/index.md#choose-a-mode) defaults to Python 3.12 in library mode and 3.14 in developer mode.
+
+- **Ubuntu 24.04 / Jazzy:** use CPython 3.12, including for source checkouts. For manual setup, use `uv venv --python 3.12`.
+- **Ubuntu 26.04 / Lyrical:** use CPython 3.14 with a checkout of `main`. The published dimOS 0.0.16.post1 package requires Python below 3.13.
 
 ## Tested Configurations
 
@@ -33,13 +36,15 @@ For `ROSTransport`, use Ubuntu 26.04 with ROS 2 Lyrical. Its packaged `rclpy` ex
 
 The macOS 15 minimum follows the current dependencies: Python 3.14 needs Drake 1.47 or newer, which only ships Apple Silicon wheels for macOS 15. See the [macOS installation guide](/docs/installation/osx.md).
 
-Choose extras with the installer's `--extras` option. The default is `all`, adjusted for the platform. For example:
+A checkout installs every package with `uv sync`. The AppImage holds every package. Neither has tiers to choose from. [What to install](/docs/installation/packages.md) lists the few extras that a checkout leaves out, and the `dimos-*` packages for your own code.
+
+The table below is about dimOS 0.0.16.post1, the last release that was one package. Library mode of the installer installs it. Choose its extras with `--extras`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash -s -- --extras base,unitree,sim
+curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/install.sh | bash -s -- --mode library --extras base,unitree,sim
 ```
 
-| Extra | What it adds | Key packages | GPU? |
+| Extra of 0.0.16.post1 | What it adds | Key packages | GPU? |
 |-------|-------------|--------------|------|
 | *(core)* | Transport, streams, CLI, blueprints, occupancy maps | lcm, numpy, scipy, opencv, open3d, numba, Pinocchio, typer, textual | No |
 | `agents` | LLM agent, speech, tool use | langchain, openai, ollama, faster-whisper | No |
@@ -55,19 +60,20 @@ curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/in
 | `cuda` | GPU inference and mesh generation | onnxruntime-gpu, warp-lang | **Yes** |
 | `cpu` | CPU inference backend | onnxruntime | No |
 | `misc` | Extra models, embeddings, hardware SDKs | edgetam, timm, xarm-sdk | Varies |
-| `base` | Standard stack (agents + web + viz) | langchain, fastapi, rerun-sdk | No |
+| `base` | Standard stack (agents + web + perception + visualization) | langchain, fastapi, rerun-sdk | Varies |
 | `dds` | DDS transport (CycloneDDS) | cyclonedds | No |
-| `yolo` | YOLO detectors. Opt-in, see below | ultralytics, lap, clip-anytorch | Optional |
 
 ### YOLO is opt-in
 
 The detection modules use [D-FINE](https://huggingface.co/ustc-community/dfine-small-coco) by default. Its code and its weights have an Apache-2.0 licence.
 
-The YOLO detectors (`Yolo2DDetector`, `YoloPersonDetector`, `Yoloe2DDetector`) need [Ultralytics](https://github.com/ultralytics/ultralytics). Ultralytics and its model weights are licensed under AGPL-3.0, so dimOS does not ship them. No other extra includes `yolo`, not even `all`. Install it yourself:
+The YOLO detectors (`Yolo2DDetector`, `YoloPersonDetector`, `Yoloe2DDetector`) need [Ultralytics](https://github.com/ultralytics/ultralytics). Ultralytics and its model weights are licensed under AGPL-3.0, so dimOS does not ship them. `uv sync` does not install them. dimOS 0.0.16.post1 is the exception: its `perception` extra installs Ultralytics. Install the `yolo` extra of `dimos-models` yourself. In a checkout:
 
 ```sh skip
-uv sync --extra yolo --inexact
+uv sync --package dimos-models --extra yolo --inexact
 ```
+
+From PyPI it is `pip install 'dimos-models[yolo]'`.
 
 On first use, dimOS downloads YOLO detector checkpoints into `~/.cache/dimos/ultralytics`. YOLO-E text prompts use the CLIP tokenizer included in the `yolo` extra. For the YOLO-E 11 models, Ultralytics also looks for `mobileclip_blt.ts` in the working directory or its configured `weights_dir`. If missing, it downloads this text encoder into the working directory. For offline runs, place the encoder in either location before starting the detector.
 

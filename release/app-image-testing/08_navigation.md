@@ -111,7 +111,7 @@ It proves that the image builds a premap from a recording with pose graph optimi
    # vm
    rm -rf ~/work/premap && mkdir -p ~/work/premap && cd ~/work/premap
    export DIMOS_DATA_DIR=~/dimos-data
-   dimos map global go2_hongkong_office --pgo --export --export-cloud --no-gui > map.log 2>&1; echo "exit=$?"
+   dimos map global d1bb7de9a090b4053ba1ee4f36d776e4/go2_hongkong_office --pgo --export --export-cloud --no-gui > map.log 2>&1; echo "exit=$?"
    tr '\r' '\n' < map.log | grep "^wrote" | sed "s|$PWD/||"
    echo "loops=$(tr '\r' '\n' < map.log | grep -c 'Loop closure detected')"
    stat -c '%s %n' go2_hongkong_office.map.db go2_hongkong_office_map.db go2_hongkong_office.rrd
@@ -125,7 +125,7 @@ It proves that the image builds a premap from a recording with pose graph optimi
    # vm
    cd ~/work/premap
    export DIMOS_DATA_DIR=~/dimos-data
-   dimos --replay --replay-db go2_hongkong_office --viewer none run unitree-go2-map --map-file go2_hongkong_office --daemon > start.log 2>&1; echo "exit=$?"
+   dimos --replay --replay-db d1bb7de9a090b4053ba1ee4f36d776e4/go2_hongkong_office --viewer none run unitree-go2-map --map-file go2_hongkong_office --daemon > start.log 2>&1; echo "exit=$?"
    for i in $(seq 72); do
      dimos log --all 2> /dev/null | grep -q "PGO premap: saved" && break
      sleep 5
@@ -150,7 +150,7 @@ It proves that the image builds a premap from a recording with pose graph optimi
    # vm
    cd ~/work
    export DIMOS_DATA_DIR=~/dimos-data
-   dimos --replay --replay-db go2_hongkong_office --viewer none run unitree-go2 --daemon > start.log 2>&1; echo "exit=$?"
+   dimos --replay --replay-db d1bb7de9a090b4053ba1ee4f36d776e4/go2_hongkong_office --viewer none run unitree-go2 --daemon > start.log 2>&1; echo "exit=$?"
    for i in $(seq 60); do
      dimos log --all 2> /dev/null | grep -q "Loop closure detected" && break
      sleep 5
@@ -199,7 +199,7 @@ It proves that the prebuilt Mid-360 driver replays a packet capture and that the
    ```bash
    # vm
    cd ~/work
-   export DIMOS_MID360_PCAP=$HOME/dimos-data/mid360_shake_stairs/mid360_shake_stairs.pcap
+   export DIMOS_MID360_PCAP=$HOME/dimos-data/d4ceef532f63b72ec2860003451df19b/mid360_shake_stairs/mid360_shake_stairs.pcap
    dimos run mid360-pointlio-replay --daemon > start.log 2>&1; echo "exit=$?"
    pgrep -af '/opt/dimos/[^ ]*/opt/native/[^ ]*/bin/' | awk '{print $2}' | sort
    ```
@@ -224,7 +224,7 @@ It proves that the prebuilt Mid-360 driver replays a packet capture and that the
    # vm
    cd ~/work
    dimos log --all > log.txt 2>&1
-   echo "replaying=$(grep -c "replaying capture .*pcap=$HOME/dimos-data/mid360_shake_stairs/mid360_shake_stairs.pcap" log.txt)"
+   echo "replaying=$(grep -c "replaying capture .*pcap=$HOME/dimos-data/d4ceef532f63b72ec2860003451df19b/mid360_shake_stairs/mid360_shake_stairs.pcap" log.txt)"
    echo "ended=$(grep -c 'packet source ended' log.txt)"
    echo "viewer=$(grep -c 'RerunWebSocketServer: viewer connected' log.txt)"
    echo "errors=$(grep -c 'Traceback\|panicked' log.txt)"

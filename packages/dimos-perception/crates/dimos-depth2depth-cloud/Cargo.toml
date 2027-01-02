@@ -1,0 +1,33 @@
+[package]
+name = "dimos-depth2depth-cloud"
+version = "0.1.0"
+edition = "2021"
+description = "Native Rust module: Depth Anything calibrated to a lidar, as a camera-frame point cloud"
+license = "Apache-2.0"
+
+[lib]
+name = "dimos_depth2depth_cloud"
+path = "src/lib.rs"
+
+[[bin]]
+name = "depth2depth_cloud"
+path = "src/bin/depth2depth_cloud.rs"
+[dependencies]
+dimos-module = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
+serde = { workspace = true, features = ["derive"] }
+tracing = { workspace = true }
+validator = { workspace = true, features = ["derive"] }
+nalgebra = { workspace = true }
+rayon = { workspace = true }
+turbojpeg = { workspace = true, features = ["cmake"] }
+
+# The model's backend: Metal on a Mac, TensorRT with the `tensorrt` feature (Jetsons, NVIDIA PCs), else CPU (e.g. a Pi).
+# The flake builds one package per backend and module.py picks by hardware.
+depth2depth = "=0.4.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+depth2depth = { version = "=0.4.1", features = ["metal"] }
+
+[features]
+tensorrt = ["depth2depth/tensorrt"]
