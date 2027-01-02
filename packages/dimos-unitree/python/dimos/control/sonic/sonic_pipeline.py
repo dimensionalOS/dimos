@@ -456,8 +456,8 @@ def _transition_stages(current: int, target: int) -> list[int]:
         if a != b:
             break
         common += 1
-    up = list(reversed(cur_chain[common:-1]))
     down = tgt_chain[common:]
+    up = list(reversed(cur_chain[max(0, common - 1) : -1])) if common < len(cur_chain) else []
     stages = [*up, *down]
     return stages if stages else [target]
 
@@ -850,11 +850,31 @@ class SonicPipeline:
     def _vr_active(self) -> bool:
         return self._vr_pos is not None and (time.perf_counter() - self._vr_time) < VR_STALE_SEC
 
+    def _discard_in_flight_planner(self) -> None:
+        if (
+            self._planner_future is not None
+            and not self._planner_future.cancel()
+            and not self._planner_future.done()
+        ):
+            # ONNX cannot cancel a running call. Keep its original deadline and
+            # wait for it before submitting fresh work, but discard its result.
+            self._discard_planner_result = True
+        else:
+            self._planner_future = None
+            self._planner_started_at = None
+            self._discard_planner_result = False
+
     def set_source_stream(self, use_stream: bool) -> None:
         """Command-topic planner-flag inverse: True -> pose-topic motion."""
+        use_stream = bool(use_stream)
         self._transition_from = None
         self._planner_return_seconds = None
         if use_stream != self._use_stream:
+            self._discard_in_flight_planner()
+            if not use_stream:
+                self._trajectory = None
+                self._traj_frame = 0
+                self._planner_generation_frame = None
             self._needs_replan = not use_stream
             # Motion-source switch = heading re-anchor (C++ sets
             # reinitialize_heading_ on every motion switch). Without this the
@@ -862,7 +882,7 @@ class SonicPipeline:
             # clip, planner trajectories would stay anchored to the clip's
             # mocap heading and the policy turns instead of tracking.
             self._reset_heading_alignment()
-        self._use_stream = bool(use_stream)
+        self._use_stream = use_stream
 
     @property
     def reference_transition_active(self) -> bool:
@@ -888,11 +908,9 @@ class SonicPipeline:
         self._mode_override = LOCOMOTION_MODES["SLOW_WALK"]
         self._mode_queue.clear()
         self._trajectory = None
+        self._traj_frame = 0
         self._planner_generation_frame = None
-        # A running ONNX call cannot be cancelled. Retain its timeout and discard
-        # its result before submitting a plan based on the current measured pose.
-        if self._planner_future is not None:
-            self._discard_planner_result = True
+        self._discard_in_flight_planner()
         self._planner_return_seconds = seconds
         self._transition_from = None
         self._needs_replan = True
@@ -957,6 +975,9 @@ class SonicPipeline:
 
         Resets heading alignment so the clip is re-anchored to the robot's
         current heading (mirrors the C++ reference-motion switch)."""
+        self._transition_from = None
+        self._planner_return_seconds = None
+        self._discard_in_flight_planner()
         self._streamed = motion
         self._streamed_frame = 0
         self._use_stream = True
@@ -965,10 +986,16 @@ class SonicPipeline:
     def stop_clip(self) -> None:
         """Back to planner-driven locomotion (heading re-anchors on the next
         planner trajectory - see set_source_stream)."""
+        self._transition_from = None
+        self._planner_return_seconds = None
+        self._discard_in_flight_planner()
         self._use_stream = False
         self._streamed = None
         self._streamed_frame = 0
         self._merger.reset()
+        self._trajectory = None
+        self._traj_frame = 0
+        self._planner_generation_frame = None
         self._needs_replan = True
         self._reset_heading_alignment()
 
@@ -1024,19 +1051,9 @@ class SonicPipeline:
         self._velocity_replan_pending = False
         self._reset_heading_alignment()
         self._vx = self._vy = self._yaw_rate = 0.0
+        self._height_cmd = -1.0
         self._last_planned_velocity = (0.0, 0.0, 0.0)
-        if (
-            self._planner_future is not None
-            and not self._planner_future.cancel()
-            and not self._planner_future.done()
-        ):
-            # ONNX cannot cancel a running call. Keep its original deadline and
-            # wait for it before submitting fresh work, but discard its result.
-            self._discard_planner_result = True
-        else:
-            self._planner_future = None
-            self._planner_started_at = None
-            self._discard_planner_result = False
+        self._discard_in_flight_planner()
         self._upper_targets_dds = DEFAULT_ANGLES_DDS[15:].copy()
         self._upper_relative_to_plan = False
         self._planner_generation_frame = None
@@ -1367,27 +1384,26 @@ class SonicPipeline:
     def _check_planner_result(self) -> None:
         if self._planner_future is None:
             return
-        if self._discard_planner_result and self._planner_future.done():
+        if self._planner_future.done():
+            future = self._planner_future
+            started_at = self._planner_started_at
+            discard = self._discard_planner_result
             self._planner_future = None
             self._planner_started_at = None
             self._discard_planner_result = False
+            if discard:
+                return
+            try:
+                self._apply_planner_result(future.result())
+            except Exception as exc:
+                raise G1ControlError("planner inference failed") from exc
+            if started_at is not None:
+                self._planner_durations_ms.append((time.perf_counter() - started_at) * 1000.0)
             return
         if self._planner_started_at is not None and (
             time.perf_counter() - self._planner_started_at >= PLANNER_TIMEOUT_SECONDS
         ):
             raise G1ControlError("planner inference timeout")
-        if not self._planner_future.done():
-            return
-        try:
-            self._apply_planner_result(self._planner_future.result())
-        except Exception as exc:
-            raise G1ControlError("planner inference failed") from exc
-        if self._planner_started_at is not None:
-            self._planner_durations_ms.append(
-                (time.perf_counter() - self._planner_started_at) * 1000.0
-            )
-        self._planner_started_at = None
-        self._planner_future = None
 
     def _validate_planner_result(self, result: list[Any]) -> tuple[NDArray[Any], int]:
         try:
@@ -1427,8 +1443,6 @@ class SonicPipeline:
             merged.num_frames = length
             new_traj = merged
 
-        self._trajectory = new_traj
-        self._traj_frame = 0
         if self._planner_return_seconds is not None:
             seconds = self._planner_return_seconds
             self.set_source_stream(False)
@@ -1436,6 +1450,8 @@ class SonicPipeline:
             self._merger.reset()
             self._needs_replan = False
             self._start_reference_transition(seconds)
+        self._trajectory = new_traj
+        self._traj_frame = 0
         self._anchor_planner_heading()
 
     def _anchor_planner_heading(self) -> None:
