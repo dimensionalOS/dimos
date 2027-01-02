@@ -209,8 +209,7 @@ async fn run(config: &Config) -> Result<(), Box<dyn std::error::Error + Send + S
     let stats = recorder.finish()?;
     info!(
         written = stats.keys.values().map(|key| key.written).sum::<u64>(),
-        dropped =
-            stats.keys.values().map(|key| key.dropped).sum::<u64>() + stats.dropped_on_new_keys,
+        dropped = stats.total_dropped(),
         file_mb = megabytes(file_bytes(&config.output)),
         "transport recorder finished"
     );

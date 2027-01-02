@@ -15,14 +15,14 @@
 """Print a per-stream summary table for a recorded dataset.
 
 Usage:
-    uv run dimos mem summary <dataset>
+    uv run dimos mem summary <dataset> [--timing]
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
 from math import log
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 
@@ -31,6 +31,7 @@ from dimos.utils.human import human_bytes
 
 if TYPE_CHECKING:
     from dimos.memory.stream import Stream
+    from dimos.memory.type.timing import RecordingTiming
 
 # Heavy dimos imports (memory store → codecs, msgs) and rich are deferred into
 # the function bodies so that `dimos --help` — which imports this module just to
@@ -59,6 +60,26 @@ def _type_name(t: type | None) -> str:
     return getattr(t, "msg_name", None) or t.__qualname__
 
 
+def _timing_cells(recording: RecordingTiming, names: list[str]) -> dict[str, list[str]]:
+    """Each stream's largest gap and its silence at the start and end, colored by column."""
+    silences = recording.silences()
+    values = {
+        name: (recording.streams[name].largest_gap, *(silences[name] or (None, None)))
+        for name in names
+    }
+    columns = [
+        [value for value in column if value is not None]
+        for column in zip(*values.values(), strict=True)
+    ]
+    return {
+        name: [
+            "—" if value is None else _heat(f"{value:.3f}s", value, column)
+            for value, column in zip(row, columns, strict=True)
+        ]
+        for name, row in values.items()
+    }
+
+
 def main(
     dataset: str = typer.Argument(
         ...,
@@ -67,6 +88,13 @@ def main(
             "Upload ID prefixes match only the first 8 characters stored in download filenames."
         ),
     ),
+    timing: Annotated[
+        bool,
+        typer.Option(
+            "--timing",
+            help="Add each stream's largest gap and silences, and the recorder queue drops.",
+        ),
+    ] = False,
 ) -> None:
     """Print per-stream counts, time ranges, and payload sizes for a recorded dataset."""
     from dimos.memory.cli.dataset import AmbiguousDatasetError, open_store, resolve_dataset
@@ -105,10 +133,16 @@ def main(
             )
             rows.append((name, n, t0, t1, stream.size_bytes(), type_name, poses[name]))
             prog.advance(task)
+        if timing:
+            prog.update(task, description="reading timestamps", total=None)
+            try:
+                recording = store.timing()
+            except InvalidDatasetError as exc:
+                raise typer.BadParameter(str(exc), param_hint="DATASET") from exc
     rows.sort(key=lambda r: (r[4] or 0, r[1]), reverse=True)
 
     table = Table(title=path.name)
-    table.add_column("Stream", style="cyan")
+    table.add_column("Stream", style="cyan", no_wrap=True)
     table.add_column("Type", style="magenta")
     table.add_column("Items", justify="right")
     table.add_column("Poses", justify="right")
@@ -125,6 +159,12 @@ def main(
     sizes = [r[4] for r in rows if r[4] is not None]
     size_col = [float(s) for s in sizes]
 
+    timing_cells: dict[str, list[str]] = {}
+    if timing:
+        for header in ("Largest gap", "Silent at start", "Silent at end"):
+            table.add_column(header, justify="right")
+        timing_cells = _timing_cells(recording, [row[0] for row in rows])
+
     for name, n, t0, t1, size, type_name, posed in rows:
         dur = t1 - t0 if t0 is not None and t1 is not None else None
         rate = hz(n, t0, t1)
@@ -139,6 +179,7 @@ def main(
             else "—",
             f"{dur:.1f}s" if dur is not None else "—",
             _heat(human_bytes(size), size, size_col) if size is not None else "—",
+            *timing_cells.get(name, []),
         )
     table.add_section()
     table.add_row(
@@ -156,6 +197,9 @@ def main(
     if not console.is_terminal:  # piped: don't squeeze the table into the 80-col default
         console = Console(width=250)
     console.print(table)
+    if timing:
+        drops = recording.recorder_drops
+        typer.echo(f"Recorder queue drops: {'unrecorded' if drops is None else f'{drops:,}'}")
     for line in skipped:
         typer.echo(line)
 

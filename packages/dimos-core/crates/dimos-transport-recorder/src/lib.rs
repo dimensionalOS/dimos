@@ -40,7 +40,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use glob::{Pattern, PatternError};
-use mcap::records::MessageHeader;
+use mcap::records::{MessageHeader, Metadata};
 use mcap::{Compression, McapError, WriteOptions, Writer};
 
 mod stamp;
@@ -77,6 +77,13 @@ pub struct Stats {
     /// Messages dropped on keys that had none queued before, which `keys` leaves out.
     pub dropped_on_new_keys: u64,
     pub keys: BTreeMap<String, KeyStats>,
+}
+
+impl Stats {
+    /// Queue rejections, including messages on keys that never got a channel.
+    pub fn total_dropped(&self) -> u64 {
+        self.dropped_on_new_keys + self.keys.values().map(|key| key.dropped).sum::<u64>()
+    }
 }
 
 /// Message counts of one key since the recording started.
@@ -409,7 +416,14 @@ fn write_samples(
             .fetch_add(sample.payload.len() as u64, Ordering::Relaxed);
         shared.release(sample.payload.len());
     }
-    Ok(())
+    // All senders are gone and the queue is drained. Record even a zero count.
+    let dropped = shared.stats().total_dropped();
+    writer
+        .write_metadata(&Metadata {
+            name: "dimos.recorder".into(),
+            metadata: BTreeMap::from([("dropped".into(), dropped.to_string())]),
+        })
+        .map_err(Error::Write)
 }
 
 fn add_channel(
@@ -540,6 +554,12 @@ mod tests {
         move || std::iter::once(bytes)
     }
 
+    fn assert_queue_drops(bytes: &[u8], summary: &mcap::Summary, expected: u64) {
+        let report = mcap::read::metadata(bytes, &summary.metadata_indexes[0]).unwrap();
+        assert_eq!(report.name, "dimos.recorder");
+        assert_eq!(report.metadata["dropped"], expected.to_string());
+    }
+
     #[test]
     fn records_each_key_on_its_own_channel() {
         let dir = tempfile::tempdir().unwrap();
@@ -585,6 +605,7 @@ mod tests {
 
         let bytes = std::fs::read(&path).unwrap();
         let summary = mcap::Summary::read(&bytes).unwrap().unwrap();
+        assert_queue_drops(&bytes, &summary, 0);
         assert_eq!(summary.stats.unwrap().message_count, 5);
 
         let mut written = Vec::new();
@@ -675,6 +696,7 @@ mod tests {
         assert!(!recorder.record(odom, whole(&[0; 10]), 3).unwrap());
         assert!(!recorder.record(scan, whole(&[0; 10]), 4).unwrap());
         assert!(!recorder.record(scan, whole(&[0; 10]), 5).unwrap());
+        assert!(!recorder.record("dimos/new", whole(&[0; 10]), 5).unwrap());
         assert_eq!(recorder.stats().bytes_in_flight, 2 * held_bytes(10));
 
         release.send(()).unwrap();
@@ -686,7 +708,7 @@ mod tests {
         let counts = |written, dropped| KeyStats { written, dropped };
         let stats = recorder.stats();
         assert_eq!(stats.newest_written_ns, 1);
-        assert_eq!((stats.received_bytes, stats.written_bytes), (60, 10));
+        assert_eq!((stats.received_bytes, stats.written_bytes), (70, 10));
         assert_eq!(stats.keys[odom], counts(1, 1));
         assert_eq!(stats.keys[scan], counts(0, 2));
 
@@ -696,6 +718,10 @@ mod tests {
         assert_eq!(finished.bytes_in_flight, 0);
         assert_eq!(finished.keys[odom], counts(2, 1));
         assert_eq!(finished.keys[scan], counts(1, 2));
+        assert_eq!(finished.dropped_on_new_keys, 1);
+        let bytes = std::fs::read(dir.path().join("memory.mcap")).unwrap();
+        let summary = mcap::Summary::read(&bytes).unwrap().unwrap();
+        assert_queue_drops(&bytes, &summary, 4);
     }
 
     #[test]
