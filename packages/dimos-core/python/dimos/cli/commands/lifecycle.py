@@ -158,8 +158,6 @@ def _run_hosted(
     from dimos.hosted.client import root_rpc
     from dimos.hosted.deploy import deployed, log_printer, wait_for_hosts
     from dimos.hosted.machine import local_host
-    from dimos.hosted.protocol import run_coordinator_rpc_name
-    from dimos.hosted.run_coordinator import serve_hosted_run_coordinator
     from dimos.protocol.service.zenohservice import ZenohConfig, split_csv
 
     local = local_host()
@@ -197,7 +195,7 @@ def _run_hosted(
     try:
         typer.echo("Waiting for Hosts...")
         _record(entry)
-        with root_rpc(connect) as rpc, rpc.in_domain(entry.run_id) as run_rpc:
+        with root_rpc(connect) as rpc:
             descriptors = wait_for_hosts(rpc, named, tag_sets=tag_sets)
             with deployed(
                 blueprint,
@@ -214,25 +212,10 @@ def _run_hosted(
                 typer.echo("Running; Ctrl-C stops every fragment")
                 entry.save()
                 prune_logs_in_background(Path(entry.log_dir).parent)
-                served = None
-                if global_config.serve_coordinator_rpc:
-                    global_config.update(transport="zenoh", domain_id=entry.run_id)
-                    placed = set(placement.values())
-                    served = serve_hosted_run_coordinator(
-                        run_rpc,
-                        [
-                            run_coordinator_rpc_name(entry.run_id, d.host_id)
-                            for d in descriptors
-                            if d.name in placed
-                        ],
-                    )
                 try:
                     stop.wait()
                 except KeyboardInterrupt:
                     pass
-                finally:
-                    if served is not None:
-                        served.stop()
     except (RuntimeError, TimeoutError, ValueError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(1) from exc

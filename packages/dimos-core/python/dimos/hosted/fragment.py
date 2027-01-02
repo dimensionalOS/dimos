@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from dimos.core.coordination.blueprints import Blueprint
+from dimos.core.coordination.module_coordinator import ModuleDescriptor
 from dimos.protocol.encode.cbor import decode, encode
 
 
@@ -49,6 +50,12 @@ class PythonFragmentPayload:
     overrides: Mapping[str, Any] | None = None
     global_overrides: Mapping[str, Any] | None = None
     remote_module_references: tuple[RemoteModuleReference, ...] = ()
+    # The run's modules on other Hosts, so discovery covers the whole run
+    remote_modules: tuple[ModuleDescriptor, ...] = ()
+    # The other Hosts of the run, whose wiring this fragment waits for before on_system_modules
+    other_host_ids: tuple[str, ...] = ()
+    # One fragment of the run also answers the bus-wide ``Coordinator`` name for the whole run
+    serves_coordinator: bool = False
 
 
 @dataclass(frozen=True, slots=True)
