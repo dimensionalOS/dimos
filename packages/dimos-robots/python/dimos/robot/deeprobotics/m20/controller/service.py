@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -155,6 +155,10 @@ class M20ControllerClient(M20ControllerApi, Module):
         self._send("cmd_vel", Twist.zero())
         with self._request_lock:
             self._stopped = True
+        # cancel dock job first: super().stop() drops controller_report, which would make _charger() return None and send dock_cmd=cancel
+        with self._status_changed:
+            self._charge_job = None
+            self._status_changed.notify_all()
         super().stop()
         for transport in self._service.values():
             transport.stop()
