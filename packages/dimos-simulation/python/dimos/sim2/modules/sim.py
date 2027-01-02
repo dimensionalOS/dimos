@@ -49,7 +49,7 @@ from dimos.sim2.physics.interface import (
     capture,
     named_action,
 )
-from dimos.sim2.protocols.devices import SimulatedRobotSpec
+from dimos.sim2.protocols.devices import SimulatedRobotSpec, SimulatedSensorSpec
 from dimos.sim2.publication import PublicationRate, PublicationRateConfig
 from dimos.sim2.state import (
     StateCacheConfig,
@@ -140,6 +140,8 @@ class SimModule(Module):
         self._backend = self.config.backend()
         self._caches = StateCaches(self.config.state_caches)
         self._composed: Future[None] = Future()
+        # Set once every sensor has loaded the world: until then physics is built but neither steps nor publishes.
+        self._released = threading.Event()
         self._first_sample = threading.Event()
         self._physics: threading.Thread | None = None
         self._waker: Waker | None = None
@@ -202,6 +204,7 @@ class SimModule(Module):
                 # Before the scene is hashed or compiled, as both would read a Git LFS pointer as the file.
                 pull_usd_assets([self._scene.usd], root=self._scene.asset_root)
                 self._configure_backend([])
+                self._released.set()
                 self._start_physics()
             else:
                 when_scene_modules_started(self, self._begin_scene, self._fail_startup)
@@ -225,10 +228,23 @@ class SimModule(Module):
             self._scene = compose_scene(modules, self.config)
             self._compose_s = time.monotonic() - started
             if not self._done.is_set():
+                self._release_once_sensors_ready(modules)
                 self._start_physics()
         except Exception as error:
             self._fail_startup(error)
             raise
+
+    def _release_once_sensors_ready(self, modules: list[Any]) -> None:
+        sensors = [module.instance_name for module in meeting(SimulatedSensorSpec, modules)]
+        if sensors:
+            logger.info("Simulation waits for its sensors to load the world", sensors=sensors)
+
+        def release() -> None:
+            if sensors:
+                logger.info("Simulation starts: every sensor has loaded the world")
+            self._released.set()
+
+        self.when_modules_ready(release, names=sensors)
 
     def _fail_startup(self, error: Exception) -> None:
         self._set_status(status="fault", error=repr(error))
@@ -268,6 +284,9 @@ class SimModule(Module):
         try:
             self._physics.start()
             self._ready.result()
+            self._released.wait()
+            if self._done.is_set():
+                return
             self.epoch.publish(Int32(0))
             self._publisher = threading.Thread(
                 target=self._publish, name="sim2-observations", daemon=True
@@ -326,6 +345,7 @@ class SimModule(Module):
 
     def _stop_physics(self) -> None:
         self._done.set()
+        self._released.set()
         stopped = RuntimeError("simulation stopped")
         _settle(self._composed, stopped)
         _settle(self._ready, stopped)
@@ -513,6 +533,8 @@ class SimModule(Module):
         waker = cast("Waker", self._waker)
         try:
             self._load()
+            # Sim time starts once every sensor can publish, so nothing steps or publishes before.
+            self._released.wait()
             if self._on_wall_time:
                 self._run_on_wall_time(waker)
             else:
