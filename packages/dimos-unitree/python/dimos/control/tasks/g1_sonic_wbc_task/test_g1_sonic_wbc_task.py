@@ -26,12 +26,13 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.JointState import JointState
 
 
-def _step(task, t_now, positions=0.0):
+def _step(task, t_now, positions: float | list[float] = 0.0):
+    pos = positions if isinstance(positions, list) else [positions] * 29
     task._connection.on_message(
         "joint_state",
         JointState(
             name=list(task.config.joint_names),
-            position=[positions] * 29,
+            position=pos,
             velocity=[0.0] * 29,
             effort=[0.0] * 29,
         ),
@@ -61,12 +62,12 @@ def test_hold_and_measured_pose_ramp_precede_policy_output(task):
     assert hold == pytest.approx([0.25] * 29)
 
     task.arm()
-    first = _step(task, 10.0, positions=0.4)
-    halfway = _step(task, 11.5, positions=0.4)
-    complete = _step(task, 13.0, positions=0.4)
+    first = _step(task, 10.0, positions=0.2)
+    halfway = _step(task, 11.5, positions=0.2)
+    complete = _step(task, 13.0, positions=0.2)
 
-    assert first == pytest.approx([0.4] * 29)
-    assert halfway == pytest.approx((0.4 + 0.5 * (DEFAULT_ANGLES_DDS - 0.4)).tolist())
+    assert first == pytest.approx([0.2] * 29)
+    assert halfway == pytest.approx((0.2 + 0.5 * (DEFAULT_ANGLES_DDS - 0.2)).tolist())
     assert complete == pytest.approx(DEFAULT_ANGLES_DDS.tolist())
     task._policy.step.assert_not_called()
     assert _step(task, 13.02) == pytest.approx([0.1] * 29)
@@ -128,11 +129,11 @@ def test_runtime_reset_clears_velocity_and_repeats_the_measured_pose_ramp(task):
     task._policy.set_velocity.assert_called_with(0.5, 0.0, 0.0)
 
     assert task.reset_runtime_state()
-    first = _step(task, 4.0, positions=0.4)
-    complete = _step(task, 7.0, positions=0.4)
+    first = _step(task, 4.0, positions=0.2)
+    complete = _step(task, 7.0, positions=0.2)
     live = _step(task, 7.02)
 
-    assert first == pytest.approx([0.4] * 29)
+    assert first == pytest.approx([0.2] * 29)
     assert complete == pytest.approx(DEFAULT_ANGLES_DDS.tolist())
     assert live == pytest.approx([0.1] * 29)
     task._policy.set_velocity.assert_called_with(0.0, 0.0, 0.0)
@@ -144,13 +145,13 @@ def test_disarm_holds_measured_pose_until_explicit_rearm(task):
     task._policy.step.reset_mock()
 
     assert task.disarm()
-    assert _step(task, 4.0, positions=0.6) == pytest.approx([0.6] * 29)
-    assert _step(task, 7.0, positions=0.6) == pytest.approx([0.6] * 29)
+    assert _step(task, 4.0, positions=0.25) == pytest.approx([0.25] * 29)
+    assert _step(task, 7.0, positions=0.25) == pytest.approx([0.25] * 29)
     assert task.status()["control_state"] == "unarmed"
     task._policy.step.assert_not_called()
 
     task.arm(ramp_seconds=0.0)
-    _step(task, 8.0, positions=0.6)
+    _step(task, 8.0, positions=0.25)
     assert _step(task, 8.02) == pytest.approx([0.1] * 29)
     assert task.status()["control_state"] == "control"
 
@@ -282,17 +283,55 @@ def test_activate_requires_fresh_feedback_then_ramps_into_live_control(task):
     with pytest.raises(RuntimeError, match="Waiting for joint"):
         task.activate()
     assert task.status()["dry_run"] is True
-    _step(task, 9.0, positions=0.4)
+    _step(task, 9.0, positions=0.2)
     assert task.activate()
-    assert _step(task, 10.0, positions=0.4) == pytest.approx([0.4] * 29)
+    assert _step(task, 10.0, positions=0.2) == pytest.approx([0.2] * 29)
     assert _step(task, 13.0) == pytest.approx(DEFAULT_ANGLES_DDS.tolist())
     assert _step(task, 13.02) == pytest.approx([0.1] * 29)
     assert task.status()["dry_run"] is False
 
 
+def test_installed_motion_clip_preserves_joint_order_and_root_orientation(task, sonic_model):
+    _arm(task)
+    assert task.list_motion_clips() == []
+    clip = sonic_model.parent / "motions" / "reach"
+    clip.mkdir(parents=True)
+    # Each body has its own quaternion. Only the first is the root.
+    joints = np.arange(58, dtype=np.float32).reshape(2, 29) / 100
+    velocities = np.full_like(joints, -0.25)
+    bodies = np.array([[1, 0, 0, 0, 0, 1, 0, 0], [0, 0, 0, 1, 0, 0, 1, 0]])
+    for name, values in (("joint_pos", joints), ("joint_vel", velocities), ("body_quat", bodies)):
+        np.savetxt(clip / f"{name}.csv", values, delimiter=",", header=name)
+
+    assert task.list_motion_clips() == ["reach"]
+    assert task.play_motion_clip("reach") == {"clip": "reach", "frames": 2, "seconds": 0.04}
+    (motion,) = task._policy.play_clip.call_args.args
+    np.testing.assert_array_equal(motion.joint_pos, joints)
+    np.testing.assert_array_equal(motion.joint_vel, velocities)
+    np.testing.assert_array_equal(motion.root_quat, bodies[:, :4])
+    assert motion.timesteps == 2
+    task.stop_motion()
+    task._policy.stop_clip.assert_called_once()
+    assert _step(task, 3.02) == pytest.approx([0.1] * 29)
+
+
+def test_unknown_motion_does_not_start_a_clip(task):
+    _arm(task)
+    with pytest.raises(ValueError, match="unknown or uninstalled motion clip"):
+        task.play_motion_clip("uninstalled")
+    task._policy.play_clip.assert_not_called()
+
+
 def test_stop_motion_clears_references_but_keeps_balancing(task):
     _arm(task)
     task.set_velocity_command(0.5, 0.0, 0.0, t_now=3.0)
+    positions = [0.3, 0.2, 0.1, 0.3, -0.2, 0.1, 0.0, 0.0, 0.4]
+    orientations = [1.0, 0.0, 0.0, 0.0] * 3
+    task.set_vr_3point(positions, orientations, t_now=3.0)
+    call = task._policy.set_vr_3point.call_args
+    np.testing.assert_allclose(call.args[0], positions)
+    np.testing.assert_allclose(call.args[1], orientations)
+    assert call.kwargs["t_now"] == 3.0
     task.stop_motion()
     assert _step(task, 3.02) == pytest.approx([0.1] * 29)
     task._policy.stop_clip.assert_called_once()
@@ -439,3 +478,64 @@ def test_out_of_range_pd_target_preserves_torque_in_feedforward_effort(sonic_mod
         assert out_over.efforts[0] == pytest.approx(0.0)
     finally:
         motor_task.stop()
+
+
+def test_unarmed_hold_and_arming_ramp_clamp_measured_pose_to_joint_limits(task) -> None:
+    task.start()
+    measured = [0.0] * 29
+    measured[4] = 0.90  # past +0.5236 ankle pitch limit
+    measured[5] = -0.40  # past -0.2618 ankle roll limit
+
+    hold = _step(task, 0.0, positions=measured)
+    assert hold[4] == pytest.approx(0.5236)
+    assert hold[5] == pytest.approx(-0.2618)
+
+    task.arm(ramp_seconds=1.0)
+    ramp_start = _step(task, 0.02, positions=measured)
+    assert ramp_start[4] == pytest.approx(0.5236)
+    assert ramp_start[5] == pytest.approx(-0.2618)
+    assert task.fault_reason is None
+
+
+def test_play_motion_clip_requires_armed_control(task, sonic_model) -> None:
+    task.start()
+    clip = sonic_model.parent / "motions" / "reach"
+    clip.mkdir(parents=True)
+    joints = np.zeros((2, 29), dtype=np.float32)
+    bodies = np.array([[1, 0, 0, 0], [1, 0, 0, 0]], dtype=np.float32)
+    for name, values in (("joint_pos", joints), ("joint_vel", joints), ("body_quat", bodies)):
+        np.savetxt(clip / f"{name}.csv", values, delimiter=",", header=name)
+
+    with pytest.raises(RuntimeError, match="armed"):
+        task.play_motion_clip("reach")
+    task._policy.play_clip.assert_not_called()
+
+    _arm(task)
+    task._policy.set_source_stream.assert_called_with(False)
+
+
+def test_set_vr_3point_and_clip_reject_nonfinite_values(task, sonic_model) -> None:
+    _arm(task)
+    bad_pos = [float("nan"), 0.0, 0.0] * 3
+    good_ori = [1.0, 0.0, 0.0, 0.0] * 3
+    with pytest.raises(ValueError, match="finite"):
+        task.set_vr_3point(bad_pos, good_ori)
+    task._policy.set_vr_3point.assert_not_called()
+    assert task.fault_reason is None
+
+    clip = sonic_model.parent / "motions" / "bad"
+    clip.mkdir(parents=True)
+    joints = np.zeros((2, 29), dtype=np.float32)
+    joints[0, 0] = float("nan")
+    bodies = np.array([[1, 0, 0, 0], [1, 0, 0, 0]], dtype=np.float32)
+    for name, values in (
+        ("joint_pos", joints),
+        ("joint_vel", np.zeros((2, 29))),
+        ("body_quat", bodies),
+    ):
+        np.savetxt(clip / f"{name}.csv", values, delimiter=",", header=name)
+
+    with pytest.raises(ValueError, match="non-finite"):
+        task.play_motion_clip("bad")
+    task._policy.play_clip.assert_not_called()
+    assert task.fault_reason is None

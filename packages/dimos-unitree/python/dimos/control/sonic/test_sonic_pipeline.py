@@ -923,10 +923,11 @@ def test_slow_planner_debounces_gradual_stick_modulation_without_delaying_stop_o
 @pytest.mark.parametrize(
     "current, target, stages",
     [
-        (6, 8, [8]),
-        (6, 14, [8, 14]),
-        (14, 6, [8, 6]),
-        (8, 6, [6]),
+        (6, 8, [5, 8]),
+        (6, 14, [5, 8, 14]),
+        (14, 6, [8, 5, 6]),
+        (8, 6, [5, 6]),
+        (14, 5, [8, 5]),
         (8, 14, [14]),
         (14, 8, [8]),
         (6, 5, [5]),
@@ -935,7 +936,7 @@ def test_slow_planner_debounces_gradual_stick_modulation_without_delaying_stop_o
         (14, 0, [8, 5, 0]),
     ],
 )
-def test_floor_transitions_walk_only_the_unshared_stages(current, target, stages):
+def test_floor_transitions_climb_through_shared_rungs(current, target, stages):
     assert _transition_stages(current, target) == stages
 
 
@@ -954,7 +955,9 @@ def _clip(frames: int = 10, yaw: float = 0.0) -> StreamedMotion:
     )
 
 
-def test_clip_plays_while_a_pending_planner_call_completes(velocity_pipeline, planner_requests):
+def test_clip_started_during_planner_call_anchors_to_clip_heading(
+    velocity_pipeline, planner_requests
+):
     running: Future[list[Any]] = Future()
     running.set_running_or_notify_cancel()
     planner_requests.return_value = running
@@ -964,35 +967,37 @@ def test_clip_plays_while_a_pending_planner_call_completes(velocity_pipeline, pl
     running.set_result(velocity_pipeline._planner.run.return_value)
     _step(velocity_pipeline)
 
-    assert velocity_pipeline._trajectory is not None
+    assert velocity_pipeline._trajectory is None
     assert velocity_pipeline._planner_future is None
     status = velocity_pipeline.snapshot()
     assert status["stream_active"] and status["stream_frame"] == 1
-    # The completed plan supplies the heading while the clip supplies the pose.
-    expected = np.array([1.0, 0.0, 0.0, 0.0])
+    # The in-flight planner result is discarded so heading anchors to the clip.
+    expected = np.array([np.cos(-0.25), 0.0, 0.0, np.sin(-0.25)])
     np.testing.assert_allclose(velocity_pipeline._heading_delta_quat, expected, atol=1e-6)
 
 
-def test_leaving_a_clip_replans_with_the_previous_trajectory(velocity_pipeline, planner_requests):
+def test_leaving_a_clip_drops_stale_trajectory_and_replans_from_measured_pose(
+    velocity_pipeline, planner_requests
+):
     for _ in range(5):
         _step(velocity_pipeline)
-    trajectory = velocity_pipeline._trajectory
-    assert trajectory is not None
+    assert velocity_pipeline._trajectory is not None
     velocity_pipeline.play_clip(_clip())
     for _ in range(5):
         _step(velocity_pipeline, measured_yaw=0.8)
     velocity_pipeline.stop_clip()
 
-    assert velocity_pipeline._trajectory is trajectory
+    assert velocity_pipeline._trajectory is None
     planner_requests.reset_mock()
     _step(velocity_pipeline, measured_yaw=0.8)
     assert not velocity_pipeline.snapshot()["stream_active"]
     planner_requests.assert_called_once()
     context = planner_requests.call_args.args[2]["context_mujoco_qpos"]
-    np.testing.assert_allclose(context[0, 0, 3:7], [1.0, 0.0, 0.0, 0.0], atol=1e-6)
+    expected_quat = [np.cos(0.4), 0.0, 0.0, np.sin(0.4)]
+    np.testing.assert_allclose(context[0, 0, 3:7], expected_quat, atol=1e-6)
 
 
-def test_stop_clip_uses_the_outstanding_plan_until_its_replacement_arrives(
+def test_stop_clip_discards_in_flight_plan_before_submitting_replacement(
     velocity_pipeline, planner_requests
 ):
     running: Future[list[Any]] = Future()
@@ -1003,30 +1008,33 @@ def test_stop_clip_uses_the_outstanding_plan_until_its_replacement_arrives(
     velocity_pipeline.stop_clip()
     _step(velocity_pipeline)
     assert planner_requests.call_count == 1
+    assert velocity_pipeline._trajectory is None
 
     running.set_result(velocity_pipeline._planner.run.return_value)
-    planner_requests.return_value = Future()
+    replacement: Future[list[Any]] = Future()
+    planner_requests.return_value = replacement
     _step(velocity_pipeline)
-    assert velocity_pipeline._trajectory is not None
+    assert velocity_pipeline._trajectory is None
     assert not velocity_pipeline.snapshot()["stream_active"]
     assert planner_requests.call_count == 2
 
 
-def test_planner_deadline_is_checked_even_when_the_future_has_finished(velocity_pipeline, mocker):
+def test_completed_planner_future_is_applied_even_when_tick_is_late(velocity_pipeline, mocker):
     future: Future[list[Any]] = Future()
     future.set_result(velocity_pipeline._planner.run.return_value)
+    velocity_pipeline._needs_replan = False
     velocity_pipeline._planner_future = future
     velocity_pipeline._planner_started_at = 10.0
     mocker.patch("dimos.control.sonic.sonic_pipeline.time.perf_counter", return_value=12.0)
 
-    with pytest.raises(G1ControlError, match="planner inference timeout"):
-        _step(velocity_pipeline)
-    assert velocity_pipeline._trajectory is None
+    _step(velocity_pipeline)
+    assert velocity_pipeline._trajectory is not None
+    assert velocity_pipeline._planner_future is None
 
 
-def test_reset_keeps_the_requested_base_height(velocity_pipeline, planner_requests):
+def test_reset_restores_default_base_height(velocity_pipeline, planner_requests):
     velocity_pipeline.set_base_height(0.4)
     velocity_pipeline.reset()
     _step(velocity_pipeline)
 
-    assert planner_requests.call_args.args[2]["height"].item() == pytest.approx(0.4)
+    assert planner_requests.call_args.args[2]["height"].item() == pytest.approx(-1.0)

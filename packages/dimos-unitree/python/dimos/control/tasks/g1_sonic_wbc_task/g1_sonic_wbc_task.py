@@ -367,6 +367,7 @@ class G1SonicWBCTask(BaseControlTask):
                     raise G1ControlError("SONIC feedback expired during inference")
                 if not self.can_command() or targets is None:
                     return None
+                targets = np.clip(targets, self._position_lower, self._position_upper).tolist()
                 self.last_control_state = state
                 return JointCommandOutput(
                     joint_names=self._joint_names_list,
@@ -409,7 +410,9 @@ class G1SonicWBCTask(BaseControlTask):
 
         if self._control_state is SonicControlState.UNARMED:
             if not self._arm_pending:
-                self._last_targets = current_29.tolist()
+                self._last_targets = np.clip(
+                    current_29, self._position_lower, self._position_upper
+                ).tolist()
                 self._hold_targets = self._last_targets.copy()
                 return self._last_targets
             self._arm_pending = False
@@ -417,7 +420,7 @@ class G1SonicWBCTask(BaseControlTask):
 
         if self._control_state is SonicControlState.INITIALIZING:
             if self._ramp_start is None:
-                self._ramp_start = current_29.copy()
+                self._ramp_start = np.clip(current_29, self._position_lower, self._position_upper)
                 self._initialization_start_t = t_now
                 logger.info(
                     "G1SonicWBCTask initializing to SONIC default pose",
@@ -599,6 +602,8 @@ class G1SonicWBCTask(BaseControlTask):
     ) -> dict[str, Any]:
         """Play an installed motion clip."""
         with self._control_lock:
+            if self._control_state is not SonicControlState.CONTROL:
+                raise RuntimeError("SONIC must be armed before playing a motion clip")
             motions = Path(self.config.planner_onnx).parent / "motions"
             if name not in self.list_motion_clips():
                 raise ValueError(f"unknown or uninstalled motion clip: {name}")
@@ -608,6 +613,8 @@ class G1SonicWBCTask(BaseControlTask):
             jp = np.loadtxt(clip_dir / "joint_pos.csv", delimiter=",", dtype=np.float32, skiprows=1)
             jv = np.loadtxt(clip_dir / "joint_vel.csv", delimiter=",", dtype=np.float32, skiprows=1)
             bq = np.loadtxt(clip_dir / "body_quat.csv", delimiter=",", dtype=np.float32, skiprows=1)
+            if not (np.isfinite(jp).all() and np.isfinite(jv).all() and np.isfinite(bq).all()):
+                raise ValueError(f"motion clip contains non-finite values: {name}")
             motion = StreamedMotion(
                 joint_pos=jp,
                 joint_vel=jv,
@@ -634,12 +641,12 @@ class G1SonicWBCTask(BaseControlTask):
         orientations: list[float],
         t_now: float | None = None,
     ) -> dict[str, Any]:
+        pos = np.asarray(positions, dtype=np.float32)
+        ori = np.asarray(orientations, dtype=np.float32)
+        if not np.isfinite(pos).all() or not np.isfinite(ori).all():
+            raise ValueError("VR 3-point targets must be finite")
         with self._control_lock:
-            self._policy.set_vr_3point(
-                np.asarray(positions, dtype=np.float32),
-                np.asarray(orientations, dtype=np.float32),
-                t_now=t_now,
-            )
+            self._policy.set_vr_3point(pos, ori, t_now=t_now)
             return {"vr_active": True}
 
     def clear_vr_3point(self) -> bool:
