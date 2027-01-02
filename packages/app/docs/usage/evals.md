@@ -402,6 +402,37 @@ print(first_number("around 12.5 m"), yes_no("Yes, clearly."), choice(["chairs", 
 A grader that raises (an unparseable reply, a missing stream) makes that case
 an **error**, not a score; the run continues.
 
+### Compare starts within a case
+
+Two policies can pass the same fraction of a batch and fail on different starts.
+For a case whose grade is the fraction of successful starts, supply
+`EvalCase.verdicts` as a function of the same `Outcome`. It returns one boolean
+per measured start. The runner writes this map to `results.jsonl`. An empty map
+or disagreement with the grade makes the case an error.
+
+Compare the maps from the same case on a fixed plan. Include group and repeat
+in each ID when a start occurs more than once. Keep the scorer, calibration
+and reset conditions fixed. The caller supplies the planned IDs so starts
+missing from both runs stay visible.
+
+```python session=evals ansi=false
+from dimos.evals.paired import pair_starts
+
+planned = ["front/P01", "side/P01"]
+before = {"front/P01": True, "side/P01": False}
+after = {"front/P01": False, "side/P01": True}
+delta = pair_starts(planned, before, after)
+print(delta.fixed, delta.regressed)
+```
+
+```results
+('side/P01',) ('front/P01',)
+```
+
+Check `missing_before` and `missing_after` for unpaired IDs. Only starts
+measured on both sides count toward `paired`, `fixed` and `regressed`.
+A scalar case has no per-start evidence.
+
 ## Live environments
 
 `LiveEnvironment` is the abstract base for environments that launch dimos with a

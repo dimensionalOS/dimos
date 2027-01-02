@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -106,7 +106,7 @@ class FinalMetrics:
     total_prompt_tokens: int
     total_completion_tokens: int
     total_cached_tokens: int
-    total_cost_usd: float | None
+    total_cost_usd: float | None = None
     total_steps: int
 
 
@@ -174,6 +174,8 @@ class EvalCase:
     grade: Callable[[Outcome], float]  # 0..1, called once after the agent finishes
     tags: frozenset[str] = frozenset()
     timeout_s: float = 60.0  # wall-clock is a task property; max_steps is the agent's
+    # For a batched physical evaluation, identify each start independently of its result.
+    verdicts: Callable[[Outcome], dict[str, bool]] | None = None
     threshold: float = 1.0  # passed = score >= threshold; the case knows its own pass bar
 
 
@@ -200,3 +202,4 @@ class EvalResult:
     cost_usd: float | None = None
     ended_by: str = ""
     trajectory: str = ""  # path of <case_id>/trajectory.json, when an agent ran
+    verdicts: dict[str, bool] | None = None

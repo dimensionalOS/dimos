@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -104,6 +104,22 @@ class TrajectoryBuilder:
             ObservationResult(source_call_id=call_id, content=content),
         )
         self._steps[-1] = replace(last, observation=Observation(results=results))
+
+    def event(self, message: str, *, at: float | None = None) -> None:
+        """Record execution evidence without inventing a model or tool call.
+
+        Program and neural-policy subjects keep their files in the environment's
+        artifacts and describe the measured outcome here. This contributes no
+        model turns, tokens or inference cost.
+        """
+        self._steps.append(
+            Step(
+                step_id=len(self._steps) + 1,
+                timestamp=_iso(time.time() if at is None else at),
+                source="system",
+                message=message,
+            )
+        )
 
     def build(self, ended_by: EndedBy, *, error: str = "", blocked_calls: int = 0) -> Trajectory:
         metrics = [s.metrics for s in self._steps if s.metrics]
