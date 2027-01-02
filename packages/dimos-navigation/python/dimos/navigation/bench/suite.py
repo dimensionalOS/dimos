@@ -141,6 +141,10 @@ class Case(Candidate):
     premap_objects: bool = True
 
 
+class ConflictingCaseError(ValueError):
+    """One manifest assigns different definitions to the same case ID."""
+
+
 @dataclass
 class Manifest:
     suite: str
@@ -153,7 +157,18 @@ class Manifest:
 
     @classmethod
     def load(cls, path: Path) -> Manifest:
-        return _MANIFEST.validate_json(path.read_text())
+        """Resolve each ID once before any split selection or episode lookup."""
+        manifest = _MANIFEST.validate_json(path.read_text())
+        unique: dict[str, Case] = {}
+        for case in manifest.cases:
+            previous = unique.get(case.id)
+            if previous is None:
+                unique[case.id] = case
+            elif previous != case:
+                raise ConflictingCaseError(f"conflicting definitions for case {case.id} in {path}")
+        if len(unique) != len(manifest.cases):
+            manifest.cases = list(unique.values())
+        return manifest
 
     def case(self, case_id: str) -> Case:
         return next(c for c in self.cases if c.id == case_id)
