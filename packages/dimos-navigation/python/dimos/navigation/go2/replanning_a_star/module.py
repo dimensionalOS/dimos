@@ -27,6 +27,7 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.nav_msgs.Path import Path
+from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
 from dimos.msgs.raw.std_msgs.Bool import Bool
 from dimos.msgs.raw.std_msgs.String import String
 from dimos.navigation.base import NavigationInterface, NavigationState
@@ -137,9 +138,13 @@ class ReplanningAStarPlanner(Module, NavigationInterface):
             )
 
     @rpc
-    def set_goal(self, goal: PoseStamped) -> bool:
-        self._planner.handle_goal_request(goal)
+    def set_goal(self, goal: PoseStamped, goal_id: str | None = None) -> bool:
+        self._planner.handle_goal_request(goal, goal_id)
         return True
+
+    @rpc
+    def get_goal_status(self, goal_id: str) -> GoalStatus:
+        return self._planner.get_goal_status(goal_id)
 
     @rpc
     def get_state(self) -> NavigationState:
@@ -158,9 +163,11 @@ class ReplanningAStarPlanner(Module, NavigationInterface):
         return self._planner.get_goal_cancel_reason()
 
     @rpc
-    def cancel_goal(self, reason: str = "cancel_goal RPC: cancellation requested") -> bool:
-        self._planner.cancel_goal(reason=reason)
-        return True
+    def cancel_goal(
+        self, reason: str = "cancel_goal RPC: cancellation requested", goal_id: str | None = None
+    ) -> bool:
+        cancelled = self._planner.cancel_goal(reason=reason, goal_id=goal_id)
+        return cancelled if goal_id is not None else True
 
     @rpc
     def set_replanning_enabled(self, enabled: bool) -> None:

@@ -17,7 +17,9 @@ from __future__ import annotations
 import datetime
 import difflib
 import math
+from threading import Thread
 import time
+from uuid import uuid4
 
 from dimos.agents.annotation import skill
 from dimos.core.core import rpc
@@ -26,8 +28,8 @@ from dimos.core.stream import In
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.msgs.raw.actionlib_msgs.GoalStatus import GoalStatus
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.navigation.base import NavigationState
 from dimos.navigation.go2.replanning_a_star.spec import NavigationInterfaceSpec
 from dimos.robot.unitree.go2.connection_spec import GO2ConnectionSpec
 from dimos.robot.unitree.webrtc_connect import RTC_TOPIC
@@ -36,6 +38,7 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 _POSE_TIMEOUT = 5.0
+_STILL_DRIVING = "Navigation is still in progress"
 
 
 UNITREE_WEBRTC_CONTROLS: list[tuple[str, int, str]] = [
@@ -254,7 +257,9 @@ class UnitreeSkillContainer(Module):
             move_to(degrees=-90, relative=True)      # turn right 90 degrees in place
             move_to(y=3, degrees=90, relative=True)  # 3 m left, and face that way
 
-        Returns the outcome and where the robot ended up, in world coordinates.
+        Returns the outcome and where the robot ended up, in world coordinates. A
+        drive that takes longer than 100 s is still in progress when this returns,
+        and the robot keeps driving.
         """
         x, y = float(x), float(y)
         degrees = None if degrees is None else float(degrees)
@@ -265,41 +270,49 @@ class UnitreeSkillContainer(Module):
             return "Failed to get the position of the robot."
 
         goal = _goal_pose(tf.to_pose(), x, y, degrees, relative)
-        self._navigation.set_goal(goal)
-        outcome = self._wait_for_goal()
+        goal_id = uuid4().hex
+        try:
+            if not self._navigation.set_goal(goal, goal_id=goal_id):
+                return "Navigation is unavailable."
+            outcome = self._wait_for_goal(goal_id)
 
-        tf = self.tfbuffer.get("world", "base_link")
-        now = "unknown" if tf is None else _pose_text(tf.to_pose())
-        return f"{outcome}. Robot is at {now}; goal was {_pose_text(goal)}."
+            tf = self.tfbuffer.get("world", "base_link")
+            robot = None if tf is None else tf.to_pose()
+            now = "unknown" if robot is None else _pose_text(robot)
+            if outcome == _STILL_DRIVING and robot is not None:
+                distance = robot.position.to_2d().distance(goal.position.to_2d())
+                outcome += f", {distance:.1f} m from the goal"
+            return f"{outcome}. Robot is at {now}; goal was {_pose_text(goal)}."
+        except BaseException:
 
-    def _wait_for_goal(self, timeout: float = 100.0, settle: float = 2.0) -> str:
-        """Block until the planner arrives, gives up, or `timeout` passes.
+            def cancel() -> None:
+                try:
+                    self._navigation.cancel_goal(
+                        reason="UnitreeSkillContainer.move_to: navigation interrupted",
+                        goal_id=goal_id,
+                    )
+                except Exception:
+                    logger.exception("Could not cancel the interrupted navigation goal")
 
-        The planner drops out of FOLLOWING_PATH for a moment every time it
-        replans, so a pause only counts as the end once it has lasted `settle`
-        seconds without the goal being reached.
-        """
-        # TODO: Improve this. This is not a nice way to do it. I should
-        # subscribe to arrival/cancellation events instead.
-        time.sleep(1.0)
+            # Not waited for. If the planner is gone, this takes the full RPC timeout.
+            Thread(target=cancel, daemon=True).start()
+            raise
 
+    def _wait_for_goal(self, goal_id: str, timeout: float = 100.0) -> str:
         deadline = time.monotonic() + timeout
-        idle_since: float | None = None
-        while time.monotonic() < deadline:
-            if self._navigation.is_goal_reached():
-                return "Navigation goal reached"
-            if self._navigation.get_state() == NavigationState.FOLLOWING_PATH:
-                idle_since = None
-            elif idle_since is None:
-                idle_since = time.monotonic()
-            elif time.monotonic() - idle_since > settle:
-                reason = self._navigation.get_goal_cancel_reason()
-                if reason is not None:
-                    outcome = "cancelled" if self._navigation.is_goal_cancelled() else "failed"
-                    return f"Navigation {outcome}: {reason}"
-                return "Navigation was cancelled or failed"
+        while (report := self._navigation.get_goal_status(goal_id)).status == GoalStatus.ACTIVE:
+            if time.monotonic() >= deadline:
+                # Callers stop waiting after 120 s, so answer before that. The robot drives on.
+                return _STILL_DRIVING
             time.sleep(0.1)
-        return "Navigation timed out"
+
+        if report.status == GoalStatus.SUCCEEDED:
+            return "Navigation goal reached"
+        if report.status == GoalStatus.PREEMPTED:
+            return f"Navigation cancelled: {report.text}"
+        if report.status == GoalStatus.ABORTED:
+            return f"Navigation failed: {report.text}"
+        return "Navigation outcome unavailable"
 
     @skill
     def wait(self, seconds: float) -> str:
