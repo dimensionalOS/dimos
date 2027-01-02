@@ -39,3 +39,9 @@ class SimulatedRobotSpec(HardwareSpec, Protocol):
     """Hardware the world moves: its body is an entity of the world, its joints the world's to drive."""
 
     def simulated_robot(self) -> SimulatedRobot: ...
+
+
+class SimulatedSensorSpec(Spec, Protocol):
+    """A sensor that loads the composed world itself: the world neither steps nor publishes until every one has loaded it and says it is ready."""
+
+    def has_loaded_world(self) -> bool: ...

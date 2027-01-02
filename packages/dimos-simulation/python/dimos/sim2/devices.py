@@ -17,16 +17,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+import threading
 from typing import Any, TypeVar, cast
+
+from reactivex.disposable import Disposable
 
 from dimos.core.coordination.blueprints import (
     Blueprint,
     BlueprintProtocol,
     MetaBlueprint,
 )
+from dimos.core.module import Module
+from dimos.core.stream import Out
 from dimos.hardware.hardware_module import Mount
+from dimos.msgs.std_msgs.Bool import Bool
 from dimos.robot.assets.model import UsdModel
 from dimos.spec.utils import get_protocol_method_signatures
 
@@ -51,6 +57,31 @@ def validate(simulated: Iterable[SimulatedRobot]) -> None:
         raise ValueError(
             "a simulated robot is named by its namespace: put it in one, e.g. .namespace('g1')"
         )
+
+
+def when_native_world_loaded(
+    module: Module,
+    loaded: Out[Bool],
+    on_loaded: Callable[[], None],
+    on_failed: Callable[[BaseException], None],
+) -> None:
+    """Call ``on_loaded`` (or ``on_failed``) at the one message ``module``'s native process sends on ``loaded`` once it has tried to load the world; at once outside a blueprint, where ``loaded`` has no transport and nothing waits."""
+    transport = getattr(loaded, "_transport", None)
+    if transport is None:
+        on_loaded()
+        return
+    heard = threading.Event()
+
+    def receive(message: Bool) -> None:
+        if heard.is_set():
+            return
+        heard.set()
+        if message.data:
+            on_loaded()
+        else:
+            on_failed(RuntimeError(f"{loaded.name}: the native process could not load the world"))
+
+    module.register_disposable(Disposable(transport.subscribe(receive, loaded)))
 
 
 def meeting(spec: type[object], modules: Iterable[Any]) -> list[Any]:

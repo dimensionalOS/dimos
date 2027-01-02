@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 from pydantic import Field, PositiveFloat, PositiveInt
@@ -30,10 +30,11 @@ from dimos.core.stream import In, Out
 from dimos.hardware.hardware_module import Mount
 from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
+from dimos.msgs.std_msgs.Bool import Bool
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import when_scene_modules_started
-from dimos.sim2.devices import meeting, on_mount
+from dimos.sim2.devices import meeting, on_mount, when_native_world_loaded
 from dimos.sim2.protocols.devices import SimulatedWorldSpec
 from dimos.sim2.sensors.camera.config import USD_CAMERA, CameraConfig
 from dimos.sim2.sensors.camera.host_vulkan import host_vulkan_env
@@ -105,9 +106,22 @@ class NativeCamera(NativeModule):
     """One camera's sim2 twin, fully in the Rust process: no raw frames cross into Python. Its scene (``usd``, ``bodies``, its mount) is staged once its blueprint's simulator has started, as ``Sim2LidarNative`` stages its scene cache."""
 
     config: NativeCameraConfig
+    # Ready once the process has loaded the scene into usdcam: the world starts only then (SimulatedSensorSpec).
+    ready_when_started: ClassVar[bool] = False
     observations: In[WorldState]
     color_image: Out[CompressedVideo]
     camera_info: Out[CameraInfo]
+    # The process's one message once it has tried to load the scene.
+    camera_loaded: Out[Bool]
+    _loaded_world = False
+
+    @rpc
+    def has_loaded_world(self) -> bool:
+        return self._loaded_world
+
+    def _on_loaded_world(self) -> None:
+        self._loaded_world = True
+        self.announce_ready()
 
     def _spawn_env(self) -> dict[str, str]:
         # The host's NVIDIA Vulkan driver, which the nix-built binary cannot find on its own: only the camera process gets it, as nix itself (the build) breaks on the host's libraries.
@@ -115,6 +129,8 @@ class NativeCamera(NativeModule):
 
     @rpc
     def start(self) -> None:
+        # Heard before the process launches, so its one message cannot be missed.
+        when_native_world_loaded(self, self.camera_loaded, self._on_loaded_world, self._fail)
         if self.config.usd:
             # Staged already (by hand, through staged_camera_config()): launch directly.
             super().start()
