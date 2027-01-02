@@ -37,6 +37,7 @@ pub mod blackbox;
 pub mod commands;
 pub mod config;
 pub mod dock;
+pub mod fill_light;
 pub mod frames;
 pub mod hardware;
 #[cfg(feature = "module")]

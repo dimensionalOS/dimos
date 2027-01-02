@@ -120,6 +120,9 @@ pub struct M20Controller {
     /// basic_server's control usage mode request: 0 regular, 1 navigation, 2 assist
     #[input(decode = UInt32::decode, handler = on_usage_mode)]
     usage_mode: Input<UInt32>,
+    /// a fill lights (headlights) request, JSON {"id": its id, "value": back | front << 16 (1 on, 0 off)}
+    #[input(decode = std_msgs::String::decode, handler = on_fill_light_request)]
+    fill_light_request: Input<std_msgs::String>,
     /// the dock in base_link, from m20_dock_detector_module (one per sweep that sees it)
     #[input(decode = PoseStamped::decode, handler = on_dock_pose)]
     dock_pose: Input<PoseStamped>,
@@ -182,6 +185,12 @@ pub struct M20Controller {
     /// policy, [led]: basic_server's /LED/STATUS for the m20_ctrlmcu module (6 bytes per entry), on change
     #[output(encode = UInt8MultiArray::encode)]
     led_status: Output<UInt8MultiArray>,
+    /// basic_server's /LED/FILL for the m20_ctrlmcu module (back | front << 16): fill_light_request's and the app's LED command
+    #[output(encode = Int32::encode)]
+    fill_light: Output<Int32>,
+    /// the id of the fill_light_request whose value was just sent on fill_light (a request replaced before then never is)
+    #[output(encode = std_msgs::String::encode)]
+    fill_light_sent: Output<std_msgs::String>,
 
     #[config]
     config: Config,
@@ -215,6 +224,8 @@ pub struct Shared {
     hard_stop: Arc<crate::commands::HardStop>,
     /// joint zeroing requests (the app's ResetJointsZero, motion_cmd reset_joint_zero) to the 1 kHz loop
     joint_zero: Arc<crate::joint_zero::Requests>,
+    /// the fill lights as last set (fill_light_cmd, the app's LED command), each set sent on fill_light
+    fill_light: Arc<crate::fill_light::FillLight>,
 }
 
 /// The body IMU as the loop reads it: the newest sample, never aged out (as rl_deploy), or the last one read while a receiver holds the lock.
@@ -442,6 +453,29 @@ impl M20Controller {
         );
         let (led_status, led_status_rx) = watch::channel(None::<UInt8MultiArray>);
         forward(led_status_rx, self.led_status.clone(), "led_status");
+        // the newest set only: a flood of light commands (the app's are unauthenticated) never queues
+        let (fill_light, mut fill_light_rx) = watch::channel(None::<(Int32, Option<String>)>);
+        let (fill_light_output, fill_light_sent) =
+            (self.fill_light.clone(), self.fill_light_sent.clone());
+        tokio::spawn(async move {
+            while fill_light_rx.changed().await.is_ok() {
+                let Some((value, id)) = fill_light_rx.borrow_and_update().clone() else {
+                    continue;
+                };
+                if let Err(error) = fill_light_output.publish(&value).await {
+                    warn!(%error, stream = "fill_light", "cannot publish");
+                    continue;
+                }
+                if let Some(data) = id {
+                    if let Err(error) = fill_light_sent.publish(&std_msgs::String { data }).await {
+                        warn!(%error, stream = "fill_light_sent", "cannot publish");
+                    }
+                }
+            }
+        });
+        self.shared.fill_light.connect(move |data, id| {
+            fill_light.send_replace(Some((Int32 { data }, id)));
+        });
         if config.policy && !config.charge_manager_toml.is_empty() {
             match ChargeManagerToml::load(&config.charge_manager_toml) {
                 Ok((t, _)) => {
@@ -586,6 +620,18 @@ impl M20Controller {
             .request
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = Some(msg.data);
+    }
+
+    async fn on_fill_light_request(&mut self, msg: std_msgs::String) {
+        #[derive(serde::Deserialize)]
+        struct FillLightRequest {
+            id: String,
+            value: i32,
+        }
+        match serde_json::from_str::<FillLightRequest>(&msg.data) {
+            Ok(request) => self.shared.fill_light.request(request.value, request.id),
+            Err(error) => warn!(%error, request = %msg.data, "bad fill_light_request"),
+        }
     }
 
     async fn on_dock_pose(&mut self, msg: PoseStamped) {
@@ -908,6 +954,7 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
     let mut idle_charge_enables = 0;
     let zero_requests = shared.joint_zero.clone();
     let zero_operator = shared.operator.clone();
+    let fill_light = shared.fill_light.clone();
     // the asker of the zeroing running, answered when the hardware is done
     let mut zero_asker: Option<std::sync::mpsc::Sender<i32>> = None;
     let snapshots = crate::blackbox::SyncedLog::start(
@@ -1045,6 +1092,7 @@ fn run_policy(config: &Config, latest: Latest, shared: Arc<Shared>, publish: Pub
             // the bridge's command_ready also needs the hard stop clear (main.cpp robot_ready)
             let hard_stop_clear = imu_seen.hard_stop.clear();
             full.hard_stop = imu_seen.hard_stop.get();
+            full.fill_light = fill_light.held();
             full.ready &= hard_stop_clear;
             if let Some((asker, joints)) = zero_requests.take() {
                 let c = tick.controller;
@@ -1228,6 +1276,7 @@ fn start_app_server(
         snapshots: shared.app.clone(),
         velocity_limits: config.cmd_vel_limits,
         joint_zero: shared.joint_zero.clone(),
+        fill_light: shared.fill_light.clone(),
     };
     match crate::app_server::AppServer::start(&cfg.app_server, links) {
         Ok(server) => Some(server),

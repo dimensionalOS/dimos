@@ -977,8 +977,9 @@ mod tests {
                         0xff,
                         0xff,
                     ];
-                    if controller.write_all(&reply).is_err()
-                        || frames_tx.send(frame.encode()).is_err()
+                    // recorded before the reply, so every frame a result was reported for is in the channel
+                    if frames_tx.send(frame.encode()).is_err()
+                        || controller.write_all(&reply).is_err()
                     {
                         return;
                     }
@@ -1211,6 +1212,31 @@ mod tests {
         assert_eq!(
             frames[0],
             hex_bytes("ee ef 01 01 17 49 04 00 00 48 01 00 01 00")
+        );
+    }
+
+    #[test]
+    fn fill_lights_are_basic_server_s_led_fill_frames() {
+        let frame = |value: i32, sequence: u8| {
+            Command::from_vendor(Func::FillLight, value)
+                .unwrap()
+                .frame(sequence)
+                .encode()
+        };
+        // byte for byte ctrlmcu_node's "fill 0" frame (vendor_sent_frames.tsv, 2026-11-04 02:32:58, sequence 0x42)
+        assert_eq!(
+            frame(0, 0x42),
+            hex_bytes("ee ef 42 01 17 41 04 00 00 24 00 00 00 00")
+        );
+        // basic_server's Front 1 Back 1 (0x00010001): the captured lidar "both on" payload and CRC under 0x41
+        assert_eq!(
+            frame(0x0001_0001, 2),
+            hex_bytes("ee ef 02 01 17 41 04 00 00 48 01 00 01 00")
+        );
+        assert_eq!(
+            frame(0x0001_0000, 3)[10..],
+            [0, 0, 1, 0],
+            "front on, back off"
         );
     }
 
