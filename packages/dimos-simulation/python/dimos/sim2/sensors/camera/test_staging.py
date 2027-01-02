@@ -96,8 +96,12 @@ def test_the_environment_replaces_what_the_scene_root_references(world, tmp_path
 
 def test_bake_turns_on_the_scene_render_settings_bake(world, tmp_path):
     pxr = load_pxr()
-    with pytest.raises(ValueError, match="RenderSettings"):
-        stage_usdcam_scene(world, (COLOR,), bake=True)
+    # A scene with no RenderSettings of its own gets one carrying the bake.
+    bare, _, _ = stage_usdcam_scene(world, (COLOR,), bake=True)
+    bare_stage = pxr.Usd.Stage.Open(str(bare))
+    added = bare_stage.GetPrimAtPath("/DimosRenderSettings")
+    assert added.GetTypeName() == "RenderSettings"
+    assert added.GetAttribute("dimos:look:bake").Get() is True
     original = tmp_path / "original.usda"
     original.write_text(world.usd)
     looked = _referencing(
