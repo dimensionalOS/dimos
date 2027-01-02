@@ -93,7 +93,7 @@ S5 walking (any gait, cmd_vel nonzero) · S6 damping / fault · S7 e-stop presse
 | 43 | IMU stale / NaN | S5 | status bits only, no fault | same | same | fault_replay |
 | 44 | missed motor replies | S5 | no fault | no fault (5aa0a98c2d) | same | reply_census |
 | 45 | inference failure | S5 | Ort throws: process exits (dog drops) | fault -> JointDamping | **differs** (safer, deliberate) | unknown_forced_runner_does_not_panic |
-| 46 | restart our stack while standing | S4 | rl_deploy is a service: the blueprint stopping leaves the robot standing | the in-run controller (the m20 blueprint): lies the robot down, then exits (7a3d455252); the service: the m20-controller unit keeps holding (rust/service, pending commit, not installed) | same with the service; lie-down otherwise | rt shutdown_tests |
+| 46 | restart our stack while standing | S4 | rl_deploy is a service: the blueprint stopping leaves the robot standing | the m20 blueprint reaches the m20-controller service (install_dimos_host.sh installs it on AOS), which keeps holding; a controller run inside a blueprint lies the robot down, then exits (7a3d455252) | same with the service; lie-down otherwise | rt shutdown_tests |
 | 47 | restart while docked | S2 | cm PowerOnSelfTest resumes charging | resume_charging (docking.rs 642) | same | docking tests |
 | 48 | sleep / wake (app) | S1 | bs PowerManagement: setSleepManual lies down, setPowerState wakes with 0x1001 | **none** | **differs** | TODO |
 | 49 | reset joint zero (app) | S1 | bs cmdHandle_ResetJointsZero | **none** | **differs** | out of scope? ask |

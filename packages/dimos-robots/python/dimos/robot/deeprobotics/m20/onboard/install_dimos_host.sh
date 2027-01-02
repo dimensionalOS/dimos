@@ -67,7 +67,10 @@ install_board() {
         ssh "$ip" "printf '%s\n' $(printf '%q' "$sudo_pass") | sudo -S -p '' install -d -o \$USER -g \$USER $dest && mkdir -p ~/.local/bin ~/.local/share/uv/python"
         nice rsync -a "$HOME/.local/bin/uv" "$ip:.local/bin/uv"
         nice rsync -a "$HOME/.local/share/uv/python/" "$ip:.local/share/uv/python/"
-        nice rsync -a --delete --exclude /logs --exclude /.env "$dest/" "$ip:$dest/"
+        # AOS keeps its services' binaries through the sync, so they can restart until install.sh builds new ones
+        local keep=()
+        [ "$name" != aos ] || keep=(--exclude /packages/dimos-robots/crates/dimos-m20-controller/result --exclude /packages/dimos-hardware/crates/dimos-yesense-imu/result)
+        nice rsync -a --delete --exclude /logs --exclude /.env ${keep[@]+"${keep[@]}"} "$dest/" "$ip:$dest/"
     fi
     # ssh joins its arguments unquoted, and the sudo password is a quote.
     on_board "bash -s -- $(printf '%q ' "$name" "$lan_ip" "$lidar_listen" "$connect" "$tags" "$cpus" "$port" "${router_port:-}" "$home" "$sudo_pass")" <<'REMOTE'
@@ -141,9 +144,27 @@ else
 fi
 as_root systemctl daemon-reload
 as_root systemctl enable "$wanted" >/dev/null 2>&1
+# AOS: the M20 controller and its body IMU as services in rl_deploy's and yesense_node's place, so a run stopping leaves the robot held and charging; off in vendor mode
+m20_services=
+if [ "$name" = aos ]; then
+    if systemctl is-active -q rl_deploy.service; then
+        as_root systemctl disable --now m20-controller.service m20-imu.service >/dev/null 2>&1 || true
+    else
+        # built while the old services hold the robot (a failed build leaves them running), with the last install's settings
+        as_root bash packages/dimos-robots/crates/dimos-m20-controller/service/install.sh
+        # the controller lies a standing robot down and stops before the router restarts under it, not on a stale IMU
+        as_root systemctl stop m20-controller.service m20-imu.service >/dev/null 2>&1 || true
+        m20_services=1
+    fi
+fi
 # A Host reads its revision once at start, so a re-sync restarts it.
 as_root systemctl restart "$wanted"
 echo "$wanted: $(systemctl is-active "$wanted")"
+if [ -n "$m20_services" ]; then
+    as_root systemctl enable m20-imu.service m20-controller.service >/dev/null 2>&1
+    as_root systemctl start m20-imu.service m20-controller.service
+    echo "m20-imu.service: $(systemctl is-active m20-imu.service), m20-controller.service: $(systemctl is-active m20-controller.service)"
+fi
 REMOTE
 }
 

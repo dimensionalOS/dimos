@@ -103,6 +103,7 @@ dock_obstacle = "std_msgs.Float32"
 charge_manager_config = "std_msgs.String"
 hardware_file_request = "std_msgs.String"
 render_file_request = "std_msgs.String"
+state_request = "std_msgs.String"
 
 [package.metadata.dimos.module.m20_controller.outputs]
 joint_state = "sensor_msgs.JointState"

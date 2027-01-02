@@ -270,9 +270,6 @@ class M20ControllerApi(CompositeResource):
         raise NotImplementedError
 
     cmd_vel: In[Twist]
-    imu: In[Imu]
-    # rt/IMU_DATA's roll, pitch, yaw (deg) from the body IMU module: rl_deploy's gravity and tilt
-    imu_rpy: In[Vector3]
     motion_cmd: In[String]
     gait_cmd: In[UInt32]
     # basic_server's usage mode: 0 regular, 1 navigation (cmd_vel is obeyed in 1 and 2), 2 assist
@@ -774,6 +771,13 @@ class M20Controller(M20ControllerApi, NativeModule):
     """Joint state (1 kHz, URDF names), joint commands, both battery packs and, with the policy on, walking on cmd_vel."""
 
     config: M20ControllerConfig
+
+    # ports only the native has: the m20-imu service and the client write them on the service keys, not in a run
+    imu: In[Imu]
+    # rt/IMU_DATA's roll, pitch, yaw (deg) from the body IMU module: rl_deploy's gravity and tilt
+    imu_rpy: In[Vector3]
+    # a client joining (a new run, through the service's keys) asks for dock_state and body_height, sent only on change
+    state_request: In[String]
 
     def _send(self, port: str, msg: Any) -> None:
         getattr(self, port).transport.publish(msg)
