@@ -50,7 +50,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for backwards compatibility when using relative exclude-newer values.
+exclude-newer = "2026-12-20T17:35:37.375366Z"
 exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
@@ -3069,7 +3069,7 @@ version = "0.1.0"
 source = { editable = "packages/dimos-hardware/python" }
 dependencies = [
     { name = "dimos-contracts" },
-    { name = "dimos-core" },
+    { name = "dimos-core", extra = ["usd"] },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "opencv-contrib-python" },
@@ -3088,7 +3088,6 @@ oak = [
 
 [package.dev-dependencies]
 tests = [
-    { name = "dimos-core", extra = ["usd"] },
     { name = "tomli", marker = "python_full_version < '3.11'" },
 ]
 
@@ -3096,7 +3095,7 @@ tests = [
 requires-dist = [
     { name = "depthai", marker = "extra == 'oak'", specifier = ">=3.11,<4" },
     { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
-    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "dimos-core", extras = ["usd"], editable = "packages/dimos-core/python" },
     { name = "numpy" },
     { name = "opencv-contrib-python" },
     { name = "pydantic" },
@@ -3108,10 +3107,7 @@ requires-dist = [
 provides-extras = ["oak"]
 
 [package.metadata.requires-dev]
-tests = [
-    { name = "dimos-core", extras = ["usd"], editable = "packages/dimos-core/python" },
-    { name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=2.0" },
-]
+tests = [{ name = "tomli", marker = "python_full_version < '3.11'", specifier = ">=2.0" }]
 
 [[package]]
 name = "dimos-imitation"

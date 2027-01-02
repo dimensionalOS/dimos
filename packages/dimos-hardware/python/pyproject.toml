@@ -23,7 +23,7 @@ classifiers = [
 # without one.
 dependencies = [
     "dimos-contracts==0.1.0",
-    "dimos-core==0.1.0",
+    "dimos-core[usd]==0.1.0", # a hardware module (the Mid-360, ...) reads its own USD
     "numpy",
     "opencv-contrib-python",
     "pydantic",
@@ -40,7 +40,6 @@ oak = [
 
 [dependency-groups]
 tests = [
-    "dimos-core[usd]==0.1.0", # the description of a hardware module is USD
     "tomli>=2.0; python_version < '3.11'", # reads the manifests of the crates
 ]
 
@@ -53,7 +52,7 @@ Issues = "https://github.com/dimensionalOS/dimos/issues"
 [tool.hatch.build.targets.wheel]
 # By file type: a data file that code loads needs its type here, and so does a script that
 # a message tells the user to run.
-include = ["dimos/**/*.py", "dimos/**/*.json", "dimos/**/*.yaml", "dimos/**/*.sh"]
+include = ["dimos/**/*.py", "dimos/**/*.json", "dimos/**/*.yaml", "dimos/**/*.sh", "dimos/**/*.usda"]
 exclude = ["**/test_*.py", "**/conftest.py"]
 
 [tool.deptry]
@@ -66,7 +65,7 @@ DEP002 = ["dimos-contracts", "dimos-core"]
 # - The test tools of the root project, which the tests run with.
 # - The vendor SDKs from outside PyPI: GStreamer through gi, Orbbec and ZED.
 # - rerun comes with the viewer, dimos-visualization, which is optional.
-# - pxr comes with the extra usd of dimos-core. Only tests import it.
+# - pxr comes with the extra usd of dimos-core, which dimos-core's usd_utils imports.
 DEP001 = ["pytest", "pytest_mock", "gi", "pyorbbecsdk", "pyzed", "rerun", "pxr"]
 # And a test receives with the lcm of dimos-core.
 DEP003 = ["pytest", "pytest_mock", "gi", "pyorbbecsdk", "pyzed", "rerun", "pxr", "lcm"]

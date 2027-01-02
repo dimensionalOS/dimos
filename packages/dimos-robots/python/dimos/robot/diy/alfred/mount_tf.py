@@ -85,6 +85,10 @@ def mount_transforms(root_frame: str) -> list[Transform]:
 
 class AlfredMountTfConfig(StaticTfPublisherConfig):
     root_frame: str = "base_link"
+    # The urdf link the Mid-360 is bolted to; change it if the urdf renames that link.
+    mid360_link: str = "mid360_link"
+    # The tf frame mid360_link is published as, for a Mid-360 that names its own root frame; None keeps the urdf name.
+    mid360_frame: str | None = None
 
 
 class AlfredMountTf(StaticTfPublisher):
@@ -93,4 +97,15 @@ class AlfredMountTf(StaticTfPublisher):
     config: AlfredMountTfConfig
 
     def transforms(self) -> list[Transform]:
-        return mount_transforms(self.config.root_frame)
+        renamed = (
+            {self.config.mid360_link: self.config.mid360_frame} if self.config.mid360_frame else {}
+        )
+        return [
+            Transform(
+                translation=transform.translation,
+                rotation=transform.rotation,
+                frame_id=renamed.get(transform.frame_id, transform.frame_id),
+                child_frame_id=renamed.get(transform.child_frame_id, transform.child_frame_id),
+            )
+            for transform in mount_transforms(self.config.root_frame)
+        ]

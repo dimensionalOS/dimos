@@ -39,6 +39,7 @@ members = [
 
 # A dependency two or more crates share has its version here.
 [workspace.dependencies]
+dimos-hardware-loader = { version = "=0.1.0", path = "packages/dimos-core/crates/dimos-hardware-loader" }
 dimos-module = { version = "=0.1.0", path = "packages/dimos-core/crates/dimos-module" }
 dimos-module-macros = { version = "=0.1.0", path = "packages/dimos-core/crates/dimos-module-macros" }
 ahash = "0.8"
