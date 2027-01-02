@@ -206,8 +206,6 @@ class RustRecorder(NativeModule):
     """
 
     config: RustRecorderConfig
-    # The Rust recorder answers start and stop itself, so stop waits for it to finalize the file.
-    native_lifecycle = True
     tf: In[TFMessage]
 
     @rpc

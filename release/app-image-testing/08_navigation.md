@@ -263,4 +263,4 @@ dimos stop
 - 8.3 Mid-360 relocalization in replay: needs a 3.6 GB recording and its premap, 7 GB on disk, and plays for 13 minutes.
 - 8.5, live part: needs a Mid-360 on the LAN.
 - 8.6 Go2 path following controllers: needs a Go2.
-- 8.7 Habitat simulation: Habitat is not in the image. `dimos run habitat-nav` stops with `Native module 'habitat-native' has no prebuilt binary`.
+- 8.7 Habitat simulation: Habitat is not in the image. `dimos run habitat-nav` stops with `Native module 'habitat-server' has no prebuilt binary`.

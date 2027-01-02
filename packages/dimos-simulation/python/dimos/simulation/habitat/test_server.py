@@ -23,9 +23,12 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 
 import numpy as np
 
+import dimos
+from dimos.core.global_config import global_config
 import dimos.msgs
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
@@ -34,6 +37,7 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 from dimos.simulation.habitat import server
+from dimos.simulation.habitat.connection import HabitatConnection
 
 SERVER_PY = Path(server.__file__)
 
@@ -228,7 +232,7 @@ def test_unproject_drops_invalid_depth():
 
 
 def test_server_is_standalone():
-    """server.py runs under python 3.9 in the conda env: no dimos imports allowed, except the lcm-gen messages."""
+    """server.py runs under python 3.9 in the conda env: no dimos imports allowed, except the lcm-gen messages and the python native SDK."""
     tree = ast.parse(SERVER_PY.read_text())
     imported = set()
     for node in ast.walk(tree):
@@ -239,7 +243,9 @@ def test_server_is_standalone():
     dimos_imports = sorted(
         name
         for name in imported
-        if name.split(".")[0] == "dimos" and not name.startswith("dimos.msgs.raw.")
+        if name.split(".")[0] == "dimos"
+        and not name.startswith("dimos.msgs.raw.")
+        and name != "dimos.native_python.process"
     )
     assert not dimos_imports, f"server.py must not import dimos, got {dimos_imports}"
 
@@ -249,9 +255,11 @@ def test_server_imports_the_messages_from_the_folders_it_is_given(tmp_path: Path
     raw = next(
         Path(folder) / "raw" for folder in dimos.msgs.__path__ if Path(folder, "raw").is_dir()
     )
-    msgs = tmp_path / "msgs"
-    msgs.mkdir()
+    msgs = tmp_path / "dimos" / "msgs"
+    msgs.mkdir(parents=True)
     (msgs / "raw").symlink_to(raw)
+    # The given folder first, then the real ones for the native SDK.
+    dimos_path = os.pathsep.join([str(tmp_path / "dimos"), *dimos.__path__])
     code = (
         "import runpy, sys\n"
         "runpy.run_path(sys.argv[1])\n"
@@ -261,7 +269,7 @@ def test_server_imports_the_messages_from_the_folders_it_is_given(tmp_path: Path
     result = subprocess.check_output(
         [sys.executable, "-c", code, str(SERVER_PY)],
         cwd=tmp_path,
-        env=os.environ | {"DIMOS_MSGS_PATH": str(msgs)},
+        env=os.environ | {"DIMOS_PATH": dimos_path},
         text=True,
     )
 
@@ -295,3 +303,104 @@ def test_every_frames_attribute_used_by_server_exists():
     }
     missing = sorted(name for name in used if not hasattr(frames_mod, name))
     assert not missing, f"server.py calls frames.{missing} which frames.py does not define"
+
+
+_STUB_SERVER = """
+import sys
+from pathlib import Path
+
+import numpy as np
+
+from dimos.simulation.habitat import server
+
+marker = Path(sys.argv[-1])
+
+
+class StubHost:
+    labels = []
+
+    def __init__(self, cfg):
+        marker.write_text("started")
+
+    def intrinsics(self):
+        return {"fx": 2.0, "fy": 2.0, "cx": 2.0, "cy": 2.0, "width": 4.0, "height": 4.0}
+
+    def step(self, vx, vy, wz, dt):
+        obs = {"rgb": np.zeros((4, 4, 3), np.uint8), "depth": np.ones((4, 4), np.float32)}
+        return np.zeros(3), 0.0, obs
+
+
+server.HabitatHost = StubHost
+server.HabitatServer.main()
+marker.write_text(marker.read_text() + ", stopped")
+"""
+
+
+# No limits: a slow machine must not fail a run that would pass.
+_NO_LIMITS = {
+    "default_rpc_timeout": threading.TIMEOUT_MAX,
+    "rpc_timeouts": {},
+    "shutdown_timeout": threading.TIMEOUT_MAX,
+}
+
+
+def test_the_server_registers_and_serves_its_own_start_and_stop(tmp_path, monkeypatch):
+    """Built like any native module, with the sim swapped for a stub: start loads it, stop ends the loop."""
+    monkeypatch.setattr(global_config, "transport", "zenoh")
+    script = tmp_path / "server_stub.py"
+    script.write_text(_STUB_SERVER)
+    executable = tmp_path / "habitat-server"
+    executable.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
+    executable.chmod(0o755)
+    marker = tmp_path / "marker"
+    module = HabitatConnection(
+        executable=str(executable),
+        source_dir=None,
+        build_command=None,
+        extra_args=[str(marker)],
+        instance_name="habitat",
+        **_NO_LIMITS,
+    )
+    try:
+        module.build()
+        assert not marker.exists(), "the sim loads on start, not when the process launches"
+        module.start()
+        assert marker.read_text() == "started"
+    finally:
+        module.stop()
+    assert marker.read_text() == "started, stopped"
+
+
+_CRASHING_SERVER = _STUB_SERVER.replace(
+    "    def step(self, vx, vy, wz, dt):\n",
+    "    def step(self, vx, vy, wz, dt):\n        raise RuntimeError('sim died')\n",
+)
+
+
+def test_a_sim_crash_ends_the_process(tmp_path, monkeypatch):
+    """A dead sim must not leave the module looking alive while it publishes nothing."""
+    monkeypatch.setattr(global_config, "transport", "zenoh")
+    script = tmp_path / "server_stub.py"
+    script.write_text(_CRASHING_SERVER)
+    # The server's exit status arrives here once it exits.
+    exit_status = tmp_path / "exit_status"
+    os.mkfifo(exit_status)
+    executable = tmp_path / "habitat-server"
+    executable.write_text(
+        f'#!/bin/sh\n"{sys.executable}" "{script}" "$@"\necho $? > "{exit_status}"\n'
+    )
+    executable.chmod(0o755)
+    module = HabitatConnection(
+        executable=str(executable),
+        source_dir=None,
+        build_command=None,
+        extra_args=[str(tmp_path / "marker")],
+        instance_name="habitat_crash",
+        **_NO_LIMITS,
+    )
+    try:
+        module.build()
+        module.start()
+        assert int(exit_status.read_text()) != 0
+    finally:
+        module.stop()

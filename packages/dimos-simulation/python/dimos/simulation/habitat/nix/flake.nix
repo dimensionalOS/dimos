@@ -1,8 +1,7 @@
 {
   description = "micromamba for the dimos Habitat native module";
 
-  inputs.dimos-native-cpp.url = "github:dimensionalOS/dimos?dir=native/cpp";
-  inputs.nixpkgs.follows = "dimos-native-cpp/nixpkgs";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
   outputs = { self, nixpkgs, ... }:
     let

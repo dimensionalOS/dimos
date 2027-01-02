@@ -77,7 +77,7 @@ in front of a `--docker` run skips the file for that run.
 
 The image also carries Habitat: habitat-sim's own python 3.9 conda environment
 under `target/habitat`, the annotated HM3D example house, and the
-`habitat-native` wrapper, all built by the module's installer at image build
+`habitat-server` wrapper, all built by the module's installer at image build
 time so a run starts in seconds. Two things differ from DimSim runs:
 
 - Habitat renders headless through EGL from the host's NVIDIA driver, so it

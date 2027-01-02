@@ -44,7 +44,7 @@ def test_a_wrapper_with_the_old_path_of_the_server_is_built_again(
 ) -> None:
     mocker.patch("dimos.core.native_module.get_project_root", return_value=tmp_path)
     build = mocker.patch.object(NativeModule, "_maybe_build")
-    wrapper = tmp_path / "target/habitat/habitat-native"
+    wrapper = tmp_path / "target/habitat/habitat-server"
     wrapper.parent.mkdir(parents=True)
     wrapper.write_text(OLD_WRAPPER)
     module = HabitatConnection()

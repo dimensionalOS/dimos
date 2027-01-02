@@ -25,7 +25,7 @@ import json
 from pathlib import Path
 import pickle
 import queue
-from threading import Event
+from threading import TIMEOUT_MAX, Event
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -53,7 +53,9 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.protocol.encode.cbor import TAG_TUPLE
 from dimos.protocol.pubsub.impl.zenohpubsub import QOS_NEVER_DROP, Topic as ZenohTopic
+from dimos.protocol.rpc.pubsubrpc import RPC_WIRE_VERSION
 from dimos.protocol.service.zenohservice import ZenohConfig
 
 _ECHO = NATIVE_ECHO
@@ -400,6 +402,8 @@ def test_the_launch_line_says_where_each_rpc_is_served(monkeypatch) -> None:
         "start": address("gain/start_process"),
         "stop": address("gain/stop"),
         "register": {"channel": None, "kind": "module", "name": "gain"},
+        "tuple_tag": TAG_TUPLE,
+        "wire_version": RPC_WIRE_VERSION,
     }
 
 
@@ -414,12 +418,8 @@ def test_zenoh_rpcs_are_served_at_a_key(monkeypatch, domain: str, prefix: str) -
     }
 
 
-class StubLifecycleModule(NativeModule):
-    native_lifecycle = True
-
-
-def test_a_native_lifecycle_reaches_the_launch_line(monkeypatch) -> None:
-    rpc = _launch(monkeypatch, "lcm", StubLifecycleModule, instance_name="gain")["rpc"]
+def test_start_and_stop_reach_every_launch_line(monkeypatch) -> None:
+    rpc = _launch(monkeypatch, "lcm", instance_name="gain")["rpc"]
     assert rpc["start"]["name"] == "gain/start_process"
     assert rpc["stop"]["name"] == "gain/stop"
 
@@ -438,7 +438,9 @@ def _recording_rpc() -> Any:
 
 
 def test_python_leaves_stop_and_the_native_rpcs_to_a_process_that_serves_rpcs() -> None:
-    module = StubRpcModule(executable=_ECHO, instance_name="gain", rpc_transport=_recording_rpc())
+    module = StubRpcModule(
+        executable=_ECHO, stdin_config=True, instance_name="gain", rpc_transport=_recording_rpc()
+    )
     plain = StubBuildModule(executable=_ECHO, instance_name="plain", rpc_transport=_recording_rpc())
     try:
         assert not {"gain/stop", "gain/set_gain"} & set(module.rpc.served)
@@ -454,14 +456,13 @@ def test_native_rpcs_need_the_stdin_line() -> None:
     module = StubRpcModule(executable=_ECHO)
     try:
         with pytest.raises(ValueError, match="stdin_config"):
-            module.start()
+            module.build()
     finally:
         module.stop()
 
 
 class StubLifecycleEchoModule(NativeModule):
     config: StubNativeConfig
-    native_lifecycle = True
 
 
 @pytest.mark.parametrize("stage", ["_prepare_native", "_spawn_env"])
@@ -566,47 +567,27 @@ def test_a_tf_launch_carries_frames_and_edges_beside_the_config(monkeypatch) -> 
     assert launch["config"] == {"some_param": 1.5}
 
 
-class _ExitedProcess:
-    """A spawned process that keeps what was written to its stdin and has already exited."""
-
-    pid = 0
-    stdout = None
-    stderr = None
-
-    def __init__(self) -> None:
-        self.written = b""
-        self.stdin = self
-
-    def write(self, data: bytes) -> None:
-        self.written += data
-
-    def close(self) -> None:
-        pass
-
-    def poll(self) -> int:
-        return 0
-
-    def wait(self, timeout: float | None = None) -> int:
-        return 0
-
-
-def test_a_tf_module_gets_the_launch_line_without_stdin_config(monkeypatch, mocker) -> None:
+def test_a_tf_module_gets_the_launch_line_without_stdin_config(monkeypatch, tmp_path) -> None:
     offline(monkeypatch, "lcm")
-    mocker.patch.object(Module, "start")
-    spawned = _ExitedProcess()
-    mocker.patch("dimos.core.native_module.subprocess.Popen", return_value=spawned)
+    received = tmp_path / "launch_line"
+    # Keeps the launch line, then exits without registering.
+    executable = tmp_path / "keep_stdin"
+    executable.write_text(f'#!/bin/sh\nhead -n 1 > "{received}"\n')
+    executable.chmod(0o755)
     module = StubTfModule(
-        executable=_ECHO,
+        executable=str(executable),
         stdin_config=False,
         tf_frames_local={"body": "base_link"},
         tf_edges=[("world", "body")],
         tf_frames_global={"world": "world"},
+        # No limit: the wait ends when the process exits.
+        default_rpc_timeout=TIMEOUT_MAX,
+        rpc_timeouts={},
     )
-    mocker.patch.object(module, "_prepare_native")
-    module._executable = _ECHO
     try:
-        module.start()
-        launch = json.loads(spawned.written)
+        with pytest.raises(RuntimeError, match="exited before it registered"):
+            module.build()
+        launch = json.loads(received.read_text())
         assert launch["traits"] == ["tf"]
         assert launch["tf"]["edges"] == [["world", "base_link"]]
     finally:

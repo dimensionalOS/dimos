@@ -22,6 +22,7 @@ from typing import Any
 
 from pydantic import Field
 
+import dimos
 from dimos.core.native_module import (
     LogFormat,
     NativeModule,
@@ -29,7 +30,6 @@ from dimos.core.native_module import (
     prebuilt_native_dir,
 )
 from dimos.core.stream import In, Out
-import dimos.msgs
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.CameraInfo import CameraInfo
@@ -38,7 +38,7 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 from dimos.simulation.habitat.constants import HABITAT_ROOT, HM3D_EXAMPLE_DATASET_CONFIG
-from dimos.simulation.habitat.server import HabitatProp
+from dimos.simulation.habitat.server import HabitatProp, HabitatServer
 
 
 def _default_scene_dataset_config(config: dict[str, Any]) -> str:
@@ -57,9 +57,9 @@ SERVER_VARIABLE = "DIMOS_HABITAT_SERVER"
 
 
 def _server_env() -> dict[str, str]:
-    # server.py runs in Habitat's own Python and imports the generated messages from here.
+    # server.py runs in Habitat's own Python and imports the generated messages and the SDK from here.
     return {
-        "DIMOS_MSGS_PATH": os.pathsep.join(dimos.msgs.__path__),
+        "DIMOS_PATH": os.pathsep.join(dimos.__path__),
         SERVER_VARIABLE: str(Path(__file__).with_name("server.py")),
     }
 
@@ -70,7 +70,7 @@ class HabitatConnectionConfig(NativeModuleConfig):
     # habitat-sim is python 3.9 conda-only, so it runs in its own env under
     # target/habitat (outside the package tree); the wrapper is the build sentinel.
     source_dir: str | None = "packages/dimos-simulation/python/dimos/simulation/habitat/nix"
-    executable: str = "../../../../../../../target/habitat/habitat-native"
+    executable: str = "../../../../../../../target/habitat/habitat-server"
     build_command: str | None = "nix develop path:. -c ./install.sh"
     stdin_config: bool = True
     log_format: LogFormat = LogFormat.TEXT
@@ -113,6 +113,7 @@ class HabitatConnection(NativeModule):
     """Drive a Habitat scene with Twist; publish what a depth robot would see."""
 
     config: HabitatConnectionConfig
+    process_class = HabitatServer
 
     cmd_vel: In[Twist]
 

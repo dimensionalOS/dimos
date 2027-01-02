@@ -51,7 +51,7 @@ cd packages/dimos-simulation/python/dimos/simulation/habitat/nix && nix develop 
 ```
 
 It creates the conda env, installs the message and transport packages, downloads the
-example scene and writes the `habitat-native` wrapper whose existence `NativeModule`
+example scene and writes the `habitat-server` wrapper whose existence `NativeModule`
 treats as the build sentinel. Everything lands in `target/habitat`, beside the other
 native modules' output; delete `target/habitat/env` to redo it.
 

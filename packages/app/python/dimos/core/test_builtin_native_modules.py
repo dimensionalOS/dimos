@@ -98,7 +98,7 @@ def test_install_runs_the_shipped_variant_of_a_module(
         (
             "dimos.simulation.habitat.connection",
             "HabitatConnection",
-            "target/habitat/habitat-native",
+            "target/habitat/habitat-server",
         ),
     ],
 )

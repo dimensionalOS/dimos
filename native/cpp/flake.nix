@@ -26,6 +26,26 @@
           chmod -R u+w $out
         '';
 
+        # The example modules the Python end-to-end tests launch.
+        packages.examples = pkgs.stdenv.mkDerivation {
+          pname = "dimos-native-cpp-examples";
+          version = "0.1.0";
+          inherit src;
+          nativeBuildInputs = [ pkgs.cmake pkgs.pkg-config ];
+          buildInputs = [
+            lcm-extended.packages.${system}.lcm
+            pkgs.glib
+            pkgs.nlohmann_json
+            zenoh.packages.${system}.zenoh-c
+            zenoh.packages.${system}.zenoh-cpp
+          ];
+          cmakeFlags = [
+            "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
+            "-DDIMOS_NATIVE_BUILD_EXAMPLES=ON"
+            "-DFETCHCONTENT_SOURCE_DIR_PFR=${pfr}"
+          ];
+        };
+
         # Header-only: nothing to lint yet; declared so the gate sees the flake.
         checks.lint = pkgs.runCommand "dimos-native-cpp-lint" { } "mkdir $out";
         checks.tests = pkgs.stdenv.mkDerivation {
