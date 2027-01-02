@@ -46,6 +46,14 @@ commands and settings in [`dimos host`](/packages/dimos-core/docs/usage/distribu
   references to modules on other Hosts. The Host runs it like any local `dimos run`.
 - **Run**: one launch of a distributed blueprint, one fragment per Host, sharing a run id.
 
+To [place the camera and its image processor together](/packages/dimos-core/docs/usage/distributed/blueprints.md),
+apply `.hosted(host="jetson1")` once to the blueprint containing both modules.
+Replace `jetson1` with the ID or unique name of the Host connected to the camera.
+Select the device in the camera module. Separate placements with the same
+`gpu` tag can pick different Hosts. If you split the pair, budget for
+uncompressed pixels on the default `Image` stream. A 640 × 480 RGB frame at
+8 bits per channel carries 921,600 bytes before headers.
+
 <details>
 <summary>diagram source</summary>
 

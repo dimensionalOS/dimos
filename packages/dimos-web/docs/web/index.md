@@ -2,7 +2,9 @@
 
 The dimOS Cockpit and web SDK connect to a relay to show robot camera feeds and maps in a browser. Use [Cockpit](/packages/dimos-web/docs/web/cockpit.md) for a dashboard with keyboard teleoperation, or build your own page with the web SDK. Run the relay locally or [host it on a server](/packages/dimos-web/docs/web/relay_hosting.md).
 
-- For a custom viewer, see the web SDK examples for [Go2 lidar data](/packages/dimos-web/docs/web/web_sdk.md#a-custom-binary-encoding) and [camera video over WebRTC](/packages/dimos-web/docs/web/web_sdk.md#video-as-webrtc-tracks). The video example uses a relay configured for Cloudflare.
+- To view a recording, start the [Go2 replay with a local relay](/packages/dimos-web/docs/web/web_sdk.md#start-a-robot-with-a-local-relay). Cockpit's default video panel shows `color_image`.
+- For individual scans, the web SDK example for [Go2 lidar data](/packages/dimos-web/docs/web/web_sdk.md#a-custom-binary-encoding) plots the x and y coordinates of every fourth `lidar` point. The [Map3D panel](/packages/dimos-web/docs/web/cockpit.md#map3d) in `unitree-go2-cockpit` shows the mapper's voxelized `global_map`.
+- For [camera video over WebRTC](/packages/dimos-web/docs/web/web_sdk.md#video-as-webrtc-tracks), the web SDK example uses a relay configured for Cloudflare.
 - For remote operation through a managed broker, [dimTELE](/packages/dimos-teleop/docs/capabilities/teleoperation/hosted.md#available-blueprints) connects a browser or Quest to a dimOS robot registered with an API key.
 - For arm control from Meta Quest or PICO on a local network, use a source checkout and follow the [WebXR teleop guide](/packages/dimos-teleop/python/dimos/teleop/webxr/README.md#running).
 
