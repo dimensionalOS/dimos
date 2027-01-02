@@ -21,6 +21,7 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 
 pytest.importorskip("gtsam")
 
+from dimos.navigation.go2.loop_closure.pgo import PGOConfig
 from dimos.navigation.go2.loop_closure.pgo_map import PGOMap
 
 VOXEL = 0.05
@@ -74,4 +75,21 @@ def test_a_younger_keyframe_takes_the_columns_it_sees() -> None:
     world_map.add(_frame(_floor(2.0, 4.0), 2.0), Pose(3.0, 0, 0))  # the box is gone
     assert world_map.pgo.n_keyframes == 3
     assert _near(world_map, box_top) == 0, "the youngest keyframe owns the column"
+    world_map.dispose()
+
+
+def test_revisiting_the_same_place_does_not_keep_every_old_scan() -> None:
+    """A patrol that covers the same floor again must not retain every old scan."""
+    world_map = PGOMap(rebuild_cooldown_s=0.0, pgo=PGOConfig(loop_closure=False))
+    scan = np.concatenate([_floor(0.0, 6.0), _box(3.0)])
+    for i in range(5):
+        world_map.add(_frame(scan, float(i)), Pose(1.0 + i, 0.0, 0.0))
+    first = sum(len(bucket) for bucket in world_map._buckets)
+    ts = 5.0
+    for _ in range(8):
+        for i in range(5):
+            ts += 1.0
+            world_map.add(_frame(scan, ts), Pose(1.0 + i, 0.0, 0.0))
+    stored = sum(len(bucket) for bucket in world_map._buckets)
+    assert stored < first * 2
     world_map.dispose()

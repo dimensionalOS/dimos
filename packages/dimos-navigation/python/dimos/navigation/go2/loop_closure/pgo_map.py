@@ -151,10 +151,14 @@ class PGOMap:
             return False
         self._latest_ts = cloud.ts
         local, _ = self.pgo.keyframe_matrices()
+        opened = len(self._buckets) < self.pgo.n_keyframes
         while len(self._buckets) < self.pgo.n_keyframes:
             self._buckets.append(self._new_bucket())
         body = apply(np.linalg.inv(local[-1]), cloud.points_f32()).astype(np.float32)
         self._buckets[-1].add_frame(PointCloud2.from_numpy(body, timestamp=cloud.ts))
+        if opened:
+            # The previous keyframe is closed. Keep only the columns it still owns.
+            self._compact_closed_buckets()
 
         # frame time, not wall time, so replay and tests pace the same as the robot
         if self.pgo.n_attaches != self._placed_attaches or (
@@ -162,6 +166,7 @@ class PGOMap:
         ):
             t0 = time.perf_counter()
             self._place_all()
+            self._compact_closed_buckets()
             self._last_rebuild_ts = cloud.ts
             self._placed_attaches = self.pgo.n_attaches
             self.rebuild_ms = (time.perf_counter() - t0) * 1e3
@@ -184,6 +189,31 @@ class PGOMap:
 
     def _new_bucket(self) -> VoxelGrid:
         return VoxelGrid(voxel_size=self._voxel_size, device="CPU:0", show_startup_log=False)
+
+    def _compact_closed_buckets(self) -> None:
+        """Keep only the columns each closed keyframe still owns.
+
+        The published map already lets a younger keyframe take a column. Without
+        this, a patrol that revisits the same place retains every old scan.
+        The open keyframe is left intact so later frames can still replace it.
+        """
+        if len(self._buckets) < 2:
+            return
+        closed = [self._owner(k) for k in range(len(self._buckets) - 1)]
+        placed = self._render(closed)
+        for k, (_, owner, pose) in enumerate(closed):
+            owned = placed.pts[placed.owner == owner]
+            body = (
+                apply(np.linalg.inv(pose), owned).astype(np.float32)
+                if len(owned)
+                else np.empty((0, 3), dtype=np.float32)
+            )
+            old = self._buckets[k]
+            bucket = self._new_bucket()
+            if len(body):
+                bucket.add_frame(PointCloud2.from_numpy(body, timestamp=self._latest_ts))
+            self._buckets[k] = bucket
+            old.dispose()
 
     def _owners(self) -> list[tuple[np.ndarray, int, np.ndarray]]:
         """Every keyframe in the map, oldest first: points in its own frame, owner, pose.
