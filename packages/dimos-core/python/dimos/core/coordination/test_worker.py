@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from contextlib import nullcontext
+import multiprocessing
 import threading
 import time
 from typing import TYPE_CHECKING
@@ -50,6 +51,10 @@ class SimpleModule(Module):
     @rpc
     def start(self) -> None:
         pass
+
+    @rpc
+    def start_method(self) -> str:
+        return multiprocessing.get_start_method()
 
     @rpc
     def increment(self) -> int:
@@ -159,6 +164,19 @@ def test_worker_spawned_during_shutdown_is_reaped_before_deployment(
         assert manager.workers == []
     finally:
         manager.stop()
+
+
+class SpawnedModule(SimpleModule):
+    spawn_worker = True
+
+
+def test_worker_start_method(create_worker_manager):
+    manager = create_worker_manager(n_workers=1)
+    pooled = manager.deploy(SimpleModule, global_config, {})
+    spawned = manager.deploy(SpawnedModule, global_config, {})
+    assert pooled.start_method() == "forkserver"
+    assert spawned.start_method() == "spawn"
+    assert len(manager.workers) == 2
 
 
 def test_worker_manager_basic(create_worker_manager):

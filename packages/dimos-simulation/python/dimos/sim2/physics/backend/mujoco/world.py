@@ -37,7 +37,6 @@ def _sliding_friction(layer: Path) -> dict[str, float]:
         return {}
 
     pxr = load_pxr()
-    from pxr import UsdShade
 
     stage = pxr.Usd.Stage.Open(str(layer))
     if stage is None:
@@ -46,7 +45,7 @@ def _sliding_friction(layer: Path) -> dict[str, float]:
     for prim in stage.Traverse(pxr.Usd.TraverseInstanceProxies()):
         if not prim.IsA(pxr.UsdGeom.Gprim):
             continue
-        material, _ = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial("physics")
+        material, _ = pxr.UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial("physics")
         if not material:
             continue
         attribute = material.GetPrim().GetAttribute("physics:dynamicFriction")
