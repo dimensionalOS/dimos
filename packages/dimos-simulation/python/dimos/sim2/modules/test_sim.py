@@ -956,7 +956,9 @@ def test_the_world_usd_is_served_while_physics_is_still_compiling(mujoco_usd, wo
         module.stop()
 
 
-def test_the_world_neither_steps_nor_publishes_until_every_sensor_has_loaded_it(world, mocker):
+def test_the_world_neither_steps_nor_publishes_until_every_sensor_has_loaded_it(
+    mujoco_usd, world, mocker
+):
     mocker.patch.object(Module, "start")
     module = SimModule(backend=MujocoBackend, deployed_modules=("scene", "camera", "agent"))
     for stream in ("actions", "observations", "changes", "epoch"):
