@@ -267,3 +267,20 @@ def test_two_cameras_declaring_different_looks_are_refused():
     other = CameraConfig("world/post/camera/second", usd_frame_id="world/post/camera/second")
     with pytest.raises(ValueError, match="one look for all of its cameras"):
         stage_usdcam_scene(scene, (POST, other))
+
+
+def test_a_collider_that_touches_nothing_is_undrawn_beside_a_look_and_drawn_alone():
+    proxy = """
+        def Capsule "proxy" (prepend apiSchemas = ["PhysicsCollisionAPI", "MjcCollisionAPI"]) {
+            bool physics:collisionEnabled = 0
+            uniform int mjc:group = 3
+        }"""
+    scene = _STAGE.replace('def Cube "shape" {', f'{proxy}\n        def Cube "shape" {{').replace(
+        'def Xform "camera" {', f'{proxy}\n        def Xform "camera" {{'
+    )
+    usd, _, _, _ = stage_usdcam_scene(UsdModel.from_layer(scene), (POST,))
+    stage = load_pxr().Usd.Stage.Open(str(usd))
+    visibility = lambda path: stage.GetPrimAtPath(path).GetAttribute("visibility").Get()  # noqa: E731
+    # The box has a look, so its proxy goes undrawn; the post has none, so its proxy is what is drawn.
+    assert visibility("/world/box/proxy") == "invisible"
+    assert visibility("/world/post/proxy") != "invisible"

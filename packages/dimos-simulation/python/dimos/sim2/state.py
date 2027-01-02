@@ -243,8 +243,14 @@ def validate_state(state: WorldState, caches: StateCaches | None = None) -> None
             raise ValueError("duplicate entity path")
         if not set(rows) <= paths.keys():
             raise ValueError("every body and joint of a complete packet needs its path")
+        # "path" observations were decoded (and so checked) just above, one per entity; checking each again cost a scene with hundreds of bodies a millisecond a packet.
+        named = [prop for prop in state.cbor_observations if prop.key == PATH]
+        if len(named) != len(paths):
+            raise ValueError("duplicate entity/key in CBOR entries")
+        if any(prop.value_length != len(prop.value) for prop in named):
+            raise ValueError("CBOR byte count mismatch")
         validate_cbor_entries(
-            state.cbor_observations,
+            [prop for prop in state.cbor_observations if prop.key != PATH],
             {WORLD_ID, *rows, *paths},
             None if caches is None else caches.observations,
         )

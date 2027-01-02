@@ -1,0 +1,32 @@
+# Pim's AIC scene's spawn and named locations (x, y, z m in the scene's frame, yaw deg): aic_loop_locations.toml's, moved by
+# [walk].to_scene (the recording's walk fitted onto the scene) and set on the scene's ground.
+
+# robot_open, on the sidewalk, z its floor.
+[spawn]
+path = "/pim_aic/spawns/robot_open"
+position = [54.37, -24.41, -3.508]
+yaw_deg = -108.8
+# The box (m, in the spawn's own frame) a robot spawned here must fit in: room for the M20.
+low = [-0.5, -0.5, -0.8]
+high = [0.5, 0.5, 1.2]
+
+# The patrol's stops and the charger with its approach and predock spots, where they are on the walk.
+[locations]
+loop_1 = [51.03, 14.86, -3.286, 156.1]
+loop_2 = [-44.61, -90.29, -0.766, -114.6]
+loop_3 = [-97.05, -196.64, -1.242, -118.5]
+loop_4 = [-25.45, -198.35, -2.032, 60.9]
+loop_5 = [-1.75, -121.05, -2.042, -10.9]
+dock_approach = [53.98, -26.37, -3.468, -96.8]
+predock = [53.63, -29.33, -3.394, -96.8]
+charger = [53.63, -29.33, -3.394, -96.8]
+
+# The recording's walk (the aic_loop1 camera poses) into this scene's frame: a rigid fit (point-to-plane ICP) of the
+# scene's surfaces onto the recording's lidar map, which turns it 6.17 deg counterclockwise about its origin (4x4, row-major).
+[walk]
+to_scene = [
+    [0.994185, -0.107515, -0.005984, 0.053705],
+    [0.107561, 0.994166, 0.007987, -0.382067],
+    [0.005090, -0.008584, 0.999950, -0.059426],
+    [0.000000, 0.000000, 0.000000, 1.000000],
+]

@@ -40,14 +40,16 @@ from dimos.robot.assets.model import UsdModel
 from dimos.robot.deeprobotics.m20 import constants
 from dimos.robot.deeprobotics.m20.sim2.constants import SQLITE_SIDECARS
 from dimos.robot.deeprobotics.m20.sim2.scenes.aic_locations import (
-    AIC_LOCATIONS_FILE,
     Location,
     load_aic_locations,
+    walk_in_scene,
 )
 from dimos.robot.deeprobotics.m20.sim2.scenes.modules.aic_loop import (
-    AIC_LOOP_COLLIDERS_ONLY_DIR,
+    AIC_SCENES,
     AIC_WALK,
     AIRY_DIM_RANGE_M,
+    PIM_AIC,
+    AicScene,
 )
 from dimos.robot.deeprobotics.m20.sim2.scenes.premap_rays import PremapRaycaster
 from dimos.robot.deeprobotics.m20.sim2.scenes.simplify import SCENE
@@ -60,8 +62,15 @@ from dimos.utils.logging_config import setup_logger
 logger = setup_logger()
 
 AIC_MAP_NAME = "aic_loop1"
-# Named after the scene's versioned folder, so a rebuilt scene of a new version needs its own premap: the colliders AicLoop and the default lidar now serve.
-AIC_PREMAP = f"{AIC_LOOP_COLLIDERS_ONLY_DIR}_premap.db"
+
+
+def aic_premap(scene: AicScene) -> str:
+    """Named after the scene's built folder, so each scene (and a rebuilt scene of a new version) has its own premap: of the colliders its scene module and the default lidar serve."""
+    return f"{scene.colliders_only_dir}_premap.db"
+
+
+# The default scene's (Pim's AIC).
+AIC_PREMAP = aic_premap(PIM_AIC)
 
 
 def airy_elevation_deg() -> tuple[float, float]:
@@ -96,10 +105,15 @@ class MappingConfig:
 
 
 def walk_viewpoints(
-    trajectory: Path, mapping: MappingConfig, caster: PremapRaycaster
+    trajectory: Path,
+    mapping: MappingConfig,
+    caster: PremapRaycaster,
+    walk_to_scene: NDArray[np.float64] | None = None,
 ) -> NDArray[np.float64]:
-    """The recording's walk (the sim scene is kept along it), every ``spacing_m``, at the lidar's height over the floor under it in the scene."""
-    poses = np.load(trajectory)["T_map_cam"][:, :3, 3]
+    """The recording's walk (the sim scene is kept along it) moved into the scene's frame by ``walk_to_scene``, every ``spacing_m``, at the lidar's height over the floor under it in the scene."""
+    poses = walk_in_scene(trajectory, np.eye(4) if walk_to_scene is None else walk_to_scene)[
+        :, :3, 3
+    ]
     kept: list[NDArray[np.float64]] = []
     for point in poses:
         if not kept or np.linalg.norm(point[:2] - kept[-1][:2]) >= mapping.spacing_m:
@@ -242,13 +256,14 @@ def build_aic_premap(
     mapping: MappingConfig | None = None,
     cast_group: int = COLLISION_GROUP,
     workers: int = 1,
+    walk_to_scene: NDArray[np.float64] | None = None,
 ) -> dict[str, int]:
     """Map ``scene`` from the walk in ``trajectory`` into a new premap at ``out``, with ``locations`` as its named locations. ``cast_group`` must match what the live lidar casts on, or relocalization sees a map of surfaces it cannot hit. ``workers`` > 1 casts over a process pool (see ``map_scene``)."""
     mapping = mapping or MappingConfig()
     # MuJoCo's own ray casts a heightfield (ColliderPolicy's ground); Embree's RayScene cannot.
     caster = PremapRaycaster()
     caster.load(UsdModel.from_file(scene), cast_group=cast_group)
-    viewpoints = walk_viewpoints(trajectory, mapping, caster)
+    viewpoints = walk_viewpoints(trajectory, mapping, caster, walk_to_scene)
     points = map_scene(
         caster, viewpoints, mapping, scene=scene, cast_group=cast_group, workers=workers
     )
@@ -259,6 +274,12 @@ def build_aic_premap(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--scene",
+        choices=sorted(AIC_SCENES),
+        default="pim",
+        help="which built scene of the block to map: pim (Pim's AIC, the default), pim_upgraded (its upgrade, with traffic) or v3966 (ours)",
+    )
+    parser.add_argument(
         "--trajectory",
         type=Path,
         default=None,
@@ -268,8 +289,8 @@ def main() -> None:
     parser.add_argument(
         "--locations",
         type=Path,
-        default=AIC_LOCATIONS_FILE,
-        help="the named locations (patrol stops, charger) the premap carries, as a TOML file",
+        default=None,
+        help="the named locations (patrol stops, charger) the premap carries and the walk's move into the scene's frame, as a TOML file (default: the scene's own)",
     )
     parser.add_argument(
         "--spacing",
@@ -292,8 +313,12 @@ def main() -> None:
         "so leave cores free for whatever else shares the machine",
     )
     args = parser.parse_args()
-    out = args.out or get_generated_data_dir(AIC_PREMAP)
-    scene = get_generated_data_dir(AIC_LOOP_COLLIDERS_ONLY_DIR) / SCENE
+    chosen = AIC_SCENES[args.scene]
+    located = load_aic_locations(
+        args.locations.expanduser() if args.locations else chosen.locations_file
+    )
+    out = args.out or get_generated_data_dir(aic_premap(chosen))
+    scene = get_generated_data_dir(chosen.colliders_only_dir) / SCENE
     logger.info(
         "AIC premap built",
         out=str(out),
@@ -302,11 +327,12 @@ def main() -> None:
             scene,
             args.trajectory.expanduser() if args.trajectory else get_data(AIC_WALK),
             out,
-            load_aic_locations(args.locations).locations,
+            located.locations,
             mapping=replace(
                 MappingConfig(), spacing_m=args.spacing, ray_subsample=args.ray_subsample
             ),
             workers=args.workers,
+            walk_to_scene=located.walk_to_scene,
         ),
     )
 

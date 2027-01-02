@@ -20,12 +20,14 @@ massless sensor frames.
 """
 
 from collections import Counter
+from collections.abc import Callable
 import hashlib
 import json
 from pathlib import Path
 import tempfile
 from typing import Any
 
+import cbor2
 import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -35,7 +37,14 @@ from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.msgs.raw.sensor_msgs.JointState import JointState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.cbor import NamedCbor
-from dimos.sim2.constants import LINEAR_THEN_ANGULAR, NS_PER_SECOND, XYZW_FROM_WXYZ
+from dimos.sim2.constants import (
+    LINEAR_THEN_ANGULAR,
+    MOCAP_POSES,
+    NS_PER_SECOND,
+    WORLD_PATH,
+    WXYZ_FROM_XYZW,
+    XYZW_FROM_WXYZ,
+)
 from dimos.sim2.devices import SimulatedRobot, validate
 from dimos.sim2.mujoco.mounts import SCALAR_JOINTS, Mounts
 from dimos.sim2.mujoco.names import follow
@@ -81,9 +90,9 @@ def usd_without_static_looks(usd: str) -> str:
 _MODEL_CACHE = CACHE_DIR / "sim2-mjb"
 
 
-def _scene_cache_key(scene: UsdModel) -> str:
-    """A cheap key from the scene's own resolved text (no pxr, no walking referenced assets): a cache miss just rebuilds, so this only needs to change when the text does."""
-    digest = hashlib.sha256(scene.usd.encode()).digest()
+def _scene_cache_key(scene: UsdModel, kinematic: tuple[str, ...] = ()) -> str:
+    """A cheap key from the scene's own resolved text (no pxr, no walking referenced assets) and which robots are kinematic: a cache miss just rebuilds, so this only needs to change when either does."""
+    digest = hashlib.sha256("\n".join((scene.usd, *kinematic)).encode()).digest()
     bits = np.iinfo(np.uint64).bits
     return f"{int.from_bytes(digest[: bits // 8], 'big'):0{bits // 4}x}"
 
@@ -143,7 +152,8 @@ class MujocoBackend:
         # Native names compile_world shortened, by the prim path MuJoCo's reader gave them.
         body_frames: dict[str, str] = {}
         renamed: dict[str, str] = {}
-        cache_key = _scene_cache_key(scene) if mounted else None
+        kinematic = tuple(sorted(d.robot_id for d in self._devices if d.kinematic))
+        cache_key = _scene_cache_key(scene, kinematic) if mounted else None
         cached = _load_cached_model(cache_key) if cache_key else None
         if cached is not None:
             self.model, named = cached
@@ -253,16 +263,24 @@ class MujocoBackend:
         self._selection: tuple[str, ...] | None = None
         self._gain = self.model.actuator_gainprm.copy()
         self._bias = self.model.actuator_biasprm.copy()
+        # Each mocap body's (row in body_ids, mocap index); what it carries on at and for how long (s) after its last pose.
+        self._mocap = {
+            self.body_ids[body - 1]: (body - 1, int(self.model.body_mocapid[body]))
+            for body in range(1, self.model.nbody)
+            if self.model.body_mocapid[body] >= 0
+        }
+        self._mocap_velocity = np.zeros((self.model.nmocap, POSITION.stop))
+        self._mocap_for = np.zeros(self.model.nmocap)
         self.reset()
 
     def apply_action(
         self, joint_commands: list[JointCommand], cbor_commands: list[NamedCbor]
     ) -> None:
-        """Validate before mutation. This backend implements joint targets only."""
-        if cbor_commands:
-            command = cbor_commands[0]
-            raise ValueError(f"unsupported CBOR command: {command.key}")
+        """Validate before mutation. This backend implements joint targets and posing kinematic bodies (MOCAP_POSES)."""
+        poses = [self._mocap_poses(command) for command in cbor_commands]
         if not joint_commands:
+            for pose in poses:
+                pose()
             return
         # Sim2's motor profile sends all five JointCommand interfaces in one atomic action.
         interfaces = ("position", "velocity", "kp", "kd", "effort")
@@ -347,6 +365,39 @@ class MujocoBackend:
         self.data.ctrl[ids] = (kp * position + kd * velocity + feedforward) / (gear * gain)
         if self._mounted is not None:
             self._mounted.commanded(names)
+        for pose in poses:
+            pose()
+
+    def _mocap_poses(self, command: NamedCbor) -> Callable[[], None]:
+        """``command`` validated as a MOCAP_POSES command, as what applies it."""
+        if command.entity_id != WORLD_PATH or command.key != MOCAP_POSES:
+            raise ValueError(f"unsupported CBOR command: {command.key}")
+        try:
+            value = cbor2.loads(command.value)
+            names = list(value["bodies"])
+            poses = np.frombuffer(value["poses"], dtype=np.float64).reshape(len(names), -1)
+            velocities = np.frombuffer(value["velocities"], dtype=np.float64).reshape(
+                len(names), -1
+            )
+            carry_s = float(value["for_s"])
+        except (KeyError, TypeError, ValueError, cbor2.CBORDecodeError) as error:
+            raise ValueError(f"malformed {MOCAP_POSES} command") from error
+        if poses.shape[1] != ORIENTATION.stop or velocities.shape[1] != POSITION.stop:
+            raise ValueError(f"{MOCAP_POSES} takes a 7-value pose and a 3-value velocity a body")
+        unknown = [name for name in names if name not in self._mocap]
+        if unknown:
+            raise ValueError(f"not kinematic bodies: {unknown[:3]}")
+        if not (np.isfinite(poses).all() and np.isfinite(velocities).all() and carry_s >= 0):
+            raise ValueError(f"{MOCAP_POSES} values must be finite, for_s nonnegative")
+        ids = [self._mocap[name][1] for name in names]
+
+        def apply() -> None:
+            self.data.mocap_pos[ids] = poses[:, POSITION]
+            self.data.mocap_quat[ids] = poses[:, ORIENTATION][:, WXYZ_FROM_XYZW]
+            self._mocap_velocity[ids] = velocities
+            self._mocap_for[ids] = carry_s
+
+        return apply
 
     def _apply_native(self, rows: dict[str, dict[str, float]]) -> None:
         """A direct device command uses the interface of the authored actuator."""
@@ -404,6 +455,11 @@ class MujocoBackend:
         if self._mounted is not None and self._mounted.held:
             self.data.time += self.timestep
             return False
+        # Kinematic bodies carry on at their commanded velocities until their poses are that old.
+        carrying = self._mocap_for > 0
+        if carrying.any():
+            self.data.mocap_pos[carrying] += self._mocap_velocity[carrying] * self.timestep
+            self._mocap_for[carrying] -= self.timestep
         mujoco.mj_step(self.model, self.data)
         return True
 
@@ -418,7 +474,15 @@ class MujocoBackend:
             # The world is frozen (see _integrate); forward dynamics would report free fall.
             return values
         mujoco.mj_rnePostConstraint(model, data)
-        moving = np.flatnonzero(model.body_weldid[1:])
+        # Kinematic bodies move at their commanded velocities, read without a per-body call (a crowd has hundreds).
+        posed = model.body_mocapid[1:] >= 0
+        if self._mocap:
+            rows = [row for row, _ in self._mocap.values()]
+            mocap = [index for _, index in self._mocap.values()]
+            values[rows, LINEAR_VELOCITY] = np.where(
+                self._mocap_for[mocap, None] > 0, self._mocap_velocity[mocap], 0.0
+            )
+        moving = np.flatnonzero((model.body_weldid[1:] != 0) & ~posed)
         velocity, acceleration = np.empty_like(data.cvel[0]), np.empty_like(data.cacc[0])
         for index in moving.tolist():
             body = index + 1
@@ -466,6 +530,8 @@ class MujocoBackend:
 
     def reset(self) -> None:
         mujoco.mj_resetData(self.model, self.data)
+        self._mocap_velocity[:] = 0.0
+        self._mocap_for[:] = 0.0
         if self._mounted is not None:
             self._mounted.reset()
         for name, drive in self._initial.items():

@@ -28,6 +28,7 @@ import numpy as np
 from numpy.typing import NDArray
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdPhysics, UsdShade, Vt
 
+from dimos.robot.deeprobotics.m20 import constants
 from dimos.robot.deeprobotics.m20.sim2.constants import (
     MESH_MIN_POINTS,
     SRGB_GAMMA,
@@ -72,6 +73,10 @@ class Simplification:
     walk_spacing_m: float = 0.0
     # The colliders' simple shapes (see colliders.py); None keeps the scene's colliders as they are.
     colliders: ColliderPolicy | None = None
+    # The built scene's top prim, when the source's would collide with a frame the nav stack owns (Pim's AIC names its top "world"): the source's top is referenced under this name, so every frame moves under it; empty keeps the source's.
+    root_name: str = ""
+    # Frames the nav stack names itself (the M20's world and map frames): the built scene's top prim (its root frame) may not take one.
+    nav_frames: frozenset[str] = frozenset({constants.WORLD_FRAME, constants.MAP_FRAME})
     # False drops every visual mesh, material and light, keeping only SimColliders: MuJoCo and a lidar's raycaster need nothing else, and skipping materials and merging makes the file physics loads a fraction of the size.
     visuals: bool = True
     # How deep a scene's objects are (path elements: /scene/group/object is 3). A guide "collider" (an editor's proxy) collides only when its object has no collider of its own; set it to a scene's object level, or 0 to always collide guides.
@@ -403,9 +408,12 @@ def _object_of(prim: Any, depth: int) -> str:
 def _sort_geometry(
     prim: Any, collided: set[str] | None = None, depth: int = 0, guide_prefix: str | None = None
 ) -> bool:
-    """Colliders (PhysicsCollisionAPI, or a guide-purpose collider the scene's own loader collided with, when its object has no collider of its own: ``collided`` holds those that do, objects ``depth`` deep) collide and are hidden (MuJoCo group 3); every other surface only shows (group 0, which lidars see too). False for any other guide, to drop."""
+    """Colliders (PhysicsCollisionAPI, guide-purpose or not, or an unmarked guide-purpose collider the scene's own loader collided with, when its object has no collider of its own: ``collided`` holds those that do, objects ``depth`` deep) collide and are hidden (MuJoCo group 3); every other surface only shows (group 0, which lidars see too). False for any other guide, to drop."""
     purpose = UsdGeom.Imageable(prim).ComputePurpose()
-    if purpose == UsdGeom.Tokens.guide:
+    if purpose == UsdGeom.Tokens.guide and prim.HasAPI(UsdPhysics.CollisionAPI):
+        # a scene's own collision proxy (Pim's AIC authors every collider so): a collider, whatever it is named
+        UsdGeom.Imageable(prim).CreatePurposeAttr(UsdGeom.Tokens.default_)
+    elif purpose == UsdGeom.Tokens.guide:
         if guide_prefix is None or not prim.GetName().startswith(guide_prefix):
             return False
         # an editor's rough proxy (a tree's crown envelope to the ground) beside an object's own collider would block what the object leaves open
@@ -625,6 +633,13 @@ def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, in
     flat.RemovePrim(how.spawns_root)
     counts["pruned_groups"] = _prune_empty_groups(flat, root.GetPath())
     out.mkdir(parents=True, exist_ok=True)
+    top_name = how.root_name or root.GetName()
+    if top_name in how.nav_frames:
+        raise ValueError(
+            f"the built scene's top prim would be {top_name!r}, a frame the nav stack owns: "
+            "set the Simplification's root_name so the scene's frames move under another name"
+        )
+    counts["hull_meshes_moved"] = _move_collider_meshes(flat, out)
     flat.GetRootLayer().Export(str(out / GEOMETRY))
     _write_skeleton(out, root.GetPath(), how)
     logger.info("scene written", out=str(out), **counts)
@@ -634,6 +649,38 @@ def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, in
 # The heavy layer and the light one naming it (with the spawn points, which are read from it without composing).
 GEOMETRY = "geometry.usdc"
 SCENE = "scene.usda"
+# The collider meshes' geometry, which the geometry layer references.
+HULLS = "hulls.usdc"
+
+
+# A collider mesh's geometry arrays, which a layer holding physics may not hold itself (sim2's skeleton check).
+_MESH_DATA = ("points", "faceVertexCounts", "faceVertexIndices")
+
+
+def _move_collider_meshes(flat: Any, out: Path) -> int:
+    """Move each collider mesh's geometry into ``out/HULLS`` (one prim per mesh), referenced from where it was, so the geometry layer keeps only the collider; the count moved."""
+    layer = flat.GetRootLayer()
+    hulls = Sdf.Layer.CreateAnonymous(".usdc")
+    moved = 0
+    for prim in list(flat.Traverse()):
+        if not (prim.IsA(UsdGeom.Mesh) and prim.HasAPI(UsdPhysics.CollisionAPI)):
+            continue
+        spec = layer.GetPrimAtPath(prim.GetPath())
+        if spec is None or not all(name in spec.attributes for name in _MESH_DATA):
+            continue
+        name = f"mesh{moved:05d}"
+        target = Sdf.CreatePrimInLayer(hulls, Sdf.Path(f"/{name}"))
+        target.specifier = Sdf.SpecifierDef
+        target.typeName = "Mesh"
+        for attribute in _MESH_DATA:
+            Sdf.CopySpec(
+                layer, spec.attributes[attribute].path, hulls, target.path.AppendProperty(attribute)
+            )
+            spec.RemoveProperty(spec.attributes[attribute])
+        prim.GetReferences().AddReference(f"./{HULLS}", Sdf.Path(f"/{name}"))
+        moved += 1
+    hulls.Export(str(out / HULLS))
+    return moved
 
 
 def _write_skeleton(out: Path, root: Any, how: Simplification) -> None:
@@ -641,7 +688,8 @@ def _write_skeleton(out: Path, root: Any, how: Simplification) -> None:
     stage = Usd.Stage.CreateNew(str(out / SCENE))
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
     UsdGeom.SetStageMetersPerUnit(stage, 1.0)
-    top = UsdGeom.Xform.Define(stage, root).GetPrim()
+    top_path = Sdf.Path(f"/{how.root_name}") if how.root_name else root
+    top = UsdGeom.Xform.Define(stage, top_path).GetPrim()
     top.GetReferences().AddReference(f"./{GEOMETRY}", root)
     stage.SetDefaultPrim(top)
     UsdPhysics.Scene.Define(stage, "/PhysicsScene")

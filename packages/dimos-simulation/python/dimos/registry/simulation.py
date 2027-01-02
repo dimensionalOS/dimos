@@ -36,6 +36,7 @@ all_modules: dict[str, str] = {
     "sim-scene": "dimos.sim2.modules.scene.SimScene",
     "sim-sensor": "dimos.sim2.modules.sensor.SimSensor",
     "sim2-lidar-native": "dimos.sim2.sensors.lidar.modules.native.Sim2LidarNative",
+    "traffic-sim": "dimos.sim2.modules.traffic.TrafficSim",
 }
 
 

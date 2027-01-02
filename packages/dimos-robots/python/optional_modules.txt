@@ -12,4 +12,5 @@ dimos.simulation.m20_policy_sim.server onnxruntime
 dimos.simulation.m20_policy_sim.shadow_summary onnxruntime
 dimos.simulation.m20_policy_sim.world onnxruntime
 # onnxruntime is in the extra `sim2` too: the M20 sim's controller twin runs the real walking policy through m20_policy_sim, and these import it.
+dimos.robot.deeprobotics.m20.sim2.blueprints.m20_sim2 onnxruntime
 dimos.robot.deeprobotics.m20.sim2.modules.controller onnxruntime

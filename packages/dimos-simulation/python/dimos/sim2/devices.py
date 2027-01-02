@@ -45,6 +45,8 @@ class SimulatedRobot:
     model: UsdModel
     # The world holds still until this robot is commanded: a robot held up by a policy falls before it is driven.
     held_until_commanded: bool = False
+    # Its bodies are posed by commands (MOCAP_POSES), not moved by physics: none jointed, each touching only what it is told to (a crowd, whose runtime keeps it clear).
+    kinematic: bool = False
 
 
 def validate(simulated: Iterable[SimulatedRobot]) -> None:

@@ -78,8 +78,8 @@ Issues = "https://github.com/dimensionalOS/dimos/issues"
 [tool.hatch.build.targets.wheel]
 # By file type: a data file that code loads needs its type here. They are the patrol of the
 # M20, the USD of the M20 with its meshes, which its controller serves to a viewer, and the
-# script that a message of the R1 Pro tells the user to run, and the M20 sim's scene locations.
-# m20_controller.toml is the copy that hatch_build.py puts into an sdist.
+# script that a message of the R1 Pro tells the user to run, and the M20 sim's scene locations
+# and camera calibrations. m20_controller.toml is the copy that hatch_build.py puts into an sdist.
 include = [
     "dimos/**/*.py",
     "dimos/**/blueprints/**/*.toml",
@@ -87,6 +87,7 @@ include = [
     "dimos/**/*.usdc",
     "dimos/robot/galaxea/r1pro/vendor_setup.sh",
     "dimos/robot/deeprobotics/m20/sim2/**/*.toml",
+    "dimos/robot/deeprobotics/m20/sim2/**/*.yaml",
     "dimos/simulation/m20_policy_sim/m20_controller.toml",
 ]
 # _connection_test_fakes.py holds the fake ROS of the R1 Pro tests and imports pytest.

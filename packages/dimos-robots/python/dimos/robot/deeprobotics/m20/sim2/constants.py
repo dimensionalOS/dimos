@@ -14,6 +14,10 @@
 
 """Facts of the M20's sensors, its sim scene's source data and the libraries the sim builds on."""
 
+# The Airy's built-in IMU rate (Hz).
+AIRY_IMU_HZ = 200.0
+# The Yesense's output rate on the M20 (yesense_node, 200 Hz frames).
+YESENSE_HZ = 200.0
 # MuJoCo refuses a mesh of fewer points.
 MESH_MIN_POINTS = 4
 # The files SQLite keeps beside a database, named by appending these to its path.
