@@ -136,7 +136,7 @@ fn the_native_frame_matches_the_python_renderers_frame_for_a_static_world_state(
 
     let setup = CameraSetup {
         usd: fixture("parity_scene.usda").to_str().unwrap().to_string(),
-        bodies: case.bodies.clone(),
+        body_prims: case.bodies.clone(),
         hidden: case.hidden.clone(),
         cache_max_gb: 0.0,
     };
