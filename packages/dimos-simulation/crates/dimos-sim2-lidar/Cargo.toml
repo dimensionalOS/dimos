@@ -1,0 +1,28 @@
+[package]
+name = "dimos-sim2-lidar"
+version = "0.1.0"
+edition = "2021"
+description = "sim2's lidar as a dimos NativeModule: a WorldMirror kept from the changes stream, its scan pattern's sweeps cast on dimos-sim2-ray-scene's Embree scene with no PyO3"
+license = "Apache-2.0"
+
+[lib]
+name = "dimos_sim2_lidar"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sim2_lidar"
+path = "src/main.rs"
+
+[dependencies]
+dimos-module = { workspace = true }
+dimos-sim2-world = { version = "0.1.0", path = "../dimos-sim2-world" }
+dimos-sim2-ray-scene = { path = "../dimos-sim2-ray-scene" }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+rand = "0.8"
+rand_chacha = "0.3"
+tracing = { workspace = true }
+validator = { workspace = true, features = ["derive"] }
+
+[dev-dependencies]

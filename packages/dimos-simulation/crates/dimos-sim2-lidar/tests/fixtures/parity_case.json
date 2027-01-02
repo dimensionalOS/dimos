@@ -1,0 +1,11 @@
+{
+  "frame_id": "world/world/right_mount/cartesian_pusher/base_link/carriage/tool/lidar",
+  "keep_every": 1,
+  "scan_hz": 10.0,
+  "motion_hz": 200.0,
+  "min_range": 0.1,
+  "max_range": 60.0,
+  "step_ns": 2000000,
+  "wall_start_ns": 1750000000000000000,
+  "sequences": 200
+}

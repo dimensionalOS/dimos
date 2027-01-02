@@ -26,9 +26,11 @@ all_modules: dict[str, str] = {
     "sim-hardware-module": "dimos.sim2.modules.hardware.SimHardwareModule",
     "sim-imu-module": "dimos.sim2.sensors.imu.modules.imu.SimImuModule",
     "sim-joint-encoder-module": "dimos.sim2.sensors.encoder.modules.encoder.SimJointEncoderModule",
+    "sim-lidar-device": "dimos.sim2.sensors.lidar.modules.lidar.SimLidarDevice",
     "sim-module": "dimos.sim2.modules.sim.SimModule",
     "sim-scene": "dimos.sim2.modules.scene.SimScene",
     "sim-sensor": "dimos.sim2.modules.sensor.SimSensor",
+    "sim2-lidar-native": "dimos.sim2.sensors.lidar.modules.native.Sim2LidarNative",
 }
 
 

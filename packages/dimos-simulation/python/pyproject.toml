@@ -87,9 +87,10 @@ DEP002 = ["dimos-contracts", "dimos-control", "dimos-core", "dimos-hardware", "d
 # - habitat_sim is in Habitat's own Python and is not on PyPI.
 DEP001 = ["pytest", "pytest_mock", "habitat_sim"]
 # Two tests use the Open3D and the structlog of dimos-core, and the DimSim test the psutil of dimos-core.
+# - The native lidar's test publishes its world state with the lcm of dimos-core.
 # Two tests use the Open3D and the structlog of dimos-core.
 # - pxr comes with the extra usd of dimos-core; sim2 imports Plug (and the camera UsdLux) after load_pxr().
-DEP003 = ["pytest", "pytest_mock", "habitat_sim", "open3d", "structlog", "psutil", "pxr"]
+DEP003 = ["pytest", "pytest_mock", "habitat_sim", "open3d", "structlog", "psutil", "lcm", "pxr"]
 
 [tool.deptry.package_module_name_map]
 # Keys match dependency spelling, including case, in this deptry release.

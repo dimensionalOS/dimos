@@ -1,0 +1,10 @@
+[package]
+name = "dimos-sim2-world"
+version = "0.1.0"
+edition = "2021"
+description = "sim2's WorldMirror: folds one ordered WorldState changes subscription into complete state, for any reader (a lidar, a camera, ...) that wants a bandwidth-limited world stream instead of the full observations one"
+license = "Apache-2.0"
+
+[dependencies]
+dimos-module = { workspace = true }
+ciborium = "0.2"

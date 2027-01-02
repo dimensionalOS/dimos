@@ -1,0 +1,9 @@
+[package]
+name = "dimos-sim2-ray-scene"
+version = "0.1.0"
+edition = "2021"
+description = "A simulated sensor's rays cast through Embree, for the sim2 lidar's native module"
+license = "Apache-2.0"
+
+[lib]
+name = "sim2_ray_scene"

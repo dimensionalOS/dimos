@@ -1442,6 +1442,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "dimos-sim2-lidar"
+version = "0.1.0"
+dependencies = [
+ "dimos-module",
+ "dimos-sim2-ray-scene",
+ "dimos-sim2-world",
+ "rand 0.8.8",
+ "rand_chacha 0.3.1",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "validator",
+]
+
+[[package]]
+name = "dimos-sim2-ray-scene"
+version = "0.1.0"
+
+[[package]]
+name = "dimos-sim2-world"
+version = "0.1.0"
+dependencies = [
+ "ciborium",
+ "dimos-module",
+]
+
+[[package]]
 name = "dimos-trajectory-follower"
 version = "0.1.0"
 dependencies = [
