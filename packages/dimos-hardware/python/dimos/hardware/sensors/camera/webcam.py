@@ -140,11 +140,13 @@ class Webcam(CameraHardware):
             self._capture.release()
             self._capture = None
 
-    def _frame(self, frame: str):  # type: ignore[no-untyped-def]
-        if not self.config.frame_id_prefix:
-            return frame
-        else:
-            return f"{self.config.frame_id_prefix}/{frame}"
+    def prefixed_frame(self, frame: str) -> str:
+        prefix = self.config.frame_id_prefix
+        return f"{prefix}/{frame}" if prefix else frame
+
+    @property
+    def optical_frame_id(self) -> str:
+        return self.prefixed_frame("camera_optical")
 
     def capture_frame(self) -> Image:
         # Read frame
@@ -164,7 +166,7 @@ class Webcam(CameraHardware):
         image = Image.from_numpy(
             frame_rgb,
             format=ImageFormat.RGB,  # We converted to RGB above
-            frame_id=self._frame("camera_optical"),  # Standard frame ID for camera images
+            frame_id=self.optical_frame_id,
             ts=acquired_at,
         )
 
@@ -216,7 +218,7 @@ class Webcam(CameraHardware):
             width = self.config.width // 2 if self.config.stereo_slice else self.config.width
             height = self.config.height
         return CameraInfo.from_fov(
-            60.0, width, height, axis="horizontal", frame_id=self._frame("camera_optical")
+            60.0, width, height, axis="horizontal", frame_id=self.optical_frame_id
         )
 
     def emit(self, image: Image) -> None: ...
