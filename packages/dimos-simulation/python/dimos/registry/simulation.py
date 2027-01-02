@@ -21,6 +21,7 @@ all_blueprints: dict[str, str] = {}
 all_modules: dict[str, str] = {
     "camera-render-module": "dimos.sim2.sensors.camera.modules.render_module.CameraRenderModule",
     "habitat-connection": "dimos.simulation.habitat.connection.HabitatConnection",
+    "lidar-render-module": "dimos.sim2.sensors.lidar.modules.render_module.LidarRenderModule",
     "mujoco-arm-connection": "dimos.simulation.engines.mujoco_arm_connection.MujocoArmConnection",
     "mujoco-sim-module": "dimos.simulation.engines.mujoco_sim_module.MujocoSimModule",
     "sim-camera-module": "dimos.sim2.sensors.camera.modules.camera.SimCameraModule",
@@ -29,6 +30,8 @@ all_modules: dict[str, str] = {
     "sim-depth-camera-module": "dimos.sim2.sensors.camera.modules.camera.SimDepthCameraModule",
     "sim-imu-module": "dimos.sim2.sensors.imu.modules.imu.SimImuModule",
     "sim-joint-encoder-module": "dimos.sim2.sensors.encoder.modules.encoder.SimJointEncoderModule",
+    "sim-lidar-device": "dimos.sim2.sensors.lidar.modules.lidar.SimLidarDevice",
+    "sim-lidar-module": "dimos.sim2.sensors.lidar.modules.lidar.SimLidarModule",
     "sim-module": "dimos.sim2.modules.sim.SimModule",
     "sim-scene": "dimos.sim2.modules.scene.SimScene",
     "sim-sensor": "dimos.sim2.modules.sensor.SimSensor",

@@ -1,0 +1,185 @@
+# Copyright 2026-2027 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+import shutil
+import sys
+
+import numpy as np
+import pytest
+
+from dimos.msgs.raw.world_msgs.WorldState import WorldState
+from dimos.robot.assets.model import UsdModel
+from dimos.sim2.description import scene_revision
+from dimos.sim2.physics.backend.mujoco.backend import MujocoBackend
+from dimos.sim2.physics.interface import capture
+from dimos.sim2.sensors.geometry.mujoco import build_sensor_scene
+from dimos.sim2.sensors.lidar.raycasters.mujoco import MujocoRaycaster
+from dimos.sim2.sensors.lidar.raycasters.native import ray_scene_native
+from dimos.sim2.sensors.lidar.raycasters.ray_scene import RaySceneRaycaster, take_world_meshes
+
+pytestmark = pytest.mark.self_hosted  # Requires MuJoCo's native USD importer.
+
+
+def test_rust_rays_hit_what_mujocos_rays_hit(world, poses):
+    sample = poses()
+    rng = np.random.default_rng(0)
+    directions = rng.normal(size=(5000, 3))
+    directions /= np.linalg.norm(directions, axis=1, keepdims=True)
+    origins = np.broadcast_to([0.0, 0.0, 0.5], directions.shape).copy()
+    casts = []
+    for caster in (RaySceneRaycaster(), MujocoRaycaster()):
+        caster.load(world)
+        caster.set_poses(sample)
+        casts.append(caster.cast(origins, directions)[0])
+    rust, reference = casts
+    rust_hits, reference_hits = rust >= 0, reference >= 0
+    assert reference_hits.sum() > 1000
+    assert (rust_hits == reference_hits).mean() > 0.999
+    both = rust_hits & reference_hits
+    # Embree takes the triangles as float32.
+    assert np.abs(rust[both] - reference[both]).max() < 1e-4
+
+
+def test_a_cast_leaves_out_only_bodies_the_scene_does_not_see(world, poses):
+    sample = poses()
+    caster = RaySceneRaycaster()
+    caster.load(world)
+    caster.set_poses(sample)
+    rays = np.array([[0.0, 0.0, -1.0]])
+    origins = np.array([[0.0, 0.0, 0.5]])
+    seen = next(iter(caster._seen_bodies))
+    with pytest.raises(ValueError, match="sees"):
+        caster.cast(origins, rays, seen)
+    unseen = next(b for b in caster.body_ids if b not in caster._seen_bodies)
+    caster.cast(origins, rays, unseen)
+
+
+def _box(lo: tuple[float, float, float], hi: tuple[float, float, float]) -> str:
+    """A closed box mesh's USD attributes: 6 quads (12 triangles once imported)."""
+    corners = [(x, y, z) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]
+    quads = [0, 1, 3, 2, 4, 6, 7, 5, 0, 4, 5, 1, 2, 3, 7, 6, 0, 2, 6, 4, 1, 5, 7, 3]
+    return (
+        f"int[] faceVertexCounts = [{', '.join(['4'] * 6)}]\n"
+        f"        int[] faceVertexIndices = {quads}\n"
+        f"        point3f[] points = [{', '.join(str(c) for c in corners)}]"
+    )
+
+
+# A world of static meshes as a scene's are (one moved and scaled, one transparent, one a hidden collider) and a body's mesh.
+_MESHES = f"""#usda 1.0
+(
+    defaultPrim = "world"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "world"
+{{
+    def Mesh "floor"
+    {{
+        {_box((-3, -3, -0.1), (3, 3, 0))}
+    }}
+
+    def Mesh "wall"
+    {{
+        {_box((0, -1, 0), (0.1, 1, 1))}
+        float3 xformOp:scale = (1, 2, 1.5)
+        float xformOp:rotateZ = 30
+        double3 xformOp:translate = (2, 0.5, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ", "xformOp:scale"]
+    }}
+
+    def Mesh "glass"
+    {{
+        {_box((-1.1, -2, 0), (-1, 2, 2))}
+        float[] primvars:displayOpacity = [0]
+    }}
+
+    def Mesh "hull" (
+        prepend apiSchemas = ["PhysicsCollisionAPI"]
+    )
+    {{
+        {_box((-2, 1, 0), (2, 1.1, 2))}
+        int mjc:group = 3
+    }}
+
+    def Xform "crate" (
+        prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+    )
+    {{
+        double3 xformOp:translate = (0, -1.5, 0.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Mesh "shell"
+        {{
+            {_box((0, 0, 0), (0.4, 0.4, 0.4))}
+        }}
+    }}
+}}
+"""
+
+
+def test_static_meshes_taken_before_compiling_cast_as_mujoco_casts_them():
+    pytest.importorskip("mujoco._usd", exc_type=ModuleNotFoundError)
+    world = UsdModel.from_layer(_MESHES)
+    taken = take_world_meshes(build_sensor_scene(world))
+    # The floor's and the wall's triangles, never the transparent glass's or the hidden hull's.
+    assert len(taken[1]) == 24
+    sample = _resting(world)
+    rng = np.random.default_rng(0)
+    directions = rng.normal(size=(5000, 3))
+    directions /= np.linalg.norm(directions, axis=1, keepdims=True)
+    origins = np.broadcast_to([0.2, 0.1, 0.6], directions.shape).copy()
+    casts = []
+    for caster in (RaySceneRaycaster(), MujocoRaycaster()):
+        caster.load(world)
+        caster.set_poses(sample)
+        casts.append(caster.cast(origins, directions))
+    (rust, rust_normals), (reference, reference_normals) = casts
+    rust_hits, reference_hits = rust >= 0, reference >= 0
+    assert reference_hits.sum() > 1000
+    assert (rust_hits == reference_hits).mean() > 0.999
+    both = rust_hits & reference_hits
+    assert np.abs(rust[both] - reference[both]).max() < 1e-4
+    assert (
+        np.abs(np.abs(np.sum(rust_normals[both] * reference_normals[both], axis=1)) - 1).max()
+        < 1e-4
+    )
+
+
+def _resting(world: UsdModel) -> WorldState:
+    """The world's bodies where it authors them."""
+    backend = MujocoBackend()
+    backend.load(world, 2_000_000)
+    try:
+        return capture(backend, 0, scene_revision(world))
+    finally:
+        backend.close()
+
+
+def test_native_scene_rejects_out_of_bounds_face_indices() -> None:
+    if sys.platform == "linux" and shutil.which("cargo") is None:
+        pytest.skip("building sim2_ray_scene on Linux needs cargo")
+    vertices = np.zeros((3, 3), dtype=np.float32)
+    bad_faces = np.array([[0, 1, 3]], dtype=np.uint32)
+    empty_planes = np.zeros((0, 3), dtype=np.float64)
+    empty_rounded = ([], np.zeros((0, 3), dtype=np.float64), [])
+    with pytest.raises(ValueError, match="outside 0..3"):
+        ray_scene_native().Scene((vertices, bad_faces), [], empty_planes, empty_rounded)
+    empty_static = (np.zeros((0, 3), dtype=np.float32), np.zeros((0, 3), dtype=np.uint32))
+    with pytest.raises(ValueError, match="outside 0..3"):
+        ray_scene_native().Scene(
+            empty_static, [(vertices, bad_faces, 1.0)], empty_planes, empty_rounded
+        )

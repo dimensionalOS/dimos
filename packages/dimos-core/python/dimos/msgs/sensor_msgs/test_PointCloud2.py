@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright 2025-2026 Dimensional Inc.
+# Copyright 2025-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -83,6 +83,15 @@ def test_lcm_round_trip_without_timestamp() -> None:
     assert decoded.ts is None
     assert decoded.frame_id == "world"
     np.testing.assert_array_equal(decoded.as_numpy()[0], points)
+
+
+@pytest.mark.parametrize("count", [0, 1])
+def test_lcm_round_trip_preserves_subsecond_timestamp(count):
+    cloud = PointCloud2.from_numpy(
+        np.zeros((count, 3), dtype=np.float32), frame_id="sensor", timestamp=0.125
+    )
+    decoded = PointCloud2.lcm_decode(cloud.lcm_encode())
+    assert decoded.ts == 0.125
 
 
 def test_lcm_intensity_round_trip() -> None:
