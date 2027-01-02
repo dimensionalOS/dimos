@@ -190,10 +190,11 @@ def kept_spawns(scene: AicScene, source: Path) -> tuple[Spawn, ...]:
             raise ValueError(f"{source} has no spawn point {path}")
         world = np.array(transforms.GetLocalToWorldTransform(stage.GetPrimAtPath(path))).T
         point = points[path]
+        x, y, z = (float(v) for v in world[:3, 3])
         kept.append(
             Spawn(
                 path=path,
-                translate=tuple(float(v) for v in world[:3, 3]),
+                translate=(x, y, z),
                 low=point.low,
                 high=point.high,
                 yaw_deg=float(np.degrees(np.arctan2(world[1, 0], world[0, 0]))),

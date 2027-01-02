@@ -329,7 +329,7 @@ def _airys(spawn: Mount) -> Blueprint:
 
 
 def m20_sim2_in(
-    scene: Blueprint,
+    scene: Blueprint | MetaBlueprint,
     spawn: Mount,
     premap: str | None = None,
     battery: SimBatteryConfig | None = None,
