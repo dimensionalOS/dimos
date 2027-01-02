@@ -42,6 +42,8 @@ use std::thread::{self, JoinHandle};
 use glob::{Pattern, PatternError};
 use mcap::records::MessageHeader;
 use mcap::{Compression, McapError, WriteOptions, Writer};
+#[cfg(feature = "zenoh")]
+use tokio::sync::Notify;
 
 mod stamp;
 
@@ -137,6 +139,8 @@ struct Shared {
     written_bytes: AtomicU64,
     /// Set when the writer thread ends on an error. What is in flight then is never written.
     writer_stopped: AtomicBool,
+    #[cfg(feature = "zenoh")]
+    writer_failed: Arc<Notify>,
     keys: Mutex<HashMap<String, Arc<Key>>>,
 }
 
@@ -266,6 +270,8 @@ impl Recorder {
             received_bytes: AtomicU64::new(0),
             written_bytes: AtomicU64::new(0),
             writer_stopped: AtomicBool::new(false),
+            #[cfg(feature = "zenoh")]
+            writer_failed: Arc::new(Notify::new()),
             keys: Mutex::new(HashMap::new()),
         });
         let (samples, received) = mpsc::channel();
@@ -275,9 +281,11 @@ impl Recorder {
                 .name("transport-recorder-writer".into())
                 .spawn(move || {
                     let written = write_file(writer, &options, &shared, received, before_write);
-                    shared
-                        .writer_stopped
-                        .store(written.is_err(), Ordering::Relaxed);
+                    if written.is_err() {
+                        shared.writer_stopped.store(true, Ordering::Relaxed);
+                        #[cfg(feature = "zenoh")]
+                        shared.writer_failed.notify_one();
+                    }
                     written
                 })
                 .expect("failed to spawn the writer thread")
@@ -337,6 +345,13 @@ impl Recorder {
 
     pub fn stats(&self) -> Stats {
         self.shared.stats()
+    }
+
+    /// Wake one waiter on a write error, even if no more messages arrive.
+    /// The notification is retained until consumed. `finish` returns the error.
+    #[cfg(feature = "zenoh")]
+    pub fn writer_failed(&self) -> Arc<Notify> {
+        Arc::clone(&self.shared.writer_failed)
     }
 
     /// Write everything queued, then the file's index, and wait until the disk has the file.
@@ -757,9 +772,8 @@ mod tests {
         recorder.finish().unwrap();
     }
 
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn stops_recording_when_the_file_cannot_be_written() {
+    #[cfg(any(feature = "zenoh", target_os = "linux"))]
+    fn paused_writer(file: File) -> (Recorder, Sender<()>) {
         let options = Options {
             key_prefix: "dimos/".into(),
             byte_budget: 10,
@@ -767,20 +781,79 @@ mod tests {
             zstd_level: 1,
             compression_threads: 0,
         };
-        let (release, released) = mpsc::channel::<()>();
+        // Dropping the sender lets the writer process every queued message.
+        let (release, released) = mpsc::channel();
+        let recorder =
+            Recorder::start(file, options, move || released.recv().unwrap_or(())).unwrap();
+        (recorder, release)
+    }
+
+    #[cfg(feature = "zenoh")]
+    async fn failure_reported(signal: &Notify) -> bool {
+        tokio::select! {
+            biased;
+            () = signal.notified() => true,
+            () = std::future::ready(()) => false,
+        }
+    }
+
+    #[cfg(feature = "zenoh")]
+    #[tokio::test]
+    async fn reports_a_write_failure_without_another_sample() {
+        // The header fits in the buffer. The first channel forces a write to a read-only file.
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let (recorder, release) = paused_writer(File::open(file.path()).unwrap());
+        let writer_failed = recorder.writer_failed();
+        assert!(recorder.record("dimos/scan", whole(&[0; 10]), 1).unwrap());
+        assert!(!failure_reported(&writer_failed).await);
+        drop(release);
+        // The writer can fail before the main task starts waiting. Keep `samples` open so it
+        // exits only on the write error, bound the wait, and join to establish happens-before.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !recorder.writer.is_finished() {
+            assert!(std::time::Instant::now() < deadline, "writer did not fail");
+            thread::yield_now();
+        }
+        assert!(matches!(
+            recorder.writer.join().expect("the writer thread panicked"),
+            Err(Error::Write(McapError::Io(_)))
+        ));
+        assert!(recorder.shared.writer_stopped.load(Ordering::Relaxed));
+        assert!(failure_reported(&writer_failed).await);
+        drop(recorder.samples);
+    }
+
+    #[cfg(feature = "zenoh")]
+    #[tokio::test]
+    async fn silence_drops_and_orderly_shutdown_do_not_report_failure() {
+        let (recorder, release) = paused_writer(tempfile::tempfile().unwrap());
+        let writer_failed = recorder.writer_failed();
+        assert!(!failure_reported(&writer_failed).await);
+        let scan = "dimos/scan";
+        assert!(recorder.record(scan, whole(&[0; 10]), 1).unwrap());
+        assert!(!recorder.record(scan, whole(&[0; 10]), 2).unwrap());
+        drop(release);
+        let stats = recorder.finish().unwrap();
+        assert_eq!(stats.keys[scan].written, 1);
+        assert_eq!(stats.keys[scan].dropped, 1);
+        assert!(!failure_reported(&writer_failed).await);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stops_recording_when_the_file_cannot_be_written() {
         // Every write to this device fails as a full disk does.
         let file = OpenOptions::new().write(true).open("/dev/full").unwrap();
-        let recorder = Recorder::start(file, options, move || {
-            // A dropped sender releases every message after it.
-            released.recv().unwrap_or(());
-        })
-        .unwrap();
+        let (recorder, release) = paused_writer(file);
 
         let scan = "dimos/scan";
         assert!(recorder.record(scan, whole(&[0; 10]), 1).unwrap());
         drop(release);
         // The budget stays full: the queued message is never written.
-        while !recorder.writer.is_finished() {
+        // Wait on the flag `record` reads so same-thread coherence guarantees it observes true.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !recorder.shared.writer_stopped.load(Ordering::Relaxed) {
+            assert!(std::time::Instant::now() < deadline, "writer did not stop");
             thread::yield_now();
         }
         let stopped = recorder.record(scan, whole(&[0; 10]), 2).unwrap_err();

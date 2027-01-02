@@ -28,7 +28,6 @@ use dimos_module::zenoh::{open_session, SessionSettings};
 use dimos_transport_recorder::{stream_name, Options, Recorder, Stats, Topics};
 use serde::Deserialize;
 use tokio::signal::unix::{signal, SignalKind};
-use tokio::sync::Notify;
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 use zenoh::sample::{Sample, SampleKind};
@@ -150,11 +149,9 @@ async fn run(config: &Config) -> Result<(), Box<dyn std::error::Error + Send + S
     };
     let drop_warning_period = Duration::from_secs_f64(config.drop_warning_period_s);
     let _lock = hold_lock(&config.lock)?;
-    let recording: Recording = Arc::new(RwLock::new(Some(Recorder::create(
-        &config.output,
-        options,
-    )?)));
-    let writer_failed = Arc::new(Notify::new());
+    let recorder = Recorder::create(&config.output, options)?;
+    let writer_failed = recorder.writer_failed();
+    let recording: Recording = Arc::new(RwLock::new(Some(recorder)));
     // Before the ready line, which says that a signal now finishes the file.
     let mut sigterm = signal(SignalKind::terminate())?;
     let mut sigint = signal(SignalKind::interrupt())?;
@@ -190,7 +187,10 @@ async fn run(config: &Config) -> Result<(), Box<dyn std::error::Error + Send + S
         () = exited(config.watch_pid, Duration::from_secs_f64(config.watch_period_s)) => "the watched process exited",
         () = writer_failed.notified() => "the writer stopped",
     };
-    write_state(&config.state, "finishing")?;
+    // The state file can fail on the same full disk. Still join the writer for the original error.
+    if let Err(error) = write_state(&config.state, "finishing") {
+        warn!(%error, "could not write the finishing state");
+    }
     info!(reason, "finishing the recording");
 
     health.abort();
