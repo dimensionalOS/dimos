@@ -90,6 +90,7 @@ async function main(): Promise<void> {
     }).output();
     if (!sdk.success) throw new Error("cannot build the pinned SDK source");
     await copySources(new URL("relay/", web), `${scratch}/relay`);
+    await Deno.copyFile(new URL("relay/rtc-fields.json", web), `${scratch}/relay/rtc-fields.json`);
     await copySources(new URL("shared/", web), `${scratch}/shared`);
     const workspace = JSON.parse(await Deno.readTextFile(new URL("deno.json", web)));
     const relay = JSON.parse(await Deno.readTextFile(new URL("relay/deno.json", web)));
