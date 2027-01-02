@@ -14,6 +14,7 @@
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import numpy as np
 import pytest
@@ -22,7 +23,7 @@ from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import compose_usds
 from dimos.sim2.devices import SimulatedRobot
-from dimos.sim2.modules.traffic import TrafficSimConfig, _Mover
+from dimos.sim2.modules.traffic import TrafficSim, TrafficSimConfig, _Mover, _settings, placed
 from dimos.sim2.mujoco.test_backend import STEP_NS, Stepped
 from dimos.sim2.physics.interface import named_action
 from dimos.sim2.state import POSITION, body_names, body_rows, entity_paths, joint_names
@@ -89,7 +90,8 @@ def Xform "street"
 
 def _line(a: tuple[float, float], b: tuple[float, float], n: int = 21) -> np.ndarray:
     t = np.linspace(0, 1, n)[:, None]
-    return np.c_[(1 - t) * np.array(a) + t * np.array(b), np.zeros(n)]
+    line: np.ndarray = np.c_[(1 - t) * np.array(a) + t * np.array(b), np.zeros(n)]
+    return line
 
 
 def _scene_file(folder: Path) -> Path:
@@ -113,13 +115,16 @@ def _scene_file(folder: Path) -> Path:
 
 @pytest.fixture
 def config(tmp_path: Path) -> TrafficSimConfig:
-    return TrafficSimConfig(
-        scene=str(_scene_file(tmp_path)),
-        mount_frame=SPOT,
-        people=2,
-        cars=1,
-        seed=4,
-        rate_hz=RATE_HZ,
+    # Validated from its settings alone, as a blueprint's config is: its usd is generated from them.
+    return TrafficSimConfig.model_validate(
+        {
+            "scene": str(_scene_file(tmp_path)),
+            "mount_frame": SPOT,
+            "people": 2,
+            "cars": 1,
+            "seed": 4,
+            "rate_hz": RATE_HZ,
+        }
     )
 
 
@@ -127,10 +132,10 @@ def test_the_agents_usd_is_a_skeleton_with_a_body_on_four_servos_per_agent(
     config: TrafficSimConfig,
 ) -> None:
     assert usd_skeleton_problems(config.usd) == []
-    placed = config.placed()
+    runtime = placed(_settings(config.model_dump(exclude={"usd"})))
     # The mount is read from the scene's spawn point.
-    assert placed.mount == pytest.approx(MOUNT)
-    for agent in placed.traffic.agents:
+    assert runtime.mount == pytest.approx(MOUNT)
+    for agent in runtime.traffic.agents:
         for joint in servo_names(agent.name):
             assert f'"{joint}"' in config.usd.usd
 
@@ -141,8 +146,17 @@ def _world(config: TrafficSimConfig) -> Stepped:
     return Stepped(UsdModel.from_layer(composed.usd), [SimulatedRobot(SPOT, usd)])
 
 
-def _owner(config: TrafficSimConfig) -> SimpleNamespace:
-    return SimpleNamespace(config=config, _placed=config.placed(), namespace=SPOT, ticks=0)
+def _owner(config: TrafficSimConfig) -> TrafficSim:
+    """What a mover reads of its TrafficSim, without the module's transports."""
+    return cast(
+        "TrafficSim",
+        SimpleNamespace(
+            config=config,
+            _placed=placed(_settings(config.model_dump(exclude={"usd"}))),
+            namespace=SPOT,
+            ticks=0,
+        ),
+    )
 
 
 def test_bodies_follow_the_runtime_as_its_people_walk_and_its_car_drives(
@@ -151,7 +165,7 @@ def test_bodies_follow_the_runtime_as_its_people_walk_and_its_car_drives(
     backend = _world(config)
     owner = _owner(config)
     mover = _Mover(owner)
-    traffic = owner._placed.traffic
+    traffic = mover.traffic
     start = traffic.states()[:, :2].copy()
     steps = round(1 / RATE_HZ / (STEP_NS / 1e9))
     for _ in range(round(8 * RATE_HZ)):

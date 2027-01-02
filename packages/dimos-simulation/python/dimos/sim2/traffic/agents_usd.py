@@ -23,40 +23,43 @@ from typing import Protocol
 
 import numpy as np
 
+from dimos.sim2.traffic.constants import (
+    BODY_CENTER_HEIGHT,
+    CAR_BODY_CENTER,
+    CAR_BODY_SIZE,
+    CAR_CABIN_CENTER,
+    CAR_CABIN_COLOR,
+    CAR_CABIN_SIZE,
+    HEAD_CENTER,
+    HEAD_LIGHT,
+    HEAD_RADIUS,
+    HOLD_TRAVEL,
+    INERTIA,
+    LEG_APART,
+    LEG_CENTER,
+    LEG_COLOR,
+    LEG_HEIGHT,
+    LEG_RADIUS,
+    LIMB_INERTIA,
+    LIMB_MASS,
+    MASS,
+    PAINT,
+    PROXY_CENTER,
+    PROXY_COLOR,
+    PROXY_HEIGHT,
+    PROXY_RADIUS,
+    SHIRTS,
+    SKIN,
+    SLIDE_MASS,
+    TAIL_LIGHT,
+    TORSO_CENTER,
+    TORSO_SIZE,
+    XYZ,
+)
 from dimos.sim2.traffic.map import Walk
 from dimos.simulation.sim_world.body import COLLISION_GROUP
 
 ROOT = "traffic_agents"
-# a driving car's lamps (linear emission, above the look's bloom threshold): warm-white head, red tail
-HEAD_LIGHT = (6.0, 5.6, 4.8)
-TAIL_LIGHT = (4.0, 0.15, 0.1)
-MASS = {"pedestrian": 70.0, "car": 300.0}
-INERTIA = {"pedestrian": (18.0, 18.0, 1.4), "car": (60.0, 80.0, 100.0)}
-# Each servo slide's own link (x, y and z), which the body rides on.
-SLIDE_MASS = 1.0
-# A walking look's limb link, its mass on its hinge so gravity never swings it.
-LIMB_MASS = 0.5
-LIMB_INERTIA = 0.01
-# The anchor's slide travel (m) either way: one 32-bit step, as MuJoCo refuses a joint range of zero.
-HOLD_TRAVEL = float(np.finfo(np.float32).eps)
-
-SHIRTS = [
-    (0.25, 0.45, 0.7),
-    (0.7, 0.25, 0.25),
-    (0.2, 0.55, 0.3),
-    (0.85, 0.75, 0.3),
-    (0.35, 0.35, 0.38),
-    (0.9, 0.9, 0.88),
-    (0.45, 0.25, 0.55),
-]
-PAINT = [
-    (0.85, 0.85, 0.83),
-    (0.1, 0.1, 0.12),
-    (0.55, 0.57, 0.6),
-    (0.6, 0.1, 0.1),
-    (0.15, 0.25, 0.5),
-    (0.3, 0.3, 0.32),
-]
 
 
 @dataclass(frozen=True)
@@ -83,7 +86,8 @@ def servo_gains(inertia: float, rate_hz: float) -> tuple[float, float]:
 
 def carried_mass(kind: str) -> float:
     """What an agent's x and y servos move: its body and the slides under it."""
-    return MASS[kind] + 3 * SLIDE_MASS
+    # a slide per axis
+    return MASS[kind] + XYZ * SLIDE_MASS
 
 
 def _shape(
@@ -119,23 +123,39 @@ def _shape(
 
 
 def _person(color: Sequence[float]) -> str:
-    legs = (0.18, 0.2, 0.28)
+    legs = "".join(
+        _shape(
+            "Capsule",
+            f"{side}_leg",
+            (0, sign * LEG_APART, LEG_CENTER),
+            LEG_COLOR,
+            radius=LEG_RADIUS,
+            height=LEG_HEIGHT,
+        )
+        for side, sign in (("left", 1), ("right", -1))
+    )
     return (
-        _shape("Capsule", "left_leg", (0, 0.1, 0.46), legs, radius=0.08, height=0.72)
-        + _shape("Capsule", "right_leg", (0, -0.1, 0.46), legs, radius=0.08, height=0.72)
-        + _shape("Cube", "torso", (0, 0, 1.18), color, size=1, scale=(0.26, 0.45, 0.58))
-        + _shape("Sphere", "head", (0, 0, 1.64), (0.87, 0.67, 0.53), radius=0.11)
+        legs
+        + _shape("Cube", "torso", (0, 0, TORSO_CENTER), color, size=1, scale=TORSO_SIZE)
+        + _shape("Sphere", "head", (0, 0, HEAD_CENTER), SKIN, radius=HEAD_RADIUS)
     )
 
 
 def _person_proxy() -> str:
     """What a lidar sees of a person with a look: one capsule as tall and wide as the simple person (a camera draws the look instead)."""
-    return _shape("Capsule", "proxy", (0, 0, 0.875), (0.5, 0.5, 0.5), radius=0.225, height=1.3)
+    return _shape(
+        "Capsule",
+        "proxy",
+        (0, 0, PROXY_CENTER),
+        PROXY_COLOR,
+        radius=PROXY_RADIUS,
+        height=PROXY_HEIGHT,
+    )
 
 
 def _car(color: Sequence[float]) -> str:
-    return _shape("Cube", "body", (0, 0, 0.62), color, size=1, scale=(4.5, 1.8, 0.75)) + _shape(
-        "Cube", "cabin", (-0.3, 0, 1.22), (0.15, 0.17, 0.2), size=1, scale=(2.4, 1.6, 0.5)
+    return _shape("Cube", "body", CAR_BODY_CENTER, color, size=1, scale=CAR_BODY_SIZE) + _shape(
+        "Cube", "cabin", CAR_CABIN_CENTER, CAR_CABIN_COLOR, size=1, scale=CAR_CABIN_SIZE
     )
 
 
@@ -260,7 +280,7 @@ def agents_usd(
     for agent, (look, color) in zip(agents, dress(agents, seed, looks), strict=True):
         x, y, z, yaw = servo_names(agent.name)
         slide_gains = servo_gains(carried_mass(agent.kind), rate_hz)
-        yaw_gains = servo_gains(INERTIA[agent.kind][2], rate_hz)
+        yaw_gains = servo_gains(INERTIA[agent.kind][-1], rate_hz)
         at = agent.start
         walk = (walks or {}).get(look) if look is not None and agent.kind == "pedestrian" else None
         limbs = []
@@ -269,7 +289,7 @@ def agents_usd(
             pivots = dict(zip(walk.parts, walk.pivots, strict=True))
             for part, parent, pivot in zip(walk.parts, walk.parents, walk.pivots, strict=True):
                 parent_body, origin = (
-                    (agent.name, np.zeros(3))
+                    (agent.name, np.zeros(XYZ))
                     if parent == "torso"
                     else (f"{agent.name}_{parent}", pivots[parent])
                 )
@@ -320,7 +340,14 @@ def agents_usd(
             + shapes
         )
         links.append(
-            _link(body, agent.name, at, MASS[agent.kind], INERTIA[agent.kind], (0.0, 0.0, 0.8))
+            _link(
+                body,
+                agent.name,
+                at,
+                MASS[agent.kind],
+                INERTIA[agent.kind],
+                (0.0, 0.0, BODY_CENTER_HEIGHT),
+            )
         )
         links += limbs
     people = sum(a.kind == "pedestrian" for a in agents)

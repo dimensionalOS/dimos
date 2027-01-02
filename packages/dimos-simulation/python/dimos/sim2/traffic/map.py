@@ -23,6 +23,16 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from dimos.sim2.traffic.constants import (
+    ATTRACTOR_RADIUS,
+    JUNCTION_CLEARANCE,
+    JUNCTION_GREEN,
+    LANE_SPEED,
+    LANE_WANDER,
+    WALKWAY_WANDER,
+    XYZ,
+)
+
 VERSION = 1
 NS = "dimos:traffic:"
 SCOPE = "traffic"
@@ -35,8 +45,8 @@ class Lane:
     name: str
     centerline: NDArray[np.float64]  # (n, 3)
     width: NDArray[np.float64]  # (n,)
-    speed: float = 8.0
-    wander: float = 0.4
+    speed: float = LANE_SPEED
+    wander: float = LANE_WANDER
     next: list[str] = field(default_factory=list)
     opposite: str | None = None
     source: str = "measured"
@@ -49,7 +59,7 @@ class Walkway:
     name: str
     centerline: NDArray[np.float64]
     width: NDArray[np.float64]
-    wander: float = 0.8
+    wander: float = WALKWAY_WANDER
     next: list[str] = field(default_factory=list)
     closed: bool = False
     source: str = "measured"
@@ -81,8 +91,8 @@ class Junction:
     outline: NDArray[np.float64]  # (n, 3), out to its stop lines
     lanes: list[str] = field(default_factory=list)  # the connectors crossing it
     phases: list[list[str]] = field(default_factory=list)  # each the connectors moving together
-    green: float = 20.0
-    clearance: float = 4.0
+    green: float = JUNCTION_GREEN
+    clearance: float = JUNCTION_CLEARANCE
 
 
 @dataclass
@@ -100,9 +110,10 @@ class Walk:
         """The parts' angles at ``phase`` (cycles; looping), between frames linearly."""
         u = (phase % 1.0) * len(self.angles)
         k = int(u) % len(self.angles)
-        return (1 - (u - int(u))) * self.angles[k] + (u - int(u)) * self.angles[
-            (k + 1) % len(self.angles)
-        ]
+        angles: NDArray[np.float64] = (1 - (u - int(u))) * self.angles[k] + (
+            u - int(u)
+        ) * self.angles[(k + 1) % len(self.angles)]
+        return angles
 
 
 def _walk(model: Any) -> Walk | None:
@@ -110,12 +121,15 @@ def _walk(model: Any) -> Walk | None:
     names = model.GetAttribute("dimos:walk:parts") if model else None
     if not names or names.Get() is None:
         return None
-    get = lambda name: model.GetAttribute(f"dimos:walk:{name}").Get()  # noqa: E731
+
+    def get(name: str) -> Any:
+        return model.GetAttribute(f"dimos:walk:{name}").Get()
+
     parts = [str(p) for p in names.Get()]
     return Walk(
         parts,
         [str(p) for p in get("parents")],
-        np.array(get("pivots"), dtype=np.float64).reshape(-1, 3),
+        np.array(get("pivots"), dtype=np.float64).reshape(-1, XYZ),
         np.array(get("angles"), dtype=np.float64).reshape(-1, len(parts)),
         float(get("stride")),
         float(get("seconds")),
@@ -156,7 +170,7 @@ class Attractor:
     heading: float
     action: str = "stand"
     dwell: tuple[float, float] = (5.0, 30.0)
-    radius: float = 6.0
+    radius: float = ATTRACTOR_RADIUS
 
 
 @dataclass
@@ -351,7 +365,8 @@ class TrafficMap:
             m = np.array(
                 cache.GetLocalToWorldTransform(prim), dtype=np.float64
             )  # row-vector convention
-            return np.c_[pts, np.ones(len(pts))] @ m[:, :3]
+            placed: NDArray[np.float64] = np.c_[pts, np.ones(len(pts))] @ m[:, :XYZ]
+            return placed
 
         def heading(prim: Any) -> tuple[NDArray[np.float64], float]:
             m = np.array(cache.GetLocalToWorldTransform(prim), dtype=np.float64)
@@ -368,8 +383,13 @@ class TrafficMap:
                 found.append((prim, schemas))
                 name_of[str(prim.GetPath())] = prim.GetName()
         for prim, schemas in found:
-            get = lambda key, default=None, prim=prim: _get(prim, key, default)  # noqa: E731
-            rel = lambda key, prim=prim: [name_of.get(str(t), str(t)) for t in _targets(prim, key)]  # noqa: E731
+
+            def get(key: str, default: Any = None, prim: Any = prim) -> Any:
+                return _get(prim, key, default)
+
+            def rel(key: str, prim: Any = prim) -> list[str]:
+                return [name_of.get(str(t), str(t)) for t in _targets(prim, key)]
+
             if "DimosTrafficFlowAPI" in schemas:
                 flow = Flow()
                 for key, value in vars(flow).items():
@@ -391,10 +411,10 @@ class TrafficMap:
                         prim.GetName(),
                         line,
                         np.array(get("width"), dtype=np.float64),
-                        float(get("speed", 8.0)),
-                        float(get("wander", 0.4)),
+                        float(get("speed", LANE_SPEED)),
+                        float(get("wander", LANE_WANDER)),
                         rel("next"),
-                        (rel("opposite") or [None])[0],
+                        next(iter(rel("opposite")), None),
                         str(get("source", "measured")),
                     )
                 )
@@ -405,7 +425,7 @@ class TrafficMap:
                         prim.GetName(),
                         line,
                         np.array(get("width"), dtype=np.float64),
-                        float(get("wander", 0.8)),
+                        float(get("wander", WALKWAY_WANDER)),
                         rel("next"),
                         bool(get("closed", False)),
                         str(get("source", "measured")),
@@ -459,8 +479,8 @@ class TrafficMap:
                         world(prim, np.array(get("outline"), dtype=np.float64)),
                         rel("lanes"),
                         [rel(f"phase{k}") for k in range(int(get("phases", 0)))],
-                        float(get("green", 20.0)),
-                        float(get("clearance", 4.0)),
+                        float(get("green", JUNCTION_GREEN)),
+                        float(get("clearance", JUNCTION_CLEARANCE)),
                     )
                 )
             if "DimosParkingSpotAPI" in schemas:
@@ -471,9 +491,9 @@ class TrafficMap:
                         prim.GetName(),
                         center,
                         yaw,
-                        tuple(float(v) for v in get("size", (6.0, 2.4))),
+                        _pair(get("size", ParkingSpot.size)),
                         str(get("style", "parallel")),
-                        (rel("lane") or [None])[0],
+                        next(iter(rel("lane")), None),
                         str(occupant) if occupant else None,
                     )
                 )
@@ -485,12 +505,12 @@ class TrafficMap:
                         position,
                         yaw,
                         str(get("action", "stand")),
-                        tuple(float(v) for v in get("dwell", (5.0, 30.0))),
-                        float(get("radius", 6.0)),
+                        _pair(get("dwell", Attractor.dwell)),
+                        float(get("radius", ATTRACTOR_RADIUS)),
                     )
                 )
             if "DimosTrafficObstaclesAPI" in schemas:
-                pts = world(prim, np.array(get("points"), dtype=np.float64).reshape(-1, 3))
+                pts = world(prim, np.array(get("points"), dtype=np.float64).reshape(-1, XYZ))
                 radius = np.array(get("radius"), dtype=np.float64)
                 out.obstacles = np.vstack([out.obstacles, np.c_[pts[:, :2], radius]])
         return out
@@ -574,5 +594,13 @@ def _pose(prim: Any, center: NDArray[np.float64], yaw: float) -> None:
     xform.AddRotateZOp().Set(float(np.degrees(yaw)))
 
 
+def _pair(values: Any) -> tuple[float, float]:
+    first, second = (float(v) for v in values)
+    return first, second
+
+
 def polyline_arclength(points: NDArray[np.float64]) -> NDArray[np.float64]:
-    return np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(points[:, :2], axis=0), axis=1))]
+    arclength: NDArray[np.float64] = np.r_[
+        0.0, np.cumsum(np.linalg.norm(np.diff(points[:, :2], axis=0), axis=1))
+    ]
+    return arclength

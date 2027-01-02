@@ -26,17 +26,18 @@ Positions are in the prim's frame, and `TrafficMap.from_usd` returns them in the
   crosswalks, and park along an S-curve. At a junction a car waits at its lane's end (the stop line) until it may
   take its connector: the connector's phase is green (or, at an all-way stop, it has stopped and its turn has come),
   no car holds a connector crossing its way, and the lane after it has room, so a junction never locks up.
-- `plot.py` draws a top-down check image.
-- `simulate.py` runs a scene's traffic with no simulator:
-  `python -m dimos.sim2.traffic.simulate scene.usda out.png --seconds 120`.
-- In MuJoCo, `modules/traffic` (`TrafficSim`) moves velocity-servoed bodies to where the runtime has its agents.
-  Another engine does the same thing with its own bodies.
+- `tuning.py` (`TrafficTuning`) holds how the runtime behaves where the map's flow says nothing (body sizes,
+  avoiding, following, junctions, parking); `constants.py` the format's defaults and the stand-in bodies.
+- `agents_usd.py` builds the agents' bodies: per agent a body on x, y, z and yaw position servos off one anchor, its
+  colliders touching nothing but in the collision group a lidar casts, its look inherited from the map's looks.
+- In a sim2 world, `sim2/modules/traffic.py` (`TrafficSim`, hardware on the scene's `traffic` spawn point) steps the
+  runtime on the newest observation (the robots in it as bodies to keep clear of) and servos the bodies to its agents.
 
 A recording's traffic layer is made by the recording2sim_traffic skill (`traffic_layer.py`).
 
 TrafficSim runs in a dedicated Python worker so sensor decoding and relocalization
-do not contend with crowd planning for the GIL. It uses the latest world observation
-each control tick. If the worker misses
+do not contend with crowd planning for the GIL. It ticks once a period of sim time (rate_hz)
+on the latest world observation. If the worker misses
 updates, it resumes from the observed body poses and plans one control step, rather
 than replaying missed steps. Behaviour timers still advance with world time.
 Commands that become older than one control period during computation are dropped;

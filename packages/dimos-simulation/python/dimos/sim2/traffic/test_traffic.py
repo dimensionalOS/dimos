@@ -36,6 +36,10 @@ from dimos.sim2.traffic.map import (
     WalkArea,
     Walkway,
 )
+from dimos.sim2.traffic.tuning import TrafficTuning
+
+# A mid-range driver's car-following (v0, T, s0, a, b), for cars a test places itself.
+IDM = (11.0, 1.5, 2.0, 1.5, 2.5)
 
 
 def _line(a: tuple[float, float], b: tuple[float, float], n: int = 41) -> np.ndarray:
@@ -501,6 +505,7 @@ def test_an_all_way_stop_forgets_a_car_that_left_without_going_through() -> None
         s=30.0,
         mode="drive",
         turn="c_e",
+        idm=IDM,
     )
     here = Agent(
         "here",
@@ -513,6 +518,7 @@ def test_an_all_way_stop_forgets_a_car_that_left_without_going_through() -> None
         s=48.0,
         mode="drive",
         turn="c_n",
+        idm=IDM,
     )
     traffic.agents += [gone, here]
     traffic.arrived[0] = -100.0  # "gone" stopped at the line long ago, then drove off
@@ -646,7 +652,10 @@ def test_crosswalk_occupancy_batches_points_and_handles_horizontal_edges() -> No
 @pytest.mark.parametrize("closed", [False, True])
 def test_scalar_path_interpolation_matches_sampled_path(closed: bool) -> None:
     points = np.array([[0.0, 0.0, 0.0], [2.0, 0.0, 1.0], [2.0, 2.0, 2.0], [0.0, 0.0, 0.0]])
-    path = TrafficPath("test", points, np.ones(4), 0.0, closed)
+    tuning = TrafficTuning()
+    path = TrafficPath(
+        "test", points, np.ones(4), 0.0, closed, tuning.path_spacing, tuning.project_window
+    )
     for distance in (
         -1.0,
         0.0,
@@ -678,14 +687,21 @@ def test_velocity_cost_avoids_contact_and_separates_when_touching(
     want: list[float], others: list[list[float]], impatience: float, expected: list[float]
 ) -> None:
     candidates = np.array([[0.0, 0.0], [1.0, 0.0], [-1.0, 0.0], [0.0, 1.0]])
+    tuning = TrafficTuning()
     actual = _avoid_velocity(
         candidates,
         np.array(want),
         np.array(others).reshape(-1, 5),
         np.zeros(2),
         0.3,
-        2.5,
+        tuning.avoid_horizon,
         impatience,
+        tuning.stand_cost,
+        tuning.stand_cost_cap,
+        tuning.avoid_margin,
+        tuning.overlap_cost,
+        tuning.collision_cost,
+        tuning.collision_time_floor,
     )
     assert actual == pytest.approx(expected)
 

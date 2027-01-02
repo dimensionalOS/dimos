@@ -50,8 +50,6 @@ from dimos.sim2.state import (
 )
 from dimos.sim2.traffic.agents import Traffic
 from dimos.sim2.traffic.agents_usd import (
-    INERTIA,
-    LIMB_INERTIA,
     AgentBody,
     agents_usd,
     carried_mass,
@@ -60,7 +58,15 @@ from dimos.sim2.traffic.agents_usd import (
     servo_names,
     walk_joint,
 )
+from dimos.sim2.traffic.constants import (
+    BODY_COLUMNS,
+    CIRCLE_COLUMNS,
+    INERTIA,
+    LIMB_INERTIA,
+    XYZ,
+)
 from dimos.sim2.traffic.map import TrafficMap, Walk
+from dimos.sim2.traffic.tuning import TrafficTuning
 from dimos.utils.data import resolve_named_path
 from dimos.utils.logging_config import setup_logger
 
@@ -92,34 +98,31 @@ class TrafficSimConfig(SimHardwareConfig):
     command_ttl_s: float = Field(default=0.5, gt=0)
     # How far (m) the runtime keeps agents from the centre of every other robot in the world.
     robot_radius_m: float = Field(default=0.6, gt=0)
+    # How the runtime's people and cars behave where the traffic map's flow says nothing (body sizes, avoiding, following, parking).
+    tuning: TrafficTuning = TrafficTuning()
     # Its hundreds of links are nobody's frames: their poses are the world's, so none go on tf.
     publish_dynamic_tf: list[str] = []
     static_tf_rate_hz: float = 0.0
-    # The agents' bodies: generated from the above when not given.
-    usd: UsdModel = Field(default=None)  # type: ignore[assignment]
 
     @model_validator(mode="before")
     @classmethod
     def _agents_usd(cls, values: Any) -> Any:
+        """The agents' bodies (the usd field), generated from the other settings when not given."""
         if not isinstance(values, dict) or values.get("usd") is not None:
             return values
         if not values.get("scene"):
             raise ValueError("TrafficSim needs a scene (or traffic layer) with a traffic map")
         defaults = {name: field.default for name, field in cls.model_fields.items()}
         settings = _settings({**defaults, **values})
-        placed = _placed(settings)
-        mount = placed.mount
-        bodies = [
-            AgentBody(a.name, a.kind, tuple(float(v) for v in np.array([*a.xy, a.z]) - mount))
-            for a in placed.traffic.agents
-        ]
-        looks, walks = _looks(placed.traffic)
+        runtime = _cached(settings)
+        mount = runtime.mount
+        bodies = []
+        for agent in runtime.traffic.agents:
+            x, y, z = (float(v) for v in np.array([*agent.xy, agent.z]) - mount)
+            bodies.append(AgentBody(agent.name, agent.kind, (x, y, z)))
+        looks, walks = _looks(runtime.traffic)
         text = agents_usd(bodies, float(settings.rate_hz), settings.seed, looks, walks)
         return {**values, "usd": UsdModel.from_layer(text)}
-
-    def placed(self) -> Placed:
-        """The runtime this config asks for, fresh (so it starts as its bodies do), with its mount."""
-        return _placed(_settings(self.model_dump(exclude={"usd"})), fresh=True)
 
 
 @dataclass(frozen=True)
@@ -136,10 +139,12 @@ class _Settings:
     even: bool
     seed: int
     rate_hz: float
+    tuning: TrafficTuning
 
 
 def _settings(values: dict[str, Any]) -> _Settings:
-    center = values.get("center")
+    """The runtime's settings in a config's values (a config's fields, or what a config is made from)."""
+    center, tuning = values.get("center"), values.get("tuning")
     return _Settings(
         str(values["scene"]),
         str(values.get("mount_frame") or ""),
@@ -151,6 +156,7 @@ def _settings(values: dict[str, Any]) -> _Settings:
         bool(values.get("even")),
         int(values.get("seed") or 0),
         float(values["rate_hz"]),
+        TrafficTuning.model_validate(tuning) if tuning is not None else TrafficTuning(),
     )
 
 
@@ -162,19 +168,8 @@ class Placed:
     mount: NDArray[np.float64]
 
 
-def _placed(settings: _Settings, fresh: bool = False) -> Placed:
-    """The runtime ``settings`` ask for: the same agents every time (a validation of the config reuses one, ``fresh`` makes another)."""
-    if fresh:
-        return _make(settings)
-    return _cached(settings)
-
-
-@cache
-def _cached(settings: _Settings) -> Placed:
-    return _make(settings)
-
-
-def _make(settings: _Settings) -> Placed:
+def placed(settings: _Settings) -> Placed:
+    """The runtime ``settings`` ask for, fresh: the same agents every time, so it starts as its bodies (built from another) do."""
     scene = str(resolve_named_path(settings.scene))
     circles, mount = _spawns(scene, settings.mount_frame)
     traffic = Traffic(
@@ -187,13 +182,14 @@ def _make(settings: _Settings) -> Placed:
         keep_clear=circles,
         unseen_beyond=settings.unseen_beyond,
         even=settings.even,
+        tuning=settings.tuning,
     )
     return Placed(traffic, mount)
 
 
-@cache
-def _traffic_map(scene: str) -> TrafficMap:
-    return TrafficMap.from_usd(scene)
+# A config is validated many times while a blueprint is built: each reuses one runtime, and each scene's map is read once.
+_cached = cache(placed)
+_traffic_map = cache(TrafficMap.from_usd)
 
 
 @cache
@@ -207,13 +203,13 @@ def _spawns(scene: str, own: str) -> tuple[NDArray[np.float64], NDArray[np.float
     stage = pxr.Usd.Stage.Open(scene, pxr.Usd.Stage.LoadNone)
     cache_ = pxr.UsdGeom.XformCache()
     rows = []
-    mount = np.zeros(3)
+    mount = np.zeros(XYZ)
     for point in spawn_points(stage):
         world = np.array(cache_.GetLocalToWorldTransform(stage.GetPrimAtPath(f"/{point.frame}"))).T
         if point.frame == own:
-            if not np.allclose(world[:3, :3], np.eye(3)):
+            if not np.allclose(world[:XYZ, :XYZ], np.eye(XYZ)):
                 raise ValueError(f"the traffic's spawn point {own} may only be moved, not turned")
-            mount = world[:3, 3].copy()
+            mount = world[:XYZ, XYZ].copy()
             continue
         corners = (
             np.array(
@@ -228,7 +224,7 @@ def _spawns(scene: str, own: str) -> tuple[NDArray[np.float64], NDArray[np.float
         )
         middle = corners[:, :2].mean(0)
         rows.append([*middle, float(np.linalg.norm(corners[:, :2] - middle, axis=1).max())])
-    return np.array(rows).reshape(-1, 3), mount
+    return np.array(rows).reshape(-1, CIRCLE_COLUMNS), mount
 
 
 def _looks(traffic: Traffic) -> tuple[dict[str, list[str]], dict[str, Walk]]:
@@ -262,67 +258,71 @@ class TrafficSim(SimHardwareModule):
         self._sample: WorldState | None = None
         self._placed: Placed | None = None
         self._stopping = threading.Event()
+        # Set when an observation is a tick's period of sim time past the last tick's.
+        self._due = threading.Event()
+        self._due_ns = 0
         self._mover: threading.Thread | None = None
-        self.ticks = self.dropped = 0
+        self.ticks = 0
 
     @rpc
     def simulated_robot(self) -> SimulatedRobot:
         return SimulatedRobot(self.namespace, self.config.usd)
 
     @rpc
-    def agent_states(self) -> list[list[float]]:
-        """Every agent's x, y, z, heading, vx, vy in the scene's frame, as the runtime has it."""
-        with self._lock:
-            if self._placed is None:
-                return []
-            return [[float(v) for v in row] for row in self._placed.traffic.states()]
-
-    @rpc
     def start(self) -> None:
         super().start()
-        self._placed = self.config.placed()
+        self._placed = placed(_settings(self.config.model_dump(exclude={"usd"})))
         self._mover = threading.Thread(target=self._move, name="traffic", daemon=True)
         self._mover.start()
 
     @rpc
     def stop(self) -> None:
         self._stopping.set()
+        self._due.set()
         if self._mover is not None and self._mover.ident is not None:
             self._mover.join(DEFAULT_THREAD_JOIN_TIMEOUT)
         super().stop()
 
     async def handle_observations(self, sample: WorldState) -> None:
-        # Only kept: the mover reads the newest one each tick, and no agent frame goes on tf.
+        # Kept for the mover, woken once a tick's period of sim time has passed; no agent frame goes on tf.
+        now_ns = measured_ns(sample)
         with self._lock:
             self._sample = sample
+            if now_ns < self._due_ns:
+                return
+            self._due_ns = now_ns + round(NS_PER_SECOND / self.config.rate_hz)
+        self._due.set()
 
     def _move(self) -> None:
-        """One tick per period of wall time; a late tick skips the ones it missed."""
-        period = 1.0 / self.config.rate_hz
-        due = time.monotonic()
+        """A tick on the newest observation each time one is due; a tick slower than the world skips the ones it missed."""
         mover = _Mover(self)
-        while not self._stopping.wait(max(0.0, due - time.monotonic())):
+        while True:
+            self._due.wait()
+            self._due.clear()
+            if self._stopping.is_set():
+                return
             with self._lock:
                 sample = self._sample
-            if sample is not None:
-                try:
-                    action = mover.tick(sample)
-                except Exception:
-                    # Thread boundary: a failed tick stops the traffic, logged once.
-                    logger.exception("TrafficSim: a tick failed; the traffic stops")
-                    return
-                if action is not None:
-                    self.actions.publish(action)
-            due += period
-            late = time.monotonic() - due
-            if late >= 0:
-                due += math.ceil(late / period) * period
+            if sample is None:
+                continue
+            try:
+                action = mover.tick(sample)
+            except Exception:
+                # Thread boundary: a failed tick stops the traffic, logged once.
+                logger.exception("TrafficSim: a tick failed; the traffic stops")
+                return
+            with self._lock:
+                newest = self._sample
+            # A tick that lost a race with the world sends no stale velocity: the next starts from the newest observation.
+            stale = measured_ns(newest) - measured_ns(sample) > NS_PER_SECOND / self.config.rate_hz
+            if action is not None and not stale:
+                self.actions.publish(action)
 
     @rpc
     def status(self) -> dict[str, Any]:
         with self._lock:
             agents = 0 if self._placed is None else len(self._placed.traffic.agents)
-        return {"ticks": self.ticks, "dropped": self.dropped, "agents": agents}
+        return {"ticks": self.ticks, "agents": agents}
 
 
 class _Mover:
@@ -347,7 +347,7 @@ class _Mover:
         }
         self.phase = {name: 0.0 for name in self.walking}
         self.slide = {kind: servo_gains(carried_mass(kind), config.rate_hz) for kind in INERTIA}
-        self.turn = {kind: servo_gains(INERTIA[kind][2], config.rate_hz) for kind in INERTIA}
+        self.turn = {kind: servo_gains(INERTIA[kind][-1], config.rate_hz) for kind in INERTIA}
         self.limb = servo_gains(LIMB_INERTIA, config.rate_hz)
         self.source = hashed_id(config.instance_name or "traffic")
         self.ids: dict[str, int] | None = None
@@ -371,7 +371,7 @@ class _Mover:
         props = {(it.entity_id, it.key): bytes(it.value) for it in sample.cbor_observations}
         layout = props.get((WORLD_ID, LAYOUT))
         if layout is None:
-            return np.zeros((0, 5))
+            return np.zeros((0, BODY_COLUMNS))
         bodies = body_rows(sample)
         radius = self.owner.config.robot_radius_m
         rows = [
@@ -379,7 +379,7 @@ class _Mover:
             for name, row, robot in cbor2.loads(layout)
             if robot and name != self.owner.namespace
         ]
-        return np.array(rows, dtype=float).reshape(-1, 5)
+        return np.array(rows, dtype=float).reshape(-1, BODY_COLUMNS)
 
     def tick(self, sample: WorldState) -> SimActions | None:
         owner, traffic, mount, period = self.owner, self.traffic, self.mount, self.period
