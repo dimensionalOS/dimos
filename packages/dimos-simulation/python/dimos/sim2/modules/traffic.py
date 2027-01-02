@@ -61,6 +61,7 @@ from dimos.sim2.traffic.agents_usd import (
     walk_joint,
 )
 from dimos.sim2.traffic.map import TrafficMap, Walk
+from dimos.utils.data import resolve_named_path
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
@@ -70,7 +71,7 @@ logger = setup_logger()
 
 
 class TrafficSimConfig(SimHardwareConfig):
-    # The scene (or its traffic layer) whose traffic map it runs: lanes, walkways, parking spots, flow, looks.
+    # The scene (or its traffic layer) whose traffic map it runs (lanes, walkways, parking spots, flow, looks): a path, or a dataset reference (<hash>/<name>/scene.usda) downloaded when first read.
     scene: str = ""
     # The spawn point it is mounted on (its prim path without the leading "/", set by TrafficSim.attach); the traffic map is in the scene's frame, moved into this one.
     mount_frame: str = ""
@@ -174,9 +175,10 @@ def _cached(settings: _Settings) -> Placed:
 
 
 def _make(settings: _Settings) -> Placed:
-    circles, mount = _spawns(settings.scene, settings.mount_frame)
+    scene = str(resolve_named_path(settings.scene))
+    circles, mount = _spawns(scene, settings.mount_frame)
     traffic = Traffic(
-        _traffic_map(settings.scene),
+        _traffic_map(scene),
         settings.seed,
         settings.people,
         settings.cars,
