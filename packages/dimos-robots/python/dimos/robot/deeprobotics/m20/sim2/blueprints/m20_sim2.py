@@ -63,7 +63,9 @@ from dimos.robot.deeprobotics.m20.sim2.scenes.aic_premap import AIC_PREMAP, aic_
 from dimos.robot.deeprobotics.m20.sim2.scenes.modules.aic_loop import (
     AIC_LOOP_V3966,
     PIM_AIC,
+    PIM_AIC_UPGRADED,
     AicLoop,
+    AicLoopPimUpgraded,
     AicLoopV3966,
 )
 from dimos.robot.deeprobotics.m20.sim2.sensors.modules.airy import M20AirySim, M20AirySimConfig
@@ -77,6 +79,7 @@ from dimos.robot.deeprobotics.m20.sim2.sensors.modules.yesense import M20Yesense
 from dimos.sim2.constants import NS_PER_SECOND
 from dimos.sim2.devices import SIM_STREAMS, on_mount
 from dimos.sim2.modules.sim import SimModule
+from dimos.sim2.modules.traffic import TrafficSim
 from dimos.sim2.physics.mujoco import MujocoBackend
 from dimos.sim2.sensors.camera.modules.native_camera import (
     NativeCamera,
@@ -431,6 +434,29 @@ m20_sim2_v3966 = autoconnect(
         premap=str(get_generated_data_dir(aic_premap(AIC_LOOP_V3966))),
         battery=AicBatteryConfig(charger_xy=(_v3966_charger.x, _v3966_charger.y)),
         camera_environment=AIC_LOOP_V3966.looks,
+    )
+)
+
+# The same in Pim's upgraded block with its traffic (``--scene pim_upgraded`` builds its scene and premap): the traffic map's people on its sidewalks and 12 cars on its lanes, moved by the traffic runtime on the scene's traffic spawn point.
+_upgraded_charger = PIM_AIC_UPGRADED.locations.locations["charger"]
+m20_sim2_traffic = autoconnect(
+    m20_sim2_in(
+        autoconnect(
+            AicLoopPimUpgraded.blueprint(instance_name="scene"),
+            TrafficSim.attach(
+                AicLoopPimUpgraded.mounts.traffic,
+                scene=str(PIM_AIC_UPGRADED.source),
+                # people spread evenly over the sidewalks at the traffic map's density, and 12 cars
+                even=True,
+                cars=12,
+                # no car vanishes or appears within the M20's lidars' range
+                unseen_beyond=M20AirySimConfig.model_validate({}).sensor.max_range,
+            ),
+        ),
+        AicLoopPimUpgraded.mounts.robot_open,
+        premap=str(get_generated_data_dir(aic_premap(PIM_AIC_UPGRADED))),
+        battery=AicBatteryConfig(charger_xy=(_upgraded_charger.x, _upgraded_charger.y)),
+        camera_environment=PIM_AIC_UPGRADED.looks,
     )
 )
 

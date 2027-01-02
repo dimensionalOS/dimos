@@ -595,6 +595,10 @@ robots:
               options:
                 'on': {label: Patrol}
                 'off': {label: No patrol}
+        m20-sim2-traffic:
+          title: 'M20 in sim2: patrol with traffic'
+          description: 'The M20 sim patrol in Pim''s upgraded AIC block, with people walking its sidewalks and cars driving its lanes around the robot.'
+          choices: *choices_RobotCameras_M20Slam_M20Orchestrator
         m20-sim2-v3966:
           title: 'M20 in sim2: patrol (our v3966 scene)'
           description: 'The M20 sim patrol in our own v3966 rebuild of the AIC block instead of Pim''s scene.'

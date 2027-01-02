@@ -23,6 +23,7 @@ all_blueprints: dict[str, str] = {
     "coordinator-flowbase": "dimos.robot.flowbase.blueprints.flowbase:coordinator_flowbase",
     "m20": "dimos.robot.deeprobotics.m20.blueprints.m20:m20",
     "m20-sim2": "dimos.robot.deeprobotics.m20.sim2.blueprints.m20_sim2:m20_sim2",
+    "m20-sim2-traffic": "dimos.robot.deeprobotics.m20.sim2.blueprints.m20_sim2:m20_sim2_traffic",
     "m20-sim2-v3966": "dimos.robot.deeprobotics.m20.sim2.blueprints.m20_sim2:m20_sim2_v3966",
     "m20-sim2-walk": "dimos.robot.deeprobotics.m20.sim2.blueprints.m20_sim2:m20_sim2_walk",
     "mid360-pointlio-ray-trace": "dimos.robot.assembly.blueprints.mid360_pointlio_map:mid360_pointlio_ray_trace",
