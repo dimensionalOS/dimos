@@ -160,6 +160,7 @@ modules:
   mujoco-sim-module: {abilities: [simulation]}
   navigation-skill-container: {abilities: [navigation]}
   object-db-module: {abilities: [object-detection]}
+  object-placer: {abilities: [object-localization]}
   object-tracker2-d: {abilities: [object-tracking]}
   object-tracking: {abilities: [object-tracking]}
   osm-skill: {abilities: [outdoor-navigation]}
@@ -432,6 +433,9 @@ robots:
         go2-localize:
           title: 'Go2 with object localization'
           description: 'The Go2 plus perception that places what its camera detects in 3D, using the lidar.'
+        unitree-go2-object-map:
+          title: 'Go2 with an object map'
+          description: 'The Go2 plus a lasting 3D map of the objects around it. Ask where one is, or send the robot to it.'
         unitree-go2-joystick-record:
           title: 'Go2 drive and record'
           description: 'Drive the Go2 from the keyboard and show your input next to its lidar, odometry and camera; run with --record to save them. Needs the robot''s IP.'

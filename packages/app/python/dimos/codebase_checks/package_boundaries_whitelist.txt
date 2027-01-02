@@ -41,6 +41,7 @@ dimos/perception/experimental/perceive_loop_skill.py -> dimos.models.vl.create
 dimos/perception/experimental/temporal_memory/clip_filter.py -> dimos.models.embedding.clip
 dimos/perception/experimental/temporal_memory/temporal_memory.py -> dimos.models.vl.openai
 dimos/perception/localize/dandetect.py -> dimos.perception.detection.detectors.owlv2
+dimos/perception/object_map/modules/object_placer.py -> dimos.perception.detection.detectors.dfine
 dimos/robot/deeprobotics/m20/blueprints/test_m20.py -> dimos.visualization.rerun.bridge
 dimos/robot/diy/alfred/blueprints/_nav.py -> dimos.visualization.rerun.urdf_robot
 dimos/robot/drone/blueprints/agentic/drone_agentic.py -> dimos.agents.agent
@@ -201,6 +202,7 @@ dimos/robot/unitree/go2/blueprints/navigation/test_go2_sim_patrol.py -> dimos.or
 dimos/robot/unitree/go2/blueprints/navigation/test_go2_sim_patrol.py -> dimos.orchestration.plain
 dimos/robot/unitree/go2/blueprints/smart/go2_localize.py -> dimos.agents.mcp.mcp_server
 dimos/robot/unitree/go2/blueprints/smart/unitree_go2_cockpit.py -> dimos.web.cockpit
+dimos/robot/unitree/go2/blueprints/smart/unitree_go2_object_map.py -> dimos.agents.mcp.mcp_server
 dimos/robot/unitree/go2/blueprints/smart/unitree_go2_vlm_stream.py -> dimos.agents.testing.vlm_stream_tester
 dimos/robot/unitree/go2/blueprints/smart/unitree_go2_vlm_stream.py -> dimos.agents.vlm_agent
 dimos/robot/unitree/go2/blueprints/teleop_hosted.py -> dimos.teleop.hosted.camera_mux
