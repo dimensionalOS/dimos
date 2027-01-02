@@ -14,8 +14,13 @@
 
 import base64
 from collections.abc import Iterator, Sequence
+from contextlib import closing
 from fractions import Fraction
+import json
+import math
 from pathlib import Path
+import shutil
+import sqlite3
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -24,7 +29,10 @@ import pytest
 
 from dimos.cloud import preview
 from dimos.cloud.constants import PREVIEW_SCALE
+from dimos.memory.cli.dataset import open_store
+from dimos.memory.codecs.lcm import LcmCodec
 from dimos.memory.store.base import Store
+from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.foxglove_msgs.CompressedVideo import CompressedVideo
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -116,6 +124,24 @@ def test_sensor_frame_scans_use_their_own_pose() -> None:
     assert doc is not None
     assert np.allclose(points(doc, doc["map"]), [[5.0, 1.0, 0.3]], atol=0.03)
     assert doc["trajectory"][0][1:3] == [5.0, 0.0]
+
+
+def test_unplaced_lidar_keeps_its_time_range(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Both timestamp extremes fall outside the sampled scans.
+    monkeypatch.setattr(preview, "PREVIEW_FRAMES", 2)
+    monkeypatch.setattr(preview, "PREVIEW_MAP_SCANS", 2)
+    lidar = [
+        (ts, cloud(ts, (1, 0, 0), frame="lidar_link"), None) for ts in (103.0, 160.0, 100.0, 104.0)
+    ]
+    doc = preview.build(store(lidar=lidar))
+    assert doc is not None and doc["duration_s"] == 60.0
+    assert doc["streams"] == {"lidar": {"name": "lidar", "count": 4}}
+    assert doc["scans"] == [] and doc["map"] == ""
+
+    odom = [(ts, Pose(), None) for ts in (150.0, 160.0)]
+    late = preview.build(store(lidar=lidar, odom=odom))
+    assert late is not None and late["duration_s"] == 60.0
+    assert [row[0] for row in late["trajectory"]] == [50.0, 60.0]
 
 
 def test_timelapse(tmp_path: Path) -> None:
@@ -324,3 +350,232 @@ def test_a_camera_whose_packets_never_decode_leaves_no_timelapse(tmp_path: Path)
     out = tmp_path / "t.mp4"
     assert preview.timelapse(store(front_camera=rubbish), out) is None
     assert not out.exists()
+
+
+def test_timing_counts_all_gaps_without_decoding_eager_payloads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "eager.db"
+    with SqliteStore(path=path) as recording:
+        camera = recording.stream("color_image", Image, eager_blobs=True, codec=LcmCodec(Image))
+        image = Image.from_numpy(np.zeros((8, 8, 3), np.uint8))
+        # Arrivals are reversed, with the largest gap beyond the 64 displayed intervals.
+        for ts in reversed([100.0 + 2 * idx for idx in range(200)] + [510.0]):
+            camera.append(image, ts=ts)
+
+        def no_decode(*args: Any) -> Any:
+            pytest.fail("timestamp scan decoded a payload")
+
+        monkeypatch.setattr(LcmCodec, "decode", no_decode)
+        stats = preview._timing(path, {"camera": camera}, 100.0)["streams"]["camera"]
+
+    assert stats == {
+        "first_s": 0.0,
+        "last_s": 410.0,
+        "span_s": 410.0,
+        "max_gap_s": 12.0,
+        "gaps": [[2.0 * idx, 2.0 * (idx + 1)] for idx in range(64)],
+        "gap_count": 200,
+        "truncated": True,
+    }
+
+
+def test_timing_handles_packaged_readonly_and_live_wal_recordings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed = tmp_path / "seed.db"
+    with SqliteStore(path=seed) as recording:
+        odom = recording.stream("odom", Pose)
+        odom.append(Pose(0.0, 0.0, 0.0), ts=100.0)
+        odom.append(Pose(1.0, 0.0, 0.0), ts=103.0)
+    with closing(sqlite3.connect(seed)) as conn:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+    pkg_dir = tmp_path / "packaged #data" / "run #1"
+    pkg_dir.mkdir(parents=True)
+    pkg_db = pkg_dir / "clip #2.db"
+    shutil.copyfile(seed, pkg_db)
+    monkeypatch.setenv("DIMOS_DATA_DIR", str(pkg_dir.parent))
+
+    with open_store(pkg_db) as store_rw:
+        doc_rw = preview.build(store_rw)
+        assert [entry.name for entry in pkg_dir.iterdir()] == [pkg_db.name]
+    assert [entry.name for entry in pkg_dir.iterdir()] == [pkg_db.name]
+    assert doc_rw is not None and doc_rw["timing"]["streams"]["odom"]["gaps"] == [[0.0, 3.0]]
+
+    pkg_db.chmod(0o444)
+    pkg_dir.chmod(0o555)
+    try:
+        with open_store(pkg_db) as store_ro:
+            doc_ro = preview.build(store_ro)
+        assert doc_ro is not None and doc_ro["timing"]["streams"]["odom"]["gaps"] == [[0.0, 3.0]]
+        assert [entry.name for entry in pkg_dir.iterdir()] == [pkg_db.name]
+    finally:
+        pkg_dir.chmod(0o755)
+        pkg_db.chmod(0o644)
+
+    live_db = tmp_path / "live #wal" / "active.db"
+    live_db.parent.mkdir(parents=True)
+    shutil.copyfile(seed, live_db)
+    monkeypatch.delenv("DIMOS_DATA_DIR", raising=False)
+    with SqliteStore(path=live_db) as writer:
+        writer.stream("odom", Pose).append(Pose(2.0, 0.0, 0.0), ts=108.0)
+        assert Path(f"{live_db}-wal").stat().st_size > 0
+        with open_store(live_db) as live_reader:
+            doc_live = preview.build(live_reader)
+    assert doc_live is not None
+    assert doc_live["timing"]["streams"]["odom"]["gaps"] == [[0.0, 3.0], [3.0, 8.0]]
+
+
+def test_timing_differences_use_stored_timestamps_at_threshold(tmp_path: Path) -> None:
+    path = tmp_path / "threshold.db"
+    over = math.nextafter(3.1, math.inf)
+    with SqliteStore(path=path) as recording:
+        odom = recording.stream("odom", Pose)
+        for ts in (0.01, 0.5, 1.1, 2.1):
+            odom.append(Pose(), ts=ts)
+        delayed = recording.stream("delayed", Pose)
+        for ts in (1.1, 2.1):
+            delayed.append(Pose(), ts=ts)
+        gapped = recording.stream("gapped", Pose)
+        for ts in (1.1, 2.1, over):
+            gapped.append(Pose(), ts=ts)
+
+        report = preview._timing(path, {"odom": odom, "lidar": delayed, "camera": gapped}, 0.01)[
+            "streams"
+        ]
+        doc = preview.build(recording)
+
+    assert report["odom"] == {
+        "first_s": 0.0,
+        "last_s": 2.1 - 0.01,
+        "span_s": 2.1 - 0.01,
+        "max_gap_s": 1.0,
+        "gaps": [],
+        "gap_count": 0,
+        "truncated": False,
+    }
+    assert report["lidar"] == {
+        "first_s": 1.1 - 0.01,
+        "last_s": 2.1 - 0.01,
+        "span_s": 1.0,
+        "max_gap_s": 1.0,
+        "gaps": [],
+        "gap_count": 0,
+        "truncated": False,
+    }
+    assert report["camera"] == {
+        "first_s": 1.1 - 0.01,
+        "last_s": over - 0.01,
+        "span_s": over - 1.1,
+        "max_gap_s": over - 2.1,
+        "gaps": [[2.1 - 0.01, over - 0.01]],
+        "gap_count": 1,
+        "truncated": False,
+    }
+    assert doc is not None and doc["timing"]["streams"]["odom"] == report["odom"]
+
+
+@pytest.mark.parametrize(
+    ("timestamps", "t0"),
+    [
+        ([1e308, 1e308], -1e308),
+        ([0.0, 1e308], -1e308),
+        ([-1e308, 0.0], 1e308),
+        ([-1e308, 0.0, 1e308], 0.0),
+        ([1.0, 2.0], float("inf")),
+        ([1.0, 2.0], float("nan")),
+        ([float("inf")], 0.0),
+        ([float("-inf"), 0.0], 0.0),
+    ],
+)
+def test_timing_rejects_nonfinite_offsets_and_intervals(
+    tmp_path: Path, timestamps: list[float], t0: float
+) -> None:
+    path = tmp_path / "nonfinite.db"
+    with SqliteStore(path=path) as recording:
+        odom = recording.stream("odom", Pose)
+        for ts in timestamps:
+            odom.append(Pose(), ts=ts)
+        with pytest.raises(ValueError, match="finite"):
+            preview._timing(path, {"odom": odom}, t0)
+
+
+@pytest.mark.parametrize("timestamps", [(100.0, 110.0, 101.0), (109.0, 100.0, 110.0)])
+def test_timing_fallback_covers_out_of_order_scans(
+    tmp_path: Path, timestamps: tuple[float, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A placed first scan must not hide an unsampled minimum or maximum.
+    monkeypatch.setattr(preview, "PREVIEW_FRAMES", 2)
+    monkeypatch.setattr(preview, "PREVIEW_MAP_SCANS", 2)
+    with SqliteStore(path=tmp_path / "lidar.db") as recording:
+        lidar = recording.stream("lidar", PointCloud2)
+        for ts in timestamps:
+            lidar.append(cloud(ts, (0.0, 0.0, 0.3)), ts=ts)
+        full = preview.build(recording)
+        assert full is not None and "timing" in full
+        fallback = preview.build(recording, max_bytes=len(json.dumps(full)) - 1)
+
+    assert fallback is not None and "timing" not in fallback
+    assert fallback["duration_s"] == 10.0
+    assert [scan["t"] for scan in fallback["scans"]] == [ts - 100.0 for ts in timestamps[::2]]
+
+
+def test_spatial_bounds_include_interior_poses_and_thumbnails() -> None:
+    image = Image.from_numpy(np.zeros((8, 8, 3), np.uint8))
+    odom = [(ts, Pose(), None) for ts in (102.0, 100.0, 103.0)]
+    frames = [(ts, image, None) for ts in (103.0, 110.0, 102.0)]
+    doc = preview.build(store(odom=odom, color_image=frames))
+
+    assert doc is not None and doc["duration_s"] == 10.0
+    assert [row[0] for row in doc["trajectory"]] == [2.0, 0.0, 3.0]
+    assert [shot["t"] for shot in doc["camera"]] == [3.0, 10.0, 2.0]
+
+
+def test_timing_aligns_out_of_order_sqlite_preview_bounds(tmp_path: Path) -> None:
+    with SqliteStore(path=tmp_path / "out_of_order.db") as recording:
+        lidar = recording.stream("lidar", PointCloud2)
+        for ts in (101.0, 108.0, 102.0):
+            lidar.append(cloud(ts, (0.0, 0.0, 0.3)), ts=ts)
+        odom = recording.stream("odom", Pose)
+        for step, ts in enumerate((101.0, 100.0, 104.0, 101.0)):
+            odom.append(Pose(step, 0.0, 0.3), ts=ts)
+        camera = recording.stream("front_camera", CompressedVideo)
+        for ts in (110.0, 102.0, 101.0):
+            camera.append(CompressedVideo(data=b"\x00\x00\x01\x09", format="h264"), ts=ts)
+        doc = preview.build(recording)
+
+    assert doc is not None and doc["duration_s"] == 10.0
+    assert {
+        kind: (stats["first_s"], stats["last_s"], stats["gaps"])
+        for kind, stats in doc["timing"]["streams"].items()
+    } == {
+        "odom": (0.0, 4.0, [[1.0, 4.0]]),
+        "lidar": (1.0, 8.0, [[2.0, 8.0]]),
+        "camera": (1.0, 10.0, [[2.0, 10.0]]),
+    }
+    assert [scan["t"] for scan in doc["scans"]] == [1.0, 8.0, 2.0]
+    assert [row[0] for row in doc["trajectory"]] == [1.0, 0.0, 4.0, 1.0]
+
+
+def test_timing_camera_only_packets_without_decodable_thumbnails(tmp_path: Path) -> None:
+    with SqliteStore(path=tmp_path / "camera_only.db") as recording:
+        camera = recording.stream("front_camera", CompressedVideo)
+        for ts in (110.0, 101.0, 100.0):
+            camera.append(CompressedVideo(data=b"\x00\x00\x01\x09", format="h264"), ts=ts)
+        doc = preview.build(recording)
+
+    assert doc is not None and doc["duration_s"] == 10.0
+    assert doc["streams"] == {"camera": {"name": "front_camera", "count": 3}}
+    assert doc["camera"] == [] and doc["thumb"] is None
+    assert doc["timing"]["streams"] == {
+        "camera": {
+            "first_s": 0.0,
+            "last_s": 10.0,
+            "span_s": 10.0,
+            "max_gap_s": 9.0,
+            "gaps": [[1.0, 10.0]],
+            "gap_count": 1,
+            "truncated": False,
+        }
+    }

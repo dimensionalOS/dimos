@@ -44,6 +44,7 @@ from dimos.cloud import codecs, preview
 from dimos.cloud.auth import api_key
 from dimos.cloud.cloud_request import CloudRequest, HttpCloudRequest, UrlExpiredError
 from dimos.cloud.config import CloudConfig
+from dimos.cloud.constants import PREVIEW_MAX_BYTES
 from dimos.constants import DOWNLOADS_DIR, RECORDINGS_DIR
 from dimos.core.run_registry import blueprint_from_run_id
 from dimos.memory.cli.dataset import open_store
@@ -300,16 +301,24 @@ class MultipartBackend:
         try:
             clip = tmp / "timelapse.mp4"
             note = ""
+            video: dict[str, Any] | None = None
             with open_store(path, read_only=True) as store:
-                doc = preview.build(store)
-                try:  # the preview stands without its clip
-                    video = preview.timelapse(store, clip) if doc is not None else None
-                except Exception as e:
-                    video, note = None, f" (no timelapse: {e})"
+
+                def make_video() -> dict[str, Any] | None:
+                    nonlocal video, note
+                    try:  # the preview stands without its clip
+                        video = preview.timelapse(store, clip)
+                    except Exception as e:
+                        video, note = None, f" (no timelapse: {e})"
+                    return video
+
+                doc = preview.build(store, max_bytes=PREVIEW_MAX_BYTES, video=make_video)
             if doc is None:
                 return "none (no lidar, camera or odometry)"
-            if video:
-                doc["video"] = video
+            # The transport sends ASCII-escaped JSON, so its length is the UTF-8 byte count.
+            size = len(json.dumps(doc, allow_nan=False))
+            if size > PREVIEW_MAX_BYTES:
+                return f"failed: preview size {size} exceeds {PREVIEW_MAX_BYTES} bytes"
             sent = self.api.put_preview(upload_id, doc)
             if not (video and sent.get("video_url")):
                 return "sent" + note
