@@ -648,7 +648,7 @@ class Traffic:
             1,
         )
         closest = np.linalg.norm(
-            a[:, :, None] + t[..., None] * ab[:, :, None] - near[None, None, :, :2], axis=3
+            a[:, :, None] + t[..., None] * ab[:, :, None] - near[None, None, :, :2], axis=-1
         )
         clearance = (closest.min(1) - near[None, :, 2] - agent.radius).min(1)
         # clear ways by how far they move it; when none is clear, the one that passes furthest from everything
@@ -683,7 +683,7 @@ class Traffic:
         tune = self.tuning
         pace = float(np.linalg.norm(want))
         # a step aside in any direction, always on offer, so someone standing still gets out of the way
-        around = np.radians(np.arange(0.0, 360.0, tune.escape_step))
+        around = np.arange(0.0, 2 * math.pi, np.radians(tune.escape_step))
         escapes = tune.escape_speed * np.stack([np.cos(around), np.sin(around)], 1)
         if pace < tune.still_pace:
             candidates = np.vstack([np.zeros((1, 2)), escapes])
