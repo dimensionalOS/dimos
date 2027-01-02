@@ -16,14 +16,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict
 import json
 import signal
 import threading
 import time
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn, TypeVar
 
 import typer
 
@@ -33,6 +33,7 @@ from dimos.hosted.tags import format_tags
 from dimos.utils.logging_config import setup_logger
 
 if TYPE_CHECKING:
+    from dimos.hosted.client import HostClient
     from dimos.hosted.discovery import Found
     from dimos.hosted.protocol import HostDescriptor
     from dimos.protocol.rpc.zenohrpc import ZenohRPC
@@ -40,6 +41,7 @@ if TYPE_CHECKING:
 host_app = typer.Typer(help="Run and inspect DimOS Hosts", no_args_is_help=True)
 DEFAULT_DISCOVERY_TIMEOUT = 1.0
 logger = setup_logger()
+ServiceResult = TypeVar("ServiceResult")
 
 
 ConnectOption = typer.Option(
@@ -74,6 +76,13 @@ def _descriptor_dict(descriptor: HostDescriptor) -> dict[str, Any]:
 def _fail(message: str) -> NoReturn:
     typer.echo(f"Error: {message}", err=True)
     raise typer.Exit(1)
+
+
+def _run_service(action: Callable[[], ServiceResult]) -> ServiceResult:
+    try:
+        return action()
+    except (RuntimeError, OSError) as exc:
+        _fail(str(exc))
 
 
 @host_app.command("id")
@@ -213,7 +222,7 @@ def doctor(fix: bool = typer.Option(False, "--fix", help="Fix failing checks tha
             line += f"  ({result.error})"
         if result.skip_reason is not None:
             line += f"  ({result.skip_reason})"
-        typer.echo(line)
+        typer.echo(" ".join(line.splitlines()))
     if not all(result.ok or result.warning or result.skip_reason is not None for result in results):
         raise typer.Exit(1)
 
@@ -232,7 +241,7 @@ def start(
     from dimos.hosted import machine
 
     if not foreground:
-        typer.echo(machine.start())
+        typer.echo(_run_service(machine.start))
         return
 
     from dimos.hosted.config import HostConfig
@@ -256,6 +265,13 @@ def start(
         _fail(str(exc))
 
 
+def _sync_descriptor(client: HostClient) -> HostDescriptor:
+    descriptor = client.describe()
+    if descriptor.host_id != client.host_id:
+        raise ValueError(f"Description returned a different Host ID ({descriptor.host_id})")
+    return descriptor
+
+
 @host_app.command()
 def sync(
     timeout: float = typer.Option(
@@ -265,7 +281,7 @@ def sync(
 ) -> None:
     """Check out this machine's commit on every other Host and restart them into it."""
     from dimos.hosted import machine
-    from dimos.hosted.client import describe_all, discover
+    from dimos.hosted.client import HostClient, discover, discover_host_ids
 
     if machine._git("status", "--porcelain", "--untracked-files=no").strip():
         _fail("Commit your changes first: Hosts sync to a commit")
@@ -277,32 +293,57 @@ def sync(
 
     local = machine.local_host()
     pending: dict[str, str] = {}
+    failed = False
     with _host_rpc(connect) as rpc:
         for client in discover(rpc, DEFAULT_DISCOVERY_TIMEOUT, rpc_timeout=30.0):
             if local is not None and client.host_id == local.host_id:
                 continue
-            descriptor = client.describe()
-            name = descriptor.name
-            if descriptor.revision == commit:
-                typer.echo(f"{name}: already on {commit[:10]}")
-                continue
+            name = client.host_id
             try:
+                descriptor = _sync_descriptor(client)
+                name = descriptor.name
+                if descriptor.revision == commit:
+                    typer.echo(f"{name}: already on {commit[:10]}")
+                    continue
                 client.sync(branch, commit)
             except Exception as exc:
-                typer.echo(f"{name}: {exc}")
+                typer.echo(f"{name}: {exc}", err=True)
+                failed = True
                 continue
             typer.echo(f"{name}: syncing to {branch or commit[:10]}")
             pending[client.host_id] = name
         deadline = time.monotonic() + timeout
-        while pending and time.monotonic() < deadline:
-            time.sleep(2.0)
-            for descriptor in describe_all(rpc, DEFAULT_DISCOVERY_TIMEOUT):
-                if descriptor.host_id in pending and descriptor.revision == commit:
-                    typer.echo(f"{pending.pop(descriptor.host_id)}: on {commit[:10]}")
+        interval = min(2.0, timeout / 2)
+        while pending and (remaining := deadline - time.monotonic()) > 0:
+            # Keep the normal polling cadence, then retry promptly in the final interval.
+            delay = min(interval, remaining / 2) if remaining > interval else min(0.2, remaining)
+            time.sleep(delay)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            # A later slow peer must not erase a reply already received before the deadline.
+            for host_id in discover_host_ids(rpc, min(DEFAULT_DISCOVERY_TIMEOUT, remaining)):
+                if host_id not in pending:
+                    continue
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                client = HostClient(rpc, host_id, timeout=min(DEFAULT_DISCOVERY_TIMEOUT, remaining))
+                try:
+                    descriptor = _sync_descriptor(client)
+                except Exception:
+                    # A restarting Host may be visible before its control RPC is ready.
+                    continue
+                if time.monotonic() >= deadline:
+                    break
+                if descriptor.revision == commit:
+                    typer.echo(f"{pending.pop(client.host_id)}: on {commit[:10]}")
     if pending:
         _fail(
             f"Not back on {commit[:10]} after {timeout:g}s: {', '.join(sorted(pending.values()))}"
         )
+    if failed:
+        raise typer.Exit(1)
 
 
 def _write_settings(settings: list[str]) -> None:
@@ -343,9 +384,9 @@ def install(
 
     if config:
         _write_settings(config)
-    path = machine.install()
+    path = _run_service(machine.install)
     typer.echo(f"Installed {path}")
-    typer.echo(machine.start() if start else "Start it with `dimos host start`")
+    typer.echo(_run_service(machine.start) if start else "Start it with `dimos host start`")
     typer.echo("To start at boot without a login: sudo loginctl enable-linger $USER")
 
 
@@ -354,8 +395,8 @@ def uninstall() -> None:
     """Stop, disable and remove the dimos-host systemd user unit."""
     from dimos.hosted import machine
 
-    machine.uninstall()
-    typer.echo(f"Removed {machine.unit_path()}")
+    removed = _run_service(machine.uninstall)
+    typer.echo(f"Removed {removed}" if removed else f"{machine.UNIT_NAME} is not installed")
 
 
 @host_app.command()
@@ -363,7 +404,7 @@ def stop() -> None:
     """Stop the Host started by `dimos host start` or its systemd unit."""
     from dimos.hosted import machine
 
-    typer.echo(machine.stop())
+    typer.echo(_run_service(machine.stop))
 
 
 @host_app.command()
@@ -371,7 +412,7 @@ def restart() -> None:
     """Restart the local Host, e.g. after changing its HOST__* settings."""
     from dimos.hosted import machine
 
-    typer.echo(machine.restart())
+    typer.echo(_run_service(machine.restart))
 
 
 @host_app.command()
@@ -380,7 +421,7 @@ def status() -> None:
     from dimos.hosted import machine
     from dimos.hosted.discovery import merge, probe
 
-    typer.echo(machine.status())
+    typer.echo(_run_service(machine.status))
     local = machine.local_host()
     if local is None:
         return

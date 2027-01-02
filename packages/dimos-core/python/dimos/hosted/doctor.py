@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from contextlib import ExitStack
 from dataclasses import dataclass
 import getpass
 import re
@@ -103,7 +104,7 @@ def _revision() -> str | None:
 
 
 def _unit_installed() -> str | None:
-    return None if machine.installed() and machine.enabled() else "not installed"
+    return None if machine.enabled() else "not installed"
 
 
 def _unit_current() -> str | Skipped | None:
@@ -147,12 +148,19 @@ def _running_revision() -> str | Skipped | None:
 
 def _wait(check: Callable[[], str | Skipped | None], timeout: float = 30.0) -> None:
     deadline = time.monotonic() + timeout
-    while check() is not None and time.monotonic() < deadline:
-        time.sleep(1.0)
+    while time.monotonic() < deadline:
+        result = check()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        if result is None:
+            return
+        time.sleep(min(1.0, remaining))
+    raise TimeoutError(f"Host did not recover within {timeout:g}s")
 
 
-def _install() -> None:
-    machine.install()
+def _install(guard: machine.UnitGuard | None = None) -> None:
+    machine.install(guard=guard)
 
 
 def _start() -> None:
@@ -160,8 +168,8 @@ def _start() -> None:
     _wait(_running)
 
 
-def _restart() -> None:
-    machine.restart()
+def _restart(guard: machine.UnitGuard | None = None) -> None:
+    machine.restart(guard=guard)
     _wait(_running_revision)
 
 
@@ -187,33 +195,84 @@ CHECKS: tuple[Check, ...] = (
 )
 
 
-def _run_check(check: Check) -> str | Skipped | None:
+def _run_check(check: Check) -> str | Skipped | Exception | None:
     try:
         return check.check()
     except Exception as exc:
-        return f"{type(exc).__name__}: {exc}"
+        # Only a diagnosis returned by the check can authorize its repair.
+        return exc
 
 
 def run(checks: Iterable[Check] = CHECKS, fix: bool = False) -> list[Result]:
-    """Run every check; with ``fix``, fix the failing ones that can and check again."""
+    """Run every check; with ``fix``, fix the failing ones that can and check again.
+
+    A fix that raised fails its check whatever the second look finds: a refused restart
+    can leave the unit file current, or the Host gone so the check is skipped.
+    Install at most once. If the unit changes under us, keep checking but never
+    install, start or restart that name again in this run.
+    """
+    with ExitStack() as files:
+        return _run_checks(checks, fix, files)
+
+
+def _run_checks(checks: Iterable[Check], fix: bool, files: ExitStack) -> list[Result]:
     results = []
+    install_attempted = False
+    unit_changed = False
+    guard = None
     for check in checks:
-        error = _run_check(check)
+        service = fix and check.fix in (_install, _start, _restart)
+        try:
+            if service and guard is None and not unit_changed:
+                guard = machine.UnitGuard(files)
+            error = _run_check(check)
+        except (OSError, RuntimeError) as exc:
+            # A failed initial lookup gives us no unit to authorize later repairs.
+            unit_changed = True
+            error = exc
         note = None
-        if isinstance(error, str) and fix:
-            if check.fix is None:
-                note = "no automatic fix"
-            else:
-                try:
-                    check.fix()
-                    note = "fixed"
-                except Exception as exc:
-                    note = f"fix failed: {type(exc).__name__}: {exc}"
-                error = _run_check(check)
+        fix_failed = False
+        repair = check.fix if fix and isinstance(error, str) else None
+        if unit_changed and service and repair is not None:
+            note = "unit verification failed"
+        elif repair is _install and install_attempted:
+            note = "install already attempted"
+        elif repair is not None:
+            try:
+                if service and guard is not None:
+                    guard.verify()
+                if repair is _install:
+                    install_attempted = True
+                    _install(guard)
+                elif repair is _restart:
+                    _restart(guard)
+                else:
+                    repair()
+            except Exception as exc:
+                note = f"fix failed: {type(exc).__name__}: {exc}"
+                fix_failed = True
+                if isinstance(exc, machine.UnitChangedError):
+                    unit_changed = True
+            error = _run_check(check)
+            if not fix_failed:
+                note = "fixed" if error is None else "fix attempted"
+            if isinstance(error, Skipped):
+                # A skipped recheck cannot confirm a fix. Keep its reason as the error.
+                error = error.reason
+        elif fix and isinstance(error, (str, Exception)):
+            note = "no automatic fix"
+        if isinstance(error, Exception):
+            if isinstance(error, machine.UnitChangedError):
+                unit_changed = True
+            error = f"{type(error).__name__}: {error}"
+        # A successful rollback can leave the original, stale checkout installed.
+        # A missing unit is different: a guarded detached restart is still valid.
+        if check.check is _unit_current and isinstance(error, str):
+            unit_changed = True
         results.append(
             Result(
                 description=check.description,
-                ok=error is None,
+                ok=error is None and not fix_failed,
                 error=error if isinstance(error, str) else None,
                 fix_note=note,
                 warning=check.warning,
