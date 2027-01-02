@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -57,6 +57,7 @@ def load_pxr() -> Pxr:
                     Tf,
                     Usd,
                     UsdGeom,
+                    UsdLux,
                     UsdPhysics,
                     UsdShade,
                     UsdSkel,
@@ -72,6 +73,7 @@ def load_pxr() -> Pxr:
                 Tf=Tf,
                 Usd=Usd,
                 UsdGeom=UsdGeom,
+                UsdLux=UsdLux,
                 UsdPhysics=UsdPhysics,
                 UsdShade=UsdShade,
                 UsdSkel=UsdSkel,
@@ -96,6 +98,7 @@ class Pxr:
     Tf: ModuleType
     Usd: ModuleType
     UsdGeom: ModuleType
+    UsdLux: ModuleType
     UsdPhysics: ModuleType
     UsdShade: ModuleType
     UsdSkel: ModuleType

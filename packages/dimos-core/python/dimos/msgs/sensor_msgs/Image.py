@@ -1,4 +1,4 @@
-# Copyright 2025-2026 Dimensional Inc.
+# Copyright 2025-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -553,9 +553,7 @@ class Image(Timestamped):
             frame_id=msg.header.frame_id if hasattr(msg, "header") else "",
             ts=(
                 msg.header.stamp.sec + msg.header.stamp.nsec / 1e9
-                if hasattr(msg, "header")
-                and hasattr(msg.header, "stamp")
-                and msg.header.stamp.sec > 0
+                if hasattr(msg, "header") and hasattr(msg.header, "stamp")
                 else time.time()
             ),
         )
@@ -642,9 +640,7 @@ class Image(Timestamped):
             frame_id=msg.header.frame_id if hasattr(msg, "header") else "",
             ts=(
                 msg.header.stamp.sec + msg.header.stamp.nsec / 1e9
-                if hasattr(msg, "header")
-                and hasattr(msg.header, "stamp")
-                and msg.header.stamp.sec > 0
+                if hasattr(msg, "header") and hasattr(msg.header, "stamp")
                 else time.time()
             ),
         )
