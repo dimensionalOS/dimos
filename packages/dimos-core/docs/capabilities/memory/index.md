@@ -1,6 +1,8 @@
-# Spatial Memory
+# Find where a robot saw an object in a recording
 
-Use `dimos.memory` to search recorded camera frames by text and plot the matches on a map. Each point marks where the camera was, not where the object is now.
+<a id="spatial-memory"></a>
+
+Describe the object to search recorded images with `dimos.memory`. The map shows the poses attached to the frames. The object may have moved since then.
 
 This example searches an existing recording. In the [Go2 blueprints](/packages/dimos-unitree/docs/platforms/quadruped/go2/index.md#available-blueprints), `unitree-go2-memory` adds a recorder that is disabled during replay.
 
@@ -44,7 +46,8 @@ Stream("odom"): 5465 items, 2025-12-26 11:09:08 to 2025-12-26 11:14:00 (292.5s, 
 
 ## Search recorded images by text
 
-The sample includes CLIP image embeddings. [Stream.search](/packages/dimos-core/python/dimos/memory/stream.py) ranks frames by similarity to the query, not by time.
+The sample already has [CLIP image embeddings](#create-image-embeddings).
+Replace `"shop"` with your description. Here [Stream.search](/packages/dimos-core/python/dimos/memory/stream.py) ranks five candidate frames by similarity.
 
 ```python title="Python" session=mem output=none
 from dimos.models.embedding.clip import CLIPModel
@@ -55,9 +58,24 @@ for match in store.streams.color_image_embedded.search(search_vector, k=5):
     print(match.ts, match.pose, match.similarity)
 ```
 
-Check `match.data` to verify each image and `match.ts` for the time. Without [recorded poses](/packages/dimos-core/docs/usage/recording.md#spatial-queries), `match.pose` is `None`.
+Inspect `match.data` to confirm the object is visible. To save each image by
+timestamp, run the example in an empty directory and add `match.data.save(f"{match.ts}.png")` inside the loop.
+
+With `k=5`, you get the five most similar embedded frames. Among the candidates
+you confirm, the first printed is the most similar and the one with the largest
+`match.ts` (Unix time in seconds) is the most recent. A later sighting may fall
+outside those five. This recording has 267 embeddings for 4,164 camera
+frames. For a complete timeline of recorded sightings, review the full
+`color_image` stream in timestamp order.
+
+Check the [pose source](/packages/dimos-core/docs/usage/recording.md#spatial-queries)
+before treating `match.pose` as the camera pose. It may come from the robot's
+base odometry, or be `None` if the frame has no attached pose.
 
 ## Plot the camera stream
+
+Before plotting, create an `assets/` folder in the directory where you run
+Python if it doesn't already exist. `Space.to_svg` writes the files there.
 
 ```python title="Python" session=mem output=none
 global_map = pickle.loads(get_data("68adb344ae040c3f94d61dd058beb39c/unitree_go2_bigoffice_map.pickle").read_bytes())

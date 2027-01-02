@@ -30,7 +30,7 @@ Out: box "(image, pointcloud)" rad 5px fit wid 170% ht 170%
 
 Below we set up replay of real camera and lidar data from the Unitree Go2 robot. You can check it if you're interested.
 
-<details>
+<details markdown="1">
 <summary>Stream Setup</summary>
 
 You can read more about [sensor storage here](/packages/dimos-core/docs/usage/data_streams/storage_replay.md) and [data storage here](/docs/development/large_file_management.md).
@@ -181,6 +181,11 @@ Video: 58 frames, Lidar: 30 scans
 Aligned pairs: 24 out of 58 video frames
 ```
 
+The input lists contain 58 frames and 30 scans across both unfiltered replays.
+`aligned_pairs` contains only the 24 pairs from the second replay. Comparing
+24 with 58 doesn't show that any frames were dropped.
+For a per-run count, reset both lists before each replay.
+
 ```python skip session=align output=assets/alignment_timeline2.png
 plot_alignment_timeline(video_frames, lidar_scans, aligned_pairs, '{output}')
 ```
@@ -230,18 +235,26 @@ plot_alignment_timeline(video_frames, lidar_scans, aligned_pairs, '{output}')
 
 ![output](assets/alignment_timeline3.png)
 
-We are very picky but data is high quality. Best frame, with closest lidar match in this window.
+This replay starts with fresh lists and counts video frames **after**
+`sharpness_barrier`. In the run shown, six frames reached `align_timestamped`
+and three matched a scan. The filter uses wall-clock time, so counts can vary
+between runs. Subtract the `Aligned pairs` count from the `Video` count in
+your own run to see how many frames passed the filter but had no match.
 
 ## How It Works
 
 The primary stream (first argument) drives emissions. When a primary message arrives:
 
-1. **Immediate match**: If matching secondaries already exist in buffers, emit immediately
-2. **Deferred match**: If secondaries are missing, buffer the primary and wait
+1. **Immediate match**: Use the closest buffered message within tolerance from each secondary stream.
+2. **Deferred match**: Buffer the primary. For each missing match, take the first message that arrives within tolerance.
 
-When secondary messages arrive:
-1. Add to buffer for future primary matches
-2. Check buffered primaries - if this completes a match, emit
+The aligner emits only complete tuples. A buffered scan can match several frames.
+
+For a missing pair, compare the frame and scan timestamps. Once a scan passes
+`frame.ts + match_tolerance`, the aligner drops the waiting frame, even if a
+closer scan arrives later. A larger `buffer_size` helps when a match has aged
+out of the buffer. Each buffer prunes by the timestamps of messages added to it.
+When the primary stream ends, pending frames produce no pairs.
 
 <details>
 <summary>diagram source</summary>

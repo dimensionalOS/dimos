@@ -33,6 +33,11 @@ collection records measured state and attempted joint commands. Single-arm
 OpenYAM rollout uses an existing single-camera, absolute-joint-target contract;
 dual-arm collection does not imply dual-arm rollout support.
 
+For either single-arm example, look up `["action"]["action"]` in the
+recording's `schema.json`. Check `source_kind` for `snapshot` in hand teaching
+or `joint_position_updates` in Quest. The `names` list gives the joint order
+in the action vector.
+
 The automated profile-to-dataset check uses Python-generated recordings and
 real LeRobot conversion. It does not validate native Rust recording, hardware,
 training, and deployment as an end-to-end workflow.

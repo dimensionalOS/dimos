@@ -9,6 +9,8 @@ dimos --record --simulation run unitree-go2
 dimos --record --robot-ip 192.168.123.161 run unitree-go2
 ```
 
+To record your own samples without a blueprint, [write and replay a SQLite stream in Python](/packages/dimos-core/docs/usage/data_streams/storage_replay.md#record-and-replay-a-sqlite-stream-in-python).
+
 Bare `--record` means `--record sqlite`. SQLite writes `<run-id>/memory.db`
 and MCAP writes `<run-id>/memory.mcap` under the recording root, the first of:
 
