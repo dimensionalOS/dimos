@@ -41,10 +41,7 @@ dependencies = [
 [project.optional-dependencies]
 pgo = [
     # The pose graph of the loop closure (go2/loop_closure/pgo.py).
-    # Jeff's https://github.com/jeff-hykin/gtsam-extended
-    # TODO(PY311): drop the marker. gtsam-extended has no cp310 wheels beyond
-    # macOS arm64 (cp310 Linux x86_64 is missing in every release).
-    "gtsam-extended>=4.3a1.post1; python_full_version >= '3.11' or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+    "gtsam>=4.3a1",
 ]
 bench = [
     # dimos nav-bench (bench/). It also needs dimos-simulation.
@@ -85,6 +82,5 @@ DEP003 = ["pytest", "pytest_mock", "rerun", "dimos_mls_planner"]
 [tool.deptry.package_module_name_map]
 # Keys match dependency spelling, including case, in this deptry release.
 # Explicit mappings also work when an optional dependency is not installed.
-gtsam-extended = "gtsam"
 open3d-unofficial-arm = "open3d"
 opencv-contrib-python = "cv2"

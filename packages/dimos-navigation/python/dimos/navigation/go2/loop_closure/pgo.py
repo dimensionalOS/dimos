@@ -328,7 +328,7 @@ def _pose_to_pose3(pose: Pose) -> gtsam.Pose3:
     t, r = pose.position, pose.orientation
     return gtsam.Pose3(
         gtsam.Rot3.Quaternion(r.w, r.x, r.y, r.z),
-        gtsam.Point3(t.x, t.y, t.z),
+        t.to_numpy(),
     )
 
 
@@ -384,9 +384,7 @@ class PGOState:
             raise ModuleNotFoundError(
                 "The pose graph needs gtsam, the extra `pgo` of dimos-navigation: "
                 "pip install 'dimos-navigation[pgo]', or "
-                "uv sync --package dimos-navigation --extra pgo --inexact in a checkout. "
-                "gtsam-extended has no wheel for Python 3.10 on Linux, so use Python 3.11 "
-                "or newer there.",
+                "uv sync --package dimos-navigation --extra pgo --inexact in a checkout.",
                 name=error.name,
             ) from error
 

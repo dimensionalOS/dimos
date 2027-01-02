@@ -63,6 +63,18 @@ curl -fsSL https://raw.githubusercontent.com/dimensionalOS/dimos/main/scripts/in
 | `base` | Standard stack (agents + web + perception + visualization) | langchain, fastapi, rerun-sdk | Varies |
 | `dds` | DDS transport (CycloneDDS) | cyclonedds | No |
 
+### Upgrading GTSAM in a checkout
+
+Go2 replay uses the `pgo` extra of `dimos-navigation`. The old `gtsam-extended` fork and upstream `gtsam` install files under the same `gtsam/` directory. If you used the fork, remove it **before** installing upstream GTSAM. Run these commands from the checkout root with its `.venv` active.
+
+```sh skip
+uv pip uninstall gtsam-extended &&
+  uv sync --package dimos-navigation --extra pgo --inexact --reinstall-package gtsam &&
+  python -c 'from gtsam import Pose3; print(Pose3().translation())'
+```
+
+The reinstall also restores shared files if you already removed the fork after upgrading.
+
 ### YOLO is opt-in
 
 The detection modules use [D-FINE](https://huggingface.co/ustc-community/dfine-small-coco) by default. Its code and its weights have an Apache-2.0 licence.

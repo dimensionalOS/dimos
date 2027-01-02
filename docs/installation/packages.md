@@ -124,8 +124,6 @@ What each package requires is in
 | An arm, such as `coordinator-xarm7` | `pip install dimos-arms` |
 | `drone-basic` | `pip install dimos-drone` |
 
-- `unitree-go2` needs Python 3.11 or newer on Linux. Its mapper imports gtsam, which has no
-  wheel for Python 3.10 there.
 - `dimos-unitree` compiles `pyaudio` on Linux, which needs the headers of PortAudio:
   `sudo apt-get install portaudio19-dev`.
 - An extra with ONNX Runtime, such as `onnx`, installs the CPU build. For an NVIDIA GPU

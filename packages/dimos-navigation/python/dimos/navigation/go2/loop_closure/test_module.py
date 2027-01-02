@@ -43,7 +43,6 @@ from dimos.navigation.go2.loop_closure.relocalizer import PremapMatcher
 
 @pytest.fixture
 def mapper(tmp_path: Path) -> Iterator[PGOVoxelMapper]:
-    pytest.importorskip("gtsam")  # no Python 3.10 wheel on Linux
     premap = Premap(
         stamps=np.array([0.0]),
         poses=np.eye(4)[None],
@@ -167,7 +166,6 @@ def _stamp_99(cloud: PointCloud2) -> PointCloud2:
 def test_the_given_operator_repairs_the_lidar_timestamps(
     repair: Callable[[], LidarOperator] | None, expected: float, mocker: MockerFixture
 ) -> None:
-    pytest.importorskip("gtsam")  # no Python 3.10 wheel on Linux
     # Module.start initializes transports, the streams have none here, and
     # backpressure would hand the frame to a thread.
     mocker.patch.object(Module, "start")

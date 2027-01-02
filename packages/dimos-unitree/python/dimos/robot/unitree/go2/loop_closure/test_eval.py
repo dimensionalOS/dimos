@@ -15,14 +15,10 @@
 from pathlib import Path
 
 import numpy as np
-import pytest
 
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.robot.unitree.go2.loop_closure.eval import _eval_recording
-
-# TODO(PY311): drop; gtsam-extended has no wheel for Python 3.10 on Linux.
-pytest.importorskip("gtsam")
 
 
 def test_eval_lidar_only_recording_has_zero_marker_spread(tmp_path: Path) -> None:

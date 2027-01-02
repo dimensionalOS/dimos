@@ -36,8 +36,7 @@ in that pane; until then the wrist cameras log and retry.
   ```
 
   The `scene` extra of the application does not work on the robot's arm64 board:
-  `usd-core` has no wheel for Python 3.10 there. `gtsam-extended` has none either (its
-  arm64 Linux wheels start at cp311), and the sync leaves it out by itself.
+  `usd-core` has no wheel for Python 3.10 there.
 - The planning model fetches the vendor URDF from the pinned upstream repo.
 
 ## Blueprints
