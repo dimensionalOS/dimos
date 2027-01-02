@@ -18,10 +18,12 @@ from __future__ import annotations
 
 import typer
 
+from dimos.memory.cli.ask import main as _ask_main
 from dimos.memory.cli.summary import main as _summary_main
 
 mem_app = typer.Typer(help="memory store commands", no_args_is_help=True)
 mem_app.command("summary")(_summary_main)
+mem_app.command("ask")(_ask_main)
 
 
 @mem_app.command()

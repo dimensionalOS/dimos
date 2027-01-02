@@ -39,6 +39,7 @@ optional_imports: dict[str, str] = {
     "dimos.mapping.experimental.mesh": "dimos-mapping",
     "dimos.mapping.occupancy.inflation": "dimos-contracts",
     "dimos.mapping.pointclouds.occupancy": "dimos-mapping",
+    "dimos.memory.camera_index": "dimos-models",
     "dimos.memory.semantic_search": "dimos-models",
     "dimos.models.embedding.base": "dimos-models",
     "dimos.robot.unitree.go2.dds.codec": "dimos-unitree",
