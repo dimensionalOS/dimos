@@ -58,8 +58,8 @@ def stage_usdcam_scene(
     bake: bool = False,
     bake_lamps_per_texel: int | None = None,
     bake_texels_per_meter: float | None = None,
-) -> tuple[Path, tuple[str, ...], list[CameraMount]]:
-    """The USD file usdcam draws for ``cameras`` in ``scene``, each moving body's name (in the order the native camera reads their poses) and each camera's mount. ``environment``: a USD drawn in place of what the scene's root prim references (e.g. its textured original). ``bake``: still geometry's lamp and sky light baked once (cached), usdcam's dimos:look:bake, with its lamps a texel keeps and its light texels a metre (None: usdcam's)."""
+) -> tuple[Path, tuple[str, ...], tuple[str, ...], list[CameraMount]]:
+    """The USD file usdcam draws for ``cameras`` in ``scene``, each moving body's name (in the order the native camera reads their poses), each one's prim path in that file (a namespaced body's differs from its name) and each camera's mount. ``environment``: a USD drawn in place of what the scene's root prim references (e.g. its textured original). ``bake``: still geometry's lamp and sky light baked once (cached), usdcam's dimos:look:bake, with its lamps a texel keeps and its light texels a metre (None: usdcam's)."""
     pxr = load_pxr()
     # Absolute, so the rewritten asset paths still resolve from the layer written elsewhere below.
     root = str(scene.asset_root.absolute()) if scene.asset_root else ""
@@ -71,7 +71,8 @@ def stage_usdcam_scene(
     body_paths = [
         prim.GetPath() for prim in stage.Traverse() if prim.HasAPI(pxr.UsdPhysics.RigidBodyAPI)
     ]
-    bodies = tuple(names.get(str(path)[1:], str(path)[1:]) for path in body_paths)
+    prims = tuple(str(path)[1:] for path in body_paths)
+    bodies = tuple(names.get(prim, prim) for prim in prims)
     index = {str(path): body for body, path in enumerate(body_paths)}
     _hide_colliders(pxr, stage, body_paths)
     transforms = pxr.UsdGeom.XformCache()
@@ -104,7 +105,7 @@ def stage_usdcam_scene(
         with os.fdopen(handle, "w") as file:
             file.write(text)
         os.replace(partial, usd)
-    return usd, bodies, mounts
+    return usd, bodies, prims, mounts
 
 
 def _mount(

@@ -35,8 +35,10 @@ const NS_PER_SECOND: i64 = 1_000_000_000;
 struct Config {
     /// The scene's one materialized USD file: change it to point this camera at a different composed scene.
     usd: String,
-    /// Every moving body's USD prim path, in the order usdcam poses them (WorldState's own per-entity paths).
+    /// Every moving body's WorldState path, in the order usdcam poses them.
     bodies: Vec<String>,
+    /// Each of `bodies`' prim path in `usd` (without the leading '/'), in the same order: a namespaced body (traffic under its spawn point) sits elsewhere in the USD than its WorldState path says.
+    body_prims: Vec<String>,
     /// Indices into `bodies` usdcam never draws: this camera's own housing.
     hidden: Vec<i64>,
     /// The optical tf frame this camera's images and CameraInfo are stamped with.
@@ -213,6 +215,7 @@ fn clone_config(config: &Config) -> Config {
     Config {
         usd: config.usd.clone(),
         bodies: config.bodies.clone(),
+        body_prims: config.body_prims.clone(),
         hidden: config.hidden.clone(),
         frame_id: config.frame_id.clone(),
         width: config.width,
@@ -249,7 +252,7 @@ fn render_worker(
 ) -> Result<(), String> {
     let setup = CameraSetup {
         usd: config.usd.clone(),
-        bodies: config.bodies.clone(),
+        body_prims: config.body_prims.clone(),
         hidden: config.hidden.iter().map(|&i| i as usize).collect(),
         cache_max_gb: config.cache_max_gb,
     };
