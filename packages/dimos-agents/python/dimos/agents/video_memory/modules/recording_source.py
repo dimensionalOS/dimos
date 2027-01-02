@@ -25,6 +25,7 @@ from reactivex.disposable import Disposable
 
 from dimos.agents.video_memory.config import DEFAULT_LIBRARY_CONFIG, VideoMemoryLibraryConfig
 from dimos.agents.video_memory.frames import (
+    JPEG_SUFFIXES,
     RECORDING_STAMP_ORIGIN_S,
     iter_frame_dir,
     iter_video_frames,
@@ -72,8 +73,13 @@ class VideoRecordingSource(Module):
 
     def _require_recording(self) -> None:
         if self.config.frames_dir:
-            if not Path(self.config.frames_dir).is_dir():
+            root = Path(self.config.frames_dir)
+            if not root.is_dir():
                 raise FileNotFoundError(self.config.frames_dir)
+            if not any(
+                path.is_file() and path.suffix.lower() in JPEG_SUFFIXES for path in root.iterdir()
+            ):
+                raise ValueError(f"no JPEG frames in {self.config.frames_dir}")
             return
         if self.config.video_path:
             if not Path(self.config.video_path).is_file():

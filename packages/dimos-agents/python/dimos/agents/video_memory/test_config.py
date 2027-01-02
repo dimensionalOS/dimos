@@ -107,3 +107,8 @@ def test_load_library_config_reads_nested_extract_and_caption(tmp_path: Path) ->
 def test_zero_rrf_offset_is_rejected() -> None:
     with pytest.raises(ValueError, match="rrf_offset must be positive"):
         VideoMemoryLibraryConfig(rrf_offset=0)
+
+
+def test_fts_tokenize_rejects_sql_punctuation() -> None:
+    with pytest.raises(ValueError, match="fts_tokenize"):
+        VideoMemoryLibraryConfig(fts_tokenize="porter'; drop table docs;--")

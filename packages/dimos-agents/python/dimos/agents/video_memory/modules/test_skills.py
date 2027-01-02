@@ -91,3 +91,27 @@ def test_retrieve_and_look_returns_frames_for_the_question(
     assert result.images
     assert result.metadata["frames"][0]["frame_id"] == 0
     assert any(item.get("type") == "image" for item in encoded)
+
+
+def test_retrieve_and_look_returns_no_frames_when_lookup_is_empty(tmp_path: Path) -> None:
+    builder = VideoMemoryBuilder(
+        persist=True,
+        memory_dir=str(tmp_path),
+        fps=2.0,
+        long_side=16,
+        keyframe_group=2,
+        keyframes_per_segment=2,
+        embed_backend="hash",
+    )
+    module = VideoMemorySkillContainer()
+    try:
+        rgb = np.zeros((8, 8, 3), dtype=np.uint8)
+        builder.ingest_image(Image.from_numpy(rgb, format=ImageFormat.RGB, ts=0.0))
+        module._memory = _Memory(builder)
+        result = module.retrieve_and_look("what is on the table")
+        assert result.images == []
+        assert result.metadata["frames"] == []
+        assert result.message == "No frames matched the question"
+    finally:
+        module.stop()
+        builder.stop()

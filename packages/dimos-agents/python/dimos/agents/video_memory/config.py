@@ -19,7 +19,10 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, fields, replace
 import json
 from pathlib import Path
+import re
 from typing import Any, Literal
+
+_FTS_TOKENIZE = re.compile(r"^[A-Za-z0-9_]+(?: [A-Za-z0-9_]+)*$")
 
 
 @dataclass(frozen=True)
@@ -76,6 +79,8 @@ class VideoMemoryLibraryConfig:
             raise ValueError("text_max_length must be positive")
         if self.image_query_max_length <= 0:
             raise ValueError("image_query_max_length must be positive")
+        if not _FTS_TOKENIZE.fullmatch(self.fts_tokenize):
+            raise ValueError("fts_tokenize must be a space-separated tokenizer name")
 
     @property
     def frame_interval_s(self) -> float:

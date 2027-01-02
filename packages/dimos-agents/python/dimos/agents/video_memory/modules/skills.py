@@ -90,6 +90,11 @@ class VideoMemorySkillContainer(Module):
             for row in payload.get("frames") or []
             if row.get("frame_id") is not None
         ]
+        if not frame_ids:
+            return LookFramesResult(
+                message="No frames matched the question",
+                metadata={"frames": [], "segments": payload.get("segments") or []},
+            )
         looked = json.loads(self._memory.look_memory_frames(frame_ids=frame_ids, k=len(frame_ids)))
         result = self._look_result(looked)
         result.metadata["segments"] = payload.get("segments") or []

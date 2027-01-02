@@ -222,3 +222,60 @@ def test_restore_rebuilds_vectors_when_the_hash_width_changes(tmp_path: Path) ->
     payload = restored.retrieve("red mug")
     assert payload["fused"]
     assert payload["backend"] == "hash"
+
+
+def test_look_frames_with_an_empty_id_list_returns_no_frames(tmp_path: Path) -> None:
+    config = VideoMemoryLibraryConfig(
+        fps=2.0,
+        long_side=16,
+        keyframe_group=1,
+        keyframes_per_segment=1,
+        embed_backend="hash",
+    )
+    library = VideoMemoryLibrary(config, tmp_path, persist=True, captioner=_caption)
+    library.ingest_image(_image(0.0, 20))
+    library.finish()
+    assert library.look_frames(frame_ids=[], k=2) == []
+    assert library.look_frames(k=1)[0]["frame_id"] == 0
+
+
+def test_retrieve_before_the_first_segment_returns_no_frames(tmp_path: Path) -> None:
+    config = VideoMemoryLibraryConfig(
+        fps=2.0,
+        long_side=16,
+        keyframe_group=2,
+        keyframes_per_segment=2,
+        embed_backend="hash",
+    )
+    library = VideoMemoryLibrary(config, tmp_path, persist=True, captioner=_caption)
+    library.ingest_image(_image(0.0, 20))
+    library.ingest_image(_image(0.5, 30))
+    payload = retrieve_for_question(library, "red mug")
+    assert payload["segments"] == []
+    assert payload["frames"] == []
+    assert payload["images"] == []
+
+
+def test_restore_indexes_frames_that_were_never_finished(tmp_path: Path) -> None:
+    config = VideoMemoryLibraryConfig(
+        fps=2.0,
+        long_side=16,
+        keyframe_group=2,
+        keyframes_per_segment=2,
+        embed_backend="hash",
+    )
+    library = VideoMemoryLibrary(config, tmp_path, persist=True, captioner=_caption)
+    for index in range(3):
+        library.ingest_image(_image(config.seconds(index), 20 + index))
+    assert library.snapshot()["complete"] is False
+    assert library.snapshot()["segments"] == []
+
+    restored = VideoMemoryLibrary(config, tmp_path, persist=True, captioner=_caption)
+    assert restored.restore() is True
+    assert restored.snapshot()["complete"] is False
+    restored.finish()
+    snapshot = restored.snapshot()
+    assert snapshot["complete"] is True
+    assert snapshot["segments"]
+    assert snapshot["segments"][0]["frames"] == [0, 1, 2]
+    assert restored.search("red mug")

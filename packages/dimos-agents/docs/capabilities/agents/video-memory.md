@@ -47,7 +47,9 @@ Host memory on a reachable M20:
 dimos run m20-video-memory-agent --robot-ip <robot-ip>
 ```
 
-`VideoRecordingSource.start()` fails if neither path is set, or if the path is missing. The source waits until `VideoMemoryBuilder` is subscribed, then publishes the sampled frames and signals the end of the recording so the last segment is indexed.
+`VideoRecordingSource.start()` fails if neither path is set, if the path is missing, or if a frame directory contains no JPEG files. A JPEG directory is read in filename order, and each file is stamped one sampling interval after the previous file. The source waits until `VideoMemoryBuilder` is subscribed, then publishes the frames and signals the end of the recording so the last segment is indexed.
+
+If a run stops before `finish()`, the next start restores the stored frames and indexes any frames that were not yet in a segment.
 
 Ask through the running agent:
 

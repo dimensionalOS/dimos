@@ -26,7 +26,7 @@ from dimos.agents.video_memory.config import VideoMemoryLibraryConfig
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 
 _SAMPLE_SLACK_S = 1e-3
-_JPEG_SUFFIXES = {".jpg", ".jpeg"}
+JPEG_SUFFIXES = {".jpg", ".jpeg"}
 # Image LCM decode replaces stamps below one second with wall time.
 RECORDING_STAMP_ORIGIN_S = 1.0
 
@@ -74,7 +74,7 @@ def iter_frame_dir(
 ) -> Iterator[tuple[float, Image]]:
     root = Path(directory)
     files = sorted(
-        path for path in root.iterdir() if path.is_file() and path.suffix.lower() in _JPEG_SUFFIXES
+        path for path in root.iterdir() if path.is_file() and path.suffix.lower() in JPEG_SUFFIXES
     )
     for index, path in enumerate(files):
         image = Image.from_file(path, format=ImageFormat.RGB)

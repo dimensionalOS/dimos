@@ -197,22 +197,19 @@ class VideoMemoryLibrary:
                 }
                 for row in segments
             ]
-            self._open_ids = []
-            self._open_scores = []
-            self._group_ids = []
-            self._group_scores = []
-            self._segment_start_id = None
             self._t0 = None
             self._time_offset = (
                 float(self._frames[-1]["t"]) + self.config.frame_interval_s if self._frames else 0.0
             )
-            self._complete = True
-            self._finished = True
+            self._reopen_unindexed_frames_locked()
             note_path = self.memory_dir / NOTE_NAME
+            indexed = self._segment_start_id is None and bool(self._frames)
             if note_path.is_file():
                 note = json.loads(note_path.read_text(encoding="utf-8"))
-                self._complete = bool(note.get("complete"))
-                self._finished = self._complete
+                self._complete = bool(note.get("complete")) and indexed
+            else:
+                self._complete = indexed or not self._frames
+            self._finished = self._complete
             loaded = load_vectors(self.memory_dir, self.config.vector_file)
             if loaded is None or not self._vectors_match_locked(loaded):
                 self._vectors_stale = True
@@ -274,7 +271,7 @@ class VideoMemoryLibrary:
     ) -> list[dict[str, Any]]:
         limit = self.config.look_frames_max if k is None else min(k, self.config.look_budget)
         with self._lock:
-            if frame_ids:
+            if frame_ids is not None:
                 chosen = [int(frame_id) for frame_id in frame_ids[:limit]]
             else:
                 chosen = [int(frame["frame_id"]) for frame in self._frames if frame["keyframe"]][
@@ -321,6 +318,35 @@ class VideoMemoryLibrary:
     def resident_jpeg_bytes(self) -> int:
         with self._lock:
             return sum(len(payload) for payload in self._jpegs.values())
+
+    def _reopen_unindexed_frames_locked(self) -> None:
+        covered: set[int] = set()
+        for segment in self._segments:
+            covered.update(int(frame_id) for frame_id in segment.get("frames") or [])
+        pending = [frame for frame in self._frames if int(frame["frame_id"]) not in covered]
+        self._open_ids = []
+        self._open_scores = []
+        self._group_ids = []
+        self._group_scores = []
+        self._segment_start_id = None
+        if not pending:
+            return
+        self._segment_start_id = int(pending[0]["frame_id"])
+        last_keyframe: int | None = None
+        for frame in pending:
+            if frame["keyframe"]:
+                frame_id = int(frame["frame_id"])
+                self._open_ids.append(frame_id)
+                self._open_scores.append(float(frame["sharpness"]))
+                last_keyframe = frame_id
+        for frame in pending:
+            frame_id = int(frame["frame_id"])
+            if last_keyframe is not None and frame_id <= last_keyframe:
+                continue
+            if frame["keyframe"]:
+                continue
+            self._group_ids.append(frame_id)
+            self._group_scores.append(float(frame["sharpness"]))
 
     def _close_keyframe_group_locked(self) -> None:
         chosen = self._group_ids[pick_keyframe_index(self._group_scores)]

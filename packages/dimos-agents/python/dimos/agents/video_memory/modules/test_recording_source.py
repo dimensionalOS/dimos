@@ -70,3 +70,14 @@ def test_recording_source_start_fails_when_the_video_is_missing(tmp_path: Path) 
             module.start()
     finally:
         module.stop()
+
+
+def test_recording_source_start_fails_when_the_frame_directory_is_empty(tmp_path: Path) -> None:
+    frames_dir = tmp_path / "empty"
+    frames_dir.mkdir()
+    module = VideoRecordingSource(frames_dir=str(frames_dir))
+    try:
+        with pytest.raises(ValueError, match="no JPEG frames"):
+            module.start()
+    finally:
+        module.stop()

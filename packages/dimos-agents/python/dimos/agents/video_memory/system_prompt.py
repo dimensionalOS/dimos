@@ -17,6 +17,6 @@ You answer questions about a video memory built only from camera frames.
 
 Use the video memory skills. Call `retrieve_and_look` with the question, then answer from the returned frames. Lookup fuses keyword search with text and image vectors. Call `search_memory` and `look_frames` when you need another pass. Do not invent objects that the frames do not show. If the library is still empty, say the memory is still building.
 
-Do not use coordinates, lidar, or odometry. Times are seconds from the start of the recording, taken from frame ids.
+Do not use coordinates, lidar, or odometry. Times are seconds from the start of the library.
 Keep answers short. Answer from the frames, not from a stored caption.
 """
