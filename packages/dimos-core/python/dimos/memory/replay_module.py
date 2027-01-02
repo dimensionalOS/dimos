@@ -23,6 +23,7 @@ class still ends up with the same ports.
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable, Mapping
 from functools import partial
 import heapq
 from math import inf
@@ -42,6 +43,7 @@ from dimos.core.stream import Out
 from dimos.memory.cli.dataset import open_dataset, open_store, resolve_dataset, stream_payload_types
 from dimos.memory.store.base import Store
 from dimos.memory.tap import check_topics, matching
+from dimos.memory.type.observation import Observation
 from dimos.memory.utils.time_window import RecordingWindow
 from dimos.utils.generic import classproperty
 from dimos.utils.logging_config import setup_logger
@@ -121,6 +123,9 @@ class ReplayModule(Module):
     stream_types: dict[str, type] = {}  # set by replay_module()
     topics: str = "*"  # set by replay_module(); carried to workers via the blueprint kwargs
     _store: Store | None = None
+    _require_sensor_data = False
+    # (port, recorded type) -> conversion to the port's message type.
+    _conversions: Mapping[tuple[str, type], Callable[[Any], Any]] = {}
     _static: list[tuple[Out[Any], Any]] = []
 
     @classproperty
@@ -179,6 +184,13 @@ class ReplayModule(Module):
         missing = sorted(n for n, source in sources.items() if source not in available)
         if missing:
             logger.warning("Recording has no stream for these ports", path=str(path), ports=missing)
+        if self._require_sensor_data and sources:
+            try:
+                self._check_sensor_data(store, path, sources, available)
+            except Exception:
+                store.stop()
+                self._store = None
+                raise
         rows: dict[str, Stream[Any]] = {
             n: window.apply(store.stream(source)).order_by("ts")
             for n, source in sources.items()
@@ -190,6 +202,9 @@ class ReplayModule(Module):
         # 1 Hz instead of replayed, and does not start the timeline: otherwise the
         # replay would spend that lead time emitting nothing.
         static = {n for n, (first, last) in bounds.items() if first == last and rows[n].count() > 1}
+        for (name, recorded), convert in self._conversions.items():
+            if name in rows and rows[name].data_type is recorded:
+                rows[name] = _convert_rows(rows[name], convert)
         self._static = [(self.outputs[n], rows[n].first().data) for n in static]
         self._rows = {n: r for n, r in rows.items() if n not in static}
         timed = [bounds[n] for n in self._rows if n in bounds]
@@ -207,6 +222,35 @@ class ReplayModule(Module):
         self._reader = Thread(target=self._read, name="replay-reader", daemon=True)
         self._reader.start()
         self._buffer.wait_full(self._read_done)
+
+    def _check_sensor_data(
+        self, store: Store, path: Path, sources: dict[str, str], available: set[str]
+    ) -> None:
+        """Check the recording before clipping: a valid recording can have an empty window."""
+        has_frames = False
+        for name, source in sources.items():
+            if source not in available:
+                continue
+            stream: Stream[Any] = store.stream(source)
+            if not stream.exists():
+                continue
+            has_frames = True
+            recorded = stream.data_type
+            if (name, recorded) in self._conversions:
+                continue
+            # Generated LCM classes and their dimOS wrappers share a wire name.
+            expected = self.outputs[name].type
+            want = getattr(expected, "msg_name", expected)
+            got = getattr(recorded, "msg_name", recorded)
+            if got != want:
+                raise TypeError(
+                    f"Port {name!r} needs {want}, but {source!r} in {path} holds {got}."
+                )
+        if not has_frames:
+            raise ValueError(
+                f"{path} has no recorded frames for {', '.join(sorted(sources.values()))}. "
+                f"Recorded: {', '.join(sorted(available)) or '(none)'}."
+            )
 
     def _stream_name(self, port: str, available: set[str]) -> str | None:
         """The recorded stream that feeds *port* (the one of the same name), or None to not replay it."""
@@ -392,6 +436,19 @@ def recording_path(dataset: str) -> Path:
     if not recordings:
         raise FileNotFoundError(f"No .db or .mcap recordings in {path}")
     return max(recordings, key=lambda p: p.stat().st_mtime)
+
+
+def _convert_rows(rows: Stream[Any], convert: Callable[[Any], Any]) -> Stream[Any]:
+    # Convert on access, so a row that cannot be read fails where an unconverted one does.
+    return rows.map(
+        lambda obs: Observation(
+            obs.id,
+            obs.ts,
+            pose_tuple=obs.pose_tuple,
+            tags=obs.tags,
+            _loader=lambda: convert(obs.load()),
+        )
+    )
 
 
 def _republish(port: Out[Any], msg: Any, _tick: int) -> None:

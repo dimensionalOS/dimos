@@ -57,6 +57,7 @@ class DepthCameraFeed(ReplayModule):
     """Replay a recording's colour, depth, camera_info and tf as the sensors published them."""
 
     config: DepthCameraFeedConfig
+    _require_sensor_data = True
 
     color_image: Out[Image]
     depth_image: Out[Image]

@@ -16,25 +16,38 @@ from collections.abc import Callable
 import json
 from pathlib import Path
 import runpy
+import sqlite3
 import sys
-import threading
 from unittest.mock import Mock
 
 from mcap.writer import Writer
 import pytest
+from reactivex.disposable import Disposable
 
 from dimos.constants import DIMOS_PROJECT_ROOT, HUNG_TEST_TIMEOUT
 from dimos.core.global_config import global_config
 from dimos.core.transport import LCMTransport, PubSubTransport, ZenohTransport
 from dimos.core.transport_factory import make_transport
+from dimos.memory.store import mcap
 from dimos.memory.store.sqlite import SqliteStore
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.raw.nav_msgs.Odometry import Odometry as LCMOdometry
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.robot.unitree.g1.g1_replay import G1Replay
 
 
-@pytest.mark.parametrize("suffix", [".db", ".mcap"])
-def test_replays_odometry_from_sqlite_and_mcap(tmp_path: Path, suffix: str) -> None:
+@pytest.mark.parametrize(
+    ("suffix", "payload_type", "seek", "frames"),
+    [
+        (".db", Odometry, 0.0, 1),
+        (".mcap", Odometry, 0.0, 1),
+        (".mcap", LCMOdometry, 0.0, 1),
+        (".db", Odometry, 1.0, 0),  # Valid recording, empty clip.
+    ],
+)
+def test_replays_odometry_from_sqlite_and_mcap(
+    tmp_path: Path, mocker, suffix: str, payload_type: type, seek: float, frames: int
+) -> None:
     recorded = Odometry(ts=12.5, frame_id="odom")
     path = tmp_path / f"recording{suffix}"
     if suffix == ".mcap":
@@ -46,7 +59,7 @@ def test_replays_odometry_from_sqlite_and_mcap(tmp_path: Path, suffix: str) -> N
                 message_encoding="lcm",
                 schema_id=0,
                 metadata={
-                    "dimos.payload_type": "dimos.msgs.nav_msgs.Odometry.Odometry",
+                    "dimos.payload_type": f"{payload_type.__module__}.{payload_type.__name__}",
                     "dimos.observation_time": "publish_time",
                 },
             )
@@ -57,25 +70,44 @@ def test_replays_odometry_from_sqlite_and_mcap(tmp_path: Path, suffix: str) -> N
                 data=recorded.lcm_encode(),
             )
             writer.finish()
+        if payload_type is LCMOdometry:
+            # Per-channel counts are optional in MCAP statistics.
+            summary, stats = mcap.read_summary(str(path))
+            stats.channel_message_counts.clear()
+            mocker.patch.object(mcap, "read_summary", return_value=(summary, stats))
     else:
         with SqliteStore(path=str(path)) as store:
-            store.stream("pointlio_odometry", Odometry).append(recorded, ts=recorded.ts)
+            store.stream("pointlio_odometry", payload_type).append(recorded, ts=recorded.ts)
 
-    replay = G1Replay(dataset=str(path))
+    replay = G1Replay(dataset=str(path), seek=seek)
     received: list[Odometry] = []
-    published = threading.Event()
-
-    def on_odometry(message: Odometry) -> None:
-        received.append(message)
-        published.set()
-
-    replay.pointlio_odometry.subscribe(on_odometry)
-    try:
+    with Disposable(replay.stop), Disposable(replay.pointlio_odometry.subscribe(received.append)):
         replay.start()
-        assert published.wait(5.0)
-    finally:
-        replay.stop()
-    assert [message.lcm_encode() for message in received] == [recorded.lcm_encode()]
+        assert replay.replay_done.wait(5.0)
+    assert [message.lcm_encode() for message in received] == [recorded.lcm_encode()] * frames
+
+
+@pytest.mark.parametrize(
+    ("stream", "error", "match"),
+    [
+        ("unrelated", ValueError, "no recorded frames.*pointlio_odometry"),
+        ("pointlio_lidar", TypeError, "pointlio_lidar.*PointCloud2.*Odometry"),
+    ],
+)
+def test_replay_closes_unusable_recording(tmp_path, mocker, stream, error, match):
+    path = tmp_path / "g1.db"
+    with SqliteStore(path=str(path)) as store:
+        store.stream("pointlio_odometry", Odometry)  # Declared but empty.
+        store.stream(stream, Odometry).append(Odometry(ts=1.0), ts=1.0)
+
+    opened = mocker.spy(SqliteStore, "start")
+    replay = G1Replay(dataset=str(path))
+    with Disposable(replay.stop):
+        with pytest.raises(error, match=match):
+            replay.start()
+        source = opened.call_args.args[0]
+        with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+            source.list_streams()
 
 
 def test_replay_logs_source_duration_and_completion(tmp_path, mocker):
