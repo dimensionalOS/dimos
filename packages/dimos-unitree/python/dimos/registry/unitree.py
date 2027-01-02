@@ -75,8 +75,7 @@ all_blueprints: dict[str, str] = {
 
 all_modules: dict[str, str] = {
     "g1-collection-recorder": "dimos.robot.unitree.g1.blueprints.basic.unitree_g1_teleop.G1CollectionRecorder",
-    "g1-high-level-dds-sdk": "dimos.robot.unitree.g1.effectors.high_level.dds_sdk.G1HighLevelDdsSdk",
-    "g1-high-level-web-rtc": "dimos.robot.unitree.g1.effectors.high_level.webrtc.G1HighLevelWebRtc",
+    "g1-connection": "dimos.robot.unitree.g1.modules.connection.G1Connection",
     "g1-manipulation-module": "dimos.robot.unitree.g1.blueprints.basic.unitree_g1_teleop.G1ManipulationModule",
     "g1-replay": "dimos.robot.unitree.g1.g1_replay.G1Replay",
     "g1-whole-body-connection": "dimos.robot.unitree.g1.effectors.low_level.groot_wholebody.G1WholeBodyConnection",

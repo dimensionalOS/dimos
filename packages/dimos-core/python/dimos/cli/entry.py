@@ -14,8 +14,8 @@
 
 """Console-script entry point for ``dimos``.
 
-Deliberately tiny: module workers use the multiprocessing ``forkserver`` start
-method, and every worker re-runs the console script as ``__mp_main__`` before
+Deliberately tiny: workers use ``forkserver`` (or ``spawn`` for a module with
+``spawn_worker``), and each worker re-runs the console script as ``__mp_main__`` before
 it can deploy a module. The script only imports this module, so the 0.6 s
 import of ``dimos.cli.dimos`` (typer plus every command) is paid once, in the
 parent, inside ``main()``.

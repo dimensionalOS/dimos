@@ -24,6 +24,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 import pickle
+import queue
 from threading import Event
 import time
 from types import SimpleNamespace
@@ -40,6 +41,7 @@ from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig, TransportBackend
 from dimos.core.module import Module
+from dimos.core.module_events import ModuleEvent, ModuleEventWatcher
 from dimos.core.native_module import LogFormat, NativeModule, NativeModuleConfig, native_rpc
 from dimos.core.stream import IO, In, Out
 from dimos.core.testing import NATIVE_ECHO, make_prebuilt, native_launch_line, offline
@@ -140,10 +142,13 @@ _THREAD_DRAIN_DELAY = 0.5
 
 
 def test_process_crash_triggers_stop() -> None:
-    """When the native process dies unexpectedly, the watchdog calls stop()."""
+    """When the native process dies unexpectedly, the watchdog reports it and calls stop()."""
     module = StubNativeModule(die_after=0.2)
     transport = LCMTransport("/pc", PointCloud2)
     module.pointcloud.transport = transport
+    events: queue.Queue[ModuleEvent] = queue.Queue()
+    watcher = ModuleEventWatcher(events.put, "StubNativeModule")
+    watcher.start()
     try:
         module.start()
 
@@ -157,11 +162,17 @@ def test_process_crash_triggers_stop() -> None:
                 break
 
         assert module._process is None, f"Watchdog did not clean up after process {pid} died"
+        crashed = events.get(timeout=5)
+        assert (crashed.event, crashed.error) == (
+            "module_crashed",
+            "RuntimeError: The native process exited with code 42",
+        )
 
         # Wait for background threads (run_forever, _lcm_loop, _watch_process) to finish
         # after the watchdog-triggered stop(). Without this, monitor_threads catches them.
         time.sleep(_THREAD_DRAIN_DELAY)
     finally:
+        watcher.stop()
         module.stop()
         try:
             transport.stop()
@@ -386,7 +397,7 @@ def test_the_launch_line_says_where_each_rpc_is_served(monkeypatch) -> None:
 
     assert rpc == {
         "calls": {"set_gain": address("gain/set_gain")},
-        "start": address("gain/start"),
+        "start": address("gain/start_process"),
         "stop": address("gain/stop"),
         "register": {"channel": None, "kind": "module", "name": "gain"},
     }
@@ -409,7 +420,7 @@ class StubLifecycleModule(NativeModule):
 
 def test_a_native_lifecycle_reaches_the_launch_line(monkeypatch) -> None:
     rpc = _launch(monkeypatch, "lcm", StubLifecycleModule, instance_name="gain")["rpc"]
-    assert rpc["start"]["name"] == "gain/start"
+    assert rpc["start"]["name"] == "gain/start_process"
     assert rpc["stop"]["name"] == "gain/stop"
 
 
@@ -426,11 +437,13 @@ def _recording_rpc() -> Any:
     return Recording
 
 
-def test_python_leaves_start_and_stop_to_a_process_that_serves_rpcs() -> None:
+def test_python_leaves_stop_and_the_native_rpcs_to_a_process_that_serves_rpcs() -> None:
     module = StubRpcModule(executable=_ECHO, instance_name="gain", rpc_transport=_recording_rpc())
     plain = StubBuildModule(executable=_ECHO, instance_name="plain", rpc_transport=_recording_rpc())
     try:
-        assert not {"gain/start", "gain/stop", "gain/set_gain"} & set(module.rpc.served)
+        assert not {"gain/stop", "gain/set_gain"} & set(module.rpc.served)
+        # Python serves start, which publishes the module's events and calls the process.
+        assert "gain/start" in module.rpc.served
         assert {"plain/start", "plain/stop"} <= set(plain.rpc.served)
     finally:
         module.stop()

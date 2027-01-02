@@ -7,12 +7,6 @@ dimos.control.tasks.g1_groot_wbc_task.g1_groot_wbc_task onnxruntime
 dimos.robot.unitree.g1.blueprints.basic.unitree_g1_groot onnxruntime
 dimos.robot.unitree.g1.blueprints.primitive.unitree_g1_groot_wbc onnxruntime
 dimos.robot.unitree.g1.manip_config onnxruntime
-# unitree_sdk2py is in the extra `dds`. The G1 itself is driven with it.
-dimos.robot.unitree.g1.blueprints.basic.unitree_g1_onboard unitree_sdk2py
-dimos.robot.unitree.g1.blueprints.unitree_g1 unitree_sdk2py
-dimos.robot.unitree.g1.debug.demo_arrow_control unitree_sdk2py
-dimos.robot.unitree.g1.debug.demo_arrow_control_cmd_vel unitree_sdk2py
-dimos.robot.unitree.g1.effectors.high_level.dds_sdk unitree_sdk2py
 # The rest needs a package that dimos-unitree does not require: dimos.agents.* belongs to
 # dimos-agents, dimos.imitation.* to dimos-imitation, dimos.models.* to dimos-models,
 # dimos.orchestration to dimos-orchestration, dimos.teleop.* to dimos-teleop and
