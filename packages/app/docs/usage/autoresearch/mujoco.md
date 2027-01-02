@@ -129,6 +129,7 @@ If the stack dies, restart it with `dimos run autoresearch-metal-sim --autoresea
 Keep the same task, judge, scene, placement bounds and program timeout. If the saved session
 lacks `placement_bounds` or `program_timeout_s`, use a new session directory.
 
+If an attempt was interrupted, first verify the stop and reset, then [record the recovery](/packages/app/docs/usage/autoresearch/candidate-contracts.md).
 On resume, `run` or `freeze` keeps completed trials and continues at the first unfinished one
 with the saved budget. The new stack records into a new folder, so episode numbers start at 0 again there.
 

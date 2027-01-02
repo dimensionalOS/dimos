@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -416,7 +416,7 @@ class AutoresearchModule(Module):
 
     @skill
     def stop_run(self) -> str:
-        """Stop the program and arm and discard the interrupted trial for a retry.
+        """Stop the program and arm. Record confirmed recovery before retrying.
         Raises if the arm stop is unconfirmed or trial cleanup fails."""
         return "stopped" if self._halt() else "no run in progress"
 
@@ -439,6 +439,7 @@ class AutoresearchModule(Module):
                 "dev": _tally(self._session, candidate),
                 "running": status.busy and status.candidate == candidate,
                 "error": status.error,
+                "attempts": [a.model_dump(mode="json") for a in self._session.attempts(candidate)],
                 "trials": [
                     {
                         **record.model_dump(

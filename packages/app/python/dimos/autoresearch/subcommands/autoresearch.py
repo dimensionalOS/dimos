@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -51,6 +51,10 @@ def init(
     candidates: Annotated[int, typer.Option(min=1)] = 15,
     dev_trials: Annotated[int, typer.Option(min=1)] = 5,
     heldout_trials: Annotated[int, typer.Option(min=1)] = 10,
+    max_attempts: Annotated[int | None, typer.Option(min=1)] = None,
+    max_wall_seconds: Annotated[float | None, typer.Option(min=0.001)] = None,
+    max_cpu_seconds: Annotated[float | None, typer.Option(min=0.001)] = None,
+    max_recoveries: Annotated[int | None, typer.Option(min=0)] = None,
     timeout: Annotated[
         float, typer.Option(help="Seconds per evaluator invocation", min=0.001)
     ] = 120,
@@ -74,7 +78,13 @@ def init(
         direction="minimize" if minimize else "maximize",
         settings=backend.model_dump(mode="json"),
         budget=Budget(
-            max_candidates=candidates, dev_trials=dev_trials, heldout_trials=heldout_trials
+            max_candidates=candidates,
+            dev_trials=dev_trials,
+            heldout_trials=heldout_trials,
+            max_attempts=max_attempts,
+            max_wall_seconds=max_wall_seconds,
+            max_cpu_seconds=max_cpu_seconds,
+            max_recoveries=max_recoveries,
         ),
     )
     session = Session.create(session_dir, info)
@@ -118,12 +128,15 @@ def run(session_dir: Path, candidate: int) -> None:
 
 
 @app.command()
-def freeze(session_dir: Path, candidate: int) -> None:
+def freeze(session_dir: Path, candidate: int, reference: int | None = None) -> None:
     """Freeze the final candidate and run or resume its held-out evaluation."""
     session = Session(session_dir)
     backend = CommandEvaluator.from_session(session.info())
-    session.freeze(candidate)
+    session.freeze(candidate, reference=reference)
     with _sigterm_exit():
+        baseline = session.info().reference_candidate
+        if baseline is not None:
+            session.evaluate(baseline, "heldout", backend)
         session.evaluate(candidate, "heldout", backend)
     status(session_dir)
 
@@ -138,6 +151,7 @@ def results(session_dir: Path, candidate: int) -> None:
                 artifact=str(session.artifact(candidate)),
                 hypothesis=session.hypothesis(candidate),
                 trials=[r.model_dump(mode="json") for r in session.results(candidate)],
+                attempts=[a.model_dump(mode="json") for a in session.attempts(candidate)],
             ),
             indent=2,
         )
@@ -152,12 +166,31 @@ def status(session_dir: Path) -> None:
         json.dumps(
             dict(
                 session=session.info().model_dump(mode="json"),
+                usage=session.usage().model_dump(),
                 leaderboard=[s.model_dump() for s in session.leaderboard()],
                 notes=[str(path) for path in session.library()],
+                unresolved_attempts=[
+                    {"candidate": c, **a.model_dump(mode="json")}
+                    for c in session.candidates()
+                    for a in session.attempts(c)
+                    if a.status in ("running", "failed")
+                ],
             ),
             indent=2,
         )
     )
+
+
+@app.command()
+def recover(
+    session_dir: Path,
+    candidate: int,
+    attempt_directory: Path,
+    evidence: Annotated[str, typer.Option(help="Verified executor stop and reset evidence")],
+) -> None:
+    """Record recovery already performed by the executor/operator; never starts motion."""
+    Session(session_dir).confirm_recovery(candidate, attempt_directory, evidence)
+    results(session_dir, candidate)
 
 
 @app.command()

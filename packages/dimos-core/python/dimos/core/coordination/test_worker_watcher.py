@@ -17,7 +17,6 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import errno
 from multiprocessing.connection import wait
-import multiprocessing.forkserver
 import os
 from pathlib import Path
 import signal
@@ -294,33 +293,28 @@ def test_starting_a_worker_leaves_the_exit_code_of_another_alone(mocker: MockerF
     dead.start_process()
     try:
         _kill(dead)
-        read_signed = multiprocessing.forkserver.read_signed
         reading = threading.Event()
         contended = threading.Event()
         lock = python_worker._exit_code_lock
 
         def acquire() -> None:
-            if not lock.acquire(blocking=False):
+            if lock.acquire(blocking=False):
+                # Hold the exit-code read until the other worker starts, on either backend.
+                reading.set()
+                assert contended.wait()
+            else:
                 contended.set()
                 lock.acquire()
-
-        def read_during_start(fd: int) -> int:
-            # Keep the exit code in the pipe until startup tries to take the same lock.
-            if fd == dead.sentinel:
-                reading.set()
-                assert contended.wait(timeout=5)
-            return read_signed(fd)
 
         observed = mocker.patch.object(python_worker, "_exit_code_lock")
         observed.__enter__.side_effect = acquire
         observed.__exit__.side_effect = lambda *_: lock.release()
-        mocker.patch("multiprocessing.forkserver.read_signed", side_effect=read_during_start)
         with ThreadPoolExecutor(max_workers=1) as pool:
             code = pool.submit(lambda: dead.exit_code)
-            assert reading.wait(timeout=5)
+            assert reading.wait()
             # Python looks at every other process when it starts one.
             other.start_process()
-            assert code.result(timeout=5) == -signal.SIGKILL
+            assert code.result() == -signal.SIGKILL
     finally:
         dead.shutdown()
         other.shutdown()

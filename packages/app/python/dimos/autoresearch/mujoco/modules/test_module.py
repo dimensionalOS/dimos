@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -363,7 +363,7 @@ def test_run_returns_at_once_then_records_every_dev_trial_and_releases_the_tool(
 
 
 @pytest.mark.parametrize("stopper", ["stop_run", "stop"])
-def test_stopping_kills_the_program_cancels_the_arm_and_discards_the_trial(
+def test_stopping_retains_attempt_evidence_and_requires_recovery(
     autoresearch: Autoresearch, stopper: str
 ) -> None:
     candidate = autoresearch.module.submit(ENDLESS, "never ends")
@@ -377,10 +377,45 @@ def test_stopping_kills_the_program_cancels_the_arm_and_discards_the_trial(
     assert autoresearch.module._thread is None
     assert autoresearch.bench.cancels > cancels
     assert autoresearch.session.results(candidate) == []
+    [attempt] = autoresearch.session.attempts(candidate)
+    assert attempt.status == "failed"
+    assert attempt.error is not None
+    assert trace.is_file()
+    result = json.loads(autoresearch.module.results(candidate))
+    assert result["attempts"][0]["status"] == "failed"
+    with pytest.raises(RuntimeError, match="recovery"):
+        autoresearch.session.evaluate(
+            candidate, "dev", lambda trial: pytest.fail("must not execute")
+        )
     assert autoresearch.monitor.events == ["start", "discard"]
     assert autoresearch.session.info().status == "idle"
     assert autoresearch.module.stop_tool.call_args_list[0] == call("run")  # type: ignore[attr-defined]
     assert not autoresearch.module.status().busy and autoresearch.module.status().error is None
+
+
+@pytest.mark.parametrize("reset_failure", [False, TimeoutError("reset acknowledgement lost")])
+def test_failed_reset_prevents_program_launch_and_requires_recovery(
+    autoresearch, mocker, reset_failure
+):
+    reset = mocker.patch.object(autoresearch.bench, "reset", side_effect=[reset_failure])
+    launch = mocker.patch("dimos.autoresearch.mujoco.trial.run_program")
+    candidate = autoresearch.module.submit(PROGRAM, "must wait for a confirmed reset")
+    autoresearch.module.run(candidate)
+    wait_until(lambda: autoresearch.module._thread is None, timeout=5.0)
+
+    launch.assert_not_called()
+    assert autoresearch.monitor.events == []
+    assert autoresearch.session.results(candidate) == []
+    [attempt] = autoresearch.session.attempts(candidate)
+    assert attempt.status == "failed" and "reset" in attempt.error
+    assert json.loads(autoresearch.module.results(candidate))["attempts"][0]["status"] == "failed"
+
+    autoresearch.module.run(candidate)
+    wait_until(lambda: autoresearch.module._thread is None, timeout=5.0)
+    assert reset.call_count == 1
+    launch.assert_not_called()
+    assert len(autoresearch.session.attempts(candidate)) == 1
+    assert "Unresolved evaluation" in autoresearch.module.status().error
 
 
 @pytest.mark.parametrize(
@@ -630,6 +665,10 @@ def test_a_new_stack_resumes_at_the_first_unfinished_trial(
     try:
         assert module.status().state == ("idle" if split == "dev" else "frozen")
         assert json.loads(module.task())["budget"]["dev_trials"] == 2  # the saved budget
+        interrupted = next(a for a in session.attempts(candidate) if a.status == "failed")
+        with pytest.raises(RuntimeError, match="confirm_recovery"):
+            session.evaluate(candidate, split, died)
+        session.confirm_recovery(candidate, interrupted.trial.directory, "Test bench reset")
         assert module.run(candidate, split).startswith(f"started candidate 1 on 1 {split} trials")
         wait_until(lambda: module._thread is None, timeout=60.0)
         assert [r.index for r in session.results(candidate)] == list(range(count))
