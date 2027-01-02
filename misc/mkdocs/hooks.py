@@ -29,10 +29,14 @@ The site also serves the markdown it was built from, for agents: every page
 at its site path, indexed by llms.txt (overrides/llms.txt).
 """
 
+import copy
+from datetime import datetime, timezone
 import hashlib
+import os
 from pathlib import Path
 import posixpath
 import re
+import subprocess
 from urllib.parse import unquote, urlsplit
 
 from markupsafe import escape
@@ -42,6 +46,7 @@ from mkdocs.plugins import event_priority
 from mkdocs.structure.files import File, Files, set_exclusions
 from mkdocs.structure.pages import Page
 from mkdocs.utils import write_file
+from mkdocs.utils.templates import TemplateContext
 from selectolax.lexbor import LexborHTMLParser
 
 DESCRIPTION_LIMIT = 160
@@ -347,3 +352,87 @@ def on_post_page(output, page, config):
     """Serve the page's markdown beside its html: usage/modules.md next to usage/modules/."""
     write_file(page.markdown.encode(), str(Path(config.site_dir, page.file.src_uri)))
     return output
+
+
+_GIT_PROBE = ["rev-parse", "--show-toplevel", "--is-shallow-repository"]
+_GIT_LOG = (
+    "-c log.follow=false --literal-pathspecs log --no-color --no-show-signature "
+    "--root --diff-merges=first-parent --first-parent "
+    "--no-renames --name-status -z --pretty=tformat:%x1e%ct --"
+).split()
+
+
+def _page_source(file: File, repo_root: Path) -> str | None:
+    if file.abs_src_path is not None:
+        source = Path(file.abs_src_path)
+    elif file.src_uri == "index.md" and README.is_file():
+        source = README
+    else:
+        return None
+    try:
+        return source.resolve().relative_to(repo_root).as_posix()
+    except ValueError:
+        return None
+
+
+def _git_dates(paths: set[str], repo_root: Path) -> dict[str, str]:
+    """UTC YYYY-MM-DD of the latest commit touching each repo-relative path."""
+    if not paths:
+        return {}
+    try:
+        probe = subprocess.run(["git", "-C", str(repo_root), *_GIT_PROBE], capture_output=True)
+        lines = probe.stdout.splitlines()
+        if (
+            probe.returncode != 0
+            or lines[1:] != [b"false"]
+            or Path(os.fsdecode(lines[0])).resolve() != repo_root
+        ):
+            return {}
+        log = subprocess.run(
+            ["git", "-C", str(repo_root), *_GIT_LOG, *sorted(paths)], capture_output=True
+        )
+    except OSError:
+        return {}
+    if log.returncode != 0:
+        return {}
+
+    dates: dict[str, str] = {}
+    day = ""
+    tokens = iter(log.stdout.split(b"\x00"))
+    for token in tokens:
+        if token.startswith(b"\x1e"):
+            day = datetime.fromtimestamp(int(token[1:]), timezone.utc).strftime("%Y-%m-%d")
+        elif status := token.lstrip(b"\n"):
+            if (raw_path := next(tokens, None)) is None:
+                break
+            dates.setdefault(os.fsdecode(raw_path), "" if status == b"D" else day)
+    return dates
+
+
+def on_template_context(
+    context: TemplateContext, template_name: str, config: MkDocsConfig
+) -> TemplateContext:
+    """Stamp each sitemap entry with its source file's last git commit date."""
+    if template_name != "sitemap.xml":
+        return context
+    repo_root = REPO_ROOT.resolve()
+    pages = list(context["pages"])
+    sources = {f.src_uri: _page_source(f, repo_root) for f in pages if f.page is not None}
+    dates = _git_dates({p for p in sources.values() if p is not None}, repo_root)
+    resolved = {uri: dates.get(p or "", "") for uri, p in sources.items()}
+    if any(resolved.values()):
+        for file in pages:
+            if file.page is not None:
+                file.page.update_date = resolved[file.src_uri]
+        return context
+    # MkDocs computes sitemap.xml.gz's mtime from max(p.update_date) and fails
+    # on "" when every page lacks a date; clear it only on shallow copies.
+    blank = []
+    for file in pages:
+        copied = copy.copy(file)
+        if copied.page is not None:
+            copied.page = copy.copy(copied.page)
+            copied.page.update_date = ""
+        blank.append(copied)
+    context["pages"] = blank
+    return context

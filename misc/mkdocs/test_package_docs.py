@@ -13,10 +13,16 @@
 # limitations under the License.
 
 
+from datetime import datetime, timezone
+import gzip
+import os
 from pathlib import Path
 from shutil import copyfile
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
+import xml.etree.ElementTree as ET
 
 from mkdocs.commands.build import build
 from mkdocs.config import load_config
@@ -24,11 +30,17 @@ from mkdocs.exceptions import Abort
 from selectolax.lexbor import LexborHTMLParser
 
 EDIT = "https://github.com/example/repo/edit/main"
+SITEMAP_NS = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9"}
 
 
 def _write(path: Path, text: str = "") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
+
+
+def _git(root: Path, *args: str, date: str = "") -> None:
+    env = os.environ | {"GIT_COMMITTER_DATE": date}
+    subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, env=env)
 
 
 def _build(root: Path) -> None:
@@ -64,6 +76,17 @@ def _links(page: Path) -> set[str | None]:
     return {a.attributes.get("href") for a in LexborHTMLParser(page.read_text()).css("article a")}
 
 
+def _sitemap_dates(site: Path) -> dict[str, str | None]:
+    xml_bytes = (site / "sitemap.xml").read_bytes()
+    assert gzip.decompress((site / "sitemap.xml.gz").read_bytes()) == xml_bytes
+    root = ET.fromstring(xml_bytes)
+    return {
+        loc: url.findtext("sm:lastmod", namespaces=SITEMAP_NS)
+        for url in root.findall("sm:url", SITEMAP_NS)
+        if (loc := url.findtext("sm:loc", namespaces=SITEMAP_NS)) is not None
+    }
+
+
 class TestPackageDocs(unittest.TestCase):
     def test_package_pages_are_laid_over_docs(self) -> None:
         with TemporaryDirectory() as folder:
@@ -95,6 +118,77 @@ class TestPackageDocs(unittest.TestCase):
             self.assertTrue((site / "usage" / "image.svg").is_file())
             self.assertFalse((site / "usage" / "run.db").exists())
             self.assertIn("Handbook", stayed.read_text())
+            self.assertEqual(
+                _sitemap_dates(site),
+                {
+                    "https://example.org/": None,
+                    "https://example.org/usage/moved/": None,
+                    "https://example.org/usage/stayed/": None,
+                },
+            )
+
+    def test_sitemap_lastmod_uses_git_dates_per_source(self) -> None:
+        env = {
+            "PATH": os.environ["PATH"],
+            "GIT_CONFIG_NOSYSTEM": "1",
+            # A build date in 2033, after every commit below.
+            "SOURCE_DATE_EPOCH": "2000000000",
+        }
+        with TemporaryDirectory() as folder, patch.dict(os.environ, env, clear=True, HOME=folder):
+            # The only Git config in play. Under it, `git log -m` lists no files for a merge
+            # or for the root commit.
+            _write(
+                Path(folder, ".gitconfig"),
+                "[user]\nname = Test\nemail = test@example.org\n"
+                "[log]\ndiffMerges = off\nshowRoot = false\n",
+            )
+            root = Path(folder, "repo")
+            readme = root / "README.md"
+            stayed = root / "docs" / "usage" / "stayed.md"
+            moved = root / "packages" / "dimos-example" / "docs" / "usage" / "moved.md"
+            restored = root / "docs" / "usage" / "restored.md"
+            for page in (readme, stayed, moved, restored):
+                _write(page, "First.")
+            _git(root, "init", "-b", "main")
+            _git(root, "add", ".")
+            _git(root, "commit", "-m", "Add pages", date="2026-01-01T12:00:00Z")
+            _git(root, "switch", "-c", "side")
+            _write(stayed, "Edited.")
+            _write(moved, "Edited.")
+            _git(root, "commit", "-am", "Edit two pages", date="2026-01-02T12:00:00Z")
+            _write(moved, "First.")
+            _git(root, "commit", "-am", "Undo the moved.md edit", date="2026-01-03T12:00:00Z")
+            _git(root, "switch", "main")
+            _git(root, "merge", "--no-ff", "-m", "Merge side", "side", date="2026-01-05T12:00:00Z")
+            _write(readme, "Edited.")
+            # Already 8 January in UTC.
+            _git(root, "commit", "-am", "Edit README", date="2026-01-07T20:00:00-08:00")
+            restored.unlink()
+            _git(root, "commit", "-am", "Delete restored.md", date="2026-01-09T12:00:00Z")
+            _write(restored, "Back, but not committed.")
+            _write(root / "docs" / "usage" / "draft.md", "Untracked.")
+            _build(root)
+            self.assertEqual(
+                _sitemap_dates(root / "site"),
+                {
+                    "https://example.org/": "2026-01-08",
+                    "https://example.org/usage/stayed/": "2026-01-05",
+                    "https://example.org/usage/moved/": "2026-01-01",
+                    "https://example.org/usage/restored/": None,
+                    "https://example.org/usage/draft/": None,
+                },
+            )
+            # The gzip header has the date of the newest page, not of the build or the last commit.
+            with gzip.open(root / "site" / "sitemap.xml.gz") as archive:
+                archive.read(1)  # mtime is None until the header is read.
+                newest = datetime(2026, 1, 8, tzinfo=timezone.utc)
+                self.assertEqual(archive.mtime, newest.timestamp())
+
+            # A depth-one clone has a single commit, which would date every page.
+            shallow = Path(folder, "shallow")
+            _git(root, "clone", "--depth=1", root.as_uri(), str(shallow))
+            _build(shallow)
+            self.assertEqual(set(_sitemap_dates(shallow / "site").values()), {None})
 
     def test_same_site_path_in_two_folders_fails(self) -> None:
         with TemporaryDirectory() as folder:
