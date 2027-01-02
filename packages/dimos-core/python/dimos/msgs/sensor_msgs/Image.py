@@ -554,7 +554,7 @@ class Image(Timestamped):
                 msg.header.stamp.sec + msg.header.stamp.nsec / 1e9
                 if hasattr(msg, "header")
                 and hasattr(msg.header, "stamp")
-                and msg.header.stamp.sec > 0
+                and (msg.header.stamp.sec or msg.header.stamp.nsec)
                 else time.time()
             ),
         )
@@ -647,7 +647,7 @@ class Image(Timestamped):
                 msg.header.stamp.sec + msg.header.stamp.nsec / 1e9
                 if hasattr(msg, "header")
                 and hasattr(msg.header, "stamp")
-                and msg.header.stamp.sec > 0
+                and (msg.header.stamp.sec or msg.header.stamp.nsec)
                 else time.time()
             ),
         )
