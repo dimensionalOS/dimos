@@ -90,7 +90,9 @@ def load_aic_locations(path: Path = AIC_LOCATIONS_FILE) -> AicLocations:
 
 def walk_in_scene(trajectory: Path, walk_to_scene: NDArray[np.float64]) -> NDArray[np.float64]:
     """The recording's camera poses in ``trajectory`` (its T_map_cam, N 4x4), moved into a scene's frame."""
-    return np.einsum("ij,njk->nik", walk_to_scene, np.load(trajectory)["T_map_cam"])
+    return np.asarray(
+        np.einsum("ij,njk->nik", walk_to_scene, np.load(trajectory)["T_map_cam"]), dtype=np.float64
+    )
 
 
 # The default file's, read once.
