@@ -512,11 +512,11 @@ def inspect_episode_quality(
                 duration = values[-1] - values[0]
                 rate = (len(values) - 1) / duration if duration > 0 else 0.0
                 gap_ms = max(b - a for a, b in pairwise(values)) * 1000.0
+                report.max_gaps_ms[key] = gap_ms
             else:
                 rate = 0.0
                 gap_ms = math.inf
             report.source_rates_hz[key] = rate
-            report.max_gaps_ms[key] = gap_ms
             if quality.mode == "strict" and rate < sync.rate_hz * quality.min_source_rate_ratio:
                 report.rejection_reasons.append(
                     f"{key}: source rate {rate:.2f}Hz is below "

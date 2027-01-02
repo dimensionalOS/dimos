@@ -95,7 +95,7 @@ def _recording(console: Console, info: dict[str, Any], verbose: bool) -> None:
     if not saved and not discarded and not incomplete:
         episodes = "No episodes"
     _fields(console, [("Episodes", episodes), ("Quality", quality)])
-    if info["status_stream"] is None:
+    if info["status_stream"] is None and not saved:
         console.print("Episode markers: unavailable")
     console.print()
     if info["streams"]:

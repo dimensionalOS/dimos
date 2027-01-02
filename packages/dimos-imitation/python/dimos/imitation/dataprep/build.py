@@ -69,8 +69,10 @@ def _write_dimos_meta(
     episodes: list[Episode],
     quality_reports: list[EpisodeQualityReport],
 ) -> None:
-    """Sidecar describing how this dataset was built, recording the obs/action
-    schema alongside the dataset."""
+    """Write the dataset schema and number emitted episodes in writer order.
+
+    Each source ID links the output episode to its pre-filter quality report.
+    """
     meta = {
         "source": config.source,
         "observation": {k: v.model_dump() for k, v in config.recording_schema.observation.items()},
@@ -80,13 +82,14 @@ def _write_dimos_meta(
         "quality_reports": [report.model_dump() for report in quality_reports],
         "episodes": [
             {
-                "id": e.id,
-                "start_ts": e.start_ts,
-                "end_ts": e.end_ts,
-                "task_label": e.task_label,
-                "success": e.success,
+                "id": f"ep_{output_index:06d}",
+                "source_episode_id": source_episode.id,
+                "start_ts": source_episode.start_ts,
+                "end_ts": source_episode.end_ts,
+                "task_label": source_episode.task_label,
+                "success": source_episode.success,
             }
-            for e in episodes
+            for output_index, source_episode in enumerate(episodes)
         ],
         "format": config.output.format,
         "metadata": config.output.metadata,
@@ -278,14 +281,13 @@ def run_dataprep(config: DataPrepConfig, *, writer: Writer | None = None) -> Pat
         with publication as staged_path:
             staged_output = output.model_copy(update={"path": staged_path})
             dataset_path = Path(selected_writer(chain((first_sample,), samples), staged_output))
-            written = [e.model_copy(update={"id": f"ep_{i:06d}"}) for i, e in enumerate(produced)]
-            _write_dimos_meta(dataset_path, config, written, quality_reports)
+            _write_dimos_meta(dataset_path, config, produced, quality_reports)
         if output.format == "lerobot":
             dataset_path = output.path
         logger.info(
             "[dataprep] succeeded — wrote %d samples across %d episodes to %s",
             samples_seen,
-            len(written),
+            len(produced),
             dataset_path,
         )
         return dataset_path
@@ -295,17 +297,26 @@ def run_dataprep(config: DataPrepConfig, *, writer: Writer | None = None) -> Pat
 
 def inspect_recording(
     path: Path | str,
-    status_stream: str = "status",
+    status_stream: str | None = None,
     config: DataPrepConfig | None = None,
 ) -> dict[str, Any]:
-    """Summarize a source recording, including an episode left open at EOF."""
+    """Summarize a recording using its configured episode boundaries.
+
+    An explicit status stream overrides the configured name for status-based extraction.
+    """
     p = Path(path)
     store = _open_recording(p)
     try:
         stream_names = store.list_streams()
         stream_counts = {name: store.stream(name).count() for name in stream_names}
-        if status_stream in stream_names:
-            report = inspect_episodes(store, EpisodeExtractor(status_stream=status_stream))
+        episode_config = (
+            config.recording_schema.episodes if config is not None else EpisodeExtractor()
+        )
+        if status_stream is not None:
+            episode_config = episode_config.model_copy(update={"status_stream": status_stream})
+        use_ranges = episode_config.extractor == "ranges"
+        if use_ranges or episode_config.status_stream in stream_names:
+            report = inspect_episodes(store, episode_config)
         else:
             report = None
         episodes = report.episodes if report is not None else []
@@ -314,7 +325,7 @@ def inspect_recording(
             "format": "recording",
             "path": str(p),
             "streams": stream_counts,
-            "status_stream": status_stream if status_stream in stream_names else None,
+            "status_stream": None if use_ranges or report is None else episode_config.status_stream,
             "episodes": len(episodes),
             "saved_episodes": sum(episode.success for episode in episodes),
             "discarded_episodes": sum(not episode.success for episode in episodes),
