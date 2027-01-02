@@ -22,16 +22,15 @@ from typing import Any
 import pytest
 
 from dimos.core.core import rpc
-from dimos.core.module import Module
 from dimos.msgs.std_msgs.String import String
-from dimos.robot.deeprobotics.m20.controller.module import JOINT_ZERO_WARNING, M20ControllerApi
-from dimos.robot.deeprobotics.m20.controller.service import M20ControllerClientConfig
+from dimos.robot.deeprobotics.m20.controller.module import (
+    JOINT_ZERO_WARNING,
+    M20Controller,
+)
 
 
-class FakeController(M20ControllerApi, Module):
+class FakeController(M20Controller):
     """The ports in memory; a reset_joint_zero motion_cmd reports `code` as the finished zeroing."""
-
-    config: M20ControllerClientConfig
 
     @rpc
     def start(self) -> None:
@@ -40,6 +39,12 @@ class FakeController(M20ControllerApi, Module):
         self.code: int | None = 0
         self.finished = 0
         super().start()
+
+    def _prepare_native(self, *, force: bool = False) -> None:
+        pass  # no binary: the fake answers in place of the Rust process
+
+    def _launch(self, cmd: list[str], stdin_blob: bytes | None) -> None:
+        pass
 
     def _can_sequence(self, what: str) -> bool:
         return True
