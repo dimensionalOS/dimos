@@ -18,7 +18,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use dimos_module::lcm_msgs::world_msgs::WorldState;
 use usdcam::glam::{Mat3, Mat4 as GlamMat4, Quat, Vec3};
-use usdcam::render::Renderer;
+use usdcam::render::{Format, Renderer};
 use usdcam::{Agx, Lens, Look, Style};
 
 use crate::pose::{body_pose, eye_and_optical_axes, Mat4, Mount};
@@ -32,8 +32,8 @@ pub struct CameraSetup {
     pub cache_max_gb: f64,
 }
 
-/// Loads `setup`'s scene and opens a [`Renderer`] for one camera at `lens`'s intrinsics.
-pub fn load(setup: &CameraSetup, lens: &Lens) -> Result<Renderer, String> {
+/// Loads `setup`'s scene and opens a [`Renderer`] for one camera at `lens`'s intrinsics, handing back frames as `format`.
+pub fn load(setup: &CameraSetup, lens: &Lens, format: Format) -> Result<Renderer, String> {
     let hidden: BTreeSet<usize> = setup.hidden.iter().copied().collect();
     let moving: BTreeSet<usize> = (0..setup.bodies.len()).collect();
     // usdcam's own prim paths are absolute (a leading '/'); `setup.bodies` is named as MuJoCo and WorldState name them (without it).
@@ -60,7 +60,8 @@ pub fn load(setup: &CameraSetup, lens: &Lens) -> Result<Renderer, String> {
     )
     .map_err(|e| format!("usdcam scene load: {e}"))?;
     let agx = Agx::builtin();
-    let options = look.options(&scene, lens.pinhole, &style);
+    let mut options = look.options(&scene, lens.pinhole, &style);
+    options.format = format;
     Renderer::new(&scene, &moving, &hidden, &agx, options)
         .map_err(|e| format!("usdcam renderer: {e}"))
 }
@@ -78,23 +79,9 @@ pub fn body_poses(state: &WorldState, bodies: &[String]) -> Option<Vec<Mat4>> {
         .collect()
 }
 
-/// One frame of `renderer`'s scene, `mount`'s camera seeing `poses` (every moving body posed as given), as raw interleaved RGB24; `false` if `mount` names a body `poses` does not have.
-pub fn render_rgb(
-    renderer: &mut Renderer,
-    mount: &Mount,
-    poses: &[Mat4],
-    image: &mut Vec<u8>,
-) -> Result<bool, String> {
-    let Some(view) = crate::pose::view_pose(mount, poses) else {
-        return Ok(false);
-    };
-    let (eye, axes) = eye_and_optical_axes(&view);
-    let optical = Mat3::from_cols(
-        Vec3::from(axes[0]),
-        Vec3::from(axes[1]),
-        Vec3::from(axes[2]),
-    );
-    let body_transforms: HashMap<usize, GlamMat4> = poses
+/// Each moving body's transform, as usdcam takes them, from `poses`.
+fn body_transforms(poses: &[Mat4]) -> HashMap<usize, GlamMat4> {
+    poses
         .iter()
         .enumerate()
         .map(|(index, pose)| {
@@ -105,18 +92,55 @@ pub fn render_rgb(
                 GlamMat4::from_rotation_translation(rotation, position),
             )
         })
-        .collect();
-    Renderer::render_all_into(
-        &mut [renderer],
-        &[(Vec3::from(eye), optical)],
-        &body_transforms,
-        std::slice::from_mut(image),
-    )
-    .map_err(|e| format!("usdcam draw: {e}"))?;
+        .collect()
+}
+
+/// `mount`'s camera view among `poses`, as usdcam takes it; `None` if `mount` names a body `poses` does not have.
+fn view_of(mount: &Mount, poses: &[Mat4]) -> Option<(Vec3, Mat3)> {
+    let view = crate::pose::view_pose(mount, poses)?;
+    let (eye, axes) = eye_and_optical_axes(&view);
+    let optical = Mat3::from_cols(
+        Vec3::from(axes[0]),
+        Vec3::from(axes[1]),
+        Vec3::from(axes[2]),
+    );
+    Some((Vec3::from(eye), optical))
+}
+
+/// One frame of `renderer`'s scene, `mount`'s camera seeing `poses` (every moving body posed as given), waited for and written into `image`; `false` if `mount` names a body `poses` does not have.
+pub fn render_rgb(
+    renderer: &mut Renderer,
+    mount: &Mount,
+    poses: &[Mat4],
+    image: &mut Vec<u8>,
+) -> Result<bool, String> {
+    if render_streaming(renderer, mount, poses, image)?.is_none() {
+        return Ok(false);
+    }
     renderer
         .flush_into(image)
         .map_err(|e| format!("usdcam flush: {e}"))?;
     Ok(true)
+}
+
+/// Start `mount`'s frame of `poses` and write into `image` the frame started on an earlier call, so the GPU draws one frame while the caller encodes the last: `Some(true)` when a frame was handed back, `Some(false)` on a call that handed none back yet, `None` if `mount` names a body `poses` does not have.
+pub fn render_streaming(
+    renderer: &mut Renderer,
+    mount: &Mount,
+    poses: &[Mat4],
+    image: &mut Vec<u8>,
+) -> Result<Option<bool>, String> {
+    let Some(view) = view_of(mount, poses) else {
+        return Ok(None);
+    };
+    Renderer::render_all_into(
+        &mut [renderer],
+        &[view],
+        &body_transforms(poses),
+        std::slice::from_mut(image),
+    )
+    .map(Some)
+    .map_err(|e| format!("usdcam draw: {e}"))
 }
 
 fn row_major_to_mat3(pose: &Mat4) -> Mat3 {
