@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 import errno
 import json
 import socket
@@ -24,11 +25,15 @@ from unittest.mock import MagicMock
 
 from fastapi.testclient import TestClient
 import pytest
+from pytest_mock import MockerFixture
+from starlette.datastructures import State
 
 from dimos.agents.capabilities import CapabilityRegistry
 from dimos.agents.mcp.mcp_server import McpServer, app, handle_request, origin_allowed
 from dimos.agents.skill_result import SkillResult
 from dimos.core.module import SkillInfo
+from dimos.core.module_events import ModuleEvent
+from dimos.protocol.rpc.spec import RPCSpec
 
 
 def _make_rpc_calls(
@@ -134,6 +139,34 @@ def test_explicit_port_in_use_fails_without_fallback() -> None:
             assert exc.value.errno == errno.EADDRINUSE
         finally:
             server.stop()
+
+
+async def test_inventory_lists_running_modules_by_deployed_name(
+    mocker: MockerFixture, request: pytest.FixtureRequest
+) -> None:
+    class LocalRPC(MagicMock, RPCSpec): ...
+
+    def _started(name: str, *skills: SkillInfo) -> ModuleEvent:
+        return ModuleEvent("module_started", name, f"runs/test/modules/{name}", 0, skills=skills)
+
+    mocker.patch.object(app, "state", State({"sse_queues": []}))
+    mocker.patch("dimos.core.run_registry.get_most_recent", return_value=None)
+    server = McpServer(rpc_transport=LocalRPC)
+    request.addfinalizer(server.stop)
+
+    grab = SkillInfo("Arm", "grab", "{}")
+    left = _started("left", grab)
+    server._on_module_event(left)
+    server._on_module_event(_started("right", grab))
+    server._on_module_event(_started("camera"))
+
+    modules = {"left": ["grab"], "right": ["grab"], "camera": []}
+    assert json.loads(server.list_modules()) == {"modules": modules}
+    assert json.loads(server.server_status())["modules"] == list(modules)
+
+    server._on_module_event(replace(left, event="module_stopped"))
+    assert json.loads(server.list_modules()) == {"modules": {"right": ["grab"], "camera": []}}
+    assert json.loads(server.server_status())["modules"] == ["right", "camera"]
 
 
 def test_mcp_module_request_flow() -> None:

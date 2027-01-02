@@ -507,6 +507,8 @@ class McpServer(Module):
         super().__init__(**kwargs)
         # The skills of each running module that has any, by its RPC address.
         self._module_skills: dict[str, list[SkillInfo]] = {}
+        # The skill names of every running module, by the name it was deployed under.
+        self._inventory: dict[str, list[str]] = {}
         # The modules of the deployment that have yet to start. Until they have, the
         # agent would get only some of the tools.
         self._unstarted = set(self.config.deployed_modules)
@@ -562,8 +564,10 @@ class McpServer(Module):
         """Offer the skills of a module that started, and drop those of one that went."""
         if event.event == "module_started":
             skills = list(event.skills)
+            self._inventory = {**self._inventory, event.name: [s.func_name for s in skills]}
         elif event.gone:
             skills = []
+            self._inventory = {k: v for k, v in self._inventory.items() if k != event.name}
         else:
             return
         # A module whose start failed is not waited for either.
@@ -599,13 +603,12 @@ class McpServer(Module):
         from dimos.core.run_registry import get_most_recent
 
         skills: list[SkillInfo] = app.state.skills
-        modules = list(dict.fromkeys(s.class_name for s in skills))
         entry = get_most_recent(domain_id=self.config.g.domain_id)
         pid = entry.pid if entry else os.getpid()
         return json.dumps(
             {
                 "pid": pid,
-                "modules": modules,
+                "modules": list(self._inventory),
                 "skills": [s.func_name for s in skills],
             }
         )
@@ -613,11 +616,7 @@ class McpServer(Module):
     @skill
     def list_modules(self) -> str:
         """List deployed modules and their skills."""
-        skills: list[SkillInfo] = app.state.skills
-        modules: dict[str, list[str]] = {}
-        for s in skills:
-            modules.setdefault(s.class_name, []).append(s.func_name)
-        return json.dumps({"modules": modules})
+        return json.dumps({"modules": self._inventory})
 
     @skill
     def agent_send(self, message: str) -> str:
