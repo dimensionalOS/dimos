@@ -799,6 +799,32 @@ def test_reference_is_downloaded_once_and_unpacked_read_only(
     assert _datasets(store) == [reference_hash]
 
 
+def test_a_dataset_left_writable_by_a_killed_fetch_is_made_read_only(
+    store: Path, requests_mock: Mocker
+) -> None:
+    reference_hash = _publish(requests_mock, _archive({"walk/notes.txt": b"notes"}))
+    unpacked = data.get_data(reference_hash)
+    # A kill right after the tree was moved into place leaves its top writable.
+    unpacked.chmod(unpacked.stat().st_mode | 0o200)
+
+    assert data.get_data(f"{reference_hash}/walk/notes.txt").read_bytes() == b"notes"
+    assert unpacked.stat().st_mode & 0o222 == 0
+    assert requests_mock.call_count == 1
+
+
+def test_a_writable_dataset_that_cannot_be_made_read_only_is_still_returned(
+    store: Path, requests_mock: Mocker, mocker: MockerFixture
+) -> None:
+    reference_hash = _publish(requests_mock, _archive({"walk/notes.txt": b"notes"}))
+    unpacked = data.get_data(reference_hash)
+    unpacked.chmod(unpacked.stat().st_mode | 0o200)
+    # Another user's dataset, or a read-only mount: chmod is refused.
+    mocker.patch.object(Path, "chmod", side_effect=PermissionError("not the owner"))
+
+    assert data.get_data(f"{reference_hash}/walk/notes.txt").read_bytes() == b"notes"
+    assert requests_mock.call_count == 1
+
+
 def test_reference_names_a_path_that_its_archive_does_not_hold(
     store: Path, requests_mock: Mocker
 ) -> None:

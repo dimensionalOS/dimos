@@ -480,8 +480,12 @@ def _fetch_archive(reference_hash: str, store: Path) -> None:
         staging.mkdir()
         with tarfile.open(archive, "r:gz") as tar:
             tar.extractall(staging, filter="data")
+        # macOS refuses to move a directory that has lost its own write permission, so the top one loses it after the move.
+        top_mode = staging.stat().st_mode
         _remove_write_permission(staging)
+        staging.chmod(top_mode)
         staging.rename(store / reference_hash)
+        (store / reference_hash).chmod(top_mode & ~0o222)
     finally:
         archive.unlink(missing_ok=True)
         _remove_tree(staging)
@@ -499,6 +503,12 @@ def _get_stored_data(reference: Path, explicit: Path | None) -> Path:
         with FileLock(store / f".{reference_hash}.lock"):
             if not unpacked.is_dir():  # another process may have fetched it meanwhile
                 _fetch_archive(reference_hash, store)
+    if explicit is None and unpacked.stat().st_mode & 0o222:
+        # A fetch killed between moving the tree into place and making its top read-only left it writable.
+        try:
+            unpacked.chmod(unpacked.stat().st_mode & ~0o222)
+        except OSError:
+            pass  # another user's or a read-only store: its dataset is still readable as it is
     path = store / reference
     if not path.resolve().is_relative_to(unpacked.resolve()):
         raise ValueError(f"Reference leaves its archive: {reference}")
