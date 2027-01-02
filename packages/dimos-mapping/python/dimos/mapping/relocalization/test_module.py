@@ -626,16 +626,49 @@ def test_refused_refinements_fall_back_to_a_global_search(module):
     class FakeRelocalizer:
         def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None):
             seen.append(initial_fix is None)
-            found = right if initial_fix is None else None
+            # refinements from the held fix are refused, the search and refinements from its fix accepted
+            held = initial_fix is not None and np.isclose(initial_fix.translation.x, 2.0)
+            found = None if held else right
             return SimpleNamespace(fix=found, result=SimpleNamespace(fitness=0.1))
+
+    m._relocalizer = FakeRelocalizer()
+    cloud = PointCloud2.from_numpy(np.zeros((3, 3), dtype=np.float32), frame_id="map")
+    for _ in range(3):
+        m._relocalize(cloud)
+    # two refused refinements, then a global search, whose fix waits for a refinement to confirm it
+    assert seen == [False, False, True]
+    np.testing.assert_allclose(m._world_to_map().translation.x, 0.0)
+    m._relocalize(cloud)
+    assert seen[-1] is False
+    np.testing.assert_allclose(m._world_to_map().translation.x, -3.0)
+
+
+def test_a_search_fix_its_refinement_refuses_leaves_the_held_fix(module):
+    """Amid traffic a wrong place clears the threshold on one cloud; its refinement on the next is refused, so the held fix stays."""
+    m = module(map_frame="premap", relocalize_once=False, global_after_refusals=1)
+    m.relocalization_strength = SimpleNamespace(publish=lambda _: None)
+    m.tf = SimpleNamespace(publish=lambda _: None)
+    m.submit(_fix(2.0))
+    accepted = fixes(m)
+    starts = []
+    wrong = _fix(10.0, frame_id="map")
+
+    class FakeRelocalizer:
+        def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None):
+            start = None if initial_fix is None else initial_fix.translation.x
+            starts.append(start)
+            # only the search finds anything: the wrong place
+            found = wrong if start is None else None
+            return SimpleNamespace(fix=found, result=SimpleNamespace(fitness=0.56))
 
     m._relocalizer = FakeRelocalizer()
     cloud = PointCloud2.from_numpy(np.zeros((3, 3), dtype=np.float32), frame_id="map")
     for _ in range(4):
         m._relocalize(cloud)
-    # two refused refinements, then a global search that is accepted, then refining again
-    assert seen == [False, False, True, False]
-    np.testing.assert_allclose(m._world_to_map().translation.x, -3.0)
+    # refused from the held fix, the search, refused from its fix, then from the held fix again
+    assert starts == [2.0, None, 10.0, 2.0]
+    assert accepted == []
+    np.testing.assert_allclose(m._world_to_map().translation.x, 0.0)
 
 
 def test_a_refinement_moves_the_fix_part_way_and_a_global_search_whole(module):
@@ -648,6 +681,9 @@ def test_a_refinement_moves_the_fix_part_way_and_a_global_search_whole(module):
         def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None):
             if initial_fix is None:
                 found = _fix(next(searches), frame_id="map")
+            elif np.isclose(initial_fix.translation.x, 5.0):
+                # a refinement from the second search's fix confirms it
+                found = _fix(5.0, frame_id="map")
             else:
                 found = _fix(3.0, 10.0, frame_id="map")
             return SimpleNamespace(fix=found, result=SimpleNamespace(fitness=0.9))
@@ -668,9 +704,13 @@ def test_a_refinement_moves_the_fix_part_way_and_a_global_search_whole(module):
     np.testing.assert_allclose(
         map_fix(), (3.0 - np.exp(-1.0), 10.0 * (1 - np.exp(-1.0))), atol=1e-6
     )
-    # Lost, the next match searches the whole premap and its fix applies whole
+    # Lost, the next match searches the whole premap, and once a refinement confirms its fix it applies whole
     m._refusals = m.config.global_after_refusals
     m._relocalize(cloud(102.1))
+    np.testing.assert_allclose(
+        map_fix(), (3.0 - np.exp(-1.0), 10.0 * (1 - np.exp(-1.0))), atol=1e-6
+    )
+    m._relocalize(cloud(102.2))
     np.testing.assert_allclose(map_fix(), (5.0, 0.0), atol=1e-9)
 
 
@@ -804,3 +844,16 @@ def test_a_silent_lidar_does_not_stop_the_attempts(module):
         m._on_scan(_scan_from("front"))
         m._keep_scans()
     assert len(changes) == 3
+
+
+def test_a_thread_capped_align_puts_open3ds_thread_limit_back():
+    import open3d as o3d
+
+    if not (hasattr(o3d.utility, "get_max_threads") and hasattr(o3d.utility, "set_max_threads")):
+        pytest.skip("this Open3D build has no thread-limit API")
+    rng = np.random.default_rng(0)
+    room = PointCloud2.from_numpy(_room(rng)).pointcloud
+    relocalizer = CloudRelocalizer(room, MID360.model_copy(update={"threads": 1}))
+    before = o3d.utility.get_max_threads()
+    relocalizer.align(room, np.eye(4))
+    assert o3d.utility.get_max_threads() == before

@@ -41,6 +41,7 @@ from dimos.core.transport_factory import (
     session_config,
     transport_topic,
 )
+from dimos.msgs.files.File import File
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.Image import Image
@@ -105,6 +106,10 @@ def test_default_zenoh_qos_agent_channels_never_drop() -> None:
     assert default_zenoh_qos("/human_input") == QOS_NEVER_DROP
     assert default_zenoh_qos("/agent") == QOS_NEVER_DROP
     assert default_zenoh_qos("/agent_idle") == QOS_NEVER_DROP
+
+
+def test_default_zenoh_qos_files_never_drop() -> None:
+    assert default_zenoh_qos("/scene/hardware_file_response", File) == QOS_NEVER_DROP
 
 
 def test_default_zenoh_qos_seed_channels_never_drop_despite_their_types() -> None:
