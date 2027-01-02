@@ -1,4 +1,4 @@
-# Pim's upgraded AIC scene (pim_aic_upgraded_v1, with its traffic)'s spawn and named locations (x, y, z m in the scene's frame, yaw deg): the
+# Pim's upgraded AIC scene (pim_aic_upgraded_v2, with its traffic)'s spawn and named locations (x, y, z m in the scene's frame, yaw deg): the
 # scene's own M20 spawn (its /aic/m20_sidewalk, moved under the built scene's spawns folder) and pim_aic_locations.toml's stops, charger and walk, as
 # both scenes share Pim's frame.
 

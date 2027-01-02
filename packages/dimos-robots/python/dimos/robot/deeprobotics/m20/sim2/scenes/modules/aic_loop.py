@@ -158,10 +158,10 @@ AIC_LOOP_V3966 = AicScene(
 )
 
 PIM_AIC_UPGRADED = AicScene(
-    name="pim_aic_upgraded_v1",
-    source=Path("53e5f136990713fed47597dd743d0568/pim_aic_upgraded_v1") / "scene.usda",
+    name="pim_aic_upgraded_v2",
+    source=Path("aefb11ad3fe4d43e330915c79aa9f1e7/pim_aic_upgraded_v2") / "scene.usda",
     # Self-contained (its looks, lights and the traffic's car and walker library), so usdcam draws the published scene itself.
-    looks="53e5f136990713fed47597dd743d0568/pim_aic_upgraded_v1",
+    looks="aefb11ad3fe4d43e330915c79aa9f1e7/pim_aic_upgraded_v2",
     locations_file=PIM_AIC_UPGRADED_LOCATIONS_FILE,
     colliders=_ground_policy((("/aic/Pavement/*", "support"),)),
     # Its M20 spawn moves under the spawns folder (the locations file's), Pim's SidewalkStart is no spawn of ours, and the traffic map is read from the source.
