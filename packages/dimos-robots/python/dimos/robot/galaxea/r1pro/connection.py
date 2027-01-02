@@ -228,6 +228,15 @@ class R1ProConnection(ConnectionModule):
     measurements, independently of that timer, odometry integration and the IMUs.
     """
 
+    required_imports = (
+        "rclpy.qos",
+        "rclpy.executors",
+        "rclpy.node",
+        "geometry_msgs.msg",
+        "sensor_msgs.msg",
+        "hdas_msg.msg",
+        "builtin_interfaces.msg",
+    )
     config: R1ProConnectionConfig
 
     # Control inputs.
@@ -248,6 +257,16 @@ class R1ProConnection(ConnectionModule):
 
     # Perception.
     head_depth: Out[Image]
+
+    @classmethod
+    def check_dependencies(cls, **kwargs: Any) -> None:
+        try:
+            super().check_dependencies(**kwargs)
+        except ModuleNotFoundError as error:
+            raise ImportError(
+                f"{error}. R1 Pro requires ROS 2 and the Galaxea messages in the robot's "
+                "Python environment."
+            ) from error
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)

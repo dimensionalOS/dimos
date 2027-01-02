@@ -142,6 +142,7 @@ class HeadCameraInfoConfig(ModuleConfig):
 class HeadCameraInfo(Module):
     """Publish both head eyes' intrinsics from the factory calibration, re-stamped each time."""
 
+    required_imports = ("cv2",)
     config: HeadCameraInfoConfig
 
     left_info: Out[CameraInfo]

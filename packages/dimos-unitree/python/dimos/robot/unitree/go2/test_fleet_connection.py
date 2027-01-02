@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import sys
+
 import pytest
 
 from dimos.core.coordination.blueprint_config.errors import BlueprintConfigError
@@ -61,6 +63,26 @@ def test_fleet_preserves_explicit_primary_ip() -> None:
         g=GlobalConfig(robot_ip=None, replay=False, simulation=""),
     )
     assert cfg.ip == "192.0.2.3"
+
+
+def test_fleet_preflight_uses_only_effective_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "onnxruntime", None)
+    settings = GlobalConfig(
+        robot_ip="192.0.2.3", robot_ips="192.0.2.1, , mujoco ", replay=False, simulation=""
+    )
+    with pytest.raises(ImportError, match="onnxruntime"):
+        Go2FleetConnection.check_dependencies(g=settings)
+
+    Go2FleetConnection.check_dependencies(g=settings, ips=["192.0.2.1", "192.0.2.2"])
+    Go2FleetConnection.check_dependencies(
+        g=settings, ip="192.0.2.1", ips=[" ", "mujoco", "192.0.2.2"]
+    )
+    Go2FleetConnection.check_dependencies(g=settings, ips=["mujoco"])
+    with pytest.raises(ImportError, match="onnxruntime"):
+        Go2FleetConnection.check_dependencies(g=settings, ip=None, ips=["mujoco"])
+
+    settings.replay = True
+    Go2FleetConnection.check_dependencies(g=settings)
 
 
 @pytest.mark.parametrize("ip", ["", "   "])

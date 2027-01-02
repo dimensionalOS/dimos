@@ -59,6 +59,7 @@ class ObjectTrackingConfig(ModuleConfig):
 class ObjectTracking(Module):
     """Module for object tracking with LCM input/output."""
 
+    required_imports = ("cv2",)
     config: ObjectTrackingConfig
 
     # LCM inputs

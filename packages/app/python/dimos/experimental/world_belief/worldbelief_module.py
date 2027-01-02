@@ -47,6 +47,7 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.vision_msgs.Detection3DArray import Detection3DArray
 from dimos.perception.experimental.object import Object
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.optional_dependencies import check_imports
 
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
@@ -86,6 +87,11 @@ class WorldBeliefModule(Module):
     recorder: WorldBeliefRecorderSpec | None = None
     _belief: WorldBelief | None = None
     _engine_lock: threading.Lock
+
+    @classmethod
+    def check_dependencies(cls, **kwargs: Any) -> None:
+        super().check_dependencies(**kwargs)
+        check_imports(cls, "ultralytics", owner="dimos-models")
 
     @rpc
     def start(self) -> None:

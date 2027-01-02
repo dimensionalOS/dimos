@@ -50,6 +50,7 @@ class WebcamModuleConfig(ModuleConfig):
 
 
 class WebcamModule(Module, perception.Camera):
+    required_imports = ("cv2",)
     config: WebcamModuleConfig
     color_image: Out[Image]
     camera_info: Out[CameraInfo]

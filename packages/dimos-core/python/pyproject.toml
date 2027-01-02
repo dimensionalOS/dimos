@@ -64,6 +64,7 @@ dependencies = [
     "sqlite-vec>=0.1.7",
     "structlog>=25.5.0,<26",
     "textual==3.7.1",
+    "tomli; python_version < '3.11'", # read checkout requirements without installed metadata
     "typer>=0.19.2,<1",
     "typing_extensions>=4.7",
 ]

@@ -45,6 +45,7 @@ from dimos.agents.skills.speak_skill_spec import SpeakSkillSpec
 from dimos.navigation.go2.replanning_a_star.module_spec import ReplanningAStarPlannerSpec
 from dimos.agents.skills.visual_servoing.visual_servoing_2d import VisualServoing2D
 from dimos.utils.logging_config import setup_logger
+from dimos.utils.optional_dependencies import check_imports
 from dimos.navigation.experimental.patrolling.constants import EXTRA_CLEARANCE
 
 if TYPE_CHECKING:
@@ -153,6 +154,11 @@ class SecurityModule(Module):
 
     _planner_spec: ReplanningAStarPlannerSpec
     _speak_skill: SpeakSkillSpec
+
+    @classmethod
+    def check_dependencies(cls, **kwargs: Any) -> None:
+        super().check_dependencies(**kwargs)
+        check_imports(cls, "ultralytics", owner="dimos-models")
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
