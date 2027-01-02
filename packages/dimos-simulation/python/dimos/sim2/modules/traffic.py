@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A scene's traffic in a simulated world: the people and cars its traffic map asks for (dimos.sim2.traffic), moved by the engine-agnostic runtime and followed by bodies on position servos, so robots' lidars and cameras see them; the runtime keeps them clear of each other, the street furniture and every robot."""
+"""A scene's traffic in a simulated world: the people and cars its traffic map asks for (dimos.sim2.traffic), moved by the engine-agnostic runtime and posed as kinematic bodies (no physics of their own), so robots' lidars and cameras see them; the runtime keeps them clear of each other, the street furniture and every robot."""
 
 from __future__ import annotations
 
@@ -27,24 +27,31 @@ import cbor2
 import numpy as np
 from numpy.typing import NDArray
 from pydantic import Field, model_validator
+from scipy.spatial.transform import Rotation
 
 from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.stream import Out
 from dimos.hardware.hardware_module import Mount
-from dimos.msgs.raw.world_msgs.JointCommand import JointCommand
+from dimos.msgs.raw.world_msgs.CborCommand import CborCommand
 from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.constants import LAYOUT, LINEAR_VELOCITY, NS_PER_SECOND, POSITION, WORLD_ID
+from dimos.sim2.constants import (
+    LAYOUT,
+    LINEAR_VELOCITY,
+    MOCAP_POSES,
+    NS_PER_SECOND,
+    ORIENTATION,
+    POSITION,
+    WORLD_ID,
+)
 from dimos.sim2.devices import SimulatedRobot, on_mount
 from dimos.sim2.modules.hardware import SimHardwareConfig, SimHardwareModule
 from dimos.sim2.state import (
+    body_names,
     body_rows,
     hashed_id,
-    joint_ids,
-    joint_names,
-    joint_rows,
     measured_ns,
     unix_time,
 )
@@ -52,17 +59,12 @@ from dimos.sim2.traffic.agents import Traffic
 from dimos.sim2.traffic.agents_usd import (
     AgentBody,
     agents_usd,
-    carried_mass,
     dress,
-    servo_gains,
-    servo_names,
-    walk_joint,
+    limb_body,
 )
 from dimos.sim2.traffic.constants import (
     BODY_COLUMNS,
     CIRCLE_COLUMNS,
-    INERTIA,
-    LIMB_INERTIA,
     XYZ,
 )
 from dimos.sim2.traffic.map import TrafficMap, Walk
@@ -92,9 +94,9 @@ class TrafficSimConfig(SimHardwareConfig):
     # People spread evenly over the sidewalk (placed by area, no crowding at benches and doors) rather than as the traffic map's flow gathers them.
     even: bool = False
     seed: int = 0
-    # How often the runtime steps and the servos are commanded; the servos' bandwidth too.
+    # How often the runtime steps and poses its bodies (they carry on at their velocities between).
     rate_hz: float = Field(default=20.0, gt=0)
-    # How long a tick's targets stay valid in the world unless a newer tick replaces them; past it the bodies hold still.
+    # How long the bodies carry on at a tick's velocities unless a newer tick poses them; past it they stand still.
     command_ttl_s: float = Field(default=0.5, gt=0)
     # How far (m) the runtime keeps agents from the centre of every other robot in the world.
     robot_radius_m: float = Field(default=0.6, gt=0)
@@ -121,7 +123,7 @@ class TrafficSimConfig(SimHardwareConfig):
             x, y, z = (float(v) for v in np.array([*agent.xy, agent.z]) - mount)
             bodies.append(AgentBody(agent.name, agent.kind, (x, y, z)))
         looks, walks = _looks(runtime.traffic)
-        text = agents_usd(bodies, float(settings.rate_hz), settings.seed, looks, walks)
+        text = agents_usd(bodies, settings.seed, looks, walks)
         return {**values, "usd": UsdModel.from_layer(text)}
 
 
@@ -237,7 +239,7 @@ def _looks(traffic: Traffic) -> tuple[dict[str, list[str]], dict[str, Walk]]:
 
 
 class TrafficSim(SimHardwareModule):
-    """The traffic of ``scene`` on a spawn point: each tick it reads its bodies and the robots from the newest observation, steps the runtime with the robots as bodies to keep clear of, and servos each body's x, y and yaw to where the runtime has it (z to the ground under it); the bodies touch nothing."""
+    """The traffic of ``scene`` on a spawn point: each tick it reads its bodies and the robots from the newest observation, steps the runtime with the robots as bodies to keep clear of, and poses each agent's body (and a walker's limbs) where the runtime has it, carrying on at its velocity till the next tick; the bodies touch nothing."""
 
     # Crowd planning must not share the GIL with relocalization or sensor decoding: under load those callbacks starved a 120-person crowd for seconds at a time.
     dedicated_worker: ClassVar[bool] = True
@@ -266,7 +268,7 @@ class TrafficSim(SimHardwareModule):
 
     @rpc
     def simulated_robot(self) -> SimulatedRobot:
-        return SimulatedRobot(self.namespace, self.config.usd)
+        return SimulatedRobot(self.namespace, self.config.usd, kinematic=True)
 
     @rpc
     def start(self) -> None:
@@ -326,16 +328,14 @@ class TrafficSim(SimHardwareModule):
 
 
 class _Mover:
-    """A TrafficSim's tick: the runtime stepped from the newest observation, its targets as the world's servo action."""
+    """A TrafficSim's tick: the runtime stepped from the newest observation, its agents' bodies (and walkers' limbs) posed where it has them."""
 
     def __init__(self, owner: TrafficSim) -> None:
         self.owner = owner
         config = owner.config
         assert owner._placed is not None
-        self.traffic, self.mount = owner._placed.traffic, owner._placed.mount
+        self.traffic = owner._placed.traffic
         self.period = 1.0 / config.rate_hz
-        self.starts = {a.name: np.array([*a.xy, a.z]) - self.mount for a in self.traffic.agents}
-        self.last_heading = {a.name: a.heading for a in self.traffic.agents}
         # walkers whose look has a walk cycle: their limbs swing through it at a phase their speed advances
         looks, walks = _looks(self.traffic)
         self.walking = {
@@ -346,25 +346,23 @@ class _Mover:
             if a.kind == "pedestrian" and look in walks
         }
         self.phase = {name: 0.0 for name in self.walking}
-        self.slide = {kind: servo_gains(carried_mass(kind), config.rate_hz) for kind in INERTIA}
-        self.turn = {kind: servo_gains(INERTIA[kind][-1], config.rate_hz) for kind in INERTIA}
-        self.limb = servo_gains(LIMB_INERTIA, config.rate_hz)
         self.source = hashed_id(config.instance_name or "traffic")
-        self.ids: dict[str, int] | None = None
+        # Each of its bodies' path in the world, by its own name, and each agent's row in a sample's bodies.
+        self.paths: dict[str, str] = {}
+        self.rows: list[int] = []
         self.last_ns: int | None = None
         self.last_sent_ns = 0
 
-    def _joints(self, sample: WorldState) -> tuple[dict[str, float], dict[str, float]]:
-        """Its joints' positions and velocities by short name; their ids, the first time."""
+    def _index(self, sample: WorldState) -> None:
+        """Its bodies' paths in the world and its agents' rows, from the first sample."""
         prefix = f"{self.owner.namespace}/"
-        paths, rows, ids = joint_names(sample), joint_rows(sample), joint_ids(sample)
-        mine = [i for i, path in enumerate(paths) if path.startswith(prefix)]
-        short = [paths[i].rpartition("/")[2] for i in mine]
-        self.ids = {name: ids[i] for name, i in zip(short, mine, strict=True)}
-        return (
-            {name: float(rows[i, 0]) for name, i in zip(short, mine, strict=True)},
-            {name: float(rows[i, 1]) for name, i in zip(short, mine, strict=True)},
-        )
+        names = body_names(sample)
+        self.paths = {name.rpartition("/")[2]: name for name in names if name.startswith(prefix)}
+        missing = [a.name for a in self.traffic.agents if a.name not in self.paths]
+        if missing:
+            raise ValueError(f"the world has no traffic bodies {missing[:3]} under {prefix!r}")
+        row = {name: i for i, name in enumerate(names)}
+        self.rows = [row[self.paths[a.name]] for a in self.traffic.agents]
 
     def _robots(self, sample: WorldState) -> NDArray[np.float64]:
         """Every other robot in the world as (x, y, vx, vy, radius)."""
@@ -382,91 +380,90 @@ class _Mover:
         return np.array(rows, dtype=float).reshape(-1, BODY_COLUMNS)
 
     def tick(self, sample: WorldState) -> SimActions | None:
-        owner, traffic, mount, period = self.owner, self.traffic, self.mount, self.period
+        owner, traffic, period = self.owner, self.traffic, self.period
         now_ns = measured_ns(sample)
         if self.last_ns is not None and now_ns <= self.last_ns:
             return None
         elapsed = period if self.last_ns is None else (now_ns - self.last_ns) / NS_PER_SECOND
         dt = min(elapsed, period)
         self.last_ns = now_ns
-        q, qd = self._joints(sample)
-        # Missed work is dropped: plan one step from the newest physical poses, as clamping dt alone would pull bodies back to stale runtime positions.
+        if not self.paths:
+            self._index(sample)
+        # Missed work is dropped: plan one step from where the bodies are (carried on at their velocities), not replay the steps missed.
         if elapsed > period:
+            rows = body_rows(sample)[self.rows]
             observed = traffic.states()
-            for i, agent in enumerate(traffic.agents):
-                x, y, z, yaw = servo_names(agent.name)
-                if x not in q or y not in q:
-                    continue
-                observed[i, :3] = self.starts[agent.name] + mount + [q[x], q[y], q.get(z, 0.0)]
-                observed[i, 3:] = [q.get(yaw, agent.heading), qd[x], qd[y]]
+            observed[:, :XYZ] = rows[:, POSITION]
+            observed[:, XYZ] = _yaw(rows[:, ORIENTATION])
+            observed[:, XYZ + 1 :] = rows[:, LINEAR_VELOCITY][:, :2]
             traffic.observe(observed)
-            self.last_heading = {a.name: a.heading for a in traffic.agents}
         traffic.time += elapsed - dt
         traffic.step(dt, self._robots(sample))
-        assert self.ids is not None
-        targets: dict[str, tuple[float, float, float, float]] = {}
+        names: list[str] = []
+        poses: list[NDArray[np.float64]] = []
+        velocities: list[NDArray[np.float64]] = []
         for agent in traffic.agents:
-            x, y, z, yaw = servo_names(agent.name)
-            start = self.starts[agent.name]
-            want = agent.xy - mount[:2]
-            spin = agent.heading - self.last_heading[agent.name]
-            # a jump lands facing its new way, without spinning there
-            yaw_rate = 0.0 if agent.jumped else math.atan2(math.sin(spin), math.cos(spin)) / dt
-            self.last_heading[agent.name] = agent.heading
-            # carried at its velocity turned half a tick on, so its way and its facing stay within half a tick's turn
-            half = yaw_rate * dt / 2
-            vx, vy = (float(v) for v in agent.velocity)
-            vx, vy = (
-                vx * math.cos(half) - vy * math.sin(half),
-                vx * math.sin(half) + vy * math.cos(half),
-            )
-            # the nearest turn of the wanted heading to where the yaw joint is, so it never unwinds
-            here = q.get(yaw, 0.0)
-            heading = here + math.atan2(
-                math.sin(agent.heading - here), math.cos(agent.heading - here)
-            )
-            kp, kd = self.slide[agent.kind]
-            turn_kp, turn_kd = self.turn[agent.kind]
-            targets[x] = (float(want[0] - start[0]), vx, kp, kd)
-            targets[y] = (float(want[1] - start[1]), vy, kp, kd)
-            targets[z] = (float(agent.z - mount[2] - start[2]), 0.0, kp, kd)
-            targets[yaw] = (heading, yaw_rate, turn_kp, turn_kd)
+            place = np.array([*agent.xy, agent.z])
+            turn = Rotation.from_rotvec([0.0, 0.0, agent.heading])
+            velocity = np.array([*agent.velocity, 0.0])
+            names.append(self.paths[agent.name])
+            poses.append(np.r_[place, turn.as_quat()])
+            velocities.append(velocity)
             if agent.name in self.walking:
-                targets.update(self._walk(agent.name, float(np.hypot(vx, vy)), dt))
-        missing = sorted(set(targets) - self.ids.keys())
-        if missing:
-            raise ValueError(
-                f"the world has no traffic joints {missing[:3]} under {owner.namespace!r}"
-            )
+                speed = float(np.hypot(*agent.velocity))
+                for path, pose in self._limbs(agent.name, place, turn, speed, dt):
+                    names.append(path)
+                    poses.append(pose)
+                    velocities.append(velocity)
         owner.ticks += 1
         sent_ns = max(time.time_ns(), self.last_sent_ns + 1)
         self.last_sent_ns = sent_ns
         ttl_ns = round(owner.config.command_ttl_s * NS_PER_SECOND)
+        value = cbor2.dumps(
+            {
+                "bodies": names,
+                "poses": np.asarray(poses, dtype=np.float64).tobytes(),
+                "velocities": np.asarray(velocities, dtype=np.float64).tobytes(),
+                "for_s": owner.config.command_ttl_s,
+            }
+        )
         return SimActions(
             timestamp=unix_time(sent_ns),
             source_id=self.source,
             apply_at_ns=now_ns,
             duration_ns=max(sent_ns, now_ns) + ttl_ns - now_ns,
-            joint_commands_length=len(targets),
-            joint_commands=[
-                JointCommand(
-                    joint_id=self.ids[name], position=p, velocity=v, effort=0.0, kp=kp, kd=kd
+            cbor_commands_length=1,
+            cbor_commands=[
+                CborCommand(
+                    entity_id=WORLD_ID, key=MOCAP_POSES, value_length=len(value), value=value
                 )
-                for name, (p, v, kp, kd) in targets.items()
             ],
         )
 
-    def _walk(
-        self, name: str, speed: float, dt: float
-    ) -> dict[str, tuple[float, float, float, float]]:
-        """A walker's limb hinges where its walk cycle has them now; away from the cycle's own pace, stride (the limbs' swing) and cadence both scale with sqrt(speed), so a faster walker takes longer steps rather than spinning its legs."""
+    def _limbs(
+        self, name: str, place: NDArray[np.float64], turn: Rotation, speed: float, dt: float
+    ) -> list[tuple[str, NDArray[np.float64]]]:
+        """A walker's limbs posed where its walk cycle swings them now, each hinged about its parent's y axis at its pivot; away from the cycle's own pace, stride (the limbs' swing) and cadence both scale with sqrt(speed), so a faster walker takes longer steps rather than spinning its legs."""
         walk = self.walking[name]
         swing = math.sqrt(speed * walk.seconds / walk.stride)
         rate = speed / (walk.stride * swing) if swing > 0 else 0.0
-        here, ahead = walk.at(self.phase[name]), walk.at(self.phase[name] + rate * dt)
         self.phase[name] = (self.phase[name] + rate * dt) % 1.0
-        kp, kd = self.limb
-        return {
-            walk_joint(name, part): (float(swing * a), float(swing * (b - a) / dt), kp, kd)
-            for part, a, b in zip(walk.parts, here, ahead, strict=True)
-        }
+        angles = swing * walk.at(self.phase[name])
+        pivots = dict(zip(walk.parts, walk.pivots, strict=True))
+        # each part's frame (its pivot, its turn) in the world; the torso's is the body's
+        frames: dict[str, tuple[NDArray[np.float64], Rotation]] = {"torso": (place, turn)}
+        origin = {"torso": np.zeros(XYZ), **pivots}
+        out = []
+        for part, parent, angle in zip(walk.parts, walk.parents, angles, strict=True):
+            at, rotation = frames[parent]
+            here = at + rotation.apply(pivots[part] - origin[parent])
+            swung = rotation * Rotation.from_rotvec([0.0, float(angle), 0.0])
+            frames[part] = (here, swung)
+            out.append((self.paths[limb_body(name, part)], np.r_[here, swung.as_quat()]))
+        return out
+
+
+def _yaw(quaternions: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Each (x, y, z, w) quaternion's heading about +z."""
+    yaw: NDArray[np.float64] = Rotation.from_quat(quaternions).as_euler("zyx")[:, 0]
+    return yaw

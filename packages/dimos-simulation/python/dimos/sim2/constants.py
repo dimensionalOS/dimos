@@ -53,6 +53,8 @@ WORLD_PATH = "world"
 PATH = "path"
 # The world's CborObservation key for its hardware layout: a CBOR list with one [name, body row index, is robot] per body.
 LAYOUT = "hardware_layout"
+# A world command posing a kinematic robot's bodies: {"bodies": [paths], "poses": float64 bytes (x, y, z, qx, qy, qz, qw each), "velocities": float64 bytes (vx, vy, vz each), "for_s": how long they carry on at those velocities}.
+MOCAP_POSES = "mocap_poses"
 # ROS's mark for an IMU with no orientation estimate: the orientation covariance's first element.
 ORIENTATION_NOT_PROVIDED = -1.0
 # Earth's standard gravity in world axes (z up), m/s².
@@ -61,5 +63,6 @@ STANDARD_GRAVITY = (0.0, 0.0, -9.81)
 USD_PHYSICS_DEFAULT_DENSITY = 1000.0
 # MuJoCo's quaternions are wxyz; a WorldState row's are xyzw.
 XYZW_FROM_WXYZ = [1, 2, 3, 0]
+WXYZ_FROM_XYZW = [3, 0, 1, 2]
 # mj_objectVelocity and mj_objectAcceleration give angular then linear; a WorldState row has linear then angular.
 LINEAR_THEN_ANGULAR = [3, 4, 5, 0, 1, 2]

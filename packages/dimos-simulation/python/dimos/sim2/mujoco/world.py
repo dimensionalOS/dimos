@@ -89,9 +89,28 @@ def compile_world(
             )
     for key in list(world.keys) if robots else ():
         world.delete(key)
+    kinematic = {robot.robot_id for robot in robots if robot.kinematic}
     for robot_id in owners:
-        _free_if_unjointed(world, robot_id)
+        if robot_id in kinematic:
+            _make_mocap(world, robot_id)
+        else:
+            _free_if_unjointed(world, robot_id)
     return world
+
+
+def _make_mocap(spec: mujoco.MjSpec, robot_id: str) -> None:
+    """Every body of a kinematic robot a mocap body, posed by commands: the joints MuJoCo's USD reader gave them (a free one each, or none where welded to the mount) go."""
+    prefix = f"{robot_id}/"
+    for body in list(spec.bodies):
+        if not (body.name or "").startswith(prefix):
+            continue
+        if body.parent.name != spec.worldbody.name:
+            raise ValueError(
+                f"{body.name}: a kinematic robot's bodies are each posed on their own, so none may hang off another"
+            )
+        for joint in list(body.joints):
+            spec.delete(joint)
+        body.mocap = True
 
 
 def _free_if_unjointed(spec: mujoco.MjSpec, robot_id: str) -> None:

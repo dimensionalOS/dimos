@@ -14,8 +14,6 @@
 
 """Fixed values of sim2's traffic: array shapes, numerical floors, the traffic map format's defaults and the stand-in bodies' build."""
 
-import numpy as np
-
 # Array shapes: a point (x, y, z), a circle (x, y, radius), a body to keep clear of (x, y, vx, vy, radius), an agent's state (x, y, z, heading, vx, vy), a way ahead (x, y, distance along).
 XYZ = 3
 CIRCLE_COLUMNS = 3
@@ -46,15 +44,12 @@ JUNCTION_GREEN = 20.0
 JUNCTION_CLEARANCE = 4.0
 ATTRACTOR_RADIUS = 6.0
 
-# The stand-in bodies (m, kg, kg m^2): a person's and a car's mass and inertia, each servo slide's link, a walking look's limb (its mass on its hinge so gravity never swings it).
+# The stand-in bodies (m, kg, kg m^2): a person's and a car's mass and inertia, a walking look's limb (MuJoCo wants every body to have some, though commands pose them).
 MASS = {"pedestrian": 70.0, "car": 300.0}
 INERTIA = {"pedestrian": (18.0, 18.0, 1.4), "car": (60.0, 80.0, 100.0)}
 BODY_CENTER_HEIGHT = 0.8
-SLIDE_MASS = 1.0
 LIMB_MASS = 0.5
 LIMB_INERTIA = 0.01
-# The anchor's slide travel (m) either way: one 32-bit step, as MuJoCo refuses a joint range of zero.
-HOLD_TRAVEL = float(np.finfo(np.float32).eps)
 
 # The simple look of a person with none of the scene's: legs (capsules), a torso (a box) and a head (a sphere).
 LEG_RADIUS, LEG_HEIGHT, LEG_CENTER, LEG_APART = 0.08, 0.72, 0.46, 0.1

@@ -21,13 +21,13 @@ import pytest
 
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.constants import WORLD_ID, WORLD_PATH
 from dimos.sim2.description import compose_usds
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.modules.traffic import TrafficSim, TrafficSimConfig, _Mover, _settings, placed
 from dimos.sim2.mujoco.test_backend import STEP_NS, Stepped
 from dimos.sim2.physics.interface import named_action
 from dimos.sim2.state import POSITION, body_names, body_rows, entity_paths, joint_names
-from dimos.sim2.traffic.agents_usd import servo_names
 from dimos.sim2.traffic.map import Flow, Lane, TrafficMap, Walkway
 from dimos.simulation.sim_world.body import COLLISION_GROUP
 from dimos.utils.usd_utils.layers import usd_under_namespace
@@ -128,22 +128,19 @@ def config(tmp_path: Path) -> TrafficSimConfig:
     )
 
 
-def test_the_agents_usd_is_a_skeleton_with_a_body_on_four_servos_per_agent(
-    config: TrafficSimConfig,
-) -> None:
+def test_the_agents_usd_is_a_skeleton_with_a_body_per_agent(config: TrafficSimConfig) -> None:
     assert usd_skeleton_problems(config.usd) == []
     runtime = placed(_settings(config.model_dump(exclude={"usd"})))
     # The mount is read from the scene's spawn point.
     assert runtime.mount == pytest.approx(MOUNT)
     for agent in runtime.traffic.agents:
-        for joint in servo_names(agent.name):
-            assert f'"{joint}"' in config.usd.usd
+        assert f'def Xform "{agent.name}"' in config.usd.usd
 
 
 def _world(config: TrafficSimConfig) -> Stepped:
     usd = config.usd
     composed = compose_usds([(_scene(), None), (usd_under_namespace(usd.usd, SPOT), SPOT)])
-    return Stepped(UsdModel.from_layer(composed.usd), [SimulatedRobot(SPOT, usd)])
+    return Stepped(UsdModel.from_layer(composed.usd), [SimulatedRobot(SPOT, usd, kinematic=True)])
 
 
 def _owner(config: TrafficSimConfig) -> TrafficSim:
@@ -172,19 +169,23 @@ def test_bodies_follow_the_runtime_as_its_people_walk_and_its_car_drives(
         frame = backend.frame()
         action = mover.tick(WorldState.lcm_decode(frame.lcm_encode()))
         assert action is not None
-        joint_commands, cbor_commands = named_action(action, entity_paths(frame))
+        joint_commands, cbor_commands = named_action(
+            action, {WORLD_ID: WORLD_PATH, **entity_paths(frame)}
+        )
         backend.apply_action(joint_commands, cbor_commands)
         backend.advance(steps)
     frame = backend.frame()
     rows = dict(zip(body_names(frame), body_rows(frame), strict=True))
     states = traffic.states()
-    # Everyone has moved on, and each body is where the runtime has its agent.
+    # Everyone has moved on, and each body is where the runtime has its agent (carried on at its velocity since the last tick).
     assert np.linalg.norm(states[:, :2] - start, axis=1).min() > 1.0
     for agent, state in zip(traffic.agents, states, strict=True):
         body = next(row for name, row in rows.items() if name.rpartition("/")[2] == agent.name)
-        assert body[POSITION][:2] == pytest.approx(state[:2], abs=0.3)
+        carried = state[:2] + state[4:6] / RATE_HZ
+        assert body[POSITION][:2] == pytest.approx(carried, abs=0.05)
         assert body[POSITION][2] == pytest.approx(state[2], abs=0.05)
-    assert any(name.startswith(f"{SPOT}/") for name in joint_names(frame))
+    # Posed, not jointed: the traffic adds no joint to the world.
+    assert not any(name.startswith(f"{SPOT}/") for name in joint_names(frame))
 
 
 def test_the_robots_in_the_world_are_kept_clear_of(config: TrafficSimConfig) -> None:
@@ -202,3 +203,29 @@ def test_the_agents_touch_nothing_and_are_in_the_collision_group_a_lidar_casts(
     assert agents
     assert set(model.geom_contype[agents]) == set(model.geom_conaffinity[agents]) == {0}
     assert set(model.geom_group[agents]) == {COLLISION_GROUP}
+
+
+def test_posed_bodies_carry_on_at_their_velocity_only_as_long_as_they_were_told(
+    config: TrafficSimConfig,
+) -> None:
+    backend = _world(config)
+    mover = _Mover(_owner(config))
+    frame = backend.frame()
+    action = mover.tick(frame)
+    assert action is not None
+    backend.apply_action(*named_action(action, {WORLD_ID: WORLD_PATH, **entity_paths(frame)}))
+    car = next(a for a in mover.traffic.agents if a.kind == "car")
+    path = mover.paths[car.name]
+
+    def where() -> np.ndarray:
+        rows = dict(zip(body_names(backend.frame()), body_rows(backend.frame()), strict=True))
+        return rows[path][POSITION].copy()
+
+    start = where()
+    carry_steps = round(config.command_ttl_s / (STEP_NS / 1e9))
+    backend.advance(carry_steps)
+    carried = where()
+    assert carried[:2] == pytest.approx(start[:2] + car.velocity * config.command_ttl_s, abs=0.01)
+    # past its for_s it stands where it got to
+    backend.advance(carry_steps)
+    assert where() == pytest.approx(carried)

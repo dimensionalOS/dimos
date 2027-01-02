@@ -12,13 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The USD of a crowd of traffic agents for a sim2 world: one anchor (welded to its mount) and per agent a body on four servos off it (x, y and z prismatic, yaw revolute), starting where the agent starts. Each body carries simple collider shapes that touch nothing (COLLISION_GROUP, so a collider-casting lidar sees them); its look is one of the scene's looks of its kind when the traffic map has some (inherited, so this USD names no file and a world without the looks, such as physics on a colliders-only scene, stays light), else the shapes are its look: a person legs, a torso and a head, a car a body and a cabin, each a colour of its own."""
+"""The USD of a crowd of traffic agents for a sim2 world, a kinematic robot (its bodies posed by commands, not moved by physics): per agent one body, and per limb of a walking look one more, each standing alone. Each body carries simple collider shapes that touch nothing (COLLISION_GROUP, so a collider-casting lidar sees them); its look is one of the scene's looks of its kind when the traffic map has some (inherited, so this USD names no file and a world without the looks, such as physics on a colliders-only scene, stays light), else the shapes are its look: a person legs, a torso and a head, a car a body and a cabin, each a colour of its own."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-import math
 from typing import Protocol
 
 import numpy as np
@@ -33,7 +32,6 @@ from dimos.sim2.traffic.constants import (
     HEAD_CENTER,
     HEAD_LIGHT,
     HEAD_RADIUS,
-    HOLD_TRAVEL,
     INERTIA,
     LEG_APART,
     LEG_CENTER,
@@ -50,11 +48,9 @@ from dimos.sim2.traffic.constants import (
     PROXY_RADIUS,
     SHIRTS,
     SKIN,
-    SLIDE_MASS,
     TAIL_LIGHT,
     TORSO_CENTER,
     TORSO_SIZE,
-    XYZ,
 )
 from dimos.sim2.traffic.map import Walk
 from dimos.simulation.sim_world.body import COLLISION_GROUP
@@ -69,25 +65,9 @@ class AgentBody:
     start: tuple[float, float, float]  # where it starts, in the mount's frame
 
 
-def servo_names(name: str) -> tuple[str, str, str, str]:
-    return (f"{name}_x", f"{name}_y", f"{name}_z", f"{name}_yaw")
-
-
-def walk_joint(name: str, part: str) -> str:
-    """The hinge a walking agent's ``part`` swings on (driven each tick through the look's walk cycle)."""
+def limb_body(name: str, part: str) -> str:
+    """The body of a walking agent's ``part``, posed each tick where the look's walk cycle swings it."""
     return f"{name}_{part}"
-
-
-def servo_gains(inertia: float, rate_hz: float) -> tuple[float, float]:
-    """(kp, kd) of a servo moving ``inertia`` (kg, or kg m^2 for a hinge): critically damped, with the control rate as bandwidth."""
-    bandwidth = 2 * math.pi * rate_hz
-    return bandwidth**2 * inertia, 2 * bandwidth * inertia
-
-
-def carried_mass(kind: str) -> float:
-    """What an agent's x and y servos move: its body and the slides under it."""
-    # a slide per axis
-    return MASS[kind] + XYZ * SLIDE_MASS
 
 
 def _shape(
@@ -219,7 +199,7 @@ def _link(
     name: str,
     at: Sequence[float],
     mass: float,
-    inertia: Sequence[float] = (LIMB_INERTIA,) * 3,
+    inertia: Sequence[float] = (LIMB_INERTIA, LIMB_INERTIA, LIMB_INERTIA),
     center: Sequence[float] = (0.0, 0.0, 0.0),
 ) -> str:
     return f'''
@@ -236,76 +216,24 @@ def _link(
 '''
 
 
-def _joint(
-    kind: str,
-    name: str,
-    axis: str,
-    body0: str,
-    body1: str,
-    pos0: Sequence[float],
-    gains: tuple[float, float],
-) -> str:
-    """A joint on a position servo (``gains``: stiffness, damping), holding where it starts until commanded."""
-    drive = "linear" if kind == "PhysicsPrismaticJoint" else "angular"
-    stiffness, damping = gains
-    return f'''
-            def {kind} "{name}" (
-                prepend apiSchemas = ["PhysicsDriveAPI:{drive}"]
-            )
-            {{
-                float drive:{drive}:physics:damping = {damping}
-                float drive:{drive}:physics:stiffness = {stiffness}
-                float drive:{drive}:physics:targetPosition = 0
-                uniform token physics:axis = "{axis}"
-                rel physics:body0 = </{ROOT}/Geometry/{body0}>
-                rel physics:body1 = </{ROOT}/Geometry/{body1}>
-                point3f physics:localPos0 = ({pos0[0]}, {pos0[1]}, {pos0[2]})
-                point3f physics:localPos1 = (0, 0, 0)
-                quatf physics:localRot0 = (1, 0, 0, 0)
-                quatf physics:localRot1 = (1, 0, 0, 0)
-            }}
-'''
-
-
 def agents_usd(
     agents: Sequence[AgentBody],
-    rate_hz: float,
     seed: int = 0,
     looks: Mapping[str, Sequence[str]] | None = None,
     walks: Mapping[str, Walk] | None = None,
 ) -> str:
-    """The USD of ``agents``' bodies, looks and colours drawn from ``seed``, a walking look's limbs each on a hinge, every servo critically damped at ``rate_hz``."""
+    """The USD of ``agents``' bodies, looks and colours drawn from ``seed``, a walking look's limbs each a body of its own at its pivot."""
     links = []
-    limb_gains = servo_gains(LIMB_INERTIA, rate_hz)
     for agent, (look, color) in zip(agents, dress(agents, seed, looks), strict=True):
-        x, y, z, yaw = servo_names(agent.name)
-        slide_gains = servo_gains(carried_mass(agent.kind), rate_hz)
-        yaw_gains = servo_gains(INERTIA[agent.kind][-1], rate_hz)
         at = agent.start
         walk = (walks or {}).get(look) if look is not None and agent.kind == "pedestrian" else None
-        limbs = []
         if walk is not None:
             shapes = _part(f"{look}/model/torso", (0, 0, 0)) + _person_proxy()
-            pivots = dict(zip(walk.parts, walk.pivots, strict=True))
-            for part, parent, pivot in zip(walk.parts, walk.parents, walk.pivots, strict=True):
-                parent_body, origin = (
-                    (agent.name, np.zeros(XYZ))
-                    if parent == "torso"
-                    else (f"{agent.name}_{parent}", pivots[parent])
-                )
-                hinge = _joint(
-                    "PhysicsRevoluteJoint",
-                    walk_joint(agent.name, part),
-                    "Y",
-                    parent_body,
-                    f"{agent.name}_{part}",
-                    pivot - origin,
-                    limb_gains,
-                )
-                limbs.append(
+            for part, pivot in zip(walk.parts, walk.pivots, strict=True):
+                links.append(
                     _link(
-                        hinge + _part(f"{look}/model/{part}", pivot),
-                        f"{agent.name}_{part}",
+                        _part(f"{look}/model/{part}", pivot),
+                        limb_body(agent.name, part),
                         np.array(at) + pivot,
                         LIMB_MASS,
                     )
@@ -316,32 +244,9 @@ def agents_usd(
             )
         else:
             shapes = _person(color) if agent.kind == "pedestrian" else _car(color)
-        chain = (("anchor", x, "X", at), (f"{agent.name}_xl", y, "Y", (0, 0, 0)))
-        for body0, joint, axis, pos0 in (*chain, (f"{agent.name}_yl", z, "Z", (0, 0, 0))):
-            slide = f"{agent.name}_{joint.rpartition('_')[2]}l"
-            links.append(
-                _link(
-                    _joint("PhysicsPrismaticJoint", joint, axis, body0, slide, pos0, slide_gains),
-                    slide,
-                    at,
-                    SLIDE_MASS,
-                )
-            )
-        body = (
-            _joint(
-                "PhysicsRevoluteJoint",
-                yaw,
-                "Z",
-                f"{agent.name}_zl",
-                agent.name,
-                (0, 0, 0),
-                yaw_gains,
-            )
-            + shapes
-        )
         links.append(
             _link(
-                body,
+                shapes,
                 agent.name,
                 at,
                 MASS[agent.kind],
@@ -349,12 +254,11 @@ def agents_usd(
                 (0.0, 0.0, BODY_CENTER_HEIGHT),
             )
         )
-        links += limbs
     people = sum(a.kind == "pedestrian" for a in agents)
     return f'''#usda 1.0
 (
     defaultPrim = "{ROOT}"
-    doc = "The traffic's agents ({people} people, {len(agents) - people} cars), generated by dimos sim2's TrafficSim: each a body on x, y, z and yaw position servos off one anchor welded to its mount; they touch nothing, so the traffic runtime keeps them apart."
+    doc = "The traffic's agents ({people} people, {len(agents) - people} cars), generated by dimos sim2's TrafficSim: a kinematic robot, each body posed by the traffic runtime; they touch nothing, so the runtime keeps them apart."
     kilogramsPerUnit = 1
     metersPerUnit = 1
     upAxis = "Z"
@@ -366,23 +270,6 @@ def Xform "{ROOT}" (
 {{
     def Scope "Geometry"
     {{
-        def Xform "anchor" (
-            prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
-        )
-        {{
-            float3 physics:diagonalInertia = ({LIMB_INERTIA}, {LIMB_INERTIA}, {LIMB_INERTIA})
-            # As heavy as all it carries: the z servos' damping (which MuJoCo steps explicitly) pulls on it through its slide, and on a light anchor that diverged.
-            float physics:mass = {max(SLIDE_MASS, sum(carried_mass(a.kind) for a in agents))}
-
-            # Held still off the world by a slide with no travel to speak of (its limits are a constraint, solved implicitly, so the servos' pull on it never grows): a mounted part jointed to nothing is set free of its mount, and the servos' pull would fling a free anchor.
-            def PhysicsPrismaticJoint "hold"
-            {{
-                uniform token physics:axis = "Z"
-                rel physics:body1 = </{ROOT}/Geometry/anchor>
-                float physics:lowerLimit = {-HOLD_TRAVEL}
-                float physics:upperLimit = {HOLD_TRAVEL}
-            }}
-        }}
 {"".join(links)}    }}
 }}
 '''
