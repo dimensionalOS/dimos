@@ -328,9 +328,10 @@ class Live:
         args: list[Any],
         kwargs: dict[str, Any],
         timeout: float | None = None,
+        expected_run_id: str | None = None,
     ) -> dict[str, Any]:
         try:
-            result = self.invoke(scanned, module_id, name, args, kwargs, timeout)
+            result = self.invoke(scanned, module_id, name, args, kwargs, timeout, expected_run_id)
         except RpcRaisedError as raised:
             error = raised.error
             return {"ok": False, "result": None, "error": f"{type(error).__name__}: {error}"}
@@ -348,7 +349,12 @@ class Live:
             request = cbor.decode(body) if body else {}
         except cbor.CborDecodeError as error:
             raise ApiError(HTTPStatus.BAD_REQUEST, f"the body isn't dimos CBOR: {error}")
-        if not isinstance(request, dict) or not set(request) <= {"args", "kwargs", "timeout"}:
+        if not isinstance(request, dict) or not set(request) <= {
+            "args",
+            "kwargs",
+            "timeout",
+            "run_id",
+        }:
             raise ApiError(HTTPStatus.BAD_REQUEST, "the body is a map of args, kwargs and timeout")
         args, kwargs, timeout = (
             request.get("args", []),
@@ -358,7 +364,9 @@ class Live:
         if not isinstance(args, list | tuple) or not isinstance(kwargs, dict):
             raise ApiError(HTTPStatus.BAD_REQUEST, "args is an array and kwargs a map")
         try:
-            result = self.invoke(scanned, module_id, name, list(args), kwargs, timeout)
+            result = self.invoke(
+                scanned, module_id, name, list(args), kwargs, timeout, request.get("run_id")
+            )
         except RpcRaisedError as raised:
             return cbor.encode({"result": None, "error": raised_exception(raised.error)})
         try:
@@ -374,8 +382,11 @@ class Live:
         args: list[Any],
         kwargs: dict[str, Any],
         timeout: float | None,
+        expected_run_id: str | None = None,
     ) -> Any:
         """What the instance's RPC returns; RpcRaisedError (the exception as its cause) when the method raised."""
+        if expected_run_id is not None and self._run_id() != expected_run_id:
+            raise ApiError(409, "the active run changed; refresh before calling this RPC")
         module = self.module(scanned, module_id)
         # every RPC the instance has, including the base-class ones (get_config, ...) that modules() leaves out of its list
         callable_rpcs = sorted(
@@ -388,6 +399,8 @@ class Live:
             listed = ", ".join(callable_rpcs)
             raise ApiError(404, f"{module_id} has no RPC {name} (its RPCs: {listed})")
         handle = self._handle(module_id, module)
+        if expected_run_id is not None and self._run_id() != expected_run_id:
+            raise ApiError(409, "the active run changed; refresh before calling this RPC")
         try:
             return getattr(handle, name).call_with_timeout(timeout, *args, **kwargs)
         except TimeoutError:

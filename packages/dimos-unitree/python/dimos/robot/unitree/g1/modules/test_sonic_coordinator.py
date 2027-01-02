@@ -215,3 +215,13 @@ def test_motor_coordinator_publishes_all_gains_and_clipped_effort_together(coord
     assert cmd.kp == pytest.approx(SONIC_KP)
     assert cmd.kd == pytest.approx(SONIC_KD)
     assert cmd.dq == pytest.approx([0.0] * 29)
+
+
+def test_desktop_selectors_come_from_the_running_sonic_task(coordinator):
+    c, _, _ = coordinator
+    commands = c.describe_task("sonic")["commands"]
+    assert commands["play_motion_clip"]["parameters"][0]["choices_from"] == "list_motion_clips"
+    assert (
+        commands["set_locomotion_mode"]["parameters"][0]["choices_from"] == "list_locomotion_modes"
+    )
+    assert {"stop_motion", "activate", "status"} <= commands.keys()

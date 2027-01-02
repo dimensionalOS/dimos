@@ -78,6 +78,7 @@ class Param(Body):
     default: str | None
     required: bool
     choices: list[Any] | None
+    choices_from: NotRequired[str | None]
 
 
 class Method(Body):

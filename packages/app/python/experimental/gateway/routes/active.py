@@ -56,6 +56,7 @@ class CallRequest(BaseModel):
     kwargs: dict[str, JsonValue] = {}
     # seconds to wait for the answer; none: the RPC's own timeout
     timeout: float | None = None
+    run_id: str | None = None
 
 
 def known_names(state: State) -> set[str] | None:
@@ -257,6 +258,7 @@ async def call(state: GatewayState, id: str, name: str, http: Request) -> Any:
         request.args,
         request.kwargs,
         request.timeout,
+        request.run_id,
     )
 
 

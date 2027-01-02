@@ -23,7 +23,7 @@ import math
 from pathlib import Path
 import threading
 import time
-from typing import Any
+from typing import Annotated, Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -53,6 +53,7 @@ from dimos.control.task import (
     JointCommandOutput,
     ResourceClaim,
 )
+from dimos.core.introspection.module.info import ChoicesFrom
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.sensor_msgs.JointState import JointState
 from dimos.protocol.service.spec import BaseConfig
@@ -596,7 +597,9 @@ class G1SonicWBCTask(BaseControlTask):
             self._cmd[:] = [vx, vy, yaw_rate]
             self._last_cmd_time = t_now
 
-    def play_motion_clip(self, name: str) -> dict[str, Any]:
+    def play_motion_clip(
+        self, name: Annotated[str, ChoicesFrom("list_motion_clips")]
+    ) -> dict[str, Any]:
         """Play an installed motion clip."""
         with self._control_lock:
             if self._control_state is not SonicControlState.CONTROL:
@@ -664,7 +667,9 @@ class G1SonicWBCTask(BaseControlTask):
                 return []
             return sorted(p.name for p in motions.iterdir() if p.is_dir())
 
-    def set_locomotion_mode(self, mode: int | str | None) -> dict[str, Any]:
+    def set_locomotion_mode(
+        self, mode: Annotated[int | str | None, ChoicesFrom("list_locomotion_modes")]
+    ) -> dict[str, Any]:
         """Select a locomotion mode. None restores automatic mode selection."""
         with self._control_lock:
             applied = self._policy.set_mode(mode)
