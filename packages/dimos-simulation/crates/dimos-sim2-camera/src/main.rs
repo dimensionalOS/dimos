@@ -76,6 +76,8 @@ struct Config {
     /// Frames that may wait between drawing and encoding; raise it if the encoder stalls.
     #[validate(range(min = 1))]
     queued_frames: i64,
+    /// Seconds of frames (at `hz`) one "camera frames" log line sums.
+    timing_log_s: f64,
 }
 
 /// What the render worker hands back to the async side to publish.
@@ -227,6 +229,7 @@ fn clone_config(config: &Config) -> Config {
         h264_low_latency: config.h264_low_latency,
         h264_peak_bitrate_ratio: config.h264_peak_bitrate_ratio,
         queued_frames: config.queued_frames,
+        timing_log_s: config.timing_log_s,
     }
 }
 
@@ -273,7 +276,7 @@ fn render_worker(
     let mut image = Vec::new();
     // The measured time of each frame started and not yet handed back, oldest first: usdcam hands a frame back on a later call.
     let mut started: std::collections::VecDeque<i64> = std::collections::VecDeque::new();
-    let mut timing = FrameTiming::new(config.hz);
+    let mut timing = FrameTiming::new(config.hz * config.timing_log_s);
     while wake.recv().is_ok() {
         let Some(state) = shared
             .latest
@@ -376,7 +379,7 @@ async fn main() {
     run_with_transport::<Sim2Camera>().await;
 }
 
-/// Each camera frame's draw and encode times, logged once per ten seconds of frames at the camera's rate.
+/// Each camera frame's draw and encode times, logged once per the config's timing_log_s of frames at the camera's rate.
 struct FrameTiming {
     every: usize,
     frames: usize,
@@ -386,9 +389,9 @@ struct FrameTiming {
 }
 
 impl FrameTiming {
-    fn new(hz: f64) -> FrameTiming {
+    fn new(frames: f64) -> FrameTiming {
         FrameTiming {
-            every: (hz * 10.0).round().max(1.0) as usize,
+            every: frames.round().max(1.0) as usize,
             frames: 0,
             draw_ms: 0.0,
             encode_ms: 0.0,
@@ -410,6 +413,9 @@ impl FrameTiming {
             encode_ms = self.encode_ms / frames,
             "camera frames"
         );
-        *self = FrameTiming::new(self.every as f64 / 10.0);
+        *self = FrameTiming {
+            every: self.every,
+            ..FrameTiming::new(1.0)
+        };
     }
 }
