@@ -26,6 +26,8 @@ packages/dimos-core/docs/capabilities/memory/assets/.gitattributes -filter -diff
 # The docs deploy does not fetch all of Git LFS; keep site branding as normal blobs.
 docs/assets/dimensional-logo-master-transparent.png -filter -diff -merge
 docs/assets/favicon.png -filter -diff -merge
+# The xArm meshes its USDs reference
+packages/dimos-robots/python/dimos/robot/ufactory/xarm/assets/meshes.usdc filter=lfs diff=lfs merge=lfs -text binary
 # Robot meshes a robot's USD references
 packages/dimos-robots/python/dimos/robot/*/*/assets/meshes/** filter=lfs diff=lfs merge=lfs -text binary
 # DimSim scene data and agent model

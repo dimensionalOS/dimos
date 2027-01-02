@@ -32,6 +32,9 @@ members = [
     "packages/dimos-robots/crates/dimos-m20-controller",
     "packages/dimos-robots/crates/dimos-m20-ctrlmcu",
     "packages/dimos-robots/crates/dimos-r1pro-floor-prior",
+    "packages/dimos-robots/crates/xarm",
+    "packages/dimos-robots/crates/xarm6-driver",
+    "packages/dimos-robots/crates/xarm7-driver",
     "packages/dimos-unitree/crates/dimos-go2-dds",
     "packages/dimos-unitree/crates/dimos-go2-dds/vendor/cyclonedds-rs",
     "packages/dimos-unitree/crates/dimos-go2-dds/vendor/cyclonedds-sys",
@@ -41,6 +44,8 @@ members = [
 [workspace.dependencies]
 dimos-module = { version = "=0.1.0", path = "packages/dimos-core/crates/dimos-module" }
 dimos-module-macros = { version = "=0.1.0", path = "packages/dimos-core/crates/dimos-module-macros" }
+dimos-hardware-loader = { version = "=0.1.0", path = "packages/dimos-core/crates/dimos-hardware-loader" }
+xarm = { version = "=0.1.0", path = "packages/dimos-robots/crates/xarm" }
 ahash = "0.8"
 anyhow = "1"
 libc = "0.2"

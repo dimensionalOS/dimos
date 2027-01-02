@@ -30,6 +30,7 @@ all_blueprints: dict[str, str] = {
     "r1pro-manipulation": "dimos.robot.galaxea.r1pro.blueprints.manipulation.r1pro_manipulation:r1pro_manipulation",
     "r1pro-nav": "dimos.robot.galaxea.r1pro.blueprints.navigation.r1pro_nav:r1pro_nav",
     "r1pro-planar-preview": "dimos.robot.galaxea.r1pro.blueprints.manipulation.r1pro_planar_preview:r1pro_planar_preview",
+    "xarm6": "dimos.robot.ufactory.xarm.blueprints.xarm6:xarm6",
 }
 
 
@@ -57,6 +58,8 @@ all_modules: dict[str, str] = {
     "r1-pro-lio": "dimos.robot.galaxea.r1pro.lio.R1ProLio",
     "r1-pro-point-lio": "dimos.robot.galaxea.r1pro.lio.R1ProPointLio",
     "sim-m20-world": "dimos.simulation.m20_sim.world.SimM20World",
+    "x-arm6": "dimos.robot.ufactory.xarm.modules.xarm.XArm6",
+    "x-arm7": "dimos.robot.ufactory.xarm.modules.xarm.XArm7",
 }
 
 
