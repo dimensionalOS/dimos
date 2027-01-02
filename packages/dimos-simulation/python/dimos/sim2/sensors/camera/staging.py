@@ -27,6 +27,7 @@ from numpy.typing import NDArray
 
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.sensors.camera.config import LOOK_NAMESPACE, CameraConfig
+from dimos.simulation.sim_world.body import COLLISION_GROUP
 from dimos.utils.data import resolve_named_path
 from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.frames import world_frame_prims
@@ -217,10 +218,11 @@ def _hide_colliders(pxr: Any, stage: Any, bodies: list[Any]) -> None:
             if not prim.IsA(pxr.UsdGeom.Gprim):
                 continue
             collision = pxr.UsdPhysics.CollisionAPI(prim)
+            # A collider that touches nothing (collision off) still is one when in MuJoCo's collision group, which no render draws.
             if (
                 prim.HasAPI(pxr.UsdPhysics.CollisionAPI)
                 and collision.GetCollisionEnabledAttr().Get() is not False
-            ):
+            ) or prim.GetAttribute("mjc:group").Get() == COLLISION_GROUP:
                 colliders.append(prim)
             else:
                 visuals += 1

@@ -28,6 +28,7 @@ from dimos.sim2.physics.interface import named_action
 from dimos.sim2.state import POSITION, body_names, body_rows, entity_paths, joint_names
 from dimos.sim2.traffic.agents_usd import servo_names
 from dimos.sim2.traffic.map import Flow, Lane, TrafficMap, Walkway
+from dimos.simulation.sim_world.body import COLLISION_GROUP
 from dimos.utils.usd_utils.layers import usd_under_namespace
 from dimos.utils.usd_utils.skeleton import usd_skeleton_problems
 
@@ -177,3 +178,13 @@ def test_the_robots_in_the_world_are_kept_clear_of(config: TrafficSimConfig) -> 
     mover = _Mover(_owner(config))
     # The traffic itself is a robot of the world (its layout says so) but never one it keeps clear of.
     assert mover._robots(backend.frame()).shape == (0, 5)
+
+
+def test_the_agents_touch_nothing_and_are_in_the_collision_group_a_lidar_casts(
+    config: TrafficSimConfig,
+) -> None:
+    model = _world(config).model
+    agents = [geom for geom in range(model.ngeom) if model.geom_bodyid[geom] > 0]
+    assert agents
+    assert set(model.geom_contype[agents]) == set(model.geom_conaffinity[agents]) == {0}
+    assert set(model.geom_group[agents]) == {COLLISION_GROUP}

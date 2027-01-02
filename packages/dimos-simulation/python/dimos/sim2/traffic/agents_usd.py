@@ -103,13 +103,12 @@ def _shape(
     )
     return f'''
             def {kind} "{name}" (
-                prepend apiSchemas = ["PhysicsCollisionAPI"]
+                prepend apiSchemas = ["PhysicsCollisionAPI", "MjcCollisionAPI"]
             )
             {{
-                # Touches nothing (rays and cameras still see it): the traffic runtime keeps it clear of everything.
-                int mjc:conaffinity = 0
-                int mjc:contype = 0
-                int mjc:group = {COLLISION_GROUP}
+                # Touches nothing (rays and cameras still see it): the traffic runtime keeps it clear of everything. MuJoCo's USD reader reads the group through MjcCollisionAPI.
+                bool physics:collisionEnabled = 0
+                uniform int mjc:group = {COLLISION_GROUP}
                 color3f[] primvars:displayColor = [({color[0]}, {color[1]}, {color[2]})] (
                     interpolation = "constant"
                 ){attrs}
