@@ -392,6 +392,14 @@
           { vals.forPython=[ "wasmtime" ]; vals.platformWheel=true; }
           # its build hook otherwise expects web assets that a deno build makes outside nix
           { vals.forPython=[ "dimos-web" ]; vals.buildEnv.DIMOS_ALLOW_MISSING_COCKPIT="1"; }
+          # MuJoCo 4 splits these extensions from libmujoco, which sits directly in the core wheel's mujoco/ folder.
+          {
+            vals.forPython=[ "mujoco-studio" "mujoco-usd" ];
+            onlyIf=pkgs.stdenv.hostPlatform.isLinux;
+            vals.postInstall=''
+              addAutoPatchelfSearchPath ${py.pythonSet.mujoco-core}/${py.python.sitePackages}/mujoco
+            '';
+          }
           # libraries loaded by name (ctypes), which nix can't see
           {
             vals.forPython=[ "soundfile" ];

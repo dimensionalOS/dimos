@@ -80,3 +80,15 @@ test("live discovery follows new roots, metadata edits, atomic replacements and 
   await expectSkills([]);
   assert.deepEqual(reports, []);
 });
+
+test("the reconstruction and review commands resolve distinct bundled instructions", async () => {
+  const { skills } = await loadSkillCatalog([import.meta.dirname], (error) => {
+    throw error;
+  });
+  const author = await resolveSkill("/skill:real2sim Read brief.txt", skills);
+  const reviewer = await resolveSkill("/skill:real2sim-review Read brief.txt", skills);
+  assert.ok(author.kind === "loaded" && reviewer.kind === "loaded");
+  assert.notEqual(author.skill.path, reviewer.skill.path);
+  assert.match(author.skill.content, /inventory\.json/);
+  assert.match(reviewer.skill.content, /reviews\/initial/);
+});

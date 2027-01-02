@@ -1,0 +1,190 @@
+# Reconstruct a workspace
+
+Deliver one editable USDZ with a text entry layer and local assets. Keep the
+capture, authoring code and evidence beside it. Treat an agent or engineer as
+the author. DimOS owns the measurements and independent simulator checks.
+
+When given a time budget, record the start, hardware, inputs and any existing
+scene. Freeze an early usable revision. Spend subsequent passes on measured
+defects. Record elapsed time when each revision is accepted. Keep fit cameras
+fixed when comparing authored scenes and report mapping time separately.
+If track support fails in a turn, use register --refine with inclusive fit
+ranges and --subdivisions to rebuild the map before freezing those cameras.
+Retain --exclude and the original --hz for the reserved views.
+
+For a new installation use Python 3.12 and `uv sync --locked --package dimos-real2sim --python 3.12`.
+In a prepared workspace use the installed Python and DimOS commands directly.
+Use `dimos real2sim COMMAND --help` for flags. No robot, deployment, model
+server or training loop is involved. If a compatible USD already exists,
+skip straight to its review. Keep private recordings and their derivatives local.
+
+## When a workspace.json is supplied
+
+You are the first author. Work locally in this workspace. Read brief.txt if present.
+The prepared survey replaces the registration instructions below. Resolve survey and
+capture relative to this directory. Use only its fit views, measurements and task
+brief. Never examine excluded frames or prior scenes. The separate cameras.usda stage
+contains the rectified camera poses for inspection. Keep it out of the delivered model.
+
+If object_poses.json exists, load it as `poses` and use
+`author.transform(stage, "/world/bin", **poses["bin"])` for that measured origin.
+Keep geometry local to its fitted pose. A marker origin represents the printed
+square, not the centre of its supporting surface. Check the original fit photos
+and the individual residuals in survey.json before attributing errors to a mesh.
+
+1. Survey the room and record the source inventory **before** constructing the USD.
+   Save inventory.json as a JSON object keyed by stable instance IDs. For example:
+   `{"bin":{"description":"open box","views":["frame_00000008.jpg"],"prim":"/world/bin","support":"/world/table","note":"underside inferred"}}`.
+   Use actual registered fit image names in views. Cite observations for each instance.
+   Omit prim for missing objects and support where unknown. One independently placed
+   object per ID and prim. Keep uncertain, unresolved and partially seen items visible.
+2. Run `dimos real2sim tools --workspace .` to discover measurement and construction
+   helpers. Write build.py to generate scene.usda using dimos.real2sim.scenes.author
+   or ordinary OpenUSD. Put reusable documented functions in tools/*.py. Start with
+   the measured shell and supports. Model the loose items individually. Use real
+   material finishes, appropriate contact shapes and lights.
+3. Specify repeatable interaction tests in probes/*.json before review. Each uses
+   the existing Passage schema with subject, support and an array of 3D waypoints.
+   Use actual world-space body origins. Keep them unchanged across compared revisions.
+4. Inspect the model and compare fit views as described below. A scratch review is
+   `dimos real2sim review . draft`. Read reviews/draft/review.json, fit/index.html
+   and fit/scores.json. Repair errors and regenerate. Leave scene.usda, source, inventory
+   and assumptions in place. If the host will freeze initial, return without writing it.
+   Otherwise run `dimos real2sim review . initial`. Hand the workspace to a separate
+   conversation with /skill:real2sim-review or `dimos real2sim guide --reviewer`.
+   Do not use the reserved audit to tune any revision.
+
+## Establish the coordinate frame
+
+1. Ask what must move, what touches and what needs to stay open if the task
+   leaves that unclear. Record assumptions and uncertainties as you go.
+2. Keep a different pass or contiguous video interval for later checking.
+   Write inclusive decoded frame indices, for example `[[2200, 2449]]`, in
+   `reserved.json`. Pick these before extraction. A fixed-lens video with
+   parallax works best. For a closed DimOS recording, start with
+   `dimos real2sim inspect-walk walk.mcap`. Establish the map frame or the
+   actual scan-to-odometry transform and time convention.
+3. Run `dimos real2sim register walk.mp4 fit --exclude reserved.json --max-size 0`.
+   Supply `--calibration rig.json` for known optics. Inspect `fit/fit-review.json`
+   against the images before selecting references. Use elapsed time, jumps,
+   track support and optical depth together. Record any confirmed bad poses in
+   `reject_views` in the calibration JSON, keyed by fit filename with a reason.
+   For a saved capture use `dimos real2sim review-fit fit fit-review.json`.
+   Keep the original fit and report selected, registered and retained counts.
+4. Choose the source of metric scale and Z up.
+   - Without LiDAR use `dimos real2sim prepare-video fit survey --calibration site.json`.
+     For level printed markers provide `anchors` with family, reference, width_m,
+     verify and verify_width_m. Inspect alignment.check_error_m. For unmarked
+     footage put the observed corners and a measured length in fit/review.json
+     (dimos.real2sim.survey.landmarks.Review). Use at least three separated views
+     per corner with half-integer pixel centres. In site.json set `world` to three
+     level landmarks, for example `{"origin":"left","x":"right","xy":"back"}`.
+     Hold back another known length to check scale. Run
+     `dimos real2sim guide --video` for a complete example.
+   - With LiDAR use `dimos real2sim prepare fit lidar.npy survey`. Supply
+     `--calibration rig.json` for a rig, anchors, exclusions or static ties.
+   Inspect `survey/survey.json` and run `dimos real2sim inspect survey evidence
+   --capture fit`. Review the overlay and any scan residuals. Inspect widely separated
+   structures, orientation, occlusion and competing yaw solutions. A close
+   nearest surface by itself does not establish alignment.
+5. When the video and scan share few horizontal surfaces, or the proposal
+   is ambiguous, run `dimos real2sim ties fit lidar.npy landmarks`.
+   Use `landmarks/index.html` or supply the same `Calibration` in Python.
+   Pick three or more non-collinear fixed points, each with a measured
+   return and marks in at least three separated fit images. Assign separate
+   points to `check`. With raw streams supply the same rig to `ties`.
+   Reuse `fit` as the first argument of `prepare` with the exported
+   `--calibration calibration.json` and a fresh destination. Review each
+   residual. Use `recover` for missing cameras. Re-register for a changed lens.
+   If a close camera pass drifts, use a Calibration `arcs` entry (inclusive first
+   and last frame indices, plus fit ties within that interval). Check the shared
+   correction against fixed landmarks. Never fit a camera to an authored render.
+6. Measure independent tags with `dimos real2sim markers fit
+   survey/photos.json tags.json --family DICT_4X4_50 --id 4 --id 9`, substituting
+   actual IDs and family. Retain every side and rejected observation. A length
+   used to set scale cannot check that scale.
+
+For a new project start with `dimos real2sim workspace survey work --capture fit --views 8`.
+Choose the fit panel to suit available time and disk. Enter work and follow the
+workspace instructions above. For an existing authored model you can use the tools directly.
+
+## Write the model
+
+Use ordinary Python and OpenUSD or compatible authored assets. Keep the
+scene program with its inputs. For a scan, `dimos real2sim measure survey/points.npy
+faces --low X Y Z --high X Y Z --normal 0 0 1` ranks parallel surfaces.
+`plane`, `footprint` and `arc` measure a selected patch, plan outline and
+round profile. Use `clusters --resolution-m RADIUS` on a crop above a
+support to separate loose items. Inspect touching shapes and silhouettes in
+several views. Infer hidden structure explicitly and mark it as inferred.
+
+Give every movable object its own named transform, rigid body and complete
+mass/inertia frame. Give permanent fixtures, visible shapes and physical
+contacts appropriate independent detail. Model openings, side walls,
+supports, handles, feet and usable clearances. Use guide-purpose contact
+shapes and verify their import. Supply a default prim, metres, Z up and
+a `DimosSpawnAPI` mount with a guide volume for a Sim2 launch. Avoid a
+room-sized photographic backdrop, a fused scan surface or a solid box
+across a real opening. Write a new revision for each significant edit.
+
+## Diagnose and repair
+
+```sh
+dimos real2sim compare fit survey/photos.json scene.usda pass01 --supports supports.json
+dimos real2sim inspect survey shapes --capture fit --scene scene.usda
+dimos real2sim probe scene.usda passage.json probe01.json
+```
+
+- Add `--lidar survey/points.npy` to both compare commands when a scan exists.
+  In `supports.json` map each task prim to its support prim. Read
+  `pass01/scores.json`. Inspect both `objects` and `unexplained`. The latter
+  finds missing surfaces, including objects with no authored prim. Use
+  `proposals` for complementary views. Click the full-size image for the
+  imported owner. Review signed depth, edges and collision outlines together.
+  A multi-position scan can project through gaps. If using `--visibility`,
+  report both raw and filtered counts. Empty rays are unknown.
+- Repair the frame before the object, the silhouette and contacts before
+  appearance. Use `fit-pose` for tracked object landmarks on a fixed support,
+  or `fit_on_support` from `dimos.real2sim.survey.alignment` for measured
+  surfaces. Save the candidate separately. Recheck all affected views.
+- Fit actual materials to the geometry. `bake` projects fit pixels onto a
+  measured surface and records coverage. Inspect observed masks. Tile clean
+  samples at their measured repeat size. Never bake movable items into
+  supports. Check `surface_colors` for each fitted shape. These samples
+  include shading. Assign editable Preview Surface materials to solids.
+  Use `surface_maps` for linear tangent normals and roughness only where the
+  surface has UVs. Verify that thin silhouettes and contact geometry survive.
+- When comparing paint and lighting, use the original textures. Choose lit
+  and shaded rectangles on the same diffuse finish in several fit views.
+  Supply `diffuse_pairs` in the `relight` plan. Keep its `camera_response`
+  and measured exposure offsets fixed across revisions. Check the lit
+  and shaded `reflectance_gains` in the receipt. When they disagree,
+  revisit illumination and shadow geometry before changing pigment.
+  Do not compound color adjustments on already adjusted textures.
+  Inspect the uncorrected full-resolution render and the check views.
+- `probe` sweeps the named free body and checks support after release.
+  Test a known failure as well as a success. Keep contacts, uncertainty,
+  mass assumptions and the measured result separate. Never trade a failed
+  physical check for a better image score.
+
+## Freeze and deliver
+
+```sh
+dimos real2sim pack scene.usda room.usdz
+dimos real2sim probe room.usdz passage.json release.json
+dimos real2sim check-views walk.mp4 survey reserved --capture fit
+dimos real2sim compare reserved/capture reserved/photos.json room.usdz review \
+  --check --supports supports.json
+```
+
+Use `--physics measured.usda` on `pack`, each `review` or the two-pass `run`
+to compose an optional stronger USD layer.
+Check the returned effective properties. Keep every missed reserved view
+in the result. Read registration.json for excluded references, sharpness,
+per-reference matches and mapper support. Inspect the package after moving it, including
+normal Sim2 camera output, contact and reset. Link each finding to the same
+`scene_revision`. Report what is measured, inferred, failed or unknown.
+If you edit after inspecting reserved data, obtain a fresh independent check.
+
+See `packages/dimos-real2sim/docs/usage/real2sim.md` and the separate `examples/real2sim` workbench
+recipe for the file formats, controlled failure and standalone simulation replay.

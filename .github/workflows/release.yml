@@ -416,6 +416,13 @@ jobs:
           repository-url: ${{ env.REPOSITORY_URL }}
           attestations: true
           skip-existing: true
+      - name: Publish dimos-real2sim
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/dimos-real2sim
+          repository-url: ${{ env.REPOSITORY_URL }}
+          attestations: true
+          skip-existing: true
       - name: Publish dimos-robots
         uses: pypa/gh-action-pypi-publish@release/v1
         with:

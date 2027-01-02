@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Real2Sim | Revision comparison</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #10191f;
+      color: #e7eef1;
+      font: 15px system-ui, sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    main {
+      padding: clamp(14px, 3vw, 48px);
+    }
+    header, nav, footer {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.6rem;
+    }
+    header {
+      justify-content: space-between;
+    }
+    h1 {
+      font-size: clamp(1.3rem, 3vw, 2rem);
+      margin: 0;
+      letter-spacing: -0.025em;
+    }
+    p {
+      color: #a7bbc6;
+      margin: 0.5rem 0;
+    }
+    select, button {
+      background: #21323c;
+      border: 1px solid #43545e;
+      color: inherit;
+      border-radius: 0.4rem;
+      padding: 0.55rem;
+      font: inherit;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+    button:hover:enabled, select:hover {
+      border-color: #7de6be;
+    }
+    #grid {
+      display: grid;
+      grid-auto-flow: column;
+      grid-auto-columns: minmax(210px, 1fr);
+      gap: 12px;
+      overflow-x: auto;
+      margin: 1.3rem 0;
+    }
+    section {
+      border-top: 2px solid #3c5260;
+      padding: 0.8rem 0;
+    }
+    section:first-child {
+      border-color: #7de6be;
+    }
+    a {
+      color: #7de6be;
+      text-underline-offset: 0.25em;
+    }
+    h2 {
+      font-size: 1rem;
+      margin: 0;
+      overflow-wrap: anywhere;
+    }
+    img {
+      width: 100%;
+      max-height: 65vh;
+      object-fit: contain;
+      background: #091015;
+      display: block;
+      margin-top: 1rem;
+    }
+    footer {
+      color: #a7bbc6;
+      justify-content: space-between;
+    }
+  </style>
+  <main>
+    <header>
+      <div>
+        <h1>Scene comparison</h1>
+        <p id="summary"></p>
+      </div>
+      <nav aria-label="Photographs">
+        <button id="prev" aria-label="Previous frame">←</button>
+        <select id="frame" aria-label="Frame"></select>
+        <button id="next" aria-label="Next frame">→</button>
+        <select id="mode" aria-label="View"></select>
+      </nav>
+    </header>
+    <div id="grid"></div>
+    <footer>
+      <span>RGB mean absolute error out of 255 · lower is better</span>
+      <span>Open an image at full resolution or a scene name for its inspection report.</span>
+    </footer>
+  </main>
+  <script>
+    const data = {{REPORT}};
+    const $ = (id) => document.getElementById(id);
+    const frame = $("frame");
+    const modes = { sim: "Simulation", overlay: "Geometry overlay", error: "Absolute error" };
+    for (const [id, label] of Object.entries(modes)) $("mode").add(new Option(label, id));
+    for (const name of data.views) frame.add(new Option(name, name));
+    function column(title, score, src, link) {
+      const col = document.createElement("section");
+      const heading = document.createElement("h2");
+      if (link) {
+        const a = document.createElement("a");
+        a.textContent = title;
+        a.href = link;
+        heading.append(a);
+      } else heading.textContent = title;
+      const label = document.createElement("p");
+      label.textContent = score;
+      const full = document.createElement("a");
+      full.href = src;
+      const image = new Image();
+      image.alt = title + " · " + data.views[frame.selectedIndex];
+      image.src = src;
+      full.append(image);
+      col.append(heading, label, full);
+      $("grid").append(col);
+    }
+    function show() {
+      const n = frame.selectedIndex;
+      const name = data.views[n], file = encodeURIComponent(name);
+      const mode = Object.keys(modes)[$("mode").selectedIndex];
+      $("prev").disabled = n === 0;
+      $("next").disabled = n === data.views.length - 1;
+      $("summary").textContent = (data.split === "fit" ? "Fit" : "Held-out") + " · " + data.revisions.length +
+        " revisions · " + data.views.length + (data.views.length === 1 ? " matched view" : " matched views");
+      $("grid").replaceChildren();
+      column("Photograph", "Frame " + (n + 1) + " of " + data.views.length, "0/" + file + ".photo.png");
+      data.revisions.forEach((s, i) => {
+        column(
+          (i + 1) + " · " + s.file,
+          "View " + s.view_rgb_mae[name].toFixed(2) + " · Mean " + s.mean_rgb_mae.toFixed(2),
+          i + "/" + file + "." + mode + ".png",
+          i + "/index.html",
+        );
+      });
+    }
+    $("prev").onclick = () => {
+      frame.selectedIndex--;
+      show();
+    };
+    $("next").onclick = () => {
+      frame.selectedIndex++;
+      show();
+    };
+    frame.onchange = $("mode").onchange = show;
+    show();
+  </script>
+</html>

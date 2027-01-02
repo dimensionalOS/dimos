@@ -1,9 +1,9 @@
 # Python package boundaries
 
 The repository is a uv workspace. Its members each have a folder below `packages/`.
-Twenty-one are public: core, agents, arms, astar, contracts, control, drone, hardware,
-imitation, manipulation, mapping, models, navigation, orchestration, perception, robots,
-simulation, teleop, unitree, visualization and web. The twenty-second is the application,
+Twenty-two are public: core, agents, arms, astar, contracts, control, drone, hardware,
+imitation, manipulation, mapping, models, navigation, orchestration, perception, real2sim,
+robots, simulation, teleop, unitree, visualization and web. The twenty-third is the application,
 `packages/app/`, which is private. The root holds no Python code.
 A file belongs to the package whose folder holds it, and a package requires what its
 `pyproject.toml` names. The boundary test reads both and applies the rules below.
@@ -154,6 +154,7 @@ that move.
 | `dimos-manipulation` | `manipulation`, the IK tasks and the teleop coordinator of `control`, `robot/urdf_manager_point_clearing.py`, `robot/roboplan_body_filter.py` | control, perception, mapping | drake, roboplan, viser, pink |
 | `dimos-agents` | `agents`, `stream` | web | langchain, openai, faster-whisper (extra `whisper`) |
 | `dimos-teleop` | `teleop` without the process of a keyboard window | control | fastapi, pygame |
+| `dimos-real2sim` | `real2sim` including video and LiDAR calibration, USD authoring, review and the CLI | mapping, perception | pycolmap, MuJoCo, OpenUSD |
 | `dimos-imitation` | `imitation` | control, manipulation | h5py |
 | `dimos-unitree` | `robot/unitree`, the policy of the G1 in `control`, the world of the Go2 and the connection of the G1 in `simulation` | control, hardware, mapping, navigation with its extra `pgo`, perception, simulation | Unitree SDKs |
 | `dimos-drone` | `robot/drone` | web | pymavlink |

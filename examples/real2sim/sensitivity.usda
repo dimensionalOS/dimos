@@ -1,0 +1,31 @@
+#usda 1.0
+(
+    doc = "Workbench sensitivity experiment. These deliberately different values are not measurements."
+)
+over "world"
+{
+    def Material "smooth" (prepend apiSchemas = ["PhysicsMaterialAPI"])
+    {
+        float physics:dynamicFriction = 0.37
+    }
+
+    over "Bottle"
+    {
+        float physics:mass = 3.4
+        float3 physics:diagonalInertia = (0.02384, 0.02384, 0.00514)
+        rel material:binding:physics = </world/smooth>
+    }
+
+    over "Tray"
+    {
+        rel material:binding:physics = </world/smooth>
+    }
+
+    over "Bench"
+    {
+        over "top"
+        {
+            rel material:binding:physics = </world/smooth>
+        }
+    }
+}
