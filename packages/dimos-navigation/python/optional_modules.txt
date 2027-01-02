@@ -2,7 +2,7 @@
 # declares, each with the module it misses. Every other module of the wheel has to import.
 # The benchmark needs dimos-simulation, which owns dimos.simulation, and mujoco from the
 # extra `bench`. dimos_mls_planner is built from crates/ and is not on PyPI, and neither is
-# dimos_voxel_ray_tracing of dimos-mapping.
+# dimos_voxel_ray_tracing of dimos-mapping. The GSC iSAM2 baseline installs its own gtsam.
 dimos.navigation.bench.driver dimos.simulation
 dimos.navigation.bench.ground_truth dimos.simulation
 dimos.navigation.bench.paired dimos.simulation
@@ -15,3 +15,4 @@ dimos.navigation.bench.suite dimos.simulation
 dimos.navigation.global_planner.mls_planner.mls_planner dimos_mls_planner
 dimos.navigation.global_planner.mls_planner.transformer dimos_mls_planner
 dimos.navigation.global_planner.mls_planner.utils.plan_rrd dimos_voxel_ray_tracing
+dimos.navigation.gsc_pgo.benchmark.isam2_baseline gtsam

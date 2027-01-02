@@ -22,7 +22,8 @@ tf. The voxel map, MLS planning, local planner, follower and continuous relocali
 machine that starts the run (GOS).
 
 ``rust`` runs the M20 on our Rust stack alone, no vendor DrDDS, rl_deploy or yesense_node: dimSLAM, the
-voxel map, MLS planning, local planner, follower and continuous relocalization.
+voxel map, MLS planning, local planner, follower and continuous relocalization (the premap cloud fit by default, or
+GSC against the Map Editor's GSC premap with ``--choice M20Relocalization=gsc``, which leaves the patrol out).
 
 Both run the patrol orchestrator (``m20_patrol.toml``: it waits until "patrol" arrives on ``orchestrator_request``,
 then patrols the premap's named locations and docks to charge; "stop" ends it; ``--choice M20Orchestrator=off``
@@ -74,8 +75,10 @@ from dimos.navigation.bench.driver import EpisodeDriver
 from dimos.navigation.embodiment.base import Embodiment
 from dimos.navigation.embodiment.m20 import M20
 from dimos.navigation.global_planner.mls_planner.mls_planner_native import MLSPlannerNative
+from dimos.navigation.gsc_pgo.modules.gsc_pgo import GscPGO
 from dimos.navigation.local_planner.native import LocalPlannerNative
 from dimos.navigation.movement_manager.movement_manager import MovementManager
+from dimos.navigation.scan_context.modules.scan_context import ScanContext
 from dimos.navigation.trajectory_follower.native import TrajectoryFollowerNative
 from dimos.orchestration.orchestrator import Orchestrator
 from dimos.protocol.pubsub.impl.zenohpubsub import QOS_LATEST_WINS, Topic as ZenohTopic
@@ -165,7 +168,7 @@ def m20_relocalization(
     It matches a live map built from the scans, or with `scan_window` the last that many scans."""
     shared = {
         "world_frame": WORLD_FRAME,
-        "map_frame": "premap",
+        "map_frame": constants.PREMAP_FRAME,
         # body scans placed in map (odometry), so a world -> map jump leaves the kept scans as they were
         "live_cloud": "lidar",
         "relocalize_once": False,
@@ -440,13 +443,45 @@ _m20_rust = autoconnect(
     m20_dim_slam(cpus=NOS_SLAM_CPUS).remappings([(DimSlam, "imu", "lidar_imu")]).hosted(tags=NOS),
     # dimSLAM's deskewed, body-masked sweeps in each lidar's frame; a local map per cloud, so none waits for the next one
     m20_nav_stack(lidar="deskewed_cloud", emit_every=1, odom_frame=MAP_FRAME),
-    # ... and, as Jeff asked, an attempt about once a second: every 10th sweep of the Airys' 10 Hz (a count, not a timer)
-    m20_relocalization(
-        lidar="deskewed_cloud",
-        attempt_after_frames=[constants.FRONT_LIDAR_FRAME, constants.REAR_LIDAR_FRAME],
-        attempt_every_sweeps=10,
+    ChoiceAtom(
+        name="M20Relocalization",
+        default="cloud",
+        choices={
+            # ... and, as Jeff asked, an attempt about once a second: every 10th sweep of the Airys' 10 Hz (a count, not a timer)
+            "cloud": autoconnect(
+                m20_relocalization(
+                    lidar="deskewed_cloud",
+                    attempt_after_frames=[constants.FRONT_LIDAR_FRAME, constants.REAR_LIDAR_FRAME],
+                    attempt_every_sweeps=10,
+                ),
+                # the patrol, idle until "patrol" arrives; only here, as it looks locations up on PremapModule
+                _patrol(M20Controller),
+            ),
+            # GSC against the Map Editor's GSC premap (--gscpgo.premap-file): Scan Context + ICP loops into its keyframes
+            "gsc": autoconnect(
+                GscPGO.blueprint(
+                    # live, each job lands when it is done (deterministic mode holds jobs to replay estimates)
+                    mode="fast",
+                    # GSC's loop-closure correction sits between world and the odometry frame dimSLAM poses base_link in
+                    map_frame=constants.GSC_MAP_FRAME,
+                    odom_frame=MAP_FRAME,
+                    body_frame=constants.BASE_FRAME,
+                    # as the cloud relocalizer: world -> premap fixed at the first placement, later corrections move world -> gsc_map
+                    premap_tf_mode="relocalization_module",
+                    premap_frame=constants.PREMAP_FRAME,
+                    premap_world_frame=WORLD_FRAME,
+                    # it wakes on the charger: one confident fit places it, but only near the Map Editor's "charging station"
+                    relocalization_instant=True,
+                    relocalization_start_location="charging station",
+                    relocalization_start_radius_m=1.0,
+                    # two of GOS's eight cores: a relocalizer on every core starved the planners
+                    worker_threads=2,
+                ).remappings([(GscPGO, "cloud", "deskewed_cloud")]),
+                # GSC's loop and premap candidates (it runs no place recognition of its own)
+                ScanContext.blueprint(),
+            ),
+        },
     ),
-    _patrol(M20Controller),
 ).global_config(
     n_workers=5,
     transport="zenoh",

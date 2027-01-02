@@ -1,0 +1,10 @@
+package gsc_msgs;
+
+// One pose-graph keyframe: its node id, data time, pose, and its scans' bounding box in its own frame.
+struct Keyframe {
+    int32_t node_id;
+    double ts;
+    geometry_msgs.Pose pose;
+    geometry_msgs.Point scan_min;
+    geometry_msgs.Point scan_max;
+}

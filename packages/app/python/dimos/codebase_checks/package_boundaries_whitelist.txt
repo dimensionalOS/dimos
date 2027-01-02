@@ -35,6 +35,7 @@ dimos/navigation/bench/suite.py -> dimos.simulation.scenes.procedural
 dimos/navigation/bench/test_report.py -> dimos.simulation.scenes.procedural
 dimos/navigation/bench/test_snapshot.py -> dimos.simulation.scenes.procedural
 dimos/navigation/bench/test_suite.py -> dimos.simulation.scenes.procedural
+dimos/navigation/gsc_pgo/benchmark/benchmark.py -> dimos.cloud.data
 dimos/perception/detection/module2D.py -> dimos.perception.detection.detectors.dfine
 dimos/perception/detection/module3D.py -> dimos.models.vl.qwen
 dimos/perception/experimental/perceive_loop_skill.py -> dimos.models.vl.create

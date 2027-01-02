@@ -1,0 +1,21 @@
+package gsc_msgs;
+
+// One step in a closure candidate's life, for drawing closure edges.
+struct ClosureEdge {
+    const int8_t PROPOSED = 0;
+    const int8_t GATE_REJECTED = 1;
+    const int8_t COMMITTED = 2;
+    const int8_t ACCEPTED = 4;
+    const int8_t REJECTED = 5;
+    const int8_t APPLIED = 6;
+
+    int32_t source_id;
+    int32_t target_id;
+    // each keyframe's current position (NaN when not in the graph yet)
+    geometry_msgs.Point source;
+    geometry_msgs.Point target;
+    int8_t state;
+    double confidence;
+    double yank_stdevs;
+    double ts;
+}

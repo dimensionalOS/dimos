@@ -19,6 +19,7 @@ all_blueprints: dict[str, str] = {}
 
 
 all_modules: dict[str, str] = {
+    "april-tags": "dimos.navigation.apriltag.modules.april_tags.AprilTags",
     "depth2-depth-cloud": "dimos.perception.depth2depth_cloud.module.Depth2DepthCloud",
     "detection2-d-module": "dimos.perception.detection.module2D.Detection2DModule",
     "detection3-d-module": "dimos.perception.detection.module3D.Detection3DModule",

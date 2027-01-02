@@ -22,12 +22,14 @@ all_modules: dict[str, str] = {
     "dan-holonomic-tc": "dimos.navigation.experimental.dannav.holonomic_tc.module.DanHolonomicTC",
     "dan-local-planner": "dimos.navigation.experimental.dannav.local_planner.module.DanLocalPlanner",
     "episode-driver": "dimos.navigation.bench.driver.EpisodeDriver",
+    "gsc-pgo": "dimos.navigation.gsc_pgo.modules.gsc_pgo.GscPGO",
     "local-planner-native": "dimos.navigation.local_planner.native.LocalPlannerNative",
     "mls-planner-native": "dimos.navigation.global_planner.mls_planner.mls_planner_native.MLSPlannerNative",
     "movement-manager": "dimos.navigation.movement_manager.movement_manager.MovementManager",
     "patrolling-module": "dimos.navigation.experimental.patrolling.module.PatrollingModule",
     "pgo-voxel-mapper": "dimos.navigation.go2.loop_closure.module.PGOVoxelMapper",
     "replanning-a-star-planner": "dimos.navigation.go2.replanning_a_star.module.ReplanningAStarPlanner",
+    "scan-context": "dimos.navigation.scan_context.modules.scan_context.ScanContext",
     "start-relay": "dimos.navigation.global_planner.mls_planner.start_relay.StartRelay",
     "trajectory-follower-native": "dimos.navigation.trajectory_follower.native.TrajectoryFollowerNative",
     "wavefront-frontier-explorer": "dimos.navigation.experimental.frontier_exploration.wavefront_frontier_goal_selector.WavefrontFrontierExplorer",
@@ -41,6 +43,7 @@ all_commands: dict[str, str] = {
 
 # A module of a package that this one does not require, and that package.
 optional_imports: dict[str, str] = {
+    "dimos.cloud.data": "app",
     "dimos.simulation.scenes.mjcf": "dimos-simulation",
     "dimos.simulation.scenes.procedural": "dimos-simulation",
     "dimos.simulation.sensors.mujoco_raycaster": "dimos-simulation",
