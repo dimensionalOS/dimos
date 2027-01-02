@@ -13,6 +13,9 @@
 # limitations under the License.
 
 
+import shutil
+import sys
+
 import numpy as np
 import pytest
 
@@ -167,6 +170,8 @@ def _resting(world: UsdModel) -> WorldState:
 
 
 def test_native_scene_rejects_out_of_bounds_face_indices() -> None:
+    if sys.platform == "linux" and shutil.which("cargo") is None:
+        pytest.skip("building sim2_ray_scene on Linux needs cargo")
     vertices = np.zeros((3, 3), dtype=np.float32)
     bad_faces = np.array([[0, 1, 3]], dtype=np.uint32)
     empty_planes = np.zeros((0, 3), dtype=np.float64)

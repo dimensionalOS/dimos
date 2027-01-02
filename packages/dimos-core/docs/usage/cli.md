@@ -20,7 +20,7 @@ dimos [GLOBAL OPTIONS] COMMAND [ARGS]
 | `--record [sqlite\|mcap]` | `sqlite\|mcap` | off | Record selected streams to one artifact; bare `--record` means SQLite, and `mcap` records with the experimental Rust engine ([Recording](/packages/dimos-core/docs/usage/recording.md)) |
 | `--record-topics` | TEXT | `*` | Comma-separated globs on stream names to record |
 | `--viewer` | `rerun\|none` | `rerun` | Visualization backend |
-| `--n-workers` | INT | `2` | Number of forkserver workers |
+| `--n-workers` | INT | `2` | Number of Python workers |
 | `--transport` | `lcm\|zenoh` | `zenoh` | Transport backend for streams, RPC, and TF. Zenoh is the default on every platform and is pinned to localhost until you pass `--robot-ip` or enable scouting. Set `DIMOS_TRANSPORT` (env var or `.env`) to switch every process at once. Standalone CLIs like `humancli`, `agentspy`, and `dtop` also accept `--transport`. |
 | `--dtop` / `--no-dtop` | bool | `False` | Publish live resource stats for `dtop` |
 | `--robot-model` | TEXT | `None` | Robot model identifier |
