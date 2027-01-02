@@ -53,7 +53,7 @@ Issues = "https://github.com/dimensionalOS/dimos/issues"
 [tool.hatch.build.targets.wheel]
 # By file type: a data file that code loads needs its type here, and so does a script that
 # a message tells the user to run.
-include = ["dimos/**/*.py", "dimos/**/*.json", "dimos/**/*.yaml", "dimos/**/*.sh"]
+include = ["dimos/**/*.py", "dimos/**/*.json", "dimos/**/*.yaml", "dimos/**/*.sh", "dimos/**/*.usda"]
 exclude = ["**/test_*.py", "**/conftest.py"]
 
 [tool.deptry]
