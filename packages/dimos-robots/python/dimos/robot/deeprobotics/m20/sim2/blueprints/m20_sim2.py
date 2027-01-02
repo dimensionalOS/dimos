@@ -338,8 +338,8 @@ def m20_sim2_in(
     camera_environment: str | None = None,
     # a relocalization match every Nth Airy sweep, ~1 s at 10 Hz as on the robot: lower corrects drift sooner, higher spares CPU
     relocalization_every_sweeps: int = 10,
-    # the fitness a relocalization match must clear: the robot's 0.65 unless the scene's scans hold much the premap lacks (moving people and cars)
-    relocalization_fitness_threshold: float = 0.65,
+    # the fitness a relocalization match must clear; None: the robot's. Lower it where the scene's scans hold much the premap lacks (moving people and cars)
+    relocalization_fitness_threshold: float | None = None,
     # the voxel map's whole-map cloud (global_map, the real blueprint's every 50th sweep): nothing here reads it (the planner plans on local_map), so it is off; turn it on to view or record it
     global_map: bool = False,
     # how far out the voxel map traces and keeps returns (so how far its local_map reaches), as a share of the Airys' scan range: lower spares CPU, higher maps farther
@@ -387,7 +387,11 @@ def m20_sim2_in(
                 "deskewed_cloud",
                 attempt_after_frames=list(_lidar_frames(spawn)),
                 attempt_every_sweeps=relocalization_every_sweeps,
-                fitness_threshold=relocalization_fitness_threshold,
+                **(
+                    {}
+                    if relocalization_fitness_threshold is None
+                    else {"fitness_threshold": relocalization_fitness_threshold}
+                ),
             ),
             {
                 PremapModule: {
