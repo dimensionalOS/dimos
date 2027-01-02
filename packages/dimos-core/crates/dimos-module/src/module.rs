@@ -129,12 +129,15 @@ impl<T> Input<T> {
     }
 }
 
+// A publish_once_heard message: its topic and encoded bytes.
+type OnceHeard = (String, Vec<u8>);
+
 #[derive(Clone)]
 pub struct Output<T> {
     pub topic: String,
     encode: fn(&T) -> Vec<u8>,
     sender: mpsc::Sender<Vec<u8>>,
-    once_heard: mpsc::UnboundedSender<(String, Vec<u8>)>,
+    once_heard: mpsc::UnboundedSender<OnceHeard>,
 }
 
 impl<T> Output<T> {
@@ -389,8 +392,8 @@ pub struct Builder {
     outputs: Vec<(String, mpsc::Receiver<Vec<u8>>)>,
     // Every output's publish_once_heard messages, sent one after another by one worker.
     once_heard: (
-        mpsc::UnboundedSender<(String, Vec<u8>)>,
-        mpsc::UnboundedReceiver<(String, Vec<u8>)>,
+        mpsc::UnboundedSender<OnceHeard>,
+        mpsc::UnboundedReceiver<OnceHeard>,
     ),
     tf: Option<crate::tf::Tf>,
     rpc_inbox: Option<mpsc::UnboundedSender<crate::rpc::RpcCall>>,
@@ -623,7 +626,7 @@ pub(crate) fn spawn_publish_tasks<T: Transport>(
 pub(crate) fn spawn_once_heard_task<T: Transport>(
     tasks: &mut tokio::task::JoinSet<()>,
     transport: Arc<T>,
-    mut rx: mpsc::UnboundedReceiver<(String, Vec<u8>)>,
+    mut rx: mpsc::UnboundedReceiver<OnceHeard>,
 ) {
     tasks.spawn(async move {
         while let Some((topic, data)) = rx.recv().await {
