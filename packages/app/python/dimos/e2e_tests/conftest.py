@@ -167,10 +167,10 @@ def start_blueprint(dimos_cli_call: DimosCliCall) -> Callable[..., DimosCliCall]
 def wait_for_system_ready(dimos_cli_call: DimosCliCall) -> Callable[..., None]:
     """Block until the blueprint is up.
 
-    The CLI serves Coordinator RPC only after build() started every module and
-    delivered on_system_modules. A module that fails to deploy takes the whole
-    `dimos` process down instead, so nothing would ever answer: fail as soon as
-    it exits rather than waiting out `timeout` (and pytest's own 600 s limit).
+    The CLI serves Coordinator RPC only after build() started every module. A
+    module that fails to deploy takes the whole `dimos` process down instead, so
+    nothing would ever answer: fail as soon as it exits rather than waiting out
+    `timeout` (and pytest's own 600 s limit).
     """
 
     def assert_dimos_alive() -> None:
