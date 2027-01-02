@@ -41,6 +41,7 @@ dependencies = [
     "numpy",
     "ollama>=0.6.0", # agents/ollama_agent.py
     "openai", # text to speech (stream/audio/tts/node_openai.py)
+    "Pillow",
     "pydantic",
     "pyyaml",
     "reactivex",
@@ -124,4 +125,5 @@ DEP003 = ["pytest", "pytest_mock", "whisper", "torch", "transformers"]
 [tool.deptry.package_module_name_map]
 # Keys match dependency spelling, including case, in this deptry release.
 # Explicit mappings also work when an optional dependency is not installed.
+Pillow = "PIL"
 pyyaml = "yaml"

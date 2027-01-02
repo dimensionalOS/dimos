@@ -193,3 +193,7 @@ Stop the demo with Ctrl+C before switching blueprints. To expose Go2 skills on r
 `dimos --robot-ip <ip> run m20-graph-agent` starts the vendor M20 stack with a live retrieval index. Graph adapters decode the front camera, project `slam_body_points` to sparse depth, and keep a `retrieval_index.v1` bank. Chat reaches the agent through MCP or `dimos agent-send`.
 
 Object names need OneFormer (`torch` and `transformers`). A checkout `uv sync` already installs those through the workspace test group. An installed package needs `uv sync --package dimos-agents --extra graph --inexact`. Captions need `OPENAI_API_KEY`. The graph run uses the vendor M20 mode; sim and rust modes do not publish the camera and body-cloud streams the graph reads.
+
+## Videos-only memory
+
+[`video-only-memory-agent`, `video-memory-from-recording`, and `m20-video-memory-agent`](/packages/dimos-agents/docs/capabilities/agents/video-memory.md) build a searchable memory from `color_image` only. The recording blueprint needs `--videorecordingsource.frames-dir` or `--videorecordingsource.video-path`.
