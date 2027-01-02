@@ -293,7 +293,7 @@ struct DimSlam {
     unplaced_body: Option<Body>,
     early_joint_states: Vec<(i64, Vec<(String, f64)>)>,
     /// The robot's composed USD as it is fetched, the generation the body was built from, and its label names.
-    body_usds: Option<BodyUsds>,
+    body_usds: std::sync::Arc<std::sync::OnceLock<BodyUsds>>,
     body_generation: u64,
     label_names: Vec<String>,
     /// A body has been handed to the filter; until then deskewed scans are not published (they'd hold the body).
@@ -335,25 +335,38 @@ impl DimSlam {
             }
         }
         let mask = &self.config.body_mask;
-        if !mask.enabled {
-            return;
-        }
-        match BodyUsds::start(&mask.session, &mask.key_prefix, &mask.namespace).await {
-            Ok(usds) => {
-                tracing::info!(namespace = %mask.namespace, key_prefix = %mask.key_prefix, "body mask: fetching the robot's USDs");
-                self.body_usds = Some(usds);
-                // its session's threads were spawned from this one, on the filter's core
-                pin_to(&self.config.cpus);
-            }
-            Err(error) => {
-                tracing::error!(%error, "body mask: cannot fetch the robot's USDs; deskewed scans are not published")
-            }
+        if mask.enabled {
+            // opened once off the input loop; its session reconnects itself and takes the robot's USD whenever published
+            let (session, key_prefix, namespace) = (
+                mask.session.clone(),
+                mask.key_prefix.clone(),
+                mask.namespace.clone(),
+            );
+            let cpus = self.config.cpus.clone();
+            let opened = self.body_usds.clone();
+            tokio::spawn(async move {
+                match BodyUsds::start(&session, &key_prefix, &namespace).await {
+                    Ok(usds) => {
+                        tracing::info!(%namespace, %key_prefix, "body mask: fetching the robot's USDs");
+                        if opened.set(usds).is_err() {
+                            tracing::warn!(
+                                "body mask: a fetch was already open; dropping this one"
+                            );
+                        }
+                    }
+                    Err(error) => {
+                        tracing::error!(%error, "body mask: cannot fetch the robot's USDs; sweeps stay out of the map")
+                    }
+                }
+                // its session's threads were spawned meanwhile; keep them off the filter's core
+                pin_to(&cpus);
+            });
         }
     }
 
     /// Rebuilds the body when a newer composed USD arrived (a part joined), then places it.
     fn refresh_body(&mut self) {
-        let Some(usds) = self.body_usds.as_ref().map(|body| &body.usds) else {
+        let Some(usds) = self.body_usds.get().map(|body| &body.usds) else {
             return;
         };
         if usds.generation() == self.body_generation {
@@ -516,11 +529,28 @@ impl DimSlam {
         if self.unplaced_body.is_some() {
             self.place_body();
         }
-        match lock(&self.slam).as_mut() {
-            Some(slam) => slam.handle_cloud(&scan, &tf_lookup(&self.tf)),
-            None => return,
+        // a sweep before the body mask is placed would map the robot's own returns
+        if self.config.body_mask.enabled && !self.body_placed {
+            self.unmasked_scans_dropped += 1;
+            return;
         }
-        let took = start.elapsed().as_secs_f64();
+        let early = match lock(&self.slam).as_mut() {
+            Some(slam) => {
+                slam.push_cloud(&scan, &tf_lookup(&self.tf));
+                // timed tf already covers the sweep's end, so its deskewed cloud goes before the filter matches it
+                (self.config.publish_freq_sec > 0.0).then(|| slam.take_deskewed())
+            }
+            None => return,
+        };
+        let mut took = start.elapsed().as_secs_f64();
+        if let Some(clouds) = early {
+            self.publish_deskewed(clouds).await;
+        }
+        let fusing = std::time::Instant::now();
+        if let Some(slam) = lock(&self.slam).as_mut() {
+            slam.fuse();
+        }
+        took += fusing.elapsed().as_secs_f64();
         let stats = &mut self.stats;
         stats.scans += 1;
         stats.scan_s += took;
@@ -619,6 +649,11 @@ impl DimSlam {
             }
             publish_pose(&self.odometry, &self.tf, self.config.publish_tf, &estimate).await;
         }
+        self.publish_deskewed(deskewed_clouds).await;
+    }
+
+    /// Publishes deskewed clouds, unless the body they should be cut by is not placed yet.
+    async fn publish_deskewed(&mut self, deskewed_clouds: Vec<dim_slam::DeskewedCloud>) {
         let masking = self.config.body_mask.enabled;
         for deskewed in deskewed_clouds {
             if masking && !self.body_placed {
@@ -681,7 +716,7 @@ impl DimSlam {
                     filter_points_cut = mask.filter_points_cut,
                     filter_scans_unposed = mask.filter_scans_unposed,
                     stale_sweeps_skipped = self.stale_sweeps_skipped,
-                    waiting = ?self.body_usds.as_ref().map(|body| body.usds.waiting()),
+                    waiting = ?self.body_usds.get().map(|body| body.usds.waiting()),
                     unplaced = self.unplaced_body.is_some(),
                     "body mask stats"
                 );
@@ -697,11 +732,11 @@ impl DimSlam {
     }
 }
 
-/// One lidar's sweep period and its usual latency (the lowest age of its last `window` sweeps).
+/// One lidar's sweep period (median stamp gap, so one short gap can't shrink it) and usual latency (lowest age), over its last `window` sweeps.
 #[derive(Default)]
 struct SweepClock {
     last_ns: Option<i64>,
-    period_s: f64,
+    gaps: std::collections::VecDeque<f64>,
     ages: std::collections::VecDeque<f64>,
 }
 
@@ -709,12 +744,10 @@ impl SweepClock {
     /// Records a sweep (stamp, age on arrival); its lidar's usual age and sweep period once both are known.
     fn record(&mut self, stamp_ns: i64, age_s: f64, window: usize) -> Option<(f64, f64)> {
         if let Some(last_ns) = self.last_ns.filter(|last| stamp_ns > *last) {
-            let gap_s = (stamp_ns - last_ns) as f64 / 1e9;
-            self.period_s = if self.period_s > 0.0 {
-                self.period_s.min(gap_s)
-            } else {
-                gap_s
-            };
+            self.gaps.push_back((stamp_ns - last_ns) as f64 / 1e9);
+            if self.gaps.len() > window {
+                self.gaps.pop_front();
+            }
         }
         self.last_ns = Some(self.last_ns.map_or(stamp_ns, |last| last.max(stamp_ns)));
         self.ages.push_back(age_s);
@@ -722,7 +755,10 @@ impl SweepClock {
             self.ages.pop_front();
         }
         let usual = self.ages.iter().copied().fold(f64::INFINITY, f64::min);
-        (self.period_s > 0.0 && usual.is_finite()).then_some((usual, self.period_s))
+        let mut gaps: Vec<f64> = self.gaps.iter().copied().collect();
+        gaps.sort_by(f64::total_cmp);
+        let period_s = gaps.get(gaps.len() / 2).copied()?;
+        (period_s > 0.0 && usual.is_finite()).then_some((usual, period_s))
     }
 }
 
@@ -923,6 +959,19 @@ mod tests {
         // one arriving 0.35 s old: its next sweep is already out
         let (usual_age, period_s) = clock.record(20 * 100_000_000, 0.35, WINDOW).unwrap();
         assert!(0.35 > usual_age + period_s);
+    }
+
+    #[test]
+    fn one_short_gap_does_not_shrink_the_sweep_period() {
+        let mut clock = SweepClock::default();
+        for sweep_index in 0..20i64 {
+            clock.record(sweep_index * 100_000_000, 0.12, WINDOW);
+        }
+        // the same sweep again 4.8 ms later (the M20's rear Airy did this once, and every later sweep was skipped)
+        clock.record(19 * 100_000_000 + 4_800_000, 0.12, WINDOW);
+        let (usual_age, period_s) = clock.record(20 * 100_000_000, 0.15, WINDOW).unwrap();
+        assert!((period_s - 0.1).abs() < 1e-9);
+        assert!(0.15 <= usual_age + period_s);
     }
 
     #[test]

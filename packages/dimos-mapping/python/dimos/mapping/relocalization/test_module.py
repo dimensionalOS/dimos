@@ -285,16 +285,17 @@ def test_continuous_matching_starts_on_the_latest_live_map_as_the_last_attempt_e
     assert seen == [1, 4]
 
 
-def test_continuous_lidar_matches_the_latest_window_of_placed_scans(
-    module, monkeypatch, immediate_handoff
-):
-    import threading
-
+def test_continuous_lidar_matches_the_latest_window_of_placed_scans(module, monkeypatch):
     from reactivex import Subject
 
+    from dimos.mapping.relocalization import utils
     from dimos.mapping.relocalization.cloud_relocalizer import MID360
 
-    seen, busy, release = [], threading.Event(), threading.Event()
+    # Each window goes straight to the match on the sending thread, so every window runs before the assert
+    monkeypatch.setattr(utils, "backpressure", lambda source: source)
+    monkeypatch.setattr(relocalization, "backpressure", lambda source: source)
+
+    seen = []
 
     class FakeRelocalizer:
         def __init__(self, *_):
@@ -302,8 +303,6 @@ def test_continuous_lidar_matches_the_latest_window_of_placed_scans(
 
         def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None):
             seen.append(sorted(np.asarray(cloud.points)[:, 0].round(2).tolist()))
-            busy.set()
-            release.wait()
             return SimpleNamespace(fix=None, result=SimpleNamespace(fitness=0.1))
 
     monkeypatch.setattr(relocalization, "CloudRelocalizer", FakeRelocalizer)
@@ -317,7 +316,9 @@ def test_continuous_lidar_matches_the_latest_window_of_placed_scans(
     m.relocalization_strength = SimpleNamespace(publish=lambda _: None)
     odom = Transform(translation=Vector3(1.0, 0.0, 0.0), frame_id="map", child_frame_id="base_link")
     m._tf = SimpleNamespace(
-        get=lambda parent, child, *_: odom if (parent, child) == ("map", "base_link") else None,
+        get=lambda parent, child, *_, **__: odom
+        if (parent, child) == ("map", "base_link")
+        else None,
         dispose=lambda: None,
     )
     scans = Subject()
@@ -326,19 +327,11 @@ def test_continuous_lidar_matches_the_latest_window_of_placed_scans(
     m.premap = local_map([[0, 0, 0]])
     m._start_matching()
 
-    def send(x):
-        points = np.asarray([[x, 0, 0]], dtype=np.float32)
-        scans.on_next(PointCloud2.from_numpy(points, frame_id="base_link", timestamp=float(x)))
-
-    send(1)
-    send(2)
-    busy.wait(5.0)
-    for x in (3, 4, 5):
-        send(x)
-    release.set()
-    wait_for(lambda: len(seen) == 2)
-    # Scans placed 1 m along by odometry; the second match takes only the latest window
-    assert seen == [[2.0, 3.0], [5.0, 6.0]]
+    for scan_x in (1, 2, 3, 4):
+        points = np.asarray([[scan_x, 0, 0]], dtype=np.float32)
+        scans.on_next(PointCloud2.from_numpy(points, frame_id="base_link", timestamp=float(scan_x)))
+    # Scans placed 1 m along by odometry; each match takes only the latest window of two
+    assert seen == [[2.0, 3.0], [3.0, 4.0], [4.0, 5.0]]
 
 
 def test_from_matrix_inverse_matches_linalg_inv():
@@ -680,7 +673,9 @@ def test_scans_are_kept_in_map_whatever_world_to_map_does(module):
     m.tf = SimpleNamespace(publish=lambda _: None)
     odom = Transform(translation=Vector3(1.0, 0.0, 0.0), frame_id="map", child_frame_id="base_link")
     m._tf = SimpleNamespace(
-        get=lambda parent, child, *_: odom if (parent, child) == ("map", "base_link") else None,
+        get=lambda parent, child, *_, **__: odom
+        if (parent, child) == ("map", "base_link")
+        else None,
         dispose=lambda: None,
     )
     scan = PointCloud2.from_numpy(np.asarray([[2, 0, 0]], dtype=np.float32), frame_id="base_link")
@@ -691,9 +686,91 @@ def test_scans_are_kept_in_map_whatever_world_to_map_does(module):
     assert placed.points_f32().tolist() == [[3, 0, 0]]
 
 
+def _waits_for_pose(module, scan_ts, poses, late_pose, frame_id="base_link"):
+    """Place a scan at *scan_ts* with *poses* buffered; *late_pose* arrives the moment the lookup would wait. Returns (placed x, each wait's result: whether the late pose ended it)."""
+    from dimos.protocol.tf.tf import MultiTBuffer
+
+    waits = []
+
+    class DeliverOnWait(MultiTBuffer):
+        def _wait_get(self, *lookup):
+            # the scan's lookup would block: its pose lands now, with no deadline to race
+            self.receive_transform(late_pose)
+            found = self._get(*lookup[:4])
+            waits.append(found is not None)
+            return found
+
+        def dispose(self):
+            pass
+
+    m = module(map_frame="premap", relocalize_once=False, live_cloud="lidar")
+    m._tf = DeliverOnWait()
+    m._tf.receive_transform(*poses)
+    scan = PointCloud2.from_numpy(
+        np.asarray([[0, 0, 0]], dtype=np.float32), frame_id=frame_id, timestamp=scan_ts
+    )
+    placed = m._place_scan(scan)
+    return placed.points_f32().tolist()[0][0], waits
+
+
+def _pose(offset_m, ts):
+    return Transform(
+        translation=Vector3(offset_m, 0.0, 0.0), frame_id="map", child_frame_id="base_link", ts=ts
+    )
+
+
+def test_a_scan_that_lands_before_its_pose_is_placed_by_that_pose(module):
+    # an older pose, inside the tolerance, is already there; the scan's own pose comes after it lands
+    placed_x, waits = _waits_for_pose(
+        module, 100.0, [_pose(0.0, 99.95)], late_pose=_pose(1.0, 100.0)
+    )
+    assert waits == [True]
+    assert placed_x == 1.0
+
+
+def test_a_scan_whose_pose_is_already_there_does_not_wait(module):
+    placed_x, waits = _waits_for_pose(
+        module, 100.0, [_pose(1.0, 100.0)], late_pose=_pose(2.0, 100.0)
+    )
+    assert waits == []
+    assert placed_x == 1.0
+
+
+def test_a_pose_landing_exactly_at_a_large_stamp_ends_the_wait(module):
+    # at this stamp, stamp + half the tolerance - stamp rounds above half the tolerance
+    placed_x, waits = _waits_for_pose(
+        module, 3000000000.0, [_pose(0.0, 2999999999.95)], late_pose=_pose(1.0, 3000000000.0)
+    )
+    assert waits == [True]
+    assert placed_x == 1.0
+
+
+def test_a_scan_across_a_tf_gap_takes_the_closest_pose_without_waiting(module):
+    # tf has already moved past the scan's window, so no pose can still land inside it
+    placed_x, waits = _waits_for_pose(
+        module, 100.0, [_pose(0.0, 99.95), _pose(1.0, 100.25)], late_pose=_pose(2.0, 100.0)
+    )
+    assert waits == []
+    assert placed_x == 0.0
+
+
+def test_a_scan_whose_mount_lands_late_waits_for_it_despite_fresh_odometry(module):
+    # odometry is past the stamp, but the lidar's mount has nothing near it until it lands
+    mount = dict(frame_id="base_link", child_frame_id="front_lidar")
+    placed_x, waits = _waits_for_pose(
+        module,
+        100.0,
+        [_pose(1.0, 100.0), _pose(2.0, 100.25), Transform(ts=99.0, **mount)],
+        late_pose=Transform(ts=100.0, **mount),
+        frame_id="front_lidar",
+    )
+    assert waits == [True]
+    assert placed_x == 1.0
+
+
 def test_clouds_without_a_transform_are_skipped(module):
     m = module(map_frame="premap", relocalize_once=False, live_cloud="lidar")
-    m._tf = SimpleNamespace(get=lambda *_: None, dispose=lambda: None)
+    m._tf = SimpleNamespace(get=lambda *_, **__: None, dispose=lambda: None)
     scan = PointCloud2.from_numpy(np.zeros((1, 3), dtype=np.float32), frame_id="base_link")
     assert m._place_scan(scan) is None
     attempts = []
@@ -709,7 +786,9 @@ def test_folded_scans_are_kept_in_map_whatever_world_to_map_does(module):
     m.tf = SimpleNamespace(publish=lambda _: None)
     odom = Transform(translation=Vector3(1.0, 0.0, 0.0), frame_id="map", child_frame_id="base_link")
     m._tf = SimpleNamespace(
-        get=lambda parent, child, *_: odom if (parent, child) == ("map", "base_link") else None,
+        get=lambda parent, child, *_, **__: odom
+        if (parent, child) == ("map", "base_link")
+        else None,
         dispose=lambda: None,
     )
     scan = PointCloud2.from_numpy(np.asarray([[2, 0, 0]], dtype=np.float32), frame_id="base_link")
@@ -745,7 +824,7 @@ def test_an_attempt_waits_for_a_scan_from_every_configured_frame(
         attempt_after_frames=attempt_after_frames,
     )
     m._tf = SimpleNamespace(
-        get=lambda *_: Transform(frame_id="map", child_frame_id="x"), dispose=lambda: None
+        get=lambda *_, **__: Transform(frame_id="map", child_frame_id="x"), dispose=lambda: None
     )
     changes = []
     m._live_changed.subscribe(changes.append)
@@ -767,7 +846,7 @@ def test_an_attempt_comes_on_every_nth_complete_sweep(module):
         attempt_every_sweeps=3,
     )
     m._tf = SimpleNamespace(
-        get=lambda *_: Transform(frame_id="map", child_frame_id="x"), dispose=lambda: None
+        get=lambda *_, **__: Transform(frame_id="map", child_frame_id="x"), dispose=lambda: None
     )
     changes = []
     m._live_changed.subscribe(changes.append)
@@ -786,20 +865,19 @@ def test_a_silent_lidar_does_not_stop_the_attempts(module):
         live_cloud="lidar",
         lidar_live_map=True,
         attempt_after_frames=["front", "rear"],
-        silent_frame_after_s=3.0,
+        silent_frame_after_scans=3,
     )
     m._tf = SimpleNamespace(
-        get=lambda *_: Transform(frame_id="map", child_frame_id="x"), dispose=lambda: None
+        get=lambda *_, **__: Transform(frame_id="map", child_frame_id="x"), dispose=lambda: None
     )
     changes = []
     m._live_changed.subscribe(changes.append)
-    # the rear lidar is just as quiet as one that never lased: front alone does not attempt before the grace ends
-    m._on_scan(_scan_from("front"))
-    m._keep_scans()
+    # the rear lidar never lased: two front scans are not yet enough to count it silent
+    for _ in range(2):
+        m._on_scan(_scan_from("front"))
+        m._keep_scans()
     assert changes == []
-    # past the grace, the front lidar alone paces the attempts, one per sweep
-    m._started_s -= 10.0
-    m._frame_seen_s["front"] = time.monotonic()
+    # from the third front scan on, the front lidar alone paces the attempts, one per sweep
     for _ in range(3):
         m._on_scan(_scan_from("front"))
         m._keep_scans()

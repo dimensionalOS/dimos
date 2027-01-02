@@ -118,8 +118,8 @@ class Config(ModuleConfig):
     attempt_after_frames: list[str] = []
     # ... and only on every Nth such sweep (a count, not a timer); 1 attempts on every one
     attempt_every_sweeps: int = Field(default=1, ge=1)
-    # ... a frame that has added no scan for this long (s) no longer holds the attempts back: one live lidar still paces them
-    silent_frame_after_s: float = Field(default=3.0, gt=0)
+    # ... a frame counts as silent once the other listed frames add this many scans since its last; 30 = 3 s of the other Airy at 10 Hz
+    silent_frame_after_scans: int = Field(default=30, ge=1)
     # ... lidar: a scan's tf must be stamped within this of the scan (s)
     scan_tf_tolerance_s: float = 0.1
     # Refused ICP refinements in a row before searching the whole premap again; 0 never does
@@ -181,9 +181,8 @@ class PremapModule(Module):
         # lidar_live_map: scans placed since the last fold, and the frames that have joined the live map since the last attempt
         self._scans: list[np.ndarray] = []
         self._frames_since_attempt: set[str] = set()
-        # when each listed frame last added a scan (monotonic s); a frame never heard counts from the module's start
-        self._started_s = time.monotonic()
-        self._frame_seen_s: dict[str, float] = {}
+        # scans the other listed frames added since each listed frame's last one; a frame never heard starts at 0
+        self._scans_since_seen: dict[str, int] = {}
         self._sweeps_since_attempt = 0
         self._refusals = 0
         # Stamp of the cloud the last accepted fix came from
@@ -261,14 +260,37 @@ class PremapModule(Module):
 
     def _scan_to_live(self, scan: PointCloud2) -> Transform | None:
         """The tf from *scan*'s frame to the live frame at its stamp; None (with a warning) when there is none."""
-        to_live = self.tfbuffer.get(
-            self._live_frame, scan.frame_id, scan.ts, self.config.scan_tf_tolerance_s
-        )
+        tolerance = self.config.scan_tf_tolerance_s
+        # the pose closest to its stamp, from both sides
+        to_live = self.tfbuffer.get(self._live_frame, scan.frame_id, scan.ts, tolerance, warn=False)
+        if scan.ts is not None and not self._has_pose_since(scan, to_live):
+            # A scan can land before its pose: wait (woken by tf arrivals, up to the tolerance) for one in [stamp, stamp + tolerance]
+            middle = scan.ts + tolerance / 2
+            self.tfbuffer.get(
+                self._live_frame,
+                scan.frame_id,
+                middle,
+                # the rounded distance back to the stamp, so a pose exactly at the stamp is always inside
+                middle - scan.ts,
+                forward_tolerance=tolerance,
+                warn=False,
+            )
+            to_live = self.tfbuffer.get(
+                self._live_frame, scan.frame_id, scan.ts, tolerance, warn=False
+            )
         if to_live is None:
             logger.warning(
                 f"scan skipped: no transform from {scan.frame_id!r} to {self._live_frame!r} at its stamp"
             )
         return to_live
+
+    def _has_pose_since(self, scan: PointCloud2, at_stamp: Transform | None) -> bool:
+        """Whether every link to *scan*'s frame already has a pose near its stamp and tf has moved past it, so waiting can't find a closer one."""
+        if at_stamp is None:
+            # some link (a mount, say) has nothing near the stamp yet, however fresh the others are
+            return False
+        latest = self.tfbuffer.get(self._live_frame, scan.frame_id, warn=False)
+        return latest is not None and latest.ts >= scan.ts
 
     def _place_scan(self, scan: PointCloud2) -> PointCloud2 | None:
         """*scan* in the live frame; None when it has no tf at its stamp."""
@@ -287,19 +309,20 @@ class PremapModule(Module):
         with self._lock:
             self._scans.append(points)
             self._frames_since_attempt.add(scan.frame_id)
-            self._frame_seen_s[scan.frame_id] = time.monotonic()
+            if scan.frame_id in self.config.attempt_after_frames:
+                for frame in self.config.attempt_after_frames:
+                    self._scans_since_seen[frame] = self._scans_since_seen.get(frame, 0) + 1
+                self._scans_since_seen[scan.frame_id] = 0
         self._center = (float(to_live.translation.x), float(to_live.translation.y))
         return True
 
     def _keep_scans(self) -> None:
         with self._lock:
             scans, self._scans = self._scans, []
-            now = time.monotonic()
             silent = {
                 frame
                 for frame in self.config.attempt_after_frames
-                if now - self._frame_seen_s.get(frame, self._started_s)
-                > self.config.silent_frame_after_s
+                if self._scans_since_seen.get(frame, 0) >= self.config.silent_frame_after_scans
             }
             complete = set(self.config.attempt_after_frames) <= (
                 self._frames_since_attempt | silent
