@@ -12,9 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The scene loader: a scene USD, its spawn points (DimosSpawnAPI prims), and the cached layer files the engine reads."""
+"""The scene loader: a scene USD, its spawn points (DimosSpawnAPI prims), and overlaying every HardwareModule's USD onto it."""
 
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from dataclasses import dataclass
 import hashlib
 import importlib.util
 from pathlib import Path
@@ -24,14 +25,17 @@ from typing import Any
 from dimos.constants import CACHE_DIR
 from dimos.hardware.hardware_module import Mount, Mounts
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2.constants import LAYER_FILE_HASH_DIGITS
+from dimos.sim2.constants import LAYER_FILE_HASH_DIGITS, REPORT_DECIMALS, SPAWN_FIT_SLACK
 from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.frames import SPAWN_API, applies_api
+from dimos.utils.usd_utils.joints import weld
 from dimos.utils.usd_utils.lfs import pull_lfs_files, pull_usd_assets
 from dimos.utils.usd_utils.pxr import (
     Layer,
     Prim,
+    Pxr,
     Stage,
+    frame_path,
     layer_from,
     load_pxr,
 )
@@ -73,9 +77,61 @@ def _name_of(model: UsdModel) -> str:
     return source.stem if source is not None else "layer"
 
 
+# Overlaying namespaced layers into one world: each already sits at its tf frames.
+
+
+def overlay_usds(root_usd: str, mounted: Sequence[tuple[str, str]]) -> str:
+    """The root layer with each namespaced (usd, mount frame) layer flattened in at its frames: the root's opinions and metadata win, only its PhysicsScene survives, and each mounted rigid part is welded to its mount."""
+    pxr = load_pxr()
+    root_layer = layer_from(pxr, root_usd, "the root", None)
+    # Kept in a name: a sublayer is found by its identifier, and an anonymous layer lives only as long as its handle.
+    mounted_layers = [(_without_physics_scenes(pxr, usd), frame) for usd, frame in mounted]
+    for layer, _ in mounted_layers:
+        root_layer.subLayerPaths.append(layer.identifier)
+    flattened = pxr.UsdUtils.FlattenLayerStack(pxr.Usd.Stage.Open(root_layer))
+    world = pxr.Usd.Stage.Open(flattened)
+    for layer, frame in mounted_layers:
+        _weld_to_mount(pxr, world, pxr.Usd.Stage.Open(layer), frame)
+    return str(flattened.ExportToString())
+
+
+def _without_physics_scenes(pxr: Pxr, usd: str) -> Layer:
+    # A mounted part's PhysicsScene would be a second one for the world, so it goes.
+    layer = layer_from(pxr, usd, "a mounted part", None)
+    stage = pxr.Usd.Stage.Open(layer)
+    for path in [prim.GetPath() for prim in stage.Traverse() if prim.IsA(pxr.UsdPhysics.Scene)]:
+        stage.RemovePrim(path)
+    return layer
+
+
+def _weld_to_mount(pxr: Pxr, world: Stage, part: Stage, mount_frame: str) -> None:
+    root_link = _first_link(pxr, part, pxr.Sdf.Path(f"/{mount_frame}"))
+    if root_link is not None:
+        weld(world, mount_frame, frame_path(root_link))
+
+
+def _first_link(pxr: Pxr, stage: Stage, path: Any) -> Prim:
+    root = stage.GetPrimAtPath(path)
+    if not root:
+        return None
+    for prim in pxr.Usd.PrimRange(root):
+        if prim.HasAPI(pxr.UsdPhysics.RigidBodyAPI):
+            return prim
+    return None
+
+
 # Spawn points: a scene's ``DimosSpawnAPI`` prims (schema/generatedSchema.usda), each a pose plus the guide-purpose volume it accepts.
 
 _SCHEMA = Path(__file__).parent / "schema"
+
+
+@dataclass(frozen=True)
+class SpawnPoint:
+    """A spawn point: its frame (its prim path without the leading "/") and the box it accepts, in its own frame."""
+
+    frame: str
+    low: tuple[float, float, float]
+    high: tuple[float, float, float]
 
 
 def is_spawn_point(prim: Prim) -> bool:
@@ -83,9 +139,10 @@ def is_spawn_point(prim: Prim) -> bool:
     return applies_api(prim, SPAWN_API)
 
 
-def spawn_points(stage: Stage) -> list[str]:
-    """The frame of every spawn point of ``stage``; each must have a guide child bounding what it accepts."""
+def spawn_points(stage: Stage) -> list[SpawnPoint]:
+    """Every spawn point of ``stage``, each with the volume its guide children bound."""
     pxr = load_pxr()
+    cache = pxr.UsdGeom.BBoxCache(pxr.Usd.TimeCode.Default(), [pxr.UsdGeom.Tokens.guide])
     points = []
     for prim in stage.Traverse():
         if not is_spawn_point(prim):
@@ -101,12 +158,19 @@ def spawn_points(stage: Stage) -> list[str]:
                 f"the spawn point {prim.GetPath()} has no volume: give it a guide-purpose "
                 f"Cube, Sphere, Cylinder or Capsule child bounding what it accepts"
             )
-        points.append(str(prim.GetPath())[1:])
+        box = pxr.Gf.Range3d()
+        for volume in volumes:
+            box.UnionWith(cache.ComputeRelativeBound(volume, prim).ComputeAlignedRange())
+        low_x, low_y, low_z = map(float, box.GetMin())
+        high_x, high_y, high_z = map(float, box.GetMax())
+        points.append(
+            SpawnPoint(str(prim.GetPath())[1:], (low_x, low_y, low_z), (high_x, high_y, high_z))
+        )
     return points
 
 
-def scene_spawn_points(usd: str, root: Path | str | None = None) -> list[str]:
-    """A scene's spawn point frames; a scene with none is refused."""
+def scene_spawn_points(usd: str, root: Path | str | None = None) -> list[SpawnPoint]:
+    """A scene's spawn points; a scene with none is refused."""
     pxr = load_pxr()
     stage = pxr.Usd.Stage.Open(layer_from(pxr, usd, "a scene", root))
     points = spawn_points(stage)
@@ -140,6 +204,67 @@ def spawn_volume_paths(layer: Path) -> set[str]:
         if child.IsA(pxr.UsdGeom.Gprim)
         and pxr.UsdGeom.Imageable(child).ComputePurpose() == pxr.UsdGeom.Tokens.guide
     }
+
+
+def check_same_units(scene: Stage, parts: Iterable[str]) -> None:
+    """Refuse a part that states other units or another up axis than the scene: overlaying copies its numbers as they are."""
+    pxr = load_pxr()
+    expected = {
+        "metersPerUnit": pxr.UsdGeom.GetStageMetersPerUnit(scene),
+        "upAxis": pxr.UsdGeom.GetStageUpAxis(scene),
+    }
+    for usd in parts:
+        part = layer_from(pxr, usd, "a mounted part", None)
+        for key, value in expected.items():
+            if part.pseudoRoot.HasInfo(key) and part.pseudoRoot.GetInfo(key) != value:
+                raise ValueError(
+                    f"the part {part.defaultPrim!r} has {key} {part.pseudoRoot.GetInfo(key)!r} but the "
+                    f"scene has {value!r}: author it in the scene's units and up axis"
+                )
+
+
+def check_spawn_fits(scene: Stage, mounted: Sequence[tuple[str, str]]) -> None:
+    """Refuse a mounted (usd, mount frame) whose bounding box does not fit in the spawn point the ``scene`` stage has it mounted on."""
+    pxr = load_pxr()
+    spots = {point.frame: point for point in spawn_points(scene)}
+    too_big = []
+    for usd, frame in mounted:
+        spot = spots.get(frame)
+        if spot is None:
+            continue
+        size = _bound(pxr, usd)
+        if size is None:
+            continue
+        low, high = size
+        if any(
+            low[axis] < spot.low[axis] - SPAWN_FIT_SLACK
+            or high[axis] > spot.high[axis] + SPAWN_FIT_SLACK
+            for axis in range(len(low))
+        ):
+            too_big.append(
+                f"{frame}: takes {_box(spot.low, spot.high)}, what is mounted there spans {_box(low, high)}"
+            )
+    if too_big:
+        raise ValueError("too big for the spawn points they are on:\n  " + "\n  ".join(too_big))
+
+
+def _bound(pxr: Pxr, usd: str) -> tuple[tuple[float, ...], tuple[float, ...]] | None:
+    """A namespaced USD's bounding box, which is in its mount's frame since its namespace prims carry no transform."""
+    stage = pxr.Usd.Stage.Open(layer_from(pxr, usd, "a mounted part", None))
+    cache = pxr.UsdGeom.BBoxCache(
+        pxr.Usd.TimeCode.Default(),
+        [pxr.UsdGeom.Tokens.default_, pxr.UsdGeom.Tokens.render, pxr.UsdGeom.Tokens.proxy],
+    )
+    box = pxr.Gf.Range3d()
+    for prim in stage.GetPseudoRoot().GetChildren():
+        box.UnionWith(cache.ComputeWorldBound(prim).ComputeAlignedRange())
+    if box.IsEmpty():
+        return None
+    return tuple(box.GetMin()), tuple(box.GetMax())
+
+
+def _box(low: Iterable[float], high: Iterable[float]) -> str:
+    return "x".join(f"{b - a:.{REPORT_DECIMALS}f}" for a, b in zip(low, high, strict=True)) + " m"
 
 
 def _prim_specs(layer: Layer) -> Iterable[Any]:

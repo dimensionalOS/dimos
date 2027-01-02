@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import TypeVar, cast
+from typing import Any, TypeVar, cast
 
 from dimos.core.coordination.blueprints import (
     Blueprint,
@@ -28,6 +28,7 @@ from dimos.core.coordination.blueprints import (
 )
 from dimos.hardware.hardware_module import Mount
 from dimos.robot.assets.model import UsdModel
+from dimos.spec.utils import get_protocol_method_signatures
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,12 @@ def validate(simulated: Iterable[SimulatedRobot]) -> None:
         raise ValueError(
             "a simulated robot is named by its namespace: put it in one, e.g. .namespace('g1')"
         )
+
+
+def meeting(spec: type[object], modules: Iterable[Any]) -> list[Any]:
+    """The running modules that answer every rpc of ``spec``."""
+    rpcs = set(get_protocol_method_signatures(spec))
+    return [module for module in modules if rpcs <= set(module.rpcs)]
 
 
 BlueprintT = TypeVar("BlueprintT", bound=BlueprintProtocol)

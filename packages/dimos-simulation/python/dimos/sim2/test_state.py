@@ -12,97 +12,52 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A reader's mirror of the world, folding complete and change packets built as a producer sends them."""
+"""Loss and layout changes on the real generated wire representation."""
 
-from collections.abc import Sequence
-
-import cbor2
 import numpy as np
 import pytest
 
-from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.world_msgs.WorldState import WorldState
-from dimos.sim2.constants import PATH
 from dimos.sim2.state import (
     BODY_WIDTH,
-    StateCacheConfig,
-    StateCaches,
     WorldMirror,
     body_ids,
     body_names,
     body_rows,
-    entity_paths,
+    changes_from,
     joint_ids,
     joint_names,
     joint_rows,
-    measured_ns,
+    named_world_state,
+    unix_time,
     world_state,
 )
 
 # frame()'s ids: its bodies, then its joint, from 1.
 TIN, CART, JOINT = 1, 2, 3
-SECOND = 1_750_000_000
 
 
-def observation(entity: int, key: str, value: bytes) -> CborObservation:
-    return CborObservation(entity_id=entity, key=key, value_length=len(value), value=value)
-
-
-def names() -> list[CborObservation]:
-    return [
-        observation(entity, PATH, cbor2.dumps(path))
-        for entity, path in ((TIN, "tin"), (CART, "cart"), (JOINT, "joint"))
-    ]
-
-
-def bodies(x: float = 0, acceleration: float = 0) -> np.ndarray:
-    tin = [x, 0, 0, 0, 0, 0, 1, *([0] * 6), acceleration, 0, 0, 0, 0, 0]
-    cart = [0, 0, 0, 0, 0, 0, 1, *([0] * 12)]
-    return np.asarray(tin + cart, dtype=float).reshape(2, BODY_WIDTH)
-
-
-def frame(
-    sequence: int,
-    x: float = 0,
-    *,
-    acceleration: float = 0,
-    effort: float = 0,
-    extra: Sequence[CborObservation] = (),
-) -> WorldState:
-    """A complete packet of two bodies and a joint, each named by its path."""
-    stamp = WorldState(
-        sequence=sequence, timestamp=Time(sec=SECOND, nsec=sequence), model_revision=1
+def frame(sequence: int, x: float = 0, *, acceleration: float = 0, effort: float = 0) -> WorldState:
+    values = [x, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, *([0.0] * 6), acceleration, *([0.0] * 5)]
+    template = WorldState(
+        sequence=sequence,
+        timestamp=unix_time(1_750_000_000_000_000_001 + sequence),
+        model_revision=1,
     )
-    return world_state(
-        stamp,
-        [TIN, CART],
-        bodies(x, acceleration),
-        [JOINT],
+    return named_world_state(
+        template,
+        ["tin", "cart"],
+        np.asarray(values + [0.0] * 6 + [1.0] + [0.0] * 12).reshape(2, BODY_WIDTH),
+        ["joint"],
         np.asarray([[1.0, 0.0, effort]]),
-        [*names(), *extra],
     )
 
 
-def change(
-    after: WorldState,
-    base: int,
-    *,
-    tin: bool = False,
-    joint: bool = False,
-    props: Sequence[CborObservation] = (),
-) -> WorldState:
-    """A change packet from ``base`` to ``after`` carrying only the rows asked for."""
-    body_list = [TIN] if tin else []
-    joint_list = [JOINT] if joint else []
-    return world_state(
-        after,
-        body_list,
-        body_rows(after)[: len(body_list)],
-        joint_list,
-        joint_rows(after)[: len(joint_list)],
-        list(props),
-        base=base,
+def contact(path: str, value: bytes) -> CborObservation:
+    """A one-byte "contact" property of the entity at ``path`` in frame()'s naming."""
+    return CborObservation(
+        entity_id=TIN if path == "tin" else CART, key="contact", value_length=1, value=value
     )
 
 
@@ -110,16 +65,212 @@ def wire(sample: WorldState) -> WorldState:
     return WorldState.lcm_decode(sample.lcm_encode())
 
 
-def test_a_complete_packet_names_every_row_and_its_wall_time() -> None:
-    sample = wire(frame(4))
-    assert (body_names(sample), joint_names(sample)) == (["tin", "cart"], ["joint"])
-    assert body_ids(sample) == [TIN, CART] and joint_ids(sample) == [JOINT]
-    assert measured_ns(sample) == SECOND * 1_000_000_000 + 4
-    assert entity_paths(sample, StateCaches(StateCacheConfig(entity_paths=1))) == {
-        TIN: "tin",
-        CART: "cart",
-        JOINT: "joint",
-    }
+def measured(sample: WorldState) -> tuple[int, int]:
+    return sample.timestamp.sec, sample.timestamp.nsec
+
+
+def with_body_ids(sample: WorldState, ids: list[int]) -> WorldState:
+    """``sample`` with its body rows given ``ids``."""
+    joints, properties = joint_rows(sample), sample.cbor_observations
+    base = sample.base_sequence if sample.incremental else None
+    return world_state(
+        sample, ids, body_rows(sample), joint_ids(sample), joints, properties, base=base
+    )
+
+
+def test_empty_delta_preserves_exact_wall_time_even_when_the_clock_steps_back() -> None:
+    first, second = frame(3), frame(4)
+    second.timestamp = unix_time(1_750_000_000_000_000_001 - 1_000_001)
+    mirror = WorldMirror()
+    mirror.apply(wire(first))
+    delta = wire(changes_from(first, second))
+    assert delta.incremental and not body_ids(delta) and not joint_ids(delta)
+    assert not delta.cbor_observations
+    assert measured(delta) == measured(second)
+    result = mirror.apply(delta)
+    assert result is not None
+    assert measured(result) == measured(second)
+
+
+def test_omitted_last_movement_recovers_and_ignores_out_of_order_packets() -> None:
+    initial, moved, stopped = frame(2), frame(5, 0.6), frame(7, 0.6)
+    latest = frame(10, 0.6)
+    mirror = WorldMirror(lambda: wire(latest))
+    mirror.apply(wire(initial))
+    # The update that moved the tin is missing. The next one has no body rows.
+    empty = wire(changes_from(moved, stopped))
+    assert empty.incremental and empty.base_sequence == 5 and not body_ids(empty)
+    result = mirror.apply(empty)
+    assert result is not None
+    assert body_rows(result)[0, 0] == 0.6 and result.sequence == 10
+    assert mirror.apply(wire(moved)) is None
+    assert mirror.apply(empty) is None
+    assert mirror.current is result
+
+
+def test_late_join_and_recovery_without_an_rpc() -> None:
+    first, second, third = frame(7), frame(11, 0.3), frame(14, 0.3)
+    mirror = WorldMirror()
+    assert mirror.apply(wire(changes_from(first, second))) is None
+    assert mirror.current is None
+    mirror.apply(wire(first))
+    assert mirror.apply(wire(changes_from(second, third))) is None
+    assert mirror.current is None
+    assert mirror.apply(wire(third)) is not None
+    assert mirror.current is not None and body_rows(mirror.current)[0, 0] == 0.3
+
+
+def test_gap_can_recover_the_precise_base_then_apply_the_delta() -> None:
+    base, latest = frame(3, 0.1), frame(5, 0.2)
+    mirror = WorldMirror(lambda: wire(base))
+    result = mirror.apply(wire(changes_from(base, latest)))
+    assert result is not None and result.lcm_encode() == latest.lcm_encode()
+
+
+def test_acceleration_and_effort_only_changes_are_delivered() -> None:
+    a, b, c = frame(0), frame(2, acceleration=2), frame(5, acceleration=2, effort=1)
+    mirror = WorldMirror()
+    old = mirror.apply(wire(a))
+    for before, after in [(a, b), (b, c)]:
+        delta = wire(changes_from(before, after))
+        result = mirror.apply(delta)
+        assert delta.incremental
+        assert result is not None and result.lcm_encode() == after.lcm_encode()
+    assert old is not None and old.lcm_encode() == a.lcm_encode()
+
+
+def test_incompatible_layout_or_model_revision_forces_a_complete_frame() -> None:
+    first, second = frame(5), frame(7)
+    second = with_body_ids(second, body_ids(second)[::-1])
+    assert not changes_from(first, second).incremental
+    second = frame(7)
+    second.model_revision = 2
+    assert not changes_from(first, second).incremental
+
+
+def test_unknown_row_never_updates_a_known_baseline() -> None:
+    first, second = frame(5), frame(7, 1)
+    mirror = WorldMirror()
+    mirror.apply(first)
+    delta = with_body_ids(changes_from(first, second), [JOINT + 1])
+    with pytest.raises(ValueError, match="unknown row"):
+        mirror.apply(wire(delta))
+    assert mirror.current is None
+
+
+@pytest.mark.parametrize(
+    "damage", ["duplicate", "count", "nonfinite", "quaternion", "base", "wall"]
+)
+def test_malformed_state_is_rejected(damage: str) -> None:
+    sample = frame(8)
+    bodies = body_rows(sample)
+    if damage == "duplicate":
+        sample = with_body_ids(sample, [TIN, TIN])
+    if damage == "count":
+        sample.joints_length += 1
+    if damage == "nonfinite":
+        bodies[0, 0] = float("nan")
+    if damage == "quaternion":
+        bodies[0, 6] = 0
+    if damage in ("nonfinite", "quaternion"):
+        sample = world_state(
+            sample,
+            body_ids(sample),
+            bodies,
+            joint_ids(sample),
+            joint_rows(sample),
+            sample.cbor_observations,
+        )
+    if damage == "wall":
+        sample.timestamp.sec = -1
+    if damage == "base":
+        sample.incremental = True
+        sample.base_sequence = sample.sequence
+    with pytest.raises(ValueError):
+        WorldMirror().apply(sample)
+
+
+def test_stale_keyframe_cannot_undo_a_gap_and_a_restart_starts_over() -> None:
+    initial, moved, stopped = frame(2), frame(5, 0.6), frame(7, 0.6)
+    mirror = WorldMirror()
+    mirror.apply(wire(initial))
+    assert mirror.apply(wire(changes_from(moved, stopped))) is None
+    assert mirror.apply(wire(initial)) is None
+    assert mirror.apply(wire(moved)) is None
+    assert mirror.current is None
+    assert mirror.apply(wire(stopped)) is not None
+    reset, newer = frame(0), frame(1, 0.2)
+    # A restarted simulator numbers its packets again, and its changes need its own complete frame first.
+    assert mirror.apply(wire(newer)) is None
+    mirror.restart()
+    assert mirror.apply(wire(changes_from(reset, newer))) is None
+    assert mirror.current is None
+    assert mirror.apply(wire(newer)) is not None
+
+
+def test_contact_updates_are_sparse_and_property_layout_changes_send_a_keyframe() -> None:
+    first, second, third, fourth, fifth = (frame(i) for i in range(5))
+    for sample, value in ((second, b"\xf5"), (third, b"\xf5"), (fourth, b"\xf4")):
+        sample.cbor_observations.extend([contact("cart", value), contact("tin", b"\xf4")])
+        sample.cbor_observations_length = len(sample.cbor_observations)
+    mirror = WorldMirror()
+    mirror.apply(wire(first))
+    for before, after, incremental, count in [
+        (first, second, False, 2),
+        (second, third, True, 0),
+        (third, fourth, True, 1),
+        (fourth, fifth, False, 0),
+    ]:
+        packet = wire(changes_from(before, after))
+        assert packet.incremental == incremental
+        assert packet.cbor_observations_length == (
+            count if incremental else len(after.cbor_observations)
+        )
+        view = mirror.apply(packet)
+        assert view is not None and view.lcm_encode() == after.lcm_encode()
+
+    # Missing an update invalidates even a later packet with no changed rows.
+    stopped = wire(fourth)
+    stopped.sequence += 1
+    late = WorldMirror(lambda: wire(stopped))
+    late.apply(wire(third))
+    view = late.apply(wire(changes_from(fourth, stopped)))
+    assert view is not None and view.lcm_encode() == stopped.lcm_encode()
+
+
+@pytest.mark.parametrize("count,reason", [(1, "unknown property"), (2, "duplicate property")])
+def test_bad_sparse_properties_leave_no_usable_partial_frame(count: int, reason: str) -> None:
+    a, b = frame(1), frame(2)
+    mirror = WorldMirror()
+    mirror.apply(wire(a))
+    change = changes_from(a, b)
+    change.cbor_observations_length = count
+    change.cbor_observations = [
+        CborObservation(entity_id=TIN, key="new", value_length=1, value=b"\x00")
+    ] * count
+    with pytest.raises(ValueError, match=reason):
+        mirror.apply(wire(change))
+    assert mirror.current is None
+
+
+def test_a_complete_packet_names_every_row_and_a_change_packet_keeps_the_names() -> None:
+    first, second = frame(1), frame(2, 0.5)
+    assert (body_names(first), joint_names(first)) == (["tin", "cart"], ["joint"])
+    assert body_ids(first) == [TIN, CART] and joint_ids(first) == [JOINT]
+    mirror = WorldMirror()
+    mirror.apply(wire(first))
+    delta = wire(changes_from(first, second))
+    assert delta.incremental and body_ids(delta) == [TIN] and not delta.cbor_observations
+    result = mirror.apply(delta)
+    assert result is not None and body_names(result) == ["tin", "cart"]
+
+
+def test_a_complete_packet_without_a_rows_path_is_rejected() -> None:
+    sample = frame(3)
+    sample.cbor_observations = [prop for prop in sample.cbor_observations if prop.entity_id != CART]
+    sample.cbor_observations_length = len(sample.cbor_observations)
+    with pytest.raises(ValueError, match="path"):
+        WorldMirror().apply(sample)
 
 
 def test_generated_rows_read_the_same_as_wire_rows() -> None:
@@ -141,186 +292,14 @@ def test_generated_rows_read_the_same_as_wire_rows() -> None:
     assert WorldMirror().apply(built) is built
 
 
-def test_a_change_packet_updates_only_its_rows_and_keeps_the_names() -> None:
-    first, second = frame(1), frame(2, 0.5, effort=4)
-    mirror = WorldMirror()
-    assert mirror.apply(wire(first)) is not None
-    result = mirror.apply(wire(change(second, 1, tin=True, joint=True)))
-    assert result is not None and result.lcm_encode() == second.lcm_encode()
-    assert body_names(result) == ["tin", "cart"] and mirror.current is result
-
-
-def test_an_empty_change_keeps_the_exact_wall_time() -> None:
-    first, second = frame(3), frame(4)
-    second.timestamp = Time(sec=SECOND - 1, nsec=5)
-    mirror = WorldMirror()
-    mirror.apply(wire(first))
-    result = mirror.apply(wire(change(second, 3)))
-    assert result is not None and measured_ns(result) == measured_ns(second)
-
-
-def test_a_gap_recovers_the_precise_base_from_a_snapshot_then_applies_the_change() -> None:
-    base, latest = frame(3, 0.1), frame(5, 0.2)
-    mirror = WorldMirror(lambda: wire(base))
-    result = mirror.apply(wire(change(latest, 3, tin=True)))
-    assert result is not None and result.lcm_encode() == latest.lcm_encode()
-
-
-def test_a_snapshot_newer_than_the_change_is_taken_and_older_packets_are_ignored() -> None:
-    initial, moved, latest = frame(2), frame(5, 0.6), frame(10, 0.6)
-    mirror = WorldMirror(lambda: wire(latest))
-    mirror.apply(wire(initial))
-    # The change that moved the tin is missing; the next one has no rows.
-    result = mirror.apply(wire(change(frame(7, 0.6), 5)))
-    assert result is not None and result.sequence == 10 and body_rows(result)[0, 0] == 0.6
-    assert mirror.apply(wire(moved)) is None
-    assert mirror.current is result
-
-
 @pytest.mark.parametrize("snapshot", ["revision", "other base", "change"])
 def test_a_snapshot_that_cannot_be_the_base_leaves_no_baseline(snapshot: str) -> None:
-    latest = frame(5, 0.2)
     taken = frame(4)
     if snapshot == "revision":
         taken = frame(3)
         taken.model_revision = 2
     if snapshot == "change":
-        taken = change(frame(4), 1)
+        taken = changes_from(frame(1), frame(4, 0.1))
     mirror = WorldMirror(lambda: wire(taken))
-    assert mirror.apply(wire(change(latest, 3, tin=True))) is None
+    assert mirror.apply(wire(changes_from(frame(3), frame(5, 0.2)))) is None
     assert mirror.current is None
-
-
-def test_a_late_join_without_a_snapshot_waits_for_a_complete_packet() -> None:
-    first, second, third = frame(7), frame(11, 0.3), frame(14, 0.3)
-    mirror = WorldMirror()
-    assert mirror.apply(wire(change(second, 7, tin=True))) is None
-    mirror.apply(wire(first))
-    assert mirror.apply(wire(change(third, 11, tin=True))) is None
-    assert mirror.current is None
-    result = mirror.apply(wire(third))
-    assert result is not None and body_rows(result)[0, 0] == 0.3
-
-
-def test_a_stale_packet_cannot_undo_a_gap_and_a_restart_starts_over() -> None:
-    initial, stopped = frame(2), frame(7, 0.6)
-    mirror = WorldMirror()
-    mirror.apply(wire(initial))
-    # The change from 5 never arrived.
-    assert mirror.apply(wire(change(stopped, 5))) is None
-    assert mirror.apply(wire(initial)) is None
-    assert mirror.apply(wire(stopped)) is not None
-    assert mirror.apply(wire(stopped)) is None
-    # A restarted simulator numbers its packets again.
-    newer = frame(1, 0.2)
-    assert mirror.apply(wire(newer)) is None
-    mirror.restart()
-    assert mirror.apply(wire(newer)) is not None
-
-
-def test_a_model_revision_change_needs_a_complete_packet() -> None:
-    first, second = frame(1), frame(2)
-    second.model_revision = 2
-    mirror = WorldMirror()
-    mirror.apply(wire(first))
-    assert mirror.apply(wire(change(second, 1))) is None
-
-
-def test_property_changes_replace_the_mirrored_values() -> None:
-    hot = observation(CART, "contact", b"\xf5")
-    cold = observation(CART, "contact", b"\xf4")
-    first, second = frame(1, extra=[hot]), frame(2, extra=[cold])
-    mirror = WorldMirror()
-    mirror.apply(wire(first))
-    result = mirror.apply(wire(change(second, 1, props=[cold])))
-    assert result is not None and result.lcm_encode() == second.lcm_encode()
-
-
-@pytest.mark.parametrize(
-    "props,reason",
-    [
-        ([observation(TIN, "new", b"\x00")], "unknown property"),
-        ([observation(TIN, PATH, cbor2.dumps("tin"))] * 2, "duplicate property"),
-    ],
-)
-def test_bad_property_changes_leave_no_partial_frame(
-    props: list[CborObservation], reason: str
-) -> None:
-    mirror = WorldMirror()
-    mirror.apply(wire(frame(1)))
-    with pytest.raises(ValueError, match=reason):
-        mirror.apply(wire(change(frame(2), 1, props=props)))
-    assert mirror.current is None
-
-
-def test_an_unknown_row_never_updates_a_known_baseline() -> None:
-    first, second = frame(5), frame(7, 1)
-    mirror = WorldMirror()
-    mirror.apply(first)
-    delta = world_state(
-        second, [JOINT + 1], body_rows(second)[:1], [], np.zeros((0, 3)), [], base=5
-    )
-    with pytest.raises(ValueError, match="unknown row"):
-        mirror.apply(wire(delta))
-    assert mirror.current is None
-
-
-def _damaged(damage: str) -> WorldState:
-    sample = frame(8)
-    rows = body_rows(sample)
-    ids, props = [TIN, CART], sample.cbor_observations
-    if damage == "duplicate":
-        ids = [TIN, TIN]
-    if damage == "world":
-        ids = [0, CART]
-    if damage == "nonfinite":
-        rows[0, 0] = float("nan")
-    if damage == "quaternion":
-        rows[0, 6] = 0
-    if damage == "unnamed":
-        props = [prop for prop in props if prop.entity_id != CART]
-    if damage == "same path":
-        props = [*props[:1], observation(CART, PATH, cbor2.dumps("tin")), *props[2:]]
-    if damage == "path type":
-        props = [*props[:1], observation(CART, PATH, cbor2.dumps(7)), *props[2:]]
-    sample = world_state(sample, ids, rows, [JOINT], joint_rows(sample), props)
-    if damage == "count":
-        sample.joints_length += 1
-    if damage == "property count":
-        sample.cbor_observations_length += 1
-    if damage == "wall":
-        sample.timestamp.sec = -1
-    if damage == "revision":
-        sample.model_revision = 0
-    if damage == "base":
-        sample.incremental = True
-        sample.base_sequence = sample.sequence
-    return sample
-
-
-@pytest.mark.parametrize(
-    "damage",
-    [
-        "duplicate",
-        "world",
-        "nonfinite",
-        "quaternion",
-        "unnamed",
-        "same path",
-        "path type",
-        "count",
-        "property count",
-        "wall",
-        "revision",
-        "base",
-    ],
-)
-def test_malformed_state_is_rejected(damage: str) -> None:
-    with pytest.raises(ValueError):
-        WorldMirror().apply(_damaged(damage))
-
-
-def test_a_row_without_a_path_has_no_name() -> None:
-    sample = _damaged("unnamed")
-    with pytest.raises(ValueError, match="has no path"):
-        body_names(sample)

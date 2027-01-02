@@ -19,8 +19,9 @@ import pytest
 
 from dimos.msgs.raw.control_msgs.JointCommand import JointCommand
 from dimos.robot.assets.model import UsdModel
-from dimos.sim2._sim2_test_helpers import device_entity, toy_robot, toy_world
+from dimos.sim2._sim2_test_helpers import device_entity, toy_on_logistics_spot, toy_robot, toy_world
 from dimos.sim2.cbor import NamedCbor
+from dimos.sim2.conftest import STEP_NS
 from dimos.sim2.devices import SimulatedRobot
 from dimos.sim2.physics.mujoco import MujocoBackend, usd_without_static_looks
 from dimos.sim2.projection import DeviceState
@@ -332,6 +333,34 @@ def test_a_drive_allowed_no_force_leaves_its_joint_where_it_is(mujoco_usd, world
         assert backend.read_joints((hinge,)).position == pytest.approx([0.0])
     finally:
         backend.close()
+
+
+def test_a_cached_compiled_model_is_reused_without_recompiling(mujoco_usd, tmp_path, mocker):
+    mocker.patch("dimos.sim2.physics.mujoco._MODEL_CACHE", tmp_path / "sim2-mjb")
+    # Only a world with a robot mounted compiles through the cache.
+    scene, robot = toy_on_logistics_spot()
+    first = MujocoBackend()
+    first.configure_mounts([robot])
+    first.load(scene, STEP_NS)
+    first_bodies, first_joints = first.body_ids, first.joint_ids
+    first.close()
+
+    mocker.patch(
+        "dimos.sim2.mujoco.world.compile_world",
+        side_effect=AssertionError("a cache hit must not recompile the world"),
+    )
+    mocker.patch(
+        "dimos.sim2.description.scene_gravity",
+        side_effect=AssertionError("a cache hit must not read the USD (pxr) for gravity"),
+    )
+    second = MujocoBackend()
+    second.configure_mounts([robot])
+    second.load(scene, STEP_NS)
+    try:
+        assert second.body_ids == first_bodies
+        assert second.joint_ids == first_joints
+    finally:
+        second.close()
 
 
 def test_gravity_is_the_scenes(mujoco_usd, world):

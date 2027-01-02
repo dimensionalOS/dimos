@@ -539,6 +539,11 @@ class HardwareModule(TfModule):
         if files is not None:
             self.hardware_file_response.publish(files.announcement())
 
+    @rpc
+    def attached_to(self) -> str | None:
+        """The tf frame this hardware is mounted on, or None if nothing holds it."""
+        return self.namespace if self.config.attached_to is not None else None
+
     @cached_property
     def _base_usd(self) -> UsdModel:
         """Its USD as provided and checked: with usd_hashes declared on their prims, if any are given."""
