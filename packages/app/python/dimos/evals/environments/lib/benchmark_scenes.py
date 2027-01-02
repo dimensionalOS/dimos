@@ -23,9 +23,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from dimos.evals.environments.lib.recorded_poses import first_body_transform, last_body_transform
 from dimos.evals.environments.mujoco_sim import MujocoEnvironment
-from dimos.evals.types import EvalCase, Outcome, Suite, recording
+from dimos.evals.scorers import lifted
+from dimos.evals.types import EvalCase, Outcome, Suite
 from dimos.utils.data import get_data, get_generated_data_dir
 
 GradeKind = Literal["lifted"]
@@ -97,17 +97,7 @@ def xarm_table_env(scene: Path, tracked_bodies: tuple[str, ...] = ()) -> MujocoE
 def grade_from_spec(spec: GradeSpec) -> Callable[[Outcome], float]:
     if spec.type != "lifted":
         raise ValueError(f"unsupported grade type: {spec.type}")
-
-    def grade(outcome: Outcome) -> float:
-        with recording(outcome) as store:
-            try:
-                start = first_body_transform(store, spec.body).translation.z
-                end = last_body_transform(store, spec.body).translation.z
-            except LookupError:
-                return 0.0
-        return min(max((end - start) / spec.by_m, 0.0), 1.0)
-
-    return grade
+    return lifted(spec.body, by_m=spec.by_m)
 
 
 def cases_from_manifest(

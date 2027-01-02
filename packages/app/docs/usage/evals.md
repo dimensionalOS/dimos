@@ -36,6 +36,17 @@ Every runner invocation writes one `~/.local/state/dimos/evals/run-*/` directory
 | `<case_id>/trajectory.json` | the run in Harbor's [ATIF](https://www.harborframework.com/docs/agents/trajectory-format) format
 | `<case_id>/raw/NNN-request.json`, `NNN-response.json` | the exact payload sent to and received from the provider for every call |
 
+For a case graded by `lifted`, a miss also prints the body's recorded peak and final rise.
+If the peak was 66 mm and the final rise was 0 mm, inspect the frames around the peak and
+after it. A peak of 0 mm means no rise was recorded. Neither reading tells you why.
+
+The optional `lift` field in `results.jsonl` records both passes and misses. For `body`,
+`peak_m` and `end_m` are heights in metres relative to the first valid pose. Only the final
+rise earns credit, with full credit at `by_m`. The case sets its own pass threshold.
+`peak_ts` is the first peak's recording timestamp in seconds, or null if the clock was
+unreliable. A shared recording, a compound grade or fewer than two valid poses gives no
+lift detail.
+
 To generate deterministic image questions from recordings, see
 [Visual Question Answering](/packages/app/docs/usage/vqa.md).
 
@@ -87,18 +98,15 @@ pictures of the start, and its result changed or its setup has to be checked by 
 photo of both starts with a row for each camera. A picture from the first quarter second counts as
 the start.
 
-**Could it be luck?** One run of each cannot rule that out. If a case matters, run it three times
-before the change and three times after it. If all six runs have the same chance to pass, three
-misses and then three passes come up at most 2 times in 100. That only holds for a case you picked
-beforehand, and if one run does not affect the next.
+**Could it be luck?** One run of each cannot rule that out. [Several runs](#compare-several-runs) can.
 
 A run that was stopped after its first case can be compared too. The cases it did not get to are told
 as not run.
 
-The answer is also saved in `compare/` next to the AFTER run, for a viewer of the runs. The file
+The answer is also saved in `compare/` next to the last AFTER run, for a viewer of the runs. The file
 `<before>_<after>_<id>.json` has `before` and `after` (lists of run directory names, or of whole paths
-if both have the same name), `folders` (both whole paths), `answer` (one line) and `report`. Comparing
-the same two runs again replaces it.
+if a name comes up twice), `folders` (all whole paths), `answer` (one line) and `report`. Comparing the
+same runs again replaces it.
 
 Only compare runs from people you trust. Opening a dimOS recording can run code that was saved in it,
 as with a Python pickle.
@@ -119,6 +127,52 @@ What it cannot see:
   released by a vacuum cup looks as if it moved by itself.
 - Anything about the setup in a question about an old recording, which has no robot. For those cases
   it compares only the results.
+
+## Compare several runs
+
+Run the suite at least three times before the change and three times after. A case with fewer than
+three completed runs on either side doesn’t count toward confirming a verdict. The report keeps
+“Better” or “Worse” only if the other cases support the same verdict on their own.
+
+Put `vs` between the groups. Substitute your six actual run folders for the names below.
+
+```bash skip
+dimos evals compare run-A1 run-A2 run-A3 vs run-B1 run-B2 run-B3
+```
+
+Three made-up runs of three cases on each side:
+
+```text
+Safe to keep the change? Better by more than chance. 3 of 9 passed before, 7 of 9 after.
+As large a gain comes up in only 1 of 20 ways to sort these runs into before and after.
+Check bowl first: 3 of 3 passed before, 1 of 3 after.
+Changed: grip_force 20 -> 35.
+```
+
+The command counts how many cases each run passed. If the change did nothing, any of these runs could
+just as well have come before it. So it sorts them into before and after in every other way too, and
+says "better" only if at most 1 in 20 of these ways has as large a gain, or "worse" if at most 1 in 20
+has as large a loss. With more than ten runs of each there are too many ways, so it takes the real one
+and 199,999 random ones. It sorts whole runs, because a bumped camera spoils every case of a run: 48
+misses and then 48 passes can be one bad run and one good one.
+
+- **How many runs?** Decide that beforehand. Looking again after every new run gives luck more tries.
+  In random trials with 48 cases and a change that did nothing, a look after each run from the third to
+  the tenth said "better" in 13 of 100, and one look after the tenth in 5. A change that takes nine
+  cases from 70 to 95 % shows in half of the trials with three runs of each, and in 84 of 100 with five.
+- **In which order?** In turn, if you can. If all runs before the change come first, whatever drifts,
+  like the light or a worn gripper pad, looks like your change.
+- **What is left out?** A result that was not measured, and one whose objects started elsewhere than in
+  most runs of that case. The report lists them and counts them against a verdict: for "better", as
+  passes before the change and misses after it. That takes more runs: with one result in ten missing,
+  the gain above shows in 26 of 100 trials with five runs of each, not in 84. A finish with help counts
+  as a miss. Cases that not every run has are not compared.
+- **When can it not tell?** If there is no usual start to compare with, as without a tracker or with
+  parts that are placed by hand. Or if no run before the change shows a start, as when the robot
+  never moved. The report then says that the setup could not be compared, and why. A question about
+  an old recording has no setup, so it needs none.
+- **Which case first?** With several cases, the report names the one that lost the most, if any did. To
+  see what happened in it, compare one run of each.
 
 ## Baseline without dimOS versus dimcode + dimOS
 
@@ -565,20 +619,12 @@ environment only launches `dimos --simulation mujoco --record run <blueprint>
 <modules>` headless; `MUJOCOSIMMODULE__HEADLESS=false` in the shell opens the viewer on
 Linux. Manipulation graders need ground-truth object poses:
 `tracked_bodies` names free bodies in the MJCF, and the simulator publishes
-`world -> <body>` on its own `body_poses` stream, kept off `tf`. `first_body_transform`
-and `last_body_transform` read them back from the recording:
+`world -> <body>` on its own `body_poses` stream, kept off `tf`. The `lifted` scorer
+reads the recorded poses in the order they were saved.
 
 ```python session=evals ansi=false no-result
-from dimos.evals.environments.lib.recorded_poses import first_body_transform, last_body_transform
 from dimos.evals.environments.mujoco_sim import MujocoEnvironment
-
-
-def lifted_red_cube(o):
-    with recording(o) as store:
-        start = first_body_transform(store, "red_cube").translation.z
-        end = last_body_transform(store, "red_cube").translation.z
-    return min(max((end - start) / 0.05, 0.0), 1.0)
-
+from dimos.evals.scorers import lifted
 
 lift_red_cube = EvalCase(
     id="lift_red_cube",
@@ -588,7 +634,7 @@ lift_red_cube = EvalCase(
         disable=("rerun-bridge-module",),
         tracked_bodies=("red_cube", "blue_cube", "orange_cylinder"),
     ),
-    grade=lifted_red_cube,
+    grade=lifted("red_cube", by_m=0.05),
     timeout_s=600.0,
 )
 ```

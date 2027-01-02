@@ -37,7 +37,7 @@ from typing import Any
 from dimos.constants import DIMOS_PROJECT_ROOT, STATE_DIR
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.constants import DENIED
-from dimos.evals.environments.lib.recorded_poses import bodies_asked_for
+from dimos.evals.environments.lib.recorded_poses import LiftReading, bodies_asked_for, lift_reading
 from dimos.evals.types import (
     EvalCase,
     EvalResult,
@@ -228,10 +228,15 @@ class EvalRunner(Configurable):
                     error=f"missing artifacts: {missing}",
                 )
             graded_bodies: dict[str, bool] = {}
+            reading = None
+            if self._recording and not getattr(case.environment.config, "attach", False):
+                reading = LiftReading(case.grade)
             asked = bodies_asked_for.set(graded_bodies)
+            token = lift_reading.set(reading)
             try:
                 grade = case.grade(Outcome(trajectory=trajectory, artifacts=env.artifacts))
             finally:
+                lift_reading.reset(token)
                 bodies_asked_for.reset(asked)
             if not isinstance(grade, OperatorAnswer):
                 result = self._result(
@@ -242,6 +247,7 @@ class EvalRunner(Configurable):
                     result,
                     graded_bodies=tuple(graded_bodies),
                     missing_bodies=missing_bodies if result.attached else (),
+                    lift=reading.lift if reading else None,
                 )
             unknown = grade == OperatorAnswer.UNKNOWN
             result = self._result(

@@ -1067,12 +1067,31 @@ def test_equal_timestamps_do_not_join_separate_messages(
 @pytest.mark.parametrize(("end", "score"), [(0.1, 1.0), (0.0, 0.0)], ids=["lifted", "dropped"])
 def test_the_pose_saved_last_is_graded(tmp_path: Path, end: float, score: float) -> None:
     """The clock was set back before the end, and the very last pose is not a number."""
-    heights = ((100.0, 0.0), (101.0, 0.1 - end), (99.0, end), (100.6, math.nan))
-    rows = [
-        (stamp, TFMessage(Transform(Vector3(0.0, 0.0, height), child_frame_id="cup")))
-        for stamp, height in heights
-    ]
-    assert lifted("cup", by_m=0.1)(_recorded(tmp_path, *rows)) == score
+
+    def cup(height: float) -> TFMessage:
+        return TFMessage(Transform(Vector3(0.0, 0.0, height), child_frame_id="cup"))
+
+    outcome = _recorded(
+        tmp_path,
+        (100.0, cup(0.0)),
+        (100.1, TFMessage(Transform(Vector3(0.0, 0.0, 5.0), child_frame_id="plate"))),
+        (100.2, TFMessage(Transform(Vector3(math.inf, 0.0, 2.0), child_frame_id="cup"))),
+        (101.0, cup(0.1 - end)),
+        (99.0, cup(end)),
+        (100.6, cup(math.nan)),
+    )
+    grade = lifted("cup", by_m=0.1)
+    assert grade(outcome) == score
+
+    class RecordedRobot(FakeEnvironment):
+        has_robot = True
+
+    environment = RecordedRobot(outcome.artifacts["recording"], [])
+    case = EvalCase(id="cup", inputs="?", environment=environment, grade=grade)
+    (result,) = EvalRunner(out_dir=tmp_path).run([case], FakeAgent())
+    assert result.score == score and not result.error
+    assert result.lift is not None
+    assert (result.lift.peak_m, result.lift.end_m, result.lift.peak_ts) == (0.1, end, None)
 
 
 @pytest.mark.parametrize("height", [0.0, math.nan])
