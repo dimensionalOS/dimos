@@ -628,6 +628,7 @@ def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, in
     flat.RemovePrim(how.spawns_root)
     counts["pruned_groups"] = _prune_empty_groups(flat, root.GetPath())
     out.mkdir(parents=True, exist_ok=True)
+    counts["hull_meshes_moved"] = _move_collider_meshes(flat, out)
     flat.GetRootLayer().Export(str(out / GEOMETRY))
     _write_skeleton(out, root.GetPath(), how)
     logger.info("scene written", out=str(out), **counts)
@@ -637,6 +638,38 @@ def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, in
 # The heavy layer and the light one naming it (with the spawn points, which are read from it without composing).
 GEOMETRY = "geometry.usdc"
 SCENE = "scene.usda"
+# The collider meshes' geometry, which the geometry layer references.
+HULLS = "hulls.usdc"
+
+
+# A collider mesh's geometry arrays, which a layer holding physics may not hold itself (sim2's skeleton check).
+_MESH_DATA = ("points", "faceVertexCounts", "faceVertexIndices")
+
+
+def _move_collider_meshes(flat: Any, out: Path) -> int:
+    """Move each collider mesh's geometry into ``out/HULLS`` (one prim per mesh), referenced from where it was, so the geometry layer keeps only the collider; the count moved."""
+    layer = flat.GetRootLayer()
+    hulls = Sdf.Layer.CreateAnonymous(".usdc")
+    moved = 0
+    for prim in list(flat.Traverse()):
+        if not (prim.IsA(UsdGeom.Mesh) and prim.HasAPI(UsdPhysics.CollisionAPI)):
+            continue
+        spec = layer.GetPrimAtPath(prim.GetPath())
+        if spec is None or not all(name in spec.attributes for name in _MESH_DATA):
+            continue
+        name = f"mesh{moved:05d}"
+        target = Sdf.CreatePrimInLayer(hulls, Sdf.Path(f"/{name}"))
+        target.specifier = Sdf.SpecifierDef
+        target.typeName = "Mesh"
+        for attribute in _MESH_DATA:
+            Sdf.CopySpec(
+                layer, spec.attributes[attribute].path, hulls, target.path.AppendProperty(attribute)
+            )
+            spec.RemoveProperty(spec.attributes[attribute])
+        prim.GetReferences().AddReference(f"./{HULLS}", Sdf.Path(f"/{name}"))
+        moved += 1
+    hulls.Export(str(out / HULLS))
+    return moved
 
 
 def _write_skeleton(out: Path, root: Any, how: Simplification) -> None:
