@@ -159,6 +159,8 @@ def m20_relocalization(
     scan_window: int | None = None,
     attempt_after_frames: list[str] | None = None,
     attempt_every_sweeps: int = 1,
+    # 0.65: at 0.2 m voxels a right match scores ~0.5-0.7, a wrong one ~0.25-0.35; lower it where scans hold much the premap lacks (crowds, traffic)
+    fitness_threshold: float = 0.65,
 ) -> Blueprint:
     """Continuous relocalization against the premap from the scans on `lidar` (each placed by tf at its stamp).
 
@@ -186,8 +188,10 @@ def m20_relocalization(
         ).remappings(remappings)
     return PremapModule.blueprint(
         **shared,
-        # 0.65: at 0.2 m voxels a right match scores ~0.5-0.7, a wrong one ~0.25-0.35; one core, as all cores starved GOS's planners
-        relocalize=MID360_NAV.model_copy(update={"fitness_threshold": 0.65, "threads": 1}),
+        # one core, as all cores starved GOS's planners
+        relocalize=MID360_NAV.model_copy(
+            update={"fitness_threshold": fitness_threshold, "threads": 1}
+        ),
         # match the kept live map of the scans, not the preset's window of them
         lidar_live_map=True,
         # attempts are paced by attempt_every_sweeps (a count), not a timer
