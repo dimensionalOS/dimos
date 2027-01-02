@@ -577,6 +577,36 @@ def last_error(output: str) -> str:
     return cause
 
 
+def open_run_log_dir(pid: int) -> Path | None:
+    """The run folder whose main.jsonl the launched dimos (or a child of it) has open, before the run registers."""
+    try:
+        process = psutil.Process(pid)
+        processes = [process, *process.children(recursive=True)]
+    except psutil.Error:
+        return None
+    for each in processes:
+        with suppress(psutil.Error):
+            for opened in each.open_files():
+                path = Path(opened.path)
+                if path.name == constants.RUN_LOG_FILE_NAME:
+                    return path.parent
+    return None
+
+
+def find_launch_run_id() -> None:
+    """Saves a starting launch's run id from the log its dimos has open, before the run registers (all modules up)."""
+    # under the lock, so stop() can't kill the launch mid-scan and leave it without its log
+    with _lock:
+        record = _record()
+        if record is None or record.get("run_id") or not is_launched_process(record):
+            return
+        log_dir = open_run_log_dir(int(record["pid"]))
+        fresh = _record()
+        if log_dir is None or fresh is None or fresh["pid"] != record["pid"] or fresh.get("run_id"):
+            return
+        _save({**fresh, "run_id": log_dir.name, "log_dir": str(log_dir)})
+
+
 def current_launch() -> dict[str, Any] | None:
     """The gateway's last launch; its runId is the run registry's, known once the run registers."""
     record = _record()
@@ -584,10 +614,16 @@ def current_launch() -> dict[str, Any] | None:
         return None
     pid = int(record["pid"])
     entry = next((run for run in registry_runs() if int(run["pid"]) == pid), None)
-    if entry and not record.get("run_id"):
-        # where the run logs is its own dimos's to say: the served checkout's logs/, not this gateway's
-        record.update(run_id=str(entry["run_id"]), log_dir=entry.get("log_dir"), ever_ran=True)
-        _save(record)
+    if entry and not record.get("ever_ran"):
+        with _lock:
+            fresh = _record()
+            # a relaunch replaced the record meanwhile: the entry is the old run's, so read the new one afresh
+            if fresh is None or int(fresh["pid"]) != pid:
+                return current_launch()
+            # its own dimos says where the run logs
+            fresh.update(run_id=str(entry["run_id"]), log_dir=entry.get("log_dir"), ever_ran=True)
+            _save(fresh)
+            record = fresh
     running = is_launched_process(record)
     stopping = bool(record.get("stopping"))
     if running and (stopping or (record.get("ever_ran") and not entry)):
@@ -623,6 +659,8 @@ def current_launch() -> dict[str, Any] | None:
 
 def active() -> dict[str, Any]:
     """The running blueprint, however it was started, and the gateway's last launch."""
+    from experimental.gateway.live import run_domain_id
+
     entry = get_most_recent(alive_only=True)
     launch = current_launch()
     starting = launch if launch is not None and launch["phase"] == "starting" else {}
@@ -633,6 +671,8 @@ def active() -> dict[str, Any]:
         "blueprint": entry.blueprint if entry else starting.get("blueprint"),
         "startedAt": entry.started_at if entry else None,
         "logDir": entry.log_dir if entry else None,
+        # its zenoh domain as the run says it ("" = plain dimos/ keys, as a run from before domains is), for a page's prefix
+        "domain": (run_domain_id(entry, guess_from_cwd=False) or "") if entry else None,
         "launch": launch,
     }
 
@@ -832,17 +872,19 @@ def stop() -> str:
     """Exactly `dimos stop`: SIGTERM the newest run, SIGKILL after 5 s. A launch that hasn't registered yet is killed."""
     with _lock:
         entry = get_most_recent(alive_only=True)
-        record = _record()
         if entry is None:
             launch = current_launch()
             if launch is None or launch["phase"] != "starting":
                 raise ApiError(409, "nothing running")
+            # read after current_launch(), which may have just saved the run id it found
+            record = _record()
             assert record is not None
             # asked for, so its exit is a stop: without this the dead launch reads as failed
             _save({**record, "stopping": True})
             message = kill_starting(launch)
             _wait_reaped(int(launch["pid"]))
             return message
+        record = _record()
         ours = record is not None and int(record["pid"]) == entry.pid
         if record is not None and ours:
             _save({**record, "stopping": True})

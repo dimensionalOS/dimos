@@ -35,7 +35,7 @@ import dimos
 from dimos.core.coordination.process_lifecycle import process_identity
 from dimos.core.run_registry import RunEntry, get_most_recent, stop_entry
 from dimos.utils.testing.install import link_dimos
-from experimental.gateway import launches, shared_config
+from experimental.gateway import constants, launches, shared_config
 from experimental.gateway.introspect import IntrospectError, run_child
 from experimental.gateway.routes import active as active_routes
 from experimental.gateway.state import State
@@ -72,6 +72,7 @@ def test_launch_runs_dimos_with_exactly_the_config_it_is_sent(client: TestClient
         "blueprint": None,
         "startedAt": None,
         "logDir": None,
+        "domain": None,
         "launch": None,
     }
     assert client.post("/active/stop").status_code == 409
@@ -916,6 +917,36 @@ def test_logs_of_the_active_run_and_past_ones(client: TestClient, home: Path) ->
     assert client.get("/history").json()["runs"][0]["running"]
 
 
+def test_active_says_the_domain_the_run_states(client: TestClient, home: Path) -> None:
+    run = home / "logs" / "20260101-120000-demo"
+    run.mkdir(parents=True)
+    # the run: a process with no domain in its environment, alive until its stdin closes
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE, env={}
+    )
+    try:
+        for argv, recorded, domain in (
+            ([], None, ""),
+            ([], "", ""),
+            ([], "other-worktree-1234abcd", "other-worktree-1234abcd"),
+            (["dimos", "--zenoh-domain=legacy-flag", "run", "demo"], None, "legacy-flag"),
+        ):
+            RunEntry(
+                run_id="20260101-120000-demo",
+                pid=child.pid,
+                blueprint="demo",
+                started_at="2026-01-01T12:00:00+00:00",
+                log_dir=str(run),
+                original_argv=argv,
+                domain_id=recorded,
+            ).save()
+            assert client.get("/active").json()["domain"] == domain
+    finally:
+        assert child.stdin is not None
+        child.stdin.close()
+        child.wait()
+
+
 def test_latest_log_uses_the_same_run_as_history(client: TestClient, home: Path) -> None:
     terminal_id = "20260101-100000-terminal"
     terminal = home / "other-checkout" / "custom-log-directory"
@@ -1086,3 +1117,68 @@ def test_known_names_are_the_listing_plus_the_registry_of_a_fresh_scan(
     scanned(state, monkeypatch)
     # lidar's import timed out in the scan, and is still a name
     assert active_routes.known_names(state) == {"demo", "cam", "lidar"}
+
+
+def test_a_starting_launch_knows_its_log_folder_from_the_file_it_has_open(tmp_path: Path) -> None:
+    run_dir = tmp_path / "20260101-120000-abcd-demo"
+    run_dir.mkdir()
+    # it says when the log is open, then holds it until its stdin closes
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            f"import sys; log_file = open({str(run_dir / constants.RUN_LOG_FILE_NAME)!r}, 'a'); print('open', flush=True); sys.stdin.read()",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout is not None and holder.stdout.readline().strip() == "open"
+        found = launches.open_run_log_dir(holder.pid)
+        assert found is not None and found.resolve() == run_dir.resolve()
+    finally:
+        holder.communicate()
+
+
+def test_a_run_id_found_in_the_log_never_overwrites_what_active_saved(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launches._save({"pid": os.getpid(), "blueprint": "demo", "started_at": 1.0})
+    monkeypatch.setattr(launches, "is_launched_process", lambda record: True)
+
+    def slow_scan(pid: int) -> Path:
+        # /active saves the registry's run id while the log scan is still running
+        launches._save(
+            {
+                **(launches._record() or {}),
+                "run_id": "registered",
+                "log_dir": str(home),
+                "ever_ran": True,
+            }
+        )
+        return home / "from-the-log"
+
+    monkeypatch.setattr(launches, "open_run_log_dir", slow_scan)
+    launches.find_launch_run_id()
+    record = launches._record()
+    assert record is not None
+    assert (record["run_id"], record["ever_ran"]) == ("registered", True)
+
+
+def test_a_relaunch_during_active_keeps_the_old_runs_log_off_the_new_launch(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old_pid, new_pid = os.getpid(), os.getppid()
+    launches._save({"pid": old_pid, "blueprint": "demo", "started_at": 1.0})
+
+    def registry_during_a_relaunch() -> list[dict[str, Any]]:
+        # the relaunch replaces the record while /active still holds the old run's entry
+        launches._save({"pid": new_pid, "blueprint": "demo", "started_at": 2.0})
+        return [{"pid": old_pid, "run_id": "old-run", "log_dir": str(home)}]
+
+    monkeypatch.setattr(launches, "registry_runs", registry_during_a_relaunch)
+    launches.current_launch()
+    record = launches._record()
+    assert record is not None
+    assert (record["pid"], record.get("run_id"), record.get("ever_ran")) == (new_pid, None, None)

@@ -81,6 +81,14 @@ class Bus:
             return
         self.put(f"{self.namespace}/dimos/events/{event['type']}", json.dumps(event).encode())
 
+    @property
+    def launch_wants_run_id(self) -> bool:
+        """The last launch sent is starting and hasn't found its run's log yet."""
+        launch_part = self.launch_key[0] if self.launch_key else None
+        if launch_part is None:
+            return False
+        return bool(launch_part[1] == "starting" and launch_part[2] is None)
+
     def launch(self, launch: dict[str, Any] | None) -> None:
         launch_part = (launch["blueprint"], launch["phase"], launch["runId"]) if launch else None
         key = (launch_part, self.live_run_id)
@@ -192,9 +200,26 @@ async def watch_logs(
         changed = Path(path)
         if changed == launch_file:
             return "launch"
-        if changed.name == "main.jsonl" and changed.parent.parent in resolved_roots:
+        if changed.name == constants.RUN_LOG_FILE_NAME and changed.parent.parent in resolved_roots:
             return changed.parent.name
         return None
+
+    looking: asyncio.Task[None] | None = None
+    # a log was written while a lookup ran: it may be the one that lookup was too early for
+    written_meanwhile = False
+
+    async def learn_run_id() -> None:
+        nonlocal written_meanwhile
+        while True:
+            written_meanwhile = False
+            try:
+                await asyncio.to_thread(launches.find_launch_run_id)
+                bus.active(await asyncio.to_thread(launches.active))
+            except Exception:
+                # the launch watcher retries on its own
+                logger.exception("reading the launch failed")
+            if not (written_meanwhile and bus.launch_wants_run_id):
+                return
 
     try:
         async for changes in watchfiles.awatch(
@@ -203,10 +228,20 @@ async def watch_logs(
             watch_filter=lambda _change, path: subject(path) is not None,
             debounce=debounce_ms,
         ):
-            for name in sorted({run for _, path in changes if (run := subject(path)) is not None}):
+            names = sorted({run for _, path in changes if (run := subject(path)) is not None})
+            for name in names:
                 bus.send({"type": "log", "run": name})
+            if bus.launch_wants_run_id and names:
+                if looking is None or looking.done():
+                    # beside the log events: a relaunch can hold the launch lock for minutes while it reads its checkout
+                    looking = asyncio.create_task(learn_run_id())
+                else:
+                    written_meanwhile = True
     except Exception:
         logger.exception("watching the logs failed")
+    finally:
+        if looking is not None:
+            looking.cancel()
 
 
 async def watch_modules(

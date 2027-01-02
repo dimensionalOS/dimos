@@ -477,6 +477,8 @@ class Active(Body):
     blueprint: str | None
     startedAt: str | None
     logDir: str | None
+    domain: str | None
+    """The run's zenoh domain (streams at `dimos-domains/<domain>/`, `dimos/` when ""); null when unknown."""
     launch: Launch | None
 
 

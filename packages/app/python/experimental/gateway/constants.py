@@ -96,3 +96,6 @@ SWITCHES = ({"off", "on"}, {"false", "true"})
 
 # a secret value as an answer shows it
 HIDDEN = "•••"
+
+# logs: the file each run's dimos writes its log to, inside the run's own log folder (dimos's own name for it)
+RUN_LOG_FILE_NAME = "main.jsonl"
