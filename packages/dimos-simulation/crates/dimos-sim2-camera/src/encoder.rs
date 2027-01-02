@@ -42,8 +42,18 @@ pub struct H264Settings {
 }
 
 /// One RGB frame ready to encode: capture time (ns since the stream's own epoch) and frame_id.
+/// How a frame's pixels are laid out.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pixels {
+    /// Packed 8-bit RGB, 3 bytes a pixel: converted to YUV 4:2:0 on the CPU.
+    Rgb24,
+    /// Planar YUV 4:2:0 (Y, then U, then V), as usdcam converts it on the GPU: handed to the encoder as is.
+    I420,
+}
+
 pub struct Frame<'a> {
-    pub rgb: &'a [u8],
+    pub pixels: &'a [u8],
+    pub layout: Pixels,
     pub width: u32,
     pub height: u32,
     pub stamp_ns: i64,
@@ -151,7 +161,7 @@ pub struct H264Stream {
     settings: H264Settings,
     fps: f64,
     codec: Option<(u32, u32, encoder::Video)>,
-    // Converts RGB24 (what usdcam draws) to YUV420P (what the encoder takes): FFmpeg does not reformat frames for you.
+    // Converts an RGB24 frame to YUV420P (what the encoder takes): FFmpeg does not reformat frames for you.
     scaler: Option<scaling::Context>,
     #[cfg(test)]
     pub encoder_name: Option<&'static str>,
@@ -237,22 +247,20 @@ impl H264Stream {
             self.last_pts = -1;
         }
         let (_, _, video) = self.codec.as_mut().expect("just opened or already open");
-        let mut rgb = frame::Video::new(Pixel::RGB24, frame.width, frame.height);
-        let stride = rgb.stride(0);
-        let row_bytes = frame.width as usize * 3;
-        for (row, source) in rgb
-            .data_mut(0)
-            .chunks_mut(stride)
-            .zip(frame.rgb.chunks(row_bytes))
-        {
-            row[..row_bytes].copy_from_slice(source);
-        }
-        let mut picture = frame::Video::empty();
-        self.scaler
-            .as_mut()
-            .expect("just opened or already open")
-            .run(&rgb, &mut picture)
-            .map_err(|e| e.to_string())?;
+        let mut picture = match frame.layout {
+            Pixels::I420 => i420_picture(frame),
+            Pixels::Rgb24 => {
+                let mut rgb = frame::Video::new(Pixel::RGB24, frame.width, frame.height);
+                copy_rows(&mut rgb, 0, frame.pixels, frame.width as usize * 3);
+                let mut picture = frame::Video::empty();
+                self.scaler
+                    .as_mut()
+                    .expect("just opened or already open")
+                    .run(&rgb, &mut picture)
+                    .map_err(|e| e.to_string())?;
+                picture
+            }
+        };
         // A frame stamped no later than the last still gets a later pts, as the encoder needs.
         let pts = (self.last_pts + 1).max(frame.stamp_ns - self.start_stamp_ns);
         self.last_pts = pts;
@@ -265,12 +273,79 @@ impl H264Stream {
     }
 }
 
+/// `source`'s rows (each `row_bytes` long) into `picture`'s plane `plane`, whose rows may be padded wider.
+fn copy_rows(picture: &mut frame::Video, plane: usize, source: &[u8], row_bytes: usize) {
+    let stride = picture.stride(plane);
+    for (row, source) in picture
+        .data_mut(plane)
+        .chunks_mut(stride)
+        .zip(source.chunks(row_bytes))
+    {
+        row[..row_bytes].copy_from_slice(source);
+    }
+}
+
+/// A YUV420P picture of `frame`'s I420 planes (Y at full size, then U and V at half width and height).
+fn i420_picture(frame: &Frame) -> frame::Video {
+    let (width, height) = (frame.width as usize, frame.height as usize);
+    let (luma, chroma) = (width * height, (width / 2) * (height / 2));
+    let mut picture = frame::Video::new(Pixel::YUV420P, frame.width, frame.height);
+    copy_rows(&mut picture, 0, &frame.pixels[..luma], width);
+    copy_rows(
+        &mut picture,
+        1,
+        &frame.pixels[luma..luma + chroma],
+        width / 2,
+    );
+    copy_rows(
+        &mut picture,
+        2,
+        &frame.pixels[luma + chroma..luma + 2 * chroma],
+        width / 2,
+    );
+    picture
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn gray_rgb(width: u32, height: u32, level: u8) -> Vec<u8> {
         vec![level; width as usize * height as usize * 3]
+    }
+
+    #[test]
+    fn i420_frames_from_the_gpu_encode_as_they_are() {
+        ffmpeg_next::init().unwrap();
+        let (width, height) = (64u32, 48u32);
+        let settings = H264Settings {
+            encoder: "libx264".into(),
+            bitrate_bps: 0,
+            peak_bitrate_ratio: 1.25,
+            gop: 0,
+            threads: 0,
+            preset: "veryfast".into(),
+            nvenc_preset: "p1".into(),
+            low_latency: true,
+        };
+        let mut stream = H264Stream::new(settings, 30.0);
+        let planes = (width * height + 2 * (width / 2) * (height / 2)) as usize;
+        let mut packets = Vec::new();
+        for n in 0..5i64 {
+            let yuv = vec![(40 + 30 * n) as u8; planes];
+            let frame = Frame {
+                pixels: &yuv,
+                layout: Pixels::I420,
+                width,
+                height,
+                stamp_ns: n * 33_000_000,
+                frame_id: "cam".into(),
+            };
+            packets.extend(stream.encode(&frame).unwrap());
+        }
+        packets.extend(stream.flush());
+        assert!(!packets.is_empty(), "I420 frames encode");
+        assert!(packets.iter().all(|packet| !packet.data.is_empty()));
     }
 
     #[test]
@@ -292,7 +367,8 @@ mod tests {
         for n in 0..5i64 {
             let rgb = gray_rgb(width, height, (30 + 30 * n) as u8);
             let frame = Frame {
-                rgb: &rgb,
+                pixels: &rgb,
+                layout: Pixels::Rgb24,
                 width,
                 height,
                 stamp_ns: n * 33_000_000,
@@ -337,7 +413,8 @@ mod tests {
         for n in 0..5i64 {
             let rgb = gray_rgb(width, height, (30 + 30 * n) as u8);
             let frame = Frame {
-                rgb: &rgb,
+                pixels: &rgb,
+                layout: Pixels::Rgb24,
                 width,
                 height,
                 stamp_ns: n * 33_000_000,
@@ -365,7 +442,8 @@ mod tests {
         let mut stream = H264Stream::new(settings, 30.0);
         let rgb = gray_rgb(16, 16, 0);
         let frame = Frame {
-            rgb: &rgb,
+            pixels: &rgb,
+            layout: Pixels::Rgb24,
             width: 16,
             height: 16,
             stamp_ns: 0,

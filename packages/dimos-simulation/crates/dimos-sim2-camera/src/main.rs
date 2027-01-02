@@ -22,7 +22,7 @@ use dimos_module::lcm_msgs::std_msgs::Header;
 use dimos_module::lcm_msgs::world_msgs::WorldState;
 use dimos_module::{native_config, run_with_transport, Input, Module, Output};
 use dimos_sim2_camera::acquisition::Acquisition;
-use dimos_sim2_camera::encoder::{Frame as EncFrame, H264Settings, H264Stream};
+use dimos_sim2_camera::encoder::{Frame as EncFrame, H264Settings, H264Stream, Pixels};
 use dimos_sim2_camera::pose::Mount;
 use dimos_sim2_camera::render::{self, CameraSetup};
 use dimos_sim2_world::WorldMirror;
@@ -256,7 +256,8 @@ fn render_worker(
         distortion: config.distortion.clone(),
         model: DistortionModel::from_ros(&config.distortion_model),
     };
-    let mut renderer = render::load(&setup, &lens)?;
+    // I420 from the GPU: the encoder takes it as is, with no RGB to convert on the CPU.
+    let mut renderer = render::load(&setup, &lens, usdcam::render::Format::I420)?;
     let mount = mount_of(&config);
     let settings = H264Settings {
         encoder: config.h264_encoder.clone(),
@@ -270,6 +271,9 @@ fn render_worker(
     };
     let mut stream = H264Stream::new(settings, config.hz);
     let mut image = Vec::new();
+    // The measured time of each frame started and not yet handed back, oldest first: usdcam hands a frame back on a later call.
+    let mut started: std::collections::VecDeque<i64> = std::collections::VecDeque::new();
+    let mut timing = FrameTiming::new(config.hz);
     while wake.recv().is_ok() {
         let Some(state) = shared
             .latest
@@ -282,12 +286,24 @@ fn render_worker(
         let Some(poses) = render::body_poses(&state, &config.bodies) else {
             continue; // a body WorldState does not yet name: wait for a complete sample.
         };
-        if !render::render_rgb(&mut renderer, &mount, &poses, &mut image)? {
+        let drawing = std::time::Instant::now();
+        let Some(handed_back) =
+            render::render_streaming(&mut renderer, &mount, &poses, &mut image)?
+        else {
             continue; // the mount names a body body_poses does not have.
+        };
+        let draw_ms = drawing.elapsed().as_secs_f64() * 1e3;
+        started.push_back(dimos_sim2_world::measured_ns(&state));
+        if !handed_back {
+            continue;
         }
-        let stamp_ns = dimos_sim2_world::measured_ns(&state);
+        let stamp_ns = started
+            .pop_front()
+            .expect("a handed-back frame was started");
+        let encoding = std::time::Instant::now();
         let frame = EncFrame {
-            rgb: &image,
+            pixels: &image,
+            layout: Pixels::I420,
             width: config.width as u32,
             height: config.height as u32,
             stamp_ns,
@@ -309,6 +325,7 @@ fn render_worker(
             }
             Err(error) => tracing::warn!("camera frame not encoded: {error}"),
         }
+        timing.record(draw_ms, encoding.elapsed().as_secs_f64() * 1e3);
         let info = CameraInfo {
             header: Header {
                 seq: 0,
@@ -357,4 +374,42 @@ fn nanos_to_builtin_time(ns: i64) -> dimos_module::lcm_msgs::builtin_interfaces:
 #[tokio::main]
 async fn main() {
     run_with_transport::<Sim2Camera>().await;
+}
+
+/// Each camera frame's draw and encode times, logged once per ten seconds of frames at the camera's rate.
+struct FrameTiming {
+    every: usize,
+    frames: usize,
+    draw_ms: f64,
+    encode_ms: f64,
+    since: std::time::Instant,
+}
+
+impl FrameTiming {
+    fn new(hz: f64) -> FrameTiming {
+        FrameTiming {
+            every: (hz * 10.0).round().max(1.0) as usize,
+            frames: 0,
+            draw_ms: 0.0,
+            encode_ms: 0.0,
+            since: std::time::Instant::now(),
+        }
+    }
+
+    fn record(&mut self, draw_ms: f64, encode_ms: f64) {
+        self.frames += 1;
+        self.draw_ms += draw_ms;
+        self.encode_ms += encode_ms;
+        if self.frames < self.every {
+            return;
+        }
+        let frames = self.frames as f64;
+        tracing::info!(
+            fps = frames / self.since.elapsed().as_secs_f64(),
+            draw_ms = self.draw_ms / frames,
+            encode_ms = self.encode_ms / frames,
+            "camera frames"
+        );
+        *self = FrameTiming::new(self.every as f64 / 10.0);
+    }
 }

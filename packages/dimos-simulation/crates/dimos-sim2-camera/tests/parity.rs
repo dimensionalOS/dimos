@@ -152,7 +152,8 @@ fn the_native_frame_matches_the_python_renderers_frame_for_a_static_world_state(
         distortion: vec![0.0; 5],
         model: DistortionModel::Standard,
     };
-    let mut renderer = render::load(&setup, &lens).expect("the staged scene loads");
+    let mut renderer =
+        render::load(&setup, &lens, usdcam::render::Format::Rgb).expect("the staged scene loads");
     let mount = Mount {
         body: (case.mount_body >= 0).then_some(case.mount_body as usize),
         offset: std::array::from_fn(|row| {
@@ -183,7 +184,8 @@ fn the_native_frame_matches_the_python_renderers_frame_for_a_static_world_state(
         30.0,
     );
     let frame = Frame {
-        rgb: &native,
+        pixels: &native,
+        layout: dimos_sim2_camera::encoder::Pixels::Rgb24,
         width: case.width,
         height: case.height,
         stamp_ns: 0,
