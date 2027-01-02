@@ -627,7 +627,7 @@ def test_refused_refinements_fall_back_to_a_global_search(module):
         def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None):
             seen.append(initial_fix is None)
             # refinements from the held fix are refused, the search and refinements from its fix accepted
-            held = initial_fix is not None and initial_fix.translation.x == 2.0
+            held = initial_fix is not None and np.isclose(initial_fix.translation.x, 2.0)
             found = None if held else right
             return SimpleNamespace(fix=found, result=SimpleNamespace(fitness=0.1))
 
@@ -681,7 +681,7 @@ def test_a_refinement_moves_the_fix_part_way_and_a_global_search_whole(module):
         def attempt(self, cloud, cloud_frame, map_frame, initial_fix=None):
             if initial_fix is None:
                 found = _fix(next(searches), frame_id="map")
-            elif initial_fix.translation.x == 5.0:
+            elif np.isclose(initial_fix.translation.x, 5.0):
                 # a refinement from the second search's fix confirms it
                 found = _fix(5.0, frame_id="map")
             else:
