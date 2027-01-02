@@ -20,6 +20,7 @@ For hardware setup, simulation, and the full blueprint list, see the [Go2 platfo
 | Workflow                 | When to use                                                            | Blueprint     | Docs                                                |
 |--------------------------|------------------------------------------------------------------------|---------------|-----------------------------------------------------|
 | **Simulation, no robot** | Run the raycaster and planner against a photoreal scan of a real house | `habitat-nav` | [Habitat](/packages/dimos-navigation/docs/capabilities/navigation/habitat.md) |
+| **Livox Mid-360** | Build a 3D map from a PCAP file or a live sensor | `mid360-pointlio-ray-trace` | [Ray tracing](/packages/dimos-navigation/docs/capabilities/navigation/ray_tracing.md) |
 
 ## Unitree G1
 

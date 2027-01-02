@@ -145,8 +145,6 @@ DimSlam.blueprint(
         roll=0.01,
         pitch=0.01,
     ),
-    # Wheel odometry can cross Wi-Fi seconds late.
-    replay_buffer_seconds=2.0,
 ).remappings(
     [(DimSlam, "odom_sources", "source_odometry")]
 )
@@ -278,7 +276,8 @@ Before driving, verify:
 | The path jumps sharply or resets | The covariance gate is firing. A CPU-only visual estimate's translation standard deviation can start above 1.0 and grow past 9 during normal driving, leaving no useful threshold. Set `covariance_gate_translation_std=0.0` for that case. |
 | Gravity is misaligned and the estimate diverges | The IMU mount is uncalibrated. One bad mount produced about 2.4 m/s² of gravity misalignment. Correct the tf transform. |
 | Wheel odometry appears to be ignored | Its `parent_frame_id` or `child_frame_id` does not exactly match `header.frame_id` or `child_frame_id` in the messages. Unmatched sources are dropped. |
-| Wheel odometry arrives late over Wi-Fi and the estimate stutters | Increase `replay_buffer_seconds`. Alfred uses 2.0 seconds. Late messages make dimSLAM revisit the earlier state and replay subsequent measurements. |
+| Wheel odometry arrives late over Wi-Fi | Check sensor clocks and network delay. On `main`, wheel odometry and IMU samples share a queue. dimSLAM drops any waiting measurement whose timestamp lags the newest in that queue by more than `max_wait_s` (default `1.0` s). Only retained late estimates can be carried forward to the filter's current time without replay. For images and scans, the same limit applies relative to the newest timestamp of each kind. |
+| `replay_buffer_seconds` fails validation | Remove it on `main`. `DimSlamConfig` rejects the field removed in dimSLAM v1.0. In dimOS 0.0.16.post1 it set the rollback and replay window for late measurements (default `0.5` s, `2.0` s on Alfred). |
 | The depth map looks plausible but has the wrong scale | Check `depth_units_per_meter`. A 16-bit millimetre depth stream uses `1000.0`. |
 | The mapper falls behind or drops clouds | A full-resolution depth stream can contain about 400,000 points per frame at 30 Hz. Set `depth_cloud_decimation` and `depth_cloud_max_range`. |
 | The rig is mirrored or the stereo baseline sign is wrong | The `cameras` list was empty, so cuVSLAM sorted frame names. Declare the list explicitly with the left camera first. |
