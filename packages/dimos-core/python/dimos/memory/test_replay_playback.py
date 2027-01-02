@@ -167,3 +167,37 @@ def test_failing_subscriber_leaves_the_other_streams_playing(play: Any) -> None:
 
     assert [frame for name, frame in published if name == "odom"] == _RECORDING["odom"]
     assert lidar.callbacks.failures == len(_RECORDING["lidar"])
+
+
+@pytest.mark.parametrize(
+    "duration, gap, expected",
+    [
+        (0.02, 0.0, [0.0, 0.05]),  # Only the first odom frame fits.
+        (0.02, 0.04, [0.0, 0.02]),
+        (None, 0.0, [0.0, 0.01, 0.02, 0.02]),
+    ],
+)
+def test_loop_fallback_only_applies_to_zero_time_passes(play, mocker, duration, gap, expected):
+    module, _ = play(
+        topics="odom", loop=True, duration=duration, loop_gap=gap, speed=2, buffer_size=4
+    )
+    clock = mocker.patch("dimos.memory.replay_module.time")
+    clock.monotonic.return_value = 0.0
+    arrivals = []
+    done = threading.Event()
+
+    def wait(seconds: float) -> bool:
+        clock.monotonic.return_value += seconds
+        return False
+
+    def on_frame(_frame: float) -> None:
+        arrivals.append(clock.monotonic())
+        if len(arrivals) == len(expected):
+            module.stop()
+            done.set()
+
+    mocker.patch.object(module._stopped, "wait", wait)
+    module.outputs["odom"].subscribe(on_frame)
+    module.start()
+    assert done.wait(HUNG_TEST_TIMEOUT)
+    assert arrivals == pytest.approx(expected)

@@ -270,7 +270,8 @@ class ReplayModule(Module):
                     stream_rows.close()
             if not self.config.loop or first is None or last is None:
                 return True
-            offset += last - first + self.config.loop_gap
+            # A clip with one frame takes no time, and would repeat without a pause.
+            offset += last - first + self.config.loop_gap or _MIN_PASS_S * self.config.speed
 
     def _rows_of(self, name: str) -> Generator[tuple[float, str, Any], None, None]:
         """*name*'s rows in ts order; a read error ends it at once."""
@@ -340,6 +341,8 @@ class ReplayModule(Module):
 # it, and value is a decoded frame or one of these.
 _END = object()  # the recording has no more frames
 _FAILED = object()  # a stream could not be read or decoded; ReplayModule._error says why
+
+_MIN_PASS_S = 0.05  # wall time between two passes of a clip that takes no time itself
 
 
 class _Buffer:
