@@ -14,16 +14,19 @@
 
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+import gc
 import threading
 import time
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, Mock, patch
+import weakref
 
 import pytest
 from pytest_mock import MockerFixture
 from reactivex.scheduler import ThreadPoolScheduler
 
+from dimos.core import stream as stream_module
 from dimos.core.coordination.python_worker import Actor
 from dimos.core.core import rpc
 from dimos.core.module import Module
@@ -313,6 +316,307 @@ def test_out_publish_reaches_subscribers_after_one_unsubscribes_mid_publish() ->
     assert received == [1, 2]
 
 
+@pytest.mark.parametrize("subscribe_first", [True, False])
+def test_local_input_receives_until_unsubscribed_or_stopped(subscribe_first: bool) -> None:
+    source: Out[int] = Out(int, "numbers")
+    sink: In[int] = In(int, "numbers")
+    received: list[int] = []
+    with patch.object(stream_module, "logger") as stream_logger:
+        if subscribe_first:
+            unsubscribe = sink.subscribe(received.append)
+            stream_logger.warning.assert_called_once()
+            sink.connect(source)
+        else:
+            sink.connect(source)
+            unsubscribe = sink.subscribe(received.append)
+            stream_logger.warning.assert_not_called()
+    source.publish(1)
+    unsubscribe()
+    sink.subscribe(received.append)
+    source.publish(2)
+    sink.stop()
+    source.publish(3)
+    assert received == [1, 2]
+
+
+@pytest.mark.parametrize("configure_first", [True, False])
+def test_connected_output_forwards_to_input_transport(configure_first: bool) -> None:
+    source: Out[int] = Out(int, "numbers")
+    sink: In[int] = In(int, "numbers")
+    transport = Mock(spec=Transport)
+    if configure_first:
+        sink.transport = transport
+    sink.connect(source)
+    if not configure_first:
+        sink.transport = transport
+    source.publish(1)
+    sink.stop()
+    source.publish(2)
+    transport.publish.assert_called_once_with(1)
+
+
+@pytest.mark.parametrize("route", ["direct", "set_transport", "connect_stream"])
+def test_a_callback_subscribed_before_the_transport_hears_what_it_delivers(
+    route: str,
+) -> None:
+    sink: In[int] = In(int, "numbers")
+    transport = Mock(spec=Transport)
+    received: list[int] = []
+    unsubscribe = sink.subscribe(received.append)
+
+    owner = SimpleNamespace(numbers=sink)
+    if route == "connect_stream":
+        Module.connect_stream(owner, "numbers", Mock(spec=RemoteOut, transport=transport))
+    elif route == "set_transport":
+        Module.set_transport(owner, "numbers", transport)
+    else:
+        sink.transport = transport
+
+    transport.subscribe.assert_called_once()
+    deliver, stream = transport.subscribe.call_args.args
+    deliver(1)
+    assert received == [1] and stream is sink
+    unsubscribe()
+    transport.subscribe.return_value.assert_called_once_with()
+
+
+@pytest.mark.parametrize("remote", [False, True])
+def test_reentrant_bind_leaves_the_active_subscription_intact(remote: bool) -> None:
+    sink: In[int] = In(int, "numbers")
+    active, other = Mock(spec=Transport), Mock(spec=Transport)
+    received: list[int] = []
+    undo = Mock()
+
+    def subscribe(deliver: Callable[[int], None], stream: In[int]) -> Callable[[], None]:
+        with pytest.raises(RuntimeError, match="binding"):
+            if remote:
+                output = Mock(spec=RemoteOut, transport=other)
+                Module.connect_stream(Mock(spec=Module, numbers=stream), "numbers", output)
+            else:
+                stream.transport = other
+        deliver(1)
+        return undo
+
+    unsubscribe = sink.subscribe(received.append)
+    active.subscribe.side_effect = subscribe
+    sink.transport = active
+    other.subscribe.assert_not_called()
+    undo.assert_not_called()
+    deliver = active.subscribe.call_args.args[0]
+    deliver(2)
+    unsubscribe()
+    deliver(3)
+    assert received == [1, 2]
+    undo.assert_called_once_with()
+
+
+def test_first_subscription_uses_the_last_connected_remote_output() -> None:
+    sink: In[int] = In(int, "numbers")
+    owner = SimpleNamespace(numbers=sink)
+    first = Mock(spec=Transport)
+    second = Mock(spec=Transport)
+    Module.connect_stream(owner, "numbers", Mock(spec=RemoteOut, transport=first))
+    Module.connect_stream(owner, "numbers", Mock(spec=RemoteOut, transport=second))
+    received: list[int] = []
+    sink.subscribe(received.append)
+    first.subscribe.assert_not_called()
+    second.subscribe.call_args.args[0](42)
+    assert received == [42]
+
+
+@pytest.mark.parametrize("subscribe_first", [True, False])
+def test_remote_output_requires_a_transport_to_subscribe(subscribe_first: bool) -> None:
+    sink: In[int] = In(int, "numbers")
+    owner = SimpleNamespace(numbers=sink)
+    output = Mock(spec=RemoteOut, transport=None)
+    if subscribe_first:
+        sink.subscribe(Mock())
+        with pytest.raises(AttributeError, match="transport"):
+            Module.connect_stream(owner, "numbers", output)
+        assert sink.connection is None
+    else:
+        Module.connect_stream(owner, "numbers", output)
+        with pytest.raises(AttributeError, match="transport"):
+            sink.subscribe(Mock())
+
+
+@pytest.mark.parametrize("stop_input", [False, True], ids=["unsubscribe", "stop"])
+def test_ending_a_subscription_during_remote_binding_blocks_the_next_message(
+    stop_input: bool,
+) -> None:
+    sink: In[int] = In(int, "numbers")
+    received: list[int] = []
+    undo = Mock()
+
+    def receive(number: int) -> None:
+        received.append(number)
+        if stop_input:
+            sink.stop()
+        else:
+            unsubscribe()
+
+    def subscribe(deliver: Callable[[int], None], stream: In[int]) -> Callable[[], None]:
+        assert stream is sink
+        deliver(1)
+        deliver(2)
+        return undo
+
+    unsubscribe = sink.subscribe(receive)
+    transport = Mock(spec=Transport)
+    transport.subscribe.side_effect = subscribe
+    output = Mock(spec=RemoteOut, transport=transport)
+    Module.connect_stream(Mock(spec=Module, numbers=sink), "numbers", output)
+
+    assert received == [1]
+    undo.assert_called_once_with()
+    if stop_input:
+        transport.stop.assert_called_once_with()
+        assert sink.connection is None and sink.transport is None
+    else:
+        transport.stop.assert_not_called()
+        assert sink.connection is output and sink.transport is transport
+
+
+def test_failed_transport_assignment_keeps_local_callbacks_for_retry() -> None:
+    source: Out[int] = Out(int, "numbers")
+    sink: In[int] = In(int, "numbers")
+    sink.connect(source)
+    received: list[int] = []
+    sink.subscribe(received.append)
+    sink.subscribe(lambda number: received.append(-number))
+    rejected, undo = Mock(spec=Transport), Mock()
+    rejected.subscribe.side_effect = [undo, RuntimeError("second subscription")]
+
+    with pytest.raises(RuntimeError, match="second subscription"):
+        Module.connect_stream(
+            SimpleNamespace(numbers=sink), "numbers", Mock(spec=RemoteOut, transport=rejected)
+        )
+    undo.assert_called_once_with()
+    assert sink.connection is None
+    assert sink.transport is None
+    source.publish(1)
+    assert received == [1, -1]
+
+    accepted = Mock(spec=Transport)
+    sink.transport = accepted
+    for attempt in rejected.subscribe.call_args_list:
+        attempt.args[0](2)
+    source.publish(2)
+    accepted.publish.assert_called_once_with(2)
+    for call in accepted.subscribe.call_args_list:
+        call.args[0](3)
+    assert received == [1, -1, 3, -3]
+
+
+@pytest.mark.parametrize("stop", [False, True], ids=["unsubscribe", "stop"])
+def test_ended_local_subscription_is_released_before_transport_assignment(stop: bool) -> None:
+    sink: In[int] = In(int, "numbers")
+    callback = Mock()
+    observer = weakref.ref(callback)
+    unsubscribe = sink.subscribe(callback)
+    if stop:
+        sink.stop()
+    else:
+        unsubscribe()
+    del callback
+    gc.collect()
+    assert observer() is None
+
+    transport = Mock(spec=Transport)
+    sink.transport = transport
+    transport.subscribe.assert_not_called()
+
+
+@pytest.mark.parametrize("fail_unsubscribe", [False, True])
+def test_stop_from_migrated_callback_releases_all_registrations(
+    fail_unsubscribe: bool, callback_records: list[dict[str, Any]]
+) -> None:
+    class Listener(list[int]):
+        pass
+
+    listeners: list[Callable[[int], None]] = []
+
+    def register(deliver: Callable[[int], None], _stream: In[int]) -> Callable[[], None]:
+        listeners.append(deliver)
+
+        def unregister() -> None:
+            listeners.remove(deliver)
+            if fail_unsubscribe and listeners:
+                raise RuntimeError("unsubscribe failed")
+
+        return unregister
+
+    stop_errors: list[str] = []
+
+    def stop(_number: int) -> None:
+        try:
+            sink.stop()
+        except RuntimeError as exc:
+            stop_errors.append(str(exc))
+            raise
+
+    sink: In[int] = In(int, "numbers")
+    receiver = weakref.ref(sink)
+    next_listener = Listener()
+    owner = weakref.ref(next_listener)
+    sink.subscribe(stop)
+    sink.subscribe(next_listener.append)
+    transport = Mock(spec=Transport, subscribe=register)
+    sink.transport = transport
+
+    first, second = listeners
+    del next_listener
+    gc.collect()
+    active_listener = owner()
+    assert active_listener is not None
+    first(1)
+    second(1)  # The provider already took a snapshot before stop.
+    expected_failures = int(fail_unsubscribe)
+    assert stop_errors == ["unsubscribe failed"] * expected_failures
+    assert (sink.callbacks.calls, sink.callbacks.failures) == (1, expected_failures)
+    assert [record["event"] for record in callback_records] == [CALLBACK_RAISED] * expected_failures
+    assert active_listener == []
+    assert not listeners
+    transport.stop.assert_called_once_with()
+    del active_listener, sink
+    gc.collect()
+    assert owner() is None
+    assert receiver() is None
+    first(2)
+    second(2)
+
+
+def test_stopping_input_during_output_publish_skips_pending_forward() -> None:
+    source: Out[int] = Out(int, "numbers")
+    transport = Mock(spec=Transport)
+    sink: In[int] = In(int, "numbers", transport=transport)
+    source.subscribe(lambda _message: sink.stop())
+    sink.connect(source)
+
+    source.publish(1)
+
+    transport.publish.assert_not_called()
+
+
+def test_stopping_input_after_remote_binding_skips_next_local_listener() -> None:
+    source: Out[int] = Out(int, "numbers")
+    sink: In[int] = In(int, "numbers")
+    sink.connect(source)
+    remote = Mock(spec=RemoteOut, transport=Mock(spec=Transport))
+    next_listener = Mock()
+
+    def connect_remote_and_stop(_number: int) -> None:
+        Module.connect_stream(Mock(spec=Module, numbers=sink), "numbers", remote)
+        sink.stop()
+
+    sink.subscribe(connect_remote_and_stop)
+    sink.subscribe(next_listener)
+    source.publish(1)
+
+    remote.transport.stop.assert_called_once_with()
+    next_listener.assert_not_called()
+
+
 class LoopbackTransport(Transport[int]):
     """Hands what is broadcast to its subscribers, on the thread of the caller."""
 
@@ -380,18 +684,27 @@ def test_out_publish_survives_subscribers_that_raise(
     ]
 
 
+@pytest.mark.parametrize("local", [False, True], ids=["transport", "local"])
 def test_in_logs_a_subscriber_that_raises_and_calls_the_next_one(
-    callback_records: list[dict[str, Any]],
+    callback_records: list[dict[str, Any]], local: bool
 ) -> None:
     owner = SimpleNamespace(config=SimpleNamespace(instance_name="left/camera"))
-    transport = LoopbackTransport()
-    numbers: In[int] = In(int, "numbers", owner, transport)
+    source: Out[int] | LoopbackTransport
+    if local:
+        source = Out(int, "numbers")
+        numbers: In[int] = In(int, "numbers", owner)
+        numbers.connect(source)
+    else:
+        source = LoopbackTransport()
+        numbers = In(int, "numbers", owner, source)
     received: list[int] = []
-    numbers.subscribe(_raise)
-    numbers.subscribe(received.append)
-
-    transport.publish(1)
-    transport.publish(2)
+    try:
+        numbers.subscribe(_raise)
+        numbers.subscribe(received.append)
+        source.publish(1)
+        source.publish(2)
+    finally:
+        numbers.stop()
 
     assert received == [1, 2]
     assert (numbers.callbacks.calls, numbers.callbacks.failures) == (4, 2)
@@ -434,6 +747,38 @@ def test_module_stream_crosses_processes_as_a_remote_handle() -> None:
     # encode() turns whatever a hook raises into a TypeError that names the path.
     with pytest.raises(TypeError, match=r"In at value: .*owner ref"):
         encode(In(PoseStamped, "odom"))
+
+
+def test_a_cancelled_drive_skips_the_next_listener_on_a_connected_input(
+    request: pytest.FixtureRequest,
+) -> None:
+    source: Out[int] = Out(int, "speed")
+    sink: In[int] = In(int, "speed")
+    sink.connect(source)
+    request.addfinalizer(sink.stop)
+    blocked, resume, stopped = threading.Event(), threading.Event(), threading.Event()
+    received: list[int] = []
+
+    def stall(speed: int) -> None:
+        if speed:
+            blocked.set()
+            assert resume.wait(10)
+
+    sink.subscribe(stall)
+    sink.subscribe(received.append)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        drive = pool.submit(source.publish, 1, cancelled=stopped.is_set)
+        try:
+            assert blocked.wait(5)
+            stopped.set()
+            pool.submit(source.publish, 0, cancelled=lambda: False).result(timeout=5)
+        finally:
+            resume.set()
+        drive.result(timeout=5)
+
+    assert received == [0]
+    assert (source.callbacks.calls, source.callbacks.failures) == (2, 0)
+    assert (sink.callbacks.calls, sink.callbacks.failures) == (3, 0)
 
 
 def test_a_cancelled_drive_waiting_for_the_transport_is_skipped() -> None:
@@ -490,9 +835,26 @@ def test_cancellation_during_transport_startup_skips_the_drive(mocker: MockerFix
         zenoh.stop()
 
 
-def test_a_blocked_lcm_encoder_cannot_delay_or_overtake_a_stop(mocker: MockerFixture) -> None:
+@pytest.mark.parametrize(
+    ("via_input", "teardown"),
+    [
+        pytest.param(False, False, id="direct"),
+        pytest.param(True, False, id="via-input"),
+        pytest.param(True, True, id="input-teardown"),
+    ],
+)
+def test_a_blocked_lcm_encoder_cannot_delay_or_overtake_a_stop(
+    mocker: MockerFixture, request: pytest.FixtureRequest, via_input: bool, teardown: bool
+) -> None:
     transport = LCMTransport[Twist]("speed", Twist)
-    stream = Out(Twist, "speed", transport=transport)
+    stream: Out[Twist] = Out(Twist, "speed", transport=None if via_input else transport)
+    if via_input:
+        sink = In(Twist, "speed", transport=transport)
+        sink.connect(stream)
+        stop_owner = sink.stop
+    else:
+        stop_owner = stream.stop
+    request.addfinalizer(stop_owner)
     encoding, resume, stopped = threading.Event(), threading.Event(), threading.Event()
     drive = Twist(linear=[1.0, 0.0, 0.0])
     stop = Twist()
@@ -505,16 +867,25 @@ def test_a_blocked_lcm_encoder_cannot_delay_or_overtake_a_stop(mocker: MockerFix
         return encode(command)
 
     mocker.patch.object(Twist, "lcm_encode", autospec=True, side_effect=pause)
-    mocker.patch.object(transport, "start")
+    start = mocker.patch.object(transport.lcm, "start")
     send = mocker.patch.object(transport.lcm, "publish_bytes")
+    if teardown:
+        transport.start()
+        start.reset_mock()
     with ThreadPoolExecutor(max_workers=2) as pool:
         pending = pool.submit(stream.publish, drive, cancelled=stopped.is_set)
         try:
             assert encoding.wait(5)
-            stopped.set()
-            pool.submit(stream.publish, stop, cancelled=lambda: False).result(timeout=5)
-            send.assert_called_once_with(transport.topic, encode(stop))
+            if teardown:
+                pool.submit(stop_owner).result(timeout=5)
+            else:
+                stopped.set()
+                pool.submit(stream.publish, stop, cancelled=lambda: False).result(timeout=5)
+                send.assert_called_once_with(transport.topic, encode(stop))
         finally:
             resume.set()
         pending.result(timeout=5)
-    send.assert_called_once()
+    expected_calls = 0 if teardown else 1
+    assert start.call_count == expected_calls
+    assert send.call_count == expected_calls
+    assert stream.callbacks.failures == 0

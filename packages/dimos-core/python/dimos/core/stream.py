@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 import enum
 from functools import partial
@@ -30,7 +31,7 @@ from typing import (
 from pydantic import BaseModel
 import reactivex as rx
 from reactivex import operators as ops
-from reactivex.disposable import Disposable
+from reactivex.disposable import CompositeDisposable, Disposable, SerialDisposable
 from reactivex.scheduler import TimeoutScheduler
 
 from dimos.core.resource import Resource
@@ -41,7 +42,7 @@ import dimos.utils.reactive as reactive
 from dimos.utils.reactive import backpressure, to_observable
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterator, Mapping
 
     from reactivex.observable import Observable
 
@@ -246,7 +247,7 @@ class ModuleStream(Stream[T], ObservableMixin[T]):
 
 class Out(ModuleStream[T]):
     _transport: Transport[T]
-    _subscribers: list[Callable[[T], Any]]
+    _subscribers: list[Callable[[T, Callable[[], bool] | None], None]]
 
     def __init__(self, *argv, **kwargs) -> None:  # type: ignore[no-untyped-def]
         super().__init__(*argv, **kwargs)
@@ -286,9 +287,14 @@ class Out(ModuleStream[T]):
         for cb in list(self._subscribers):
             if cancelled is not None and cancelled():
                 return
-            cb(msg)
+            cb(msg, cancelled)
 
     def _subscribe(self, cb: Callable[[T], Any]) -> Callable[[], None]:
+        return self._subscribe_with_cancel(lambda msg, _: cb(msg))
+
+    def _subscribe_with_cancel(
+        self, cb: Callable[[T, Callable[[], bool] | None], None]
+    ) -> Callable[[], None]:
         self._subscribers.append(cb)
 
         def unsubscribe() -> None:
@@ -395,6 +401,20 @@ class In(ModuleStream[T]):
     connection: RemoteOut[T] | None = None
     _transport: Transport[T]
 
+    def __init__(
+        self,
+        type: type[T],
+        name: str,
+        owner: Any | None = None,
+        transport: Transport[T] | None = None,
+    ) -> None:
+        super().__init__(type, name, owner, transport)
+        self._local: dict[SerialDisposable, Callable[[T], Any]] = {}
+        self._migrated: set[SerialDisposable] = set()
+        self._connections = CompositeDisposable()
+        self._forward_lock = RLock()
+        self._binding = False
+
     def __str__(self) -> str:
         mystr = super().__str__()
 
@@ -410,25 +430,189 @@ class In(ModuleStream[T]):
     def cbor_decode(cls, data: dict[str, Any]) -> RemoteIn[Any]:
         return RemoteIn(**data)
 
+    @contextmanager
+    def _transport_binding(self) -> Iterator[None]:
+        # subscribe can reenter before it returns the unsubscribe handle.
+        with self._forward_lock:
+            if self._binding:
+                raise RuntimeError(f"Transport binding already in progress for input {self.name}")
+            self._binding = True
+        try:
+            yield
+        finally:
+            with self._forward_lock:
+                self._binding = False
+
+    def _connect_remote(self, output: RemoteOut[T]) -> None:
+        with self._transport_binding():
+            with self._forward_lock:
+                if self._connections.is_disposed:
+                    return
+                # Leave transport selection lazy until the first subscriber needs it.
+                if not self._local:
+                    self.connection = output
+                    return
+
+            if (transport := output.transport) is None:
+                raise AttributeError(
+                    f"Cannot bind input {self.name} to an output without a transport"
+                )
+            self._bind_local_subscriptions(transport, output)
+
     @property
     def transport(self) -> Transport[T]:
-        if not self._transport and self.connection:
+        if self._transport is None and self.connection is not None:
             self._transport = self.connection.transport
         return self._transport
 
     @transport.setter
     def transport(self, value: Transport[T]) -> None:
-        self._transport = value
+        with self._transport_binding():
+            with self._forward_lock:
+                if self._connections.is_disposed:
+                    return
+                if value is None or not self._local:
+                    self._transport = value
+                    return
+            self._bind_local_subscriptions(value)
+
+    def _bind_local_subscriptions(
+        self, transport: Transport[T], output: RemoteOut[T] | None = None
+    ) -> None:
+        def bind(subscription: SerialDisposable, callback: Callable[[T], Any]) -> None:
+            # A provider can keep a copy of deliver across an await, even after unsubscribe.
+            target: tuple[CompositeDisposable, Callable[[T], Any]] | None = (
+                self._connections,
+                callback,
+            )
+
+            def release() -> None:
+                nonlocal target
+                target = None
+
+            binding = CompositeDisposable(Disposable(release))
+            rollback.callback(binding.dispose)
+            subscription.disposable = binding
+
+            def deliver(message: T) -> None:
+                current = target
+                if current is None:
+                    return
+                connections, receive = current
+                if not binding.is_disposed and not connections.is_disposed:
+                    receive(message)
+
+            # If subscribe cancelled synchronously, add disposes the late handle immediately.
+            binding.add(Disposable(transport.subscribe(deliver, self)))
+
+        def stop_pending_transport() -> None:
+            # Stream.stop could not see this transport while subscribe was running.
+            if self._connections.is_disposed:
+                transport.stop()
+
+        # Keep local delivery intact until every bind succeeds. Transport.subscribe
+        # can wait for callbacks, so release the lock and pick up any new subscribers.
+        bound: set[SerialDisposable] = set()
+        with ExitStack() as rollback:
+            rollback.callback(stop_pending_transport)
+            while True:
+                with self._forward_lock:
+                    if self._connections.is_disposed:
+                        return
+                    pending = [
+                        (subscription, callback)
+                        for subscription, callback in self._local.items()
+                        if subscription not in bound
+                    ]
+                    if not pending:
+                        self._transport = transport
+                        if output is not None:
+                            self.connection = output
+                        # A shared provider can outlive the transport. Keep the handles for stop.
+                        self._migrated.update(self._local)
+                        self._local.clear()
+                        break
+                for subscription, callback in pending:
+                    if subscription.is_disposed:
+                        continue
+                    bind(subscription, callback)
+                    bound.add(subscription)
+            rollback.pop_all()
 
     def connect(self, value: Out[T]) -> None:
-        value.subscribe(self.transport.publish)
+        """Forward a local output until this input stops."""
+
+        def forward(message: T, cancelled: Callable[[], bool] | None) -> None:
+            def stopped() -> bool:
+                return (cancelled is not None and cancelled()) or self._connections.is_disposed
+
+            # Out.publish may have copied this callback before the input stopped.
+            with self._forward_lock:
+                if self._connections.is_disposed:
+                    return
+                transport = self.transport
+                callbacks = list(self._local.items()) if transport is None else ()
+
+            # A stop must be able to overtake a stalled encoder or listener.
+            if transport is not None:
+                if cancelled is None:
+                    transport.publish(message)
+                else:
+                    transport.broadcast_if_current(value, message, stopped)
+                return
+            for subscription, callback in callbacks:
+                if stopped():
+                    return
+                if not subscription.is_disposed:
+                    callback(message)
+
+        guard = value._guard(callback=forward.__qualname__)
+
+        def guarded(message: T, cancelled: Callable[[], bool] | None) -> None:
+            guard.call(partial(forward, cancelled=cancelled), message)
+
+        self._connections.add(Disposable(value._subscribe_with_cancel(guarded)))
+
+    def stop(self) -> None:
+        with self._forward_lock:
+            self._connections.dispose()
+            subscriptions = self._migrated
+            self._migrated = set()
+            subscriptions.update(self._local)
+            self._local.clear()
+        # Unsubscribe outside the lock, even if another unsubscribe raises.
+        with ExitStack() as cleanup:
+            cleanup.callback(super().stop)
+            for subscription in subscriptions:
+                cleanup.callback(subscription.dispose)
 
     @property
     def state(self) -> State:
         return State.UNBOUND if self.owner is None else State.READY
 
     def _subscribe(self, cb: Callable[[T], Any]) -> Callable[[], None]:
-        return self.transport.subscribe(cb, self)
+        with self._forward_lock:
+            if (transport := self.transport) is None:
+                if self.connection is not None:
+                    raise AttributeError(f"Remote output for input {self.name} has no transport")
+                if self._connections.is_disposed:
+                    raise RuntimeError(f"Cannot subscribe to stopped input {self.name}")
+                if not self._connections:
+                    logger.warning(
+                        "Input has no source. Connect an output or assign a transport to receive messages.",
+                        stream=self.name,
+                    )
+                subscription = SerialDisposable()
+                self._local[subscription] = cb
+
+                def unsubscribe() -> None:
+                    with self._forward_lock:
+                        self._local.pop(subscription, None)
+                        self._migrated.discard(subscription)
+                    subscription.dispose()
+
+                return unsubscribe
+        return transport.subscribe(cb, self)
 
 
 # representation of input outside of module
