@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -36,6 +36,7 @@ from typing import Any
 from dimos.constants import DIMOS_PROJECT_ROOT, STATE_DIR
 from dimos.evals.agents.base import EvalSubject
 from dimos.evals.constants import DENIED
+from dimos.evals.paired import batch_verdicts
 from dimos.evals.types import (
     EvalCase,
     EvalResult,
@@ -213,9 +214,15 @@ class EvalRunner(Configurable):
                     agent_duration_s=agent_duration_s,
                     error=f"missing artifacts: {missing}",
                 )
-            score = case.grade(Outcome(trajectory=trajectory, artifacts=env.artifacts))
+            outcome = Outcome(trajectory=trajectory, artifacts=env.artifacts)
+            score = case.grade(outcome)
             return self._result(
-                case, t0, trajectory, agent_duration_s=agent_duration_s, score=score
+                case,
+                t0,
+                trajectory,
+                agent_duration_s=agent_duration_s,
+                score=score,
+                verdicts=batch_verdicts(case, outcome, score),
             )
         except Exception as e:
             return self._result(
@@ -230,11 +237,13 @@ class EvalRunner(Configurable):
         *,
         agent_duration_s: float = 0.0,
         score: float = 0.0,
+        verdicts: dict[str, bool] | None = None,
         error: str = "",
     ) -> EvalResult:
         result = EvalResult(
             case_id=case.id,
             score=score,
+            verdicts=verdicts,
             passed=score >= case.threshold and not error,
             duration_s=time.monotonic() - t0,
             agent_duration_s=agent_duration_s,
