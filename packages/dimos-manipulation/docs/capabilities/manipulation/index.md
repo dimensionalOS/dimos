@@ -13,38 +13,15 @@ Start with the OpenYAM hand-teaching tutorial or choose a guide for your task.
 
 ### Keyboard Teleop (single command)
 
-Each blueprint launches the full stack: keyboard UI, mock controller, IK solver, and Viser visualization:
+Each keyboard teleop blueprint launches the pygame keyboard UI, control IK solver,
+Viser visualization, and a mock or simulated arm:
 
 ```bash
-dimos run openarm-planner-coordinator # OpenArm bimanual 2x(7-DOF + gripper)
-dimos run seeed-b601-dm-planner-coordinator # Seeed reBot B601-DM 6-DOF + gripper
-dimos run r1pro-planar-preview # R1 Pro mobile bimanual planning preview + fake hardware
-dimos --simulation run keyboard-teleop-piper # Piper 6-DOF + gripper, in MuJoCo
-dimos run keyboard-teleop-openyam # OpenYAM 6-DOF + gripper
-dimos run keyboard-teleop-xarm6 --choice arm=mock  # XArm6 6-DOF, mock arm
-dimos run keyboard-teleop-xarm7 --choice arm=mock  # XArm7 7-DOF, mock arm
+dimos --simulation run keyboard-teleop-piper      # Piper 6-DOF + gripper, in MuJoCo
+dimos --simulation run keyboard-teleop-openyam    # OpenYAM 6-DOF + gripper, mock connection
+dimos run keyboard-teleop-xarm6 --choice arm=mock # XArm6 6-DOF + gripper, mock arm
+dimos run keyboard-teleop-xarm7 --choice arm=mock # XArm7 7-DOF + gripper, mock arm
 ```
-
-The Galaxea A1Z runs only on the real arm, through `A1ZConnection`:
-`dimos run a1z-keyboard-teleop --a1zconnection.can-port a1zcan`. See the
-[A1Z guide](/packages/dimos-arms/docs/capabilities/manipulation/a1z.md) for its other blueprints.
-
-The A-750 also runs only on the real arm, through `A750Connection`:
-`dimos run keyboard-teleop-a750 --a750connection.device-path /dev/ttyACM0`. See the
-[A-750 guide](/packages/dimos-arms/docs/capabilities/manipulation/a750.md).
-
-YAM and OpenArm now use direct connection modules. The coordinator sends joint
-commands over streams; the connection owns the complete native robot and CAN
-lifecycle. Deployed joints use the `arm/` namespace. Gripper openings use 0 closed
-to 1 open and remain separate from angular arm coordinates. Physical startup
-calibrates the grippers. See [connection testing and CAN selection](/packages/dimos-arms/docs/capabilities/manipulation/damiao-connections.md)
-for mock checks, explicit selectors, planner/teleop entries, and hardware acceptance.
-
-[Calibrating a Damiao arm](/packages/dimos-manipulation/docs/capabilities/manipulation/arm_calibration.md) measures gravity, gains and
-drift for OpenYAM, Metal, B601-DM and OpenArm arms: `dimos run <robot>-calibrate`, driven from `dimos shell`.
-
-[MakerMods Metal](/packages/dimos-arms/docs/capabilities/manipulation/makermods_metal_integration.md) covers the single- and dual-arm
-connections, CAN selectors, and configurable mounting geometry.
 
 Open the Viser URL printed in the terminal (default `http://127.0.0.1:8095`) to see the robot.
 
@@ -59,6 +36,43 @@ Keyboard controls:
 | T/G | +Pitch/-Pitch |
 | Y/H | +Yaw/-Yaw |
 | ESC | Quit |
+
+The Galaxea A1Z runs only on the real arm, through `A1ZConnection`:
+`dimos run a1z-keyboard-teleop --a1zconnection.can-port a1zcan`. See the
+[A1Z guide](/packages/dimos-arms/docs/capabilities/manipulation/a1z.md) for its other blueprints.
+
+The A-750 also runs only on the real arm, through `A750Connection`:
+`dimos run keyboard-teleop-a750 --a750connection.device-path /dev/ttyACM0`. See the
+[A-750 guide](/packages/dimos-arms/docs/capabilities/manipulation/a750.md).
+
+### Planner Simulations and Preview (no keyboard UI)
+
+These blueprints launch a motion planner and coordinator without a keyboard UI.
+Drive them from `dimos shell` / Python RPCs, or from the Viser panel where enabled:
+
+```bash
+# Planner + coordinator on a mock connection (Viser off by default; add --visualization.backend=viser to enable):
+dimos --simulation run openarm-planner-coordinator        # OpenArm bimanual 2x(7-DOF + gripper)
+
+# Planner + coordinator on a mock connection with Viser enabled:
+dimos --simulation run seeed-b601-dm-planner-coordinator  # Seeed reBot B601-DM 6-DOF + gripper
+
+# Whole-body planning preview and execution on mock base + upper-body hardware with Viser:
+dimos run r1pro-planar-preview                            # R1 Pro planar base, torso, and both arms
+```
+
+YAM and OpenArm now use direct connection modules. The coordinator sends joint
+commands over streams; the connection owns the complete native robot and CAN
+lifecycle. Deployed joints use the `arm/` namespace. Gripper openings use 0 closed
+to 1 open and remain separate from angular arm coordinates. Physical startup
+calibrates the grippers. See [connection testing and CAN selection](/packages/dimos-arms/docs/capabilities/manipulation/damiao-connections.md)
+for mock checks, explicit selectors, planner/teleop entries, and hardware acceptance.
+
+[Calibrating a Damiao arm](/packages/dimos-manipulation/docs/capabilities/manipulation/arm_calibration.md) measures gravity, gains and
+drift for OpenYAM, Metal, B601-DM and OpenArm arms: `dimos run <robot>-calibrate`, driven from `dimos shell`.
+
+[MakerMods Metal](/packages/dimos-arms/docs/capabilities/manipulation/makermods_metal_integration.md) covers the single- and dual-arm
+connections, CAN selectors, and configurable mounting geometry.
 
 ### Motion Planning
 
