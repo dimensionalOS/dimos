@@ -173,10 +173,11 @@ def _set_camera_looks(
 def _set_bake(
     pxr: Any, stage: Any, lamps_per_texel: int | None, texels_per_meter: float | None
 ) -> None:
-    """usdcam's bake settings on every RenderSettings of the composed stage."""
+    """usdcam's bake settings on every RenderSettings of the composed stage, on one of its own when the scene has none."""
     settings = [prim for prim in stage.Traverse() if prim.GetTypeName() == "RenderSettings"]
     if not settings:
-        raise ValueError("usdcam's bake is set on a RenderSettings, and the scene has none")
+        # usdcam reads the look off any RenderSettings in the stage (Pim's AIC authors none)
+        settings = [stage.DefinePrim("/DimosRenderSettings", "RenderSettings")]
     looks = (
         ("dimos:look:bake", pxr.Sdf.ValueTypeNames.Bool, True),
         ("dimos:look:bakeLampsPerTexel", pxr.Sdf.ValueTypeNames.Int, lamps_per_texel),
