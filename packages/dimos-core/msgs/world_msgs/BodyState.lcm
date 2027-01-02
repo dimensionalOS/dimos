@@ -1,0 +1,12 @@
+package world_msgs;
+
+// A body's state at its origin, in the world frame and world axes.
+struct BodyState {
+    int64_t entity_id;
+    // m, and a unit quaternion
+    geometry_msgs.Pose pose;
+    // m/s and rad/s
+    geometry_msgs.Twist velocity;
+    // m/s^2 and rad/s^2, without gravity: linear is 0 at rest and (0, 0, -9.81) in free fall
+    geometry_msgs.Accel acceleration;
+}

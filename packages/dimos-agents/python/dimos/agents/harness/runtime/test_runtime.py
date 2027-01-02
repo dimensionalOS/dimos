@@ -633,7 +633,10 @@ class Ticker(AgentModule):
             lambda: {"cause": "agent_module"} in runtime.statuses(seen),
             "the create's status",
         )
-        assert {"cause": "system_modules"} in runtime.statuses(seen)
+        _until(
+            lambda: {"cause": "system_modules"} in runtime.statuses(seen),
+            "the status for the module that started",
+        )
         assert any(
             (item["module"], item["name"]) == ("Ticker", "tick") and item["channel"]
             for item in runtime.call("inventory")["runtime"]["streams"]

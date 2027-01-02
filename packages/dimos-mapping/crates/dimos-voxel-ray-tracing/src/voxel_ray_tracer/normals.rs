@@ -234,11 +234,11 @@ pub(super) fn pooled_normal(
 /// Mark stale every voxel whose neighborhood changed materially this frame:
 /// refit-milestone crossings and removals, dilated by the pooled-fit radius.
 pub(super) fn mark_stale(map: &mut VoxelMap, changed: &AHashSet<VoxelKey>, removed: &[VoxelKey]) {
-    let r = NORMAL_NEIGHBOR_RADIUS;
-    for &c in changed.iter().chain(removed.iter()) {
-        map.voxels
-            .for_each_near_mut(c, r, |_, v, _| v.normal = NormalFit::Stale);
-    }
+    const _: () = assert!(NORMAL_NEIGHBOR_RADIUS == 1, "marking reaches one voxel");
+    map.voxels
+        .for_each_adjacent_mut(changed.iter().chain(removed).copied(), |_, v| {
+            v.normal = NormalFit::Stale
+        });
 }
 
 /// Fit each stale voxel the rays crossed once, in parallel, then settle the
