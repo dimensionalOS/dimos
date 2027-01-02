@@ -127,7 +127,8 @@ def _ground_policy(rules: tuple[tuple[str, ColliderKind], ...]) -> ColliderPolic
 PIM_AIC = AicScene(
     name="pim_aic_lit2",
     source=Path("05250c8b6750ed64ad2799e1b8f04d80/pim_aic_lit2") / "scene.usda",
-    looks="05250c8b6750ed64ad2799e1b8f04d80/pim_aic_lit2",
+    # The same scene with a RenderSettings for usdcam: its seven night suns cast no shadow, which kept two 720p cameras under 45 fps.
+    looks="94443bb6ec390335772b72e051d39b76/pim_aic_lit2_looks",
     locations_file=AIC_LOCATIONS_FILE,
     colliders=_ground_policy((("/world/Pavement/*", "support"),)),
     # Its own top prim is "world", the nav stack's world frame.
