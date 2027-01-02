@@ -71,6 +71,8 @@ include = [
     "dimos/**/*.py",
     "dimos/**/*.usda",
     "dimos/**/*.json",
+    "dimos/sim2/physics/dimsim/world.ts",
+    "dimos/sim2/physics/dimsim/deno.lock",
 ]
 exclude = ["**/test_*.py", "**/conftest.py", "**/fixtures/**"]
 
@@ -84,9 +86,10 @@ DEP002 = ["dimos-contracts", "dimos-control", "dimos-core", "dimos-hardware", "d
 # - The test tools of the root project, which the tests run with.
 # - habitat_sim is in Habitat's own Python and is not on PyPI.
 DEP001 = ["pytest", "pytest_mock", "habitat_sim"]
+# Two tests use the Open3D and the structlog of dimos-core, and the DimSim test the psutil of dimos-core.
 # Two tests use the Open3D and the structlog of dimos-core.
 # - pxr comes with the extra usd of dimos-core; sim2 imports Plug (and the camera UsdLux) after load_pxr().
-DEP003 = ["pytest", "pytest_mock", "habitat_sim", "open3d", "structlog", "pxr"]
+DEP003 = ["pytest", "pytest_mock", "habitat_sim", "open3d", "structlog", "psutil", "pxr"]
 
 [tool.deptry.package_module_name_map]
 # Keys match dependency spelling, including case, in this deptry release.

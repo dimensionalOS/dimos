@@ -53,6 +53,8 @@ PATH = "path"
 LAYOUT = "hardware_layout"
 # Earth's standard gravity in world axes (z up), m/s².
 STANDARD_GRAVITY = (0.0, 0.0, -9.81)
+# The density UsdPhysics gives a rigid body that authors no mass, kg/m³.
+USD_PHYSICS_DEFAULT_DENSITY = 1000.0
 # MuJoCo's quaternions are wxyz; a WorldState row's are xyzw.
 XYZW_FROM_WXYZ = [1, 2, 3, 0]
 # mj_objectVelocity and mj_objectAcceleration give angular then linear; a WorldState row has linear then angular.

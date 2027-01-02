@@ -605,12 +605,12 @@ jobs:
         with:
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/main' }}
-      - name: Extract Deno version for relay tests
-        if: matrix.package == 'dimos-web'
+      - name: Extract Deno version for relay and DimSim tests
+        if: matrix.package == 'dimos-web' || matrix.package == 'dimos-simulation'
         id: deno-version
         run: echo "version=$(grep -oP 'DENO_VERSION = "\K[^"]+' packages/dimos-core/python/dimos/utils/deno.py)" >> "$GITHUB_OUTPUT"
-      - name: Install Deno for relay tests
-        if: matrix.package == 'dimos-web'
+      - name: Install Deno for relay and DimSim tests
+        if: matrix.package == 'dimos-web' || matrix.package == 'dimos-simulation'
         uses: denoland/setup-deno@v2.0.5
         with:
           deno-version: ${{ steps.deno-version.outputs.version }}
