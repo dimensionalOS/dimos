@@ -46,7 +46,7 @@ from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 import warnings
 
 from dimos.memory.backend import Backend
-from dimos.memory.codecs.base import codec_for, codec_from_id
+from dimos.memory.codecs.base import canonical_payload_module, codec_for, codec_from_id
 from dimos.memory.codecs.jpeg import JpegCodec
 from dimos.memory.codecs.json import JsonCodec
 from dimos.memory.codecs.lcm import LcmCodec
@@ -570,7 +570,11 @@ class McapStore(Store):
                         " pass streams= to name them apart"
                     )
                     continue
-            payload_type = ch.metadata.get("dimos.payload_type")
+            payload_type = ch.metadata.get("dimos.payload_type", "")
+            wire = _dimos_wire(ch.topic)
+            if wire is not None and canonical_payload_module(payload_type) != payload_type:
+                # The old name means the generated struct. The topic names dimOS's own class.
+                payload_type = f"{wire[1].__module__}.{wire[1].__qualname__}"
             if (
                 decode_metadata
                 and ch.topic not in self._codecs
@@ -602,10 +606,10 @@ class McapStore(Store):
             if ch.topic not in self._codecs and ch.message_encoding in {"lcm", "lz4+lcm"}:
                 # Artifact metadata may select only a built-in message class,
                 # never an arbitrary Python module or pickle decoder.
-                # dimos_lcm is where older recordings name the generated classes.
                 match = re.fullmatch(
-                    r"(dimos\.msgs|dimos\.msgs\.raw|dimos_lcm)\.([a-z][a-z0-9_]*_msgs)\.([A-Z][A-Za-z0-9]*)\.\3",
-                    ch.metadata.get("dimos.payload_type", ""),
+                    r"(dimos\.msgs|dimos\.msgs\.raw)\.([a-z][a-z0-9_]*_msgs|builtin_interfaces)\."
+                    r"([A-Z][A-Za-z0-9]*)\.\3",
+                    canonical_payload_module(payload_type),
                 )
                 kind = None
                 if match:

@@ -26,6 +26,7 @@ from typing import Any, cast
 
 from reactivex.observable import Observable
 
+from dimos.memory.codecs.pickle import _RecordingUnpickler
 from dimos.utils.data import (
     get_data,
     get_generated_data_dir,
@@ -35,7 +36,7 @@ from dimos.utils.data import (
 from dimos.utils.timeseries.base import T, TimeSeriesStore
 
 
-class _LegacyUnpickler(pickle.Unpickler):
+class _LegacyUnpickler(_RecordingUnpickler):
     """Loads old recordings that name classes by the deleted dimos.robot.unitree_webrtc path."""
 
     def find_class(self, module: str, name: str) -> Any:

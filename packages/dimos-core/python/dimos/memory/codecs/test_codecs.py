@@ -20,6 +20,7 @@ Runs roundtrip encode→decode tests across every codec, verifying data preserva
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -30,6 +31,8 @@ from dimos.memory.codecs.jpeg import JpegCodec
 from dimos.memory.codecs.lcm import LcmCodec
 from dimos.memory.codecs.pickle import PickleCodec
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.raw.geometry_msgs.PoseStamped import PoseStamped as LcmPoseStamped
+from dimos.msgs.raw.std_msgs.Header import Header
 from dimos.msgs.sensor_msgs.Image import Image, ImageFormat
 
 if TYPE_CHECKING:
@@ -183,6 +186,15 @@ class TestCodecRoundtrip:
     def test_different_values_produce_different_bytes(self, case: Case) -> None:
         encodings = [case.codec.encode(v) for v in case.values]
         assert len(set(encodings)) > 1, "All values encoded to identical bytes"
+
+
+def test_pickle_with_legacy_lcm_messages() -> None:
+    # dimos-lcm 0.1.6 pickled PoseStamped under dimos_lcm and its header under lcm_msgs.
+    data = (Path(__file__).parent / "fixtures" / "legacy_pose.pkl").read_bytes()
+    pose = PickleCodec().decode(data)["pose"]
+    assert isinstance(pose, LcmPoseStamped)
+    assert isinstance(pose.header, Header)
+    assert pose.header.stamp.sec == 42
 
 
 class TestCodecFor:

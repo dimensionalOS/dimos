@@ -21,9 +21,9 @@ from typing import Any
 from dimos.memory.codecs.base import canonical_payload_module
 
 
-class _LegacyEmbeddingUnpickler(pickle.Unpickler):
+class _RecordingUnpickler(pickle.Unpickler):
+    # Check every pickle because a dict stream's type hides the old names of nested messages.
     def find_class(self, module: str, name: str) -> Any:
-        # Older recordings pickle the vector under its former model-package path.
         path = f"{module}.{name}"
         canonical = canonical_payload_module(path)
         if canonical != path:
@@ -34,13 +34,8 @@ class _LegacyEmbeddingUnpickler(pickle.Unpickler):
 class PickleCodec:
     """Fallback codec for arbitrary Python objects."""
 
-    def __init__(self, *, legacy_embedding: bool = False) -> None:
-        self._legacy_embedding = legacy_embedding
-
     def encode(self, value: Any) -> bytes:
         return pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL)
 
     def decode(self, data: bytes) -> Any:
-        if self._legacy_embedding:
-            return _LegacyEmbeddingUnpickler(BytesIO(data)).load()
-        return pickle.loads(data)
+        return _RecordingUnpickler(BytesIO(data)).load()
