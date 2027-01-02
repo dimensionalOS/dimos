@@ -403,9 +403,12 @@ def _object_of(prim: Any, depth: int) -> str:
 def _sort_geometry(
     prim: Any, collided: set[str] | None = None, depth: int = 0, guide_prefix: str | None = None
 ) -> bool:
-    """Colliders (PhysicsCollisionAPI, or a guide-purpose collider the scene's own loader collided with, when its object has no collider of its own: ``collided`` holds those that do, objects ``depth`` deep) collide and are hidden (MuJoCo group 3); every other surface only shows (group 0, which lidars see too). False for any other guide, to drop."""
+    """Colliders (PhysicsCollisionAPI, guide-purpose or not, or an unmarked guide-purpose collider the scene's own loader collided with, when its object has no collider of its own: ``collided`` holds those that do, objects ``depth`` deep) collide and are hidden (MuJoCo group 3); every other surface only shows (group 0, which lidars see too). False for any other guide, to drop."""
     purpose = UsdGeom.Imageable(prim).ComputePurpose()
-    if purpose == UsdGeom.Tokens.guide:
+    if purpose == UsdGeom.Tokens.guide and prim.HasAPI(UsdPhysics.CollisionAPI):
+        # a scene's own collision proxy (Pim's AIC authors every collider so): a collider, whatever it is named
+        UsdGeom.Imageable(prim).CreatePurposeAttr(UsdGeom.Tokens.default_)
+    elif purpose == UsdGeom.Tokens.guide:
         if guide_prefix is None or not prim.GetName().startswith(guide_prefix):
             return False
         # an editor's rough proxy (a tree's crown envelope to the ground) beside an object's own collider would block what the object leaves open

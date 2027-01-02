@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The AIC loop scene's spawn and named locations, read from a TOML file (aic_loop_locations.toml beside this module by default)."""
+"""An AIC scene's spawn, named locations and walk transform, read from a TOML file: pim_aic_locations.toml (Pim's AIC, the default scene) or aic_loop_locations.toml (our v3966 scene), beside this module."""
 
 from __future__ import annotations
 
@@ -20,6 +20,9 @@ from dataclasses import dataclass
 import math
 from pathlib import Path
 import sys
+
+import numpy as np
+from numpy.typing import NDArray
 
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.robot.deeprobotics.m20.sim2.scenes.spawn import Spawn
@@ -29,7 +32,10 @@ if sys.version_info >= (3, 11):
 else:
     import tomli as tomllib
 
-AIC_LOCATIONS_FILE = Path(__file__).with_name("aic_loop_locations.toml")
+# Pim's AIC, the default scene.
+AIC_LOCATIONS_FILE = Path(__file__).with_name("pim_aic_locations.toml")
+# Our AIC loop scene, version 3966.
+AIC_LOOP_V3966_LOCATIONS_FILE = Path(__file__).with_name("aic_loop_locations.toml")
 
 
 @dataclass(frozen=True)
@@ -53,10 +59,11 @@ class Location:
 
 @dataclass(frozen=True)
 class AicLocations:
-    """Where the robot spawns, and the named locations (the patrol's stops, the charger) the premap carries."""
+    """Where the robot spawns, the named locations (the patrol's stops, the charger) the premap carries, and the 4x4 that moves the recording's walk into the scene's frame."""
 
     spawn: Spawn
     locations: dict[str, Location]
+    walk_to_scene: NDArray[np.float64]
 
 
 def _xyz(values: list[float]) -> tuple[float, float, float]:
@@ -76,7 +83,14 @@ def load_aic_locations(path: Path = AIC_LOCATIONS_FILE) -> AicLocations:
             yaw_deg=float(spawn["yaw_deg"]),
         ),
         locations={name: Location(*map(float, xyzw)) for name, xyzw in data["locations"].items()},
+        # A scene built in the recording's own frame has no [walk] section.
+        walk_to_scene=np.asarray(data.get("walk", {}).get("to_scene", np.eye(4)), dtype=np.float64),
     )
+
+
+def walk_in_scene(trajectory: Path, walk_to_scene: NDArray[np.float64]) -> NDArray[np.float64]:
+    """The recording's camera poses in ``trajectory`` (its T_map_cam, N 4x4), moved into a scene's frame."""
+    return np.einsum("ij,njk->nik", walk_to_scene, np.load(trajectory)["T_map_cam"])
 
 
 # The default file's, read once.

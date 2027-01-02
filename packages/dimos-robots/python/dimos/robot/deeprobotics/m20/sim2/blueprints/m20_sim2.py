@@ -59,8 +59,13 @@ from dimos.robot.deeprobotics.m20.sim2.modules.robot import (
     M20BodyConfig,
 )
 from dimos.robot.deeprobotics.m20.sim2.modules.slam import SimSlam
-from dimos.robot.deeprobotics.m20.sim2.scenes.aic_premap import AIC_PREMAP
-from dimos.robot.deeprobotics.m20.sim2.scenes.modules.aic_loop import AIC_LOOP_LOOKS, AicLoop
+from dimos.robot.deeprobotics.m20.sim2.scenes.aic_premap import AIC_PREMAP, aic_premap
+from dimos.robot.deeprobotics.m20.sim2.scenes.modules.aic_loop import (
+    AIC_LOOP_V3966,
+    PIM_AIC,
+    AicLoop,
+    AicLoopV3966,
+)
 from dimos.robot.deeprobotics.m20.sim2.sensors.modules.airy import M20AirySim, M20AirySimConfig
 from dimos.robot.deeprobotics.m20.sim2.sensors.modules.cameras import (
     CALIBRATION_DIR,
@@ -406,14 +411,26 @@ def m20_sim2_in(
     )
 
 
-# The M20 in the AIC loop on robot_open, relocalizing against the AIC premap (``python -m dimos.robot.deeprobotics.m20.sim2.scenes.aic_premap`` builds it) and patrolling its named locations.
+# The M20 in Pim's AIC block on robot_open, relocalizing against its premap (``python -m dimos.robot.deeprobotics.m20.sim2.scenes.aic_premap`` builds it) and patrolling its named locations.
 m20_sim2 = autoconnect(
     m20_sim2_in(
         AicLoop.blueprint(instance_name="scene"),
         AicLoop.mounts.robot_open,
         premap=str(get_generated_data_dir(AIC_PREMAP)),
         battery=AicBatteryConfig(),
-        camera_environment=AIC_LOOP_LOOKS,
+        camera_environment=PIM_AIC.looks,
+    )
+)
+
+# The same in our v3966 rebuild of the block (``--scene v3966`` builds its scene and premap).
+_v3966_charger = AIC_LOOP_V3966.locations.locations["charger"]
+m20_sim2_v3966 = autoconnect(
+    m20_sim2_in(
+        AicLoopV3966.blueprint(instance_name="scene"),
+        AicLoopV3966.mounts.robot_open,
+        premap=str(get_generated_data_dir(aic_premap(AIC_LOOP_V3966))),
+        battery=AicBatteryConfig(charger_xy=(_v3966_charger.x, _v3966_charger.y)),
+        camera_environment=AIC_LOOP_V3966.looks,
     )
 )
 

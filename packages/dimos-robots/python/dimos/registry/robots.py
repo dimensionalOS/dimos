@@ -23,6 +23,7 @@ all_blueprints: dict[str, str] = {
     "coordinator-flowbase": "dimos.robot.flowbase.blueprints.flowbase:coordinator_flowbase",
     "m20": "dimos.robot.deeprobotics.m20.blueprints.m20:m20",
     "m20-sim2": "dimos.robot.deeprobotics.m20.sim2.blueprints.m20_sim2:m20_sim2",
+    "m20-sim2-v3966": "dimos.robot.deeprobotics.m20.sim2.blueprints.m20_sim2:m20_sim2_v3966",
     "m20-sim2-walk": "dimos.robot.deeprobotics.m20.sim2.blueprints.m20_sim2:m20_sim2_walk",
     "mid360-pointlio-ray-trace": "dimos.robot.assembly.blueprints.mid360_pointlio_map:mid360_pointlio_ray_trace",
     "mid360-pointlio-voxels": "dimos.robot.assembly.blueprints.mid360_pointlio_map:mid360_pointlio_voxels",
@@ -37,6 +38,7 @@ all_blueprints: dict[str, str] = {
 
 all_modules: dict[str, str] = {
     "aic-loop": "dimos.robot.deeprobotics.m20.sim2.scenes.modules.aic_loop.AicLoop",
+    "aic-loop-v3966": "dimos.robot.deeprobotics.m20.sim2.scenes.modules.aic_loop.AicLoopV3966",
     "alfred-mount-tf": "dimos.robot.diy.alfred.mount_tf.AlfredMountTf",
     "echo": "dimos.robot.deeprobotics.m20.hosts_smoke.Echo",
     "flow-base-connection": "dimos.robot.flowbase.connection.FlowBaseConnection",
