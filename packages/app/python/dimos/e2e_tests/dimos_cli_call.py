@@ -12,11 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import contextlib
 import os
 import signal
 import subprocess
 import time
+import warnings
 
+import psutil
 import requests
 
 
@@ -34,6 +37,50 @@ def wait_for_http(call: "DimosCliCall", url: str, timeout_s: float) -> None:
             if time.monotonic() > deadline:
                 raise TimeoutError(f"{url} not reachable after {timeout_s} s") from None
             time.sleep(0.5)
+
+
+def _group_runs(pgid: int) -> bool:
+    """Whether a process of group `pgid` still runs.
+
+    A zombie holds nothing, so it does not count. Where PID 1 does not reap, as in
+    a container, an orphan that exited stays one.
+    """
+    try:
+        os.killpg(pgid, 0)
+    except (ProcessLookupError, PermissionError):
+        # Empty. macOS can also deny the signal once the members have exited.
+        return False
+    for proc in psutil.process_iter(["status"]):
+        try:
+            if proc.info["status"] != psutil.STATUS_ZOMBIE and os.getpgid(proc.pid) == pgid:
+                return True
+        except (OSError, psutil.Error):
+            pass  # It exited meanwhile.
+    return False
+
+
+def _wait_for_group(pgid: int, timeout: float) -> bool:
+    """Whether every process of group `pgid` exited within `timeout` seconds."""
+    deadline = time.monotonic() + timeout
+    while _group_runs(pgid):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
+    return True
+
+
+def _reap_group(pgid: int, timeout: float) -> None:
+    """Wait for the processes of group `pgid` to exit. Kill those left after `timeout`."""
+    if _wait_for_group(pgid, timeout):
+        return
+    warnings.warn(
+        f"Processes of the dimos process group {pgid} still ran after its main process "
+        "had exited. Killing them.",
+        stacklevel=2,
+    )
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(pgid, signal.SIGKILL)
+    _wait_for_group(pgid, 5.0)
 
 
 class DimosCliCall:
@@ -120,6 +167,13 @@ class DimosCliCall:
                 raise AssertionError(
                     "Process did not shut down within 30 seconds after receiving SIGTERM"
                 )
+
+            # `dimos` can exit before its workers do: this SIGTERM also ends
+            # multiprocessing's forkserver, after which the coordinator reads every
+            # worker as exited and stops waiting for them. A worker that is still
+            # stopping its modules keeps what they hold, such as the McpServer's
+            # socket on the MCP port that the next test pins (Errno 98).
+            _reap_group(process.pid, 30 - shutdown_duration)
 
         except Exception:
             # Clean up if something goes wrong
