@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+import errno
 import getpass
 import re
 import socket
@@ -70,26 +71,63 @@ def port_free(host: str, port: int) -> bool:
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             probe.bind((bind_host, port))
-        except OSError:
+        except OSError as exc:
+            if exc.errno != errno.EADDRINUSE:
+                raise
             return False
     return True
 
 
+def _port_owner(host: str, port: int) -> str:
+    """Only name a process for a single unambiguous listener on this address."""
+    try:
+        result = subprocess.run(
+            ["ss", "-ltnpH", f"sport = :{port}"], capture_output=True, text=True
+        )
+    except (OSError, UnicodeError):
+        return "unknown"
+    if result.returncode:
+        return "unknown"
+
+    matches = []
+    for line in result.stdout.splitlines():
+        fields = line.split(maxsplit=5)
+        if len(fields) >= 4 and fields[0] == "LISTEN" and fields[3] == f"{host}:{port}":
+            matches.append(fields)
+    if len(matches) != 1 or len(matches[0]) != 6:
+        return "unknown"
+    owner = re.fullmatch(r'users:\(\("([^"]+)",pid=(\d+)(?:,fd=\d+)?\)\)', matches[0][5].strip())
+    return f"{owner.group(1)} (pid {owner.group(2)})" if owner else "unknown"
+
+
+def _address(endpoint: str) -> tuple[str, str]:
+    host, _, port = endpoint.partition("#")[0].partition("/")[2].rpartition(":")
+    return host or "0.0.0.0", port
+
+
 def _port() -> str | None:
-    """The daemon is the machine's router on its port; anything else there blocks it."""
-    first = HostConfig().listen_endpoints[0].partition("#")[0]
-    host, _, port = first.partition("/")[2].rpartition(":")
+    endpoints = HostConfig().listen_endpoints
+    if not endpoints:
+        return "no Host listen endpoint configured"
     local = machine.local_host()
-    if local is not None and any(e.partition("#")[0].endswith(f":{port}") for e in local.listen):
-        return None
-    if port_free(host, int(port)):
-        return None
-    out = subprocess.run(
-        ["ss", "-ltnpH", f"sport = :{port}"], capture_output=True, text=True
-    ).stdout
-    owner = re.search(r'users:\(\("([^"]+)",pid=(\d+)', out)
-    who = f"{owner.group(1)} (pid {owner.group(2)})" if owner else "another user's process"
-    return f"port {port} is held by {who}, not a dimos Host"
+    held = [_address(listener) for listener in local.listen] if local is not None else []
+    errors = []
+    for endpoint in endpoints:
+        host, port = _address(endpoint)
+        # Before a restart, switching between a specific address and the wildcard
+        # can hit the running Host's own socket. Still probe other specific addresses.
+        if any(
+            port == bound_port and (host == bound_host or "0.0.0.0" in (host, bound_host))
+            for bound_host, bound_port in held
+        ):
+            continue
+        try:
+            number = int(port)
+            if not port_free(host, number):
+                errors.append(f"{endpoint} is in use (owner: {_port_owner(host, number)})")
+        except (OSError, ValueError, OverflowError) as exc:
+            errors.append(f"cannot bind {endpoint}: {exc}")
+    return "; ".join(errors) or None
 
 
 def _revision() -> str | None:

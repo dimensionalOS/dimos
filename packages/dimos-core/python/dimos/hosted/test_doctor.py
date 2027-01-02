@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import errno
 from pathlib import Path
 import subprocess
 
@@ -68,6 +69,92 @@ def test_fixes_install_before_they_start_or_restart() -> None:
     assert order.index("The local Host is running and answers on its router") < order.index(
         "The running Host serves this checkout's code revision"
     )
+
+
+@pytest.mark.parametrize("busy_first", [False, True])
+def test_busy_listener_is_reported_in_either_order(mocker: MockerFixture, busy_first: bool) -> None:
+    free, busy = "tcp/127.0.0.1:7447", "tcp/127.0.0.2:7448"
+    endpoints = [busy, free] if busy_first else [free, busy]
+    mocker.patch.object(doctor, "HostConfig").return_value.listen_endpoints = endpoints
+    mocker.patch.object(machine, "local_host", return_value=None)
+    bind = mocker.patch.object(doctor.socket, "socket").return_value.__enter__.return_value.bind
+
+    def try_bind(address: tuple[str, int]) -> None:
+        if address == ("127.0.0.2", 7448):
+            raise OSError(errno.EADDRINUSE, "Address already in use")
+
+    bind.side_effect = try_bind
+    output = 'LISTEN 0 128 127.0.0.2:7448 0.0.0.0:* users:(("router",pid=42,fd=3))\n'
+    mocker.patch.object(
+        doctor.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=output)
+    )
+
+    error = doctor._port()
+
+    assert error and busy in error and free not in error
+    assert "router (pid 42)" in error
+    assert bind.call_count == 2
+
+
+def test_local_listener_and_owner_are_specific_to_the_address(mocker: MockerFixture) -> None:
+    local, busy = "tcp/127.0.0.1:7447", "tcp/127.0.0.2:7447"
+    mocker.patch.object(doctor, "HostConfig").return_value.listen_endpoints = [local, busy]
+    record = machine.HostRecord("host", "lab", 123, (local,), local)
+    mocker.patch.object(machine, "local_host", return_value=record)
+    bind = mocker.patch.object(doctor.socket, "socket").return_value.__enter__.return_value.bind
+    bind.side_effect = OSError(errno.EADDRINUSE, "Address already in use")
+    output = (
+        'LISTEN 0 128 127.0.0.1:7447 0.0.0.0:* users:(("unrelated",pid=123,fd=3))\n'
+        "LISTEN 0 128 127.0.0.2:7447 0.0.0.0:*\n"
+    )
+    mocker.patch.object(
+        doctor.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=output)
+    )
+
+    error = doctor._port()
+
+    bind.assert_called_once_with(("127.0.0.2", 7447))
+    assert error and busy in error and local not in error
+    assert "unknown" in error and "unrelated" not in error
+
+
+@pytest.mark.parametrize(
+    ("recorded", "configured"),
+    [
+        ("tcp/127.0.0.1:7447", "tcp/0.0.0.0:7447#iface=wlan0"),
+        ("tcp/0.0.0.0:7447", "tcp/127.0.0.1:7447"),
+    ],
+)
+def test_own_listener_before_restart(mocker: MockerFixture, recorded: str, configured: str) -> None:
+    mocker.patch.object(doctor, "HostConfig").return_value.listen_endpoints = [configured]
+    record = machine.HostRecord("host", "lab", 123, (recorded,), recorded)
+    mocker.patch.object(machine, "local_host", return_value=record)
+    mocker.patch.object(doctor, "port_free", return_value=False)
+    mocker.patch.object(doctor.subprocess, "run", side_effect=FileNotFoundError)
+
+    assert doctor._port() is None
+
+
+def test_bind_failure_does_not_hide_busy_listeners_when_ss_is_missing(
+    mocker: MockerFixture,
+) -> None:
+    unavailable = "tcp/192.0.2.1:7447"
+    busy = ["tcp/127.0.0.1:7448", "tcp/127.0.0.1:7449"]
+    mocker.patch.object(doctor, "HostConfig").return_value.listen_endpoints = [unavailable, *busy]
+    mocker.patch.object(machine, "local_host", return_value=None)
+    bind = mocker.patch.object(doctor.socket, "socket").return_value.__enter__.return_value.bind
+    bind.side_effect = [
+        OSError(errno.EADDRNOTAVAIL, "Cannot assign requested address"),
+        OSError(errno.EADDRINUSE, "Address already in use"),
+        OSError(errno.EADDRINUSE, "Address already in use"),
+    ]
+    lookup = mocker.patch.object(doctor.subprocess, "run", side_effect=FileNotFoundError)
+
+    error = doctor._port()
+
+    assert error and unavailable in error and "Cannot assign requested address" in error
+    assert all(endpoint in error for endpoint in busy)
+    assert error.count("in use") == error.count("unknown") == lookup.call_count == 2
 
 
 def test_a_loopback_only_host_is_flagged_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
