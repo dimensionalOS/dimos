@@ -12,7 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections.abc import Iterator
 from dataclasses import asdict
+import errno
 import json
 import os
 from pathlib import Path
@@ -719,27 +721,83 @@ def test_a_recorder_that_does_not_start_stops_the_run_before_the_build(
     assert "blueprint" not in stubbed_run
 
 
+@pytest.fixture
+def daemon_pipe() -> Iterator[tuple[int, int]]:
+    fds = os.pipe()
+    originals = {fd: os.fstat(fd) for fd in fds}
+    yield fds
+    # The daemon and launcher normally close their ends, so an fd may have been reused.
+    for fd, original in originals.items():
+        try:
+            if os.path.samestat(os.fstat(fd), original):
+                os.close(fd)
+        except OSError as exc:
+            if exc.errno != errno.EBADF:
+                raise
+
+
 def test_a_recorder_that_does_not_start_is_the_daemon_s_startup_error(
-    stubbed_run: dict[str, Any], monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
+    stubbed_run: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    mocker: MockerFixture,
+    daemon_pipe: tuple[int, int],
 ) -> None:
     mocker.patch("dimos.memory.tap.check_topics")
     failure = rust_cli_recorder.RecorderStartError("the recorder exited before it was ready")
     mocker.patch.object(rust_cli_recorder, "start_recorder", side_effect=failure)
     # This process plays the daemon, which reports to its launcher over a pipe and then exits.
-    launcher_fd, daemon_fd = os.pipe()
+    launcher_fd, daemon_fd = daemon_pipe
     monkeypatch.setattr(lifecycle, "fork_daemon", lambda log_dir: (0, daemon_fd))
     monkeypatch.setattr(os, "_exit", sys.exit)
 
     result = CliRunner().invoke(main, ["--record", "mcap", "run", "alpha", "--daemon"])
-    os.close(daemon_fd)
 
     assert result.exit_code == 1
+    with pytest.raises(OSError) as closed:
+        os.fstat(daemon_fd)
+    assert closed.value.errno == errno.EBADF
     assert core_daemon.read_daemon_status(launcher_fd) == {
         "ok": False,
         "error": "the recorder exited before it was ready",
     }
     assert "Traceback" not in result.output
     assert "blueprint" not in stubbed_run
+
+
+def test_daemon_flushes_traceback_before_reporting_startup_failure(
+    stubbed_run: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    mocker: MockerFixture,
+    daemon_pipe: tuple[int, int],
+) -> None:
+    mocker.patch.object(
+        module_coordinator.ModuleCoordinator, "build", side_effect=RuntimeError("boom")
+    )
+    launcher_fd, daemon_fd = daemon_pipe
+    monkeypatch.setattr(lifecycle, "fork_daemon", lambda log_dir: (0, daemon_fd))
+    flushed_at_report: list[str] = []
+    real_write = lifecycle.write_daemon_status
+
+    def write_and_snapshot(fd: int, status: dict[str, Any]) -> None:
+        buf = getattr(sys.stderr, "buffer", None)
+        flushed_at_report.append(buf.getvalue().decode() if buf is not None else "")
+        real_write(fd, status)
+
+    monkeypatch.setattr(lifecycle, "write_daemon_status", write_and_snapshot)
+
+    result = CliRunner().invoke(main, ["run", "alpha", "--daemon"])
+
+    assert result.exit_code == 1
+    with pytest.raises(OSError) as closed:
+        os.fstat(daemon_fd)
+    assert closed.value.errno == errno.EBADF
+    assert core_daemon.read_daemon_status(launcher_fd) == {
+        "ok": False,
+        "error": "RuntimeError: boom",
+    }
+    assert len(flushed_at_report) == 1
+    assert "Traceback" in flushed_at_report[0]
+    assert "RuntimeError: boom" in flushed_at_report[0]
 
 
 def test_status_lists_a_run_s_recorders_and_stop_passes_force_to_them(
