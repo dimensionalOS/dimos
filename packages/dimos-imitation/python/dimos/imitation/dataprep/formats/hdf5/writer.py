@@ -35,8 +35,11 @@ This is the ACT-original style adapted to one file with multiple episodes.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+import stat
 from typing import Any
+from uuid import uuid4
 
 import numpy as np
 from numpy.typing import NDArray
@@ -47,6 +50,33 @@ from dimos.imitation.dataprep.schema import (
     OutputConfig,
     Sample,
 )
+
+
+def output_path(path: Path) -> Path:
+    return path if path.suffix in (".h5", ".hdf5") else path.with_suffix(".hdf5")
+
+
+@contextmanager
+def staged_file(destination: Path) -> Iterator[Path]:
+    """Replace a file only after its sibling has been written and closed."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        mode = destination.lstat().st_mode
+    except FileNotFoundError:
+        mode = None
+    if mode is not None and not stat.S_ISREG(mode):
+        raise FileExistsError(f"{destination} is not a regular file")
+
+    staged = destination.with_name(f".{uuid4().hex}{destination.suffix}")
+    # Respect umask for new files and keep replacements private until complete.
+    staged.touch(mode=0o666 if mode is None else 0o600, exist_ok=False)
+    try:
+        yield staged
+        if mode is not None:
+            staged.chmod(mode & 0o777)
+        staged.replace(destination)
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 class _Hdf5Writer:
@@ -66,11 +96,6 @@ class _Hdf5Writer:
             raise RuntimeError("HDF5 writer requires h5py — install with `pip install h5py`") from e
 
         self.output = output
-        self.out = Path(output.path)
-        if self.out.suffix not in (".h5", ".hdf5"):
-            self.out = self.out.with_suffix(".hdf5")
-        self.out.parent.mkdir(parents=True, exist_ok=True)
-
         self.stats = stats_from_metadata(output.metadata)
         self.fps = float(output.metadata.get("fps", DEFAULT_FPS))
 
@@ -87,8 +112,12 @@ class _Hdf5Writer:
         self.buf_act: dict[str, list[NDArray[Any]]] = {}
         self.buf_info: dict[str, list[NDArray[Any]]] = {}
 
-        self._h5 = h5py.File(self.out, "w")
-        self._episodes_g = self._h5.create_group("episodes")
+        self._h5 = h5py.File(output.path, "w")
+        try:
+            self._episodes_g = self._h5.create_group("episodes")
+        except BaseException:
+            self._h5.close()
+            raise
 
     def append(self, sample: Sample) -> None:
         """Ingest one sample: roll over the episode if needed, then buffer the
@@ -180,8 +209,8 @@ class _Hdf5Writer:
             self._h5.close()
 
 
-def write(samples: Iterator[Sample], output: OutputConfig) -> Path:
-    """Drain `samples` into a single .hdf5 file. Returns the file path."""
+def write_staged(samples: Iterator[Sample], output: OutputConfig) -> Path:
+    """Write into an already staged path owned by the caller."""
     writer = _Hdf5Writer(output)
     try:
         for sample in samples:
@@ -191,4 +220,12 @@ def write(samples: Iterator[Sample], output: OutputConfig) -> Path:
     except BaseException:
         writer.close()  # release the file handle on a partial/failed write
         raise
-    return writer.out
+    return output.path
+
+
+def write(samples: Iterator[Sample], output: OutputConfig) -> Path:
+    """Drain `samples` into a single .hdf5 file. Returns the file path."""
+    path = output_path(output.path)
+    with staged_file(path) as staged:
+        write_staged(samples, output.model_copy(update={"path": staged}))
+    return path
