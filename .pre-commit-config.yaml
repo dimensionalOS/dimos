@@ -15,7 +15,7 @@ repos:
           #- --remove-header
           - --license-filepath
           - assets/license_file_header.txt
-          - --use-current-year
+          - --allow-past-years
       - id: insert-license
         name: insert-license (rust)
         files: \.rs$
@@ -26,7 +26,7 @@ repos:
           - assets/license_file_header.txt
           - --comment-style
           - "//"
-          - --use-current-year
+          - --allow-past-years
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.14.3
