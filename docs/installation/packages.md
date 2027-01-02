@@ -6,16 +6,12 @@ libraries to build on.
 | You want to | Install |
 |---|---|
 | Run a robot, a simulation or a replay | [The whole system](#the-whole-system): the AppImage, or a checkout with `uv sync` |
-| Write your own code on top of dimOS | [The packages](#the-packages): `pip install dimos-core`, plus the packages you import |
+| Write your own code on top of dimOS | In a checkout, sync [the packages](#the-packages) your code imports |
 | Change dimOS itself | A checkout with `uv sync` |
 
-!!! note
-
-    The `dimos-*` packages are not on PyPI yet. Their first release is on its way. Until then, use a checkout.
-
-`pip install dimos` installs dimOS 0.0.16.post1, the last release that was one package. It
-gets no more releases. Library mode of the [installer](/docs/installation/index.md) installs
-that release.
+`pip install dimos` and library mode of the [installer](/docs/installation/index.md) install
+dimOS 0.0.16.post1, the final single-package release. Choose its
+[extras](/docs/requirements.md#dependency-tiers) in a separate environment.
 
 ## The whole system
 
@@ -65,23 +61,28 @@ uv sync --package app --extra cuda --inexact
 
 ## The packages
 
-Install core and the packages that your code imports:
+The workspace packages below are awaiting their first PyPI release.
+The `dimos-unitree` 0.0.1 project on PyPI is a placeholder. For the single-package
+release, `unitree` is an extra of `dimos` (`dimos[unitree]`).
+
+To use `dimos.mapping`, run this from the root of a [checkout](#the-whole-system).
+It adds `dimos-mapping`, including its dependencies `dimos-core` and `dimos-contracts`.
+`--inexact` keeps other packages already in the environment.
 
 ```sh skip
-pip install dimos-core dimos-mapping
+uv sync --package dimos-mapping --inexact
 ```
 
-- All packages share the `dimos` import namespace. `dimos.mapping` comes from
-  `dimos-mapping`.
-- All packages have one version number, and each pins the others to it. pip never mixes two
-  versions.
-- A package requires the packages it cannot work without. `pip install dimos-unitree` gives
-  a Go2 that connects and a `unitree-go2` blueprint that runs.
+- All packages share the `dimos` import namespace and one version number. Each pins its
+  dependencies on other workspace packages to that version. The registry rejects mixed versions.
+- A robot package includes the dependencies of its default blueprints. For example,
+  `dimos-unitree` provides the Go2 driver and the `unitree-go2` blueprint.
 - `dimos run` and `dimos list` know the blueprints of the packages that are installed.
-- When a blueprint or a function needs a package that is missing, the error names it:
+- If a blueprint or function needs a missing package, the error shows how to add it.
+  Here's what you see in a checkout with only `dimos-unitree` and its dependencies.
 
 ```
-blueprint unitree-go2-agentic needs dimos-agents: pip install dimos-agents
+blueprint unitree-go2-agentic needs dimos-agents: uv sync --package dimos-agents --inexact
 ```
 
 | Package | What it holds | Extras |
@@ -90,7 +91,7 @@ blueprint unitree-go2-agentic needs dimos-agents: pip install dimos-agents
 | `dimos-contracts` | The Spec protocols and value types that the packages below share. They require it | |
 | `dimos-visualization` | The 3D viewer (Rerun). Without it a robot runs headless | |
 | `dimos-web` | The cockpit in the browser, the relay and the relay bridge | `webrtc` |
-| `dimos-agents` | LLM agents, the MCP server, general skills, speech | `whisper` |
+| `dimos-agents` | LLM agents, the MCP server, general skills, speech | `whisper`, `graph` |
 | `dimos-models` | Vision language models, embeddings, segmentation, object detectors. Brings PyTorch | `yolo` |
 | `dimos-perception` | Markers, tracking, localization in 3D, spatial memory | `apriltag`, `spatial-memory` |
 | `dimos-mapping` | Voxel maps, cost maps, SLAM, relocalization | `mesh`, `tune` |
@@ -113,16 +114,20 @@ What each package requires is in
 
 ### What a robot needs
 
-| To run | Install |
+In a checkout, `uv sync` installs all the packages below. For `unitree-g1` on the robot,
+also add the [Unitree DDS SDK](#the-whole-system).
+For dimOS 0.0.16.post1, use the [release extras](/docs/requirements.md#dependency-tiers).
+
+| To run | Workspace packages and extras (not yet released on PyPI) |
 |---|---|
-| `unitree-go2`, on a robot or as a replay | `pip install dimos-unitree` |
-| `unitree-go2` with `--simulation` | `pip install 'dimos-unitree[onnx]'` |
-| The same with the 3D viewer | `pip install dimos-unitree dimos-visualization` |
-| `unitree-go2-agentic` | `pip install dimos-unitree dimos-agents dimos-models 'dimos-perception[spatial-memory]'` |
-| `unitree-g1` on the robot | `pip install 'dimos-unitree[dds]'` |
-| `unitree-g1` with `--simulation` | `pip install 'dimos-unitree[onnx]' dimos-manipulation` |
-| An arm, such as `coordinator-xarm7` | `pip install dimos-arms` |
-| `drone-basic` | `pip install dimos-drone` |
+| `unitree-go2`, on a robot or as a replay | `dimos-unitree` |
+| `unitree-go2` with `--simulation` | `dimos-unitree[onnx]` |
+| The same with the 3D viewer | `dimos-unitree` (with `onnx` for simulation), `dimos-visualization` |
+| `unitree-go2-agentic` | `dimos-unitree`, `dimos-agents`, `dimos-models`, `dimos-perception[spatial-memory]` |
+| `unitree-g1` on the robot | `dimos-unitree[dds]` |
+| `unitree-g1` with `--simulation` | `dimos-unitree[onnx]`, `dimos-manipulation` |
+| An arm, such as `coordinator-xarm7` | `dimos-arms` |
+| `drone-basic` | `dimos-drone` |
 
 - `unitree-go2` needs Python 3.11 or newer on Linux. Its mapper imports gtsam, which has no
   wheel for Python 3.10 there.
@@ -170,7 +175,7 @@ planner. A package from PyPI holds the Python wrapper, not the program.
 |---|---|
 | AppImage | It is in the image, already built |
 | Checkout | Built from the checkout on first use |
-| Packages from PyPI | Built from a clone of the repository at the tag of the release, on first use |
+| Released wheels | Built from a clone of the repository at the tag of the release, on first use |
 
 The build needs git, the network and the build tools of the module, which is Nix for most.
 See [native modules](/packages/dimos-core/docs/usage/native_modules.md#native-sources-in-pip-installations).

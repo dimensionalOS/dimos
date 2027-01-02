@@ -15,7 +15,7 @@ Or the blueprint composes `cockpit(...)` itself, as the Go2 cockpit blueprints d
 
 The default cockpit is built from the streams the blueprint has: a video panel when a module publishes `color_image`, a map when one publishes `global_costmap` (with the pose marker when `odom` exists too), and teleop when a module consumes `tele_cmd_vel`.
 
-A checkout has what both ways need. From PyPI they need `dimos-web`.
+In a checkout, `uv sync` includes `dimos-web` for both options.
 
 ## Robot-side options
 

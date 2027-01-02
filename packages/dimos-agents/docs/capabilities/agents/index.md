@@ -135,7 +135,7 @@ On `main`, open both terminals in the same directory for the demo below. This ke
 
 The [v0.0.16 example](https://github.com/dimensionalOS/dimos/blob/e9e0cb717b820bebd68e180f5a85ebb9f0dc3fd4/dimos/core/demos/stress_test_blueprint.py#L20-L27) pairs `StressTestModule` with `McpServer`. It uses no robot hardware or LLM. Its [integration test](https://github.com/dimensionalOS/dimos/blob/e9e0cb717b820bebd68e180f5a85ebb9f0dc3fd4/dimos/core/test_mcp_integration.py#L149-L153) calls `ping` and checks that it returns `"pong"`.
 
-It needs `dimos-agents`. No API key is needed. `dimos list` hides demos, so run this one by name:
+On `main`, `uv sync` installs `dimos-agents`, which contains the demo. For the 0.0.16.post1 wheel, install `dimos[agents,web]==0.0.16.post1`. The `web` extra supplies FastAPI, Starlette and Uvicorn for the server. The `agents` extra supplies `langchain-core` to build tool schemas. No API key is needed. `dimos list` hides demos, so run this one by name:
 
 ```bash
 dimos run demo-mcp-stress-test
@@ -192,4 +192,4 @@ Stop the demo with Ctrl+C before switching blueprints. To expose Go2 skills on r
 
 `dimos --robot-ip <ip> run m20-graph-agent` starts the vendor M20 stack with a live retrieval index. Graph adapters decode the front camera, project `slam_body_points` to sparse depth, and keep a `retrieval_index.v1` bank. Chat reaches the agent through MCP or `dimos agent-send`.
 
-Object names need OneFormer (`torch` and `transformers`). A checkout `uv sync` already installs those through the workspace test group. An installed package needs `uv sync --package dimos-agents --extra graph --inexact`. Captions need `OPENAI_API_KEY`. The graph run uses the vendor M20 mode; sim and rust modes do not publish the camera and body-cloud streams the graph reads.
+Object names need OneFormer (`torch` and `transformers`). In a checkout, `uv sync` installs both libraries and the application that provides `m20-graph-agent`. The `graph` extra of `dimos-agents` supplies the libraries alone. Captions need `OPENAI_API_KEY`. The graph run uses the vendor M20 mode; sim and rust modes do not publish the camera and body-cloud streams the graph reads.

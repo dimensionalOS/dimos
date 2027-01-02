@@ -8,6 +8,10 @@ need to open any inbound ports on the
 robot's network. It works behind a home router, on Wi-Fi, wired LAN, or
 cellular.
 
+To control an OpenYAM arm with a Quest controller on the same LAN, start with
+[local WebXR in simulation](/packages/dimos-arms/docs/capabilities/manipulation/openyam_integration.md#control-a-simulated-openyam-from-the-quest-browser).
+The headset connects directly to the dimOS host without a hosted broker or API key.
+
 ## How it works
 
 There are three pieces: the **robot**, the **broker**, and the **operator's
