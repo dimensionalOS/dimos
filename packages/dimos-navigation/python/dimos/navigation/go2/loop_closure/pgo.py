@@ -790,20 +790,33 @@ class PGOState:
             )
         )
 
-    def _get_submap(self, idx: int, half_range: int) -> PointCloud2:
+    def _get_submap(
+        self,
+        idx: int,
+        half_range: int,
+        *,
+        older_than: float | None = None,
+    ) -> PointCloud2:
         lo = max(0, idx - half_range)
         hi = min(len(self._key_poses) - 1, idx + half_range)
-        if lo > hi:
+        indices = [
+            i
+            for i in range(lo, hi + 1)
+            if older_than is None
+            or abs(older_than - self._key_poses[i].timestamp) > self._cfg.loop_time_thresh
+        ]
+        if not indices:
             return PointCloud2()
-        cloud = self._key_poses[lo].body_cloud.transform(
+        first = indices[0]
+        cloud = self._key_poses[first].body_cloud.transform(
             _pose3_to_transform(
-                self._key_poses[lo].optimized,
-                ts=self._key_poses[lo].timestamp,
+                self._key_poses[first].optimized,
+                ts=self._key_poses[first].timestamp,
                 frame_id=FRAME_WORLD_CORRECTED,
                 child_frame_id=FRAME_BODY,
             )
         )
-        for i in range(lo + 1, hi + 1):
+        for i in indices[1:]:
             kp = self._key_poses[i]
             cloud = cloud + kp.body_cloud.transform(
                 _pose3_to_transform(
@@ -838,7 +851,13 @@ class PGOState:
             return None
         loop_idx = int(np.argmin(dist))
 
-        target = self._get_submap(loop_idx, self._cfg.loop_submap_half_range)
+        # The candidate center is old enough, but a wide window can still reach
+        # the current scan. Keep only historically independent target members.
+        target = self._get_submap(
+            loop_idx,
+            self._cfg.loop_submap_half_range,
+            older_than=cur_ts,
+        )
         source = self._get_submap(cur_idx, 0)
 
         icp_tf, fitness = _icp(

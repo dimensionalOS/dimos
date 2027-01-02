@@ -20,6 +20,7 @@ from scipy.spatial.transform import Rotation
 
 from dimos.memory.store.memory import MemoryStore
 from dimos.memory.stream import Stream
+from dimos.memory.type.observation import Observation
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -151,6 +152,48 @@ def _make_lidar_stream(n_frames: int = 12, points_per_frame: int = 500) -> Strea
             pose=(float(i), 0.0, 0.0, qx, qy, qz, qw),
         )
     return lidar
+
+
+def _room_points() -> np.ndarray:
+    u, v = np.meshgrid(np.arange(-3.0, 3.01, 0.15), np.arange(-3.0, 3.01, 0.15))
+    u, v = u.ravel(), v.ravel()
+    return np.concatenate(
+        [
+            np.column_stack([u, v, np.full_like(u, -3.0)]),
+            np.column_stack([np.full_like(u, 3.0), u, v]),
+            np.column_stack([u, np.full_like(u, 3.0), v]),
+        ]
+    ).astype(np.float32)
+
+
+def _feed_return_trajectory(state: PGOState, historical: np.ndarray, current: np.ndarray) -> None:
+    for i in range(10):
+        ts = 100.0 + 3.0 * i
+        x = float(i + 1) if i < 9 else 1.0
+        points = historical if i < 9 else current
+        obs_pose = (x, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0)
+        obs: Observation[PointCloud2] = Observation(
+            ts=ts,
+            _data=PointCloud2.from_numpy(points, frame_id="odom", timestamp=ts),
+            pose=obs_pose,
+        )
+        state.process(_obs_to_pose3(obs), obs.ts, obs.data)
+
+
+def test_loop_closure_requires_historical_overlap() -> None:
+    """A loop target must not reuse the current scan as geometric evidence."""
+    pytest.importorskip("open3d")
+    room = _room_points()
+    state = PGOState(PGOConfig())
+    _feed_return_trajectory(state, room + 100.0, room)
+    assert state.loop_closures() == []
+
+    overlapping = PGOState(PGOConfig())
+    _feed_return_trajectory(overlapping, room, room)
+    loops = overlapping.loop_closures()
+    assert len(loops) == 1
+    assert loops[0].source.ts == pytest.approx(127.0)
+    assert loops[0].target.ts == pytest.approx(100.0)
 
 
 def test_state_reports_keyframes_anchored_at_the_latest() -> None:
