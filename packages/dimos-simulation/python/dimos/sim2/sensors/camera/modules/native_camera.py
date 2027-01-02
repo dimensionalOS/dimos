@@ -61,6 +61,8 @@ class NativeCameraConfig(NativeModuleConfig):
     base_fields: frozenset[str] = frozenset({"frame_id"})
     usd: str = ""
     bodies: list[str] = []
+    # Each of bodies' prim path in usd, in the same order (a namespaced body's differs from its name).
+    body_prims: list[str] = []
     hidden: list[int] = []
     frame_id: str = ""
     width: int = 0
@@ -196,7 +198,7 @@ def staged_camera_config(
     bake_texels_per_meter: float | None = None,
 ) -> dict[str, Any]:
     """The NativeCameraConfig fields for one camera in ``scene``: its staged usdcam scene, the bodies whose poses it reads and its mount."""
-    usd, bodies, mounts = stage_usdcam_scene(
+    usd, bodies, prims, mounts = stage_usdcam_scene(
         scene,
         (camera,),
         environment=environment,
@@ -211,6 +213,7 @@ def staged_camera_config(
     return {
         "usd": str(usd),
         "bodies": list(bodies),
+        "body_prims": list(prims),
         "hidden": sorted({mount.body}) if hide_camera_bodies and mount.body is not None else [],
         "frame_id": camera.frame_id,
         "width": camera.width,

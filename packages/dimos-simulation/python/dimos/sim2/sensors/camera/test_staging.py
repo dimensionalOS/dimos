@@ -67,9 +67,10 @@ def _referencing(original: Path, body: str = "") -> UsdModel:
 
 
 def test_a_camera_rides_the_nearest_moving_body_above_it():
-    usd, bodies, mounts = stage_usdcam_scene(UsdModel.from_layer(_STAGE), (POST,))
+    usd, bodies, prims, mounts = stage_usdcam_scene(UsdModel.from_layer(_STAGE), (POST,))
     assert usd.exists()
     assert bodies == ("world/box", "world/post")
+    assert prims == ("world/box", "world/post")
     assert mounts[0].body == 1
     # Its offset in the post is the authored camera transform (Gf's row vectors, transposed).
     np.testing.assert_allclose(mounts[0].offset[:3, 3], (-3, 0, 0.25))
@@ -81,7 +82,7 @@ def test_the_environment_replaces_what_the_scene_root_references(world, tmp_path
     original.write_text(world.usd)
     textured = tmp_path / "textured.usda"
     textured.write_text(world.usd)
-    usd, _, _ = stage_usdcam_scene(_referencing(original), (COLOR,), environment=str(textured))
+    usd, _, _, _ = stage_usdcam_scene(_referencing(original), (COLOR,), environment=str(textured))
     stage = pxr.Usd.Stage.Open(str(usd))
     assets = {
         str(reference.assetPath)
@@ -90,14 +91,14 @@ def test_the_environment_replaces_what_the_scene_root_references(world, tmp_path
     }
     assert assets == {str(textured)}
     # The same scene is the same file, so usdcam's cache of it stays valid.
-    again, _, _ = stage_usdcam_scene(_referencing(original), (COLOR,), environment=str(textured))
+    again, _, _, _ = stage_usdcam_scene(_referencing(original), (COLOR,), environment=str(textured))
     assert again == usd
 
 
 def test_bake_turns_on_the_scene_render_settings_bake(world, tmp_path):
     pxr = load_pxr()
     # A scene with no RenderSettings of its own gets one carrying the bake.
-    bare, _, _ = stage_usdcam_scene(world, (COLOR,), bake=True)
+    bare, _, _, _ = stage_usdcam_scene(world, (COLOR,), bake=True)
     bare_stage = pxr.Usd.Stage.Open(str(bare))
     added = bare_stage.GetPrimAtPath("/DimosRenderSettings")
     assert added.GetTypeName() == "RenderSettings"
@@ -108,7 +109,7 @@ def test_bake_turns_on_the_scene_render_settings_bake(world, tmp_path):
         original,
         '    def RenderSettings "look" {\n        custom float dimos:look:ao = 0.5\n    }\n',
     )
-    usd, _, _ = stage_usdcam_scene(looked, (COLOR,), bake=True, bake_lamps_per_texel=2)
+    usd, _, _, _ = stage_usdcam_scene(looked, (COLOR,), bake=True, bake_lamps_per_texel=2)
     stage = pxr.Usd.Stage.Open(str(usd))
     look = stage.GetPrimAtPath("/world/look")
     assert look.GetAttribute("dimos:look:bake").Get() is True
@@ -126,7 +127,7 @@ def test_bake_is_set_on_the_environment_s_render_settings(world, tmp_path):
         f'def Xform "world" (prepend references = @{original}@</world>) {{\n'
         '    def RenderSettings "look" {}\n}\n'
     )
-    usd, _, _ = stage_usdcam_scene(
+    usd, _, _, _ = stage_usdcam_scene(
         _referencing(original), (COLOR,), environment=str(textured), bake=True
     )
     stage = pxr.Usd.Stage.Open(str(usd))
@@ -155,7 +156,7 @@ def test_a_scene_whose_assets_sit_beside_it_on_a_relative_path_still_finds_them(
         source_path="maps/scene.usda",
     )
     # Its camera is in the referenced file, so it is found only if the reference still resolves.
-    usd, _, _ = stage_usdcam_scene(scene, (COLOR,))
+    usd, _, _, _ = stage_usdcam_scene(scene, (COLOR,))
     assert usd.exists()
 
 
@@ -171,7 +172,7 @@ def test_a_camera_s_declared_look_is_set_on_the_render_settings():
             camera.CreateAttribute(
                 f"{LOOK_NAMESPACE}{name}", pxr.Sdf.ValueTypeNames.Float, custom=True
             ).Set(value)
-        usd, _, _ = stage_usdcam_scene(
+        usd, _, _, _ = stage_usdcam_scene(
             UsdModel.from_layer(str(stage.GetRootLayer().ExportToString())), (POST,)
         )
         staged = pxr.Usd.Stage.Open(str(usd))
@@ -192,7 +193,7 @@ def test_an_environment_folder_draws_its_scene_file(world, tmp_path):
     original.write_text(world.usd)
     (tmp_path / "textured").mkdir()
     (tmp_path / "textured" / "scene.usda").write_text(world.usd)
-    usd, _, _ = stage_usdcam_scene(
+    usd, _, _, _ = stage_usdcam_scene(
         _referencing(original), (COLOR,), environment=str(tmp_path / "textured")
     )
     stage = pxr.Usd.Stage.Open(str(usd))
@@ -213,11 +214,34 @@ def test_an_environment_needs_a_file_and_a_root_reference_to_replace(world, tmp_
         stage_usdcam_scene(world, (COLOR,), environment=str(original))
 
 
+def test_a_namespaced_body_keeps_its_prim_path_for_usdcam():
+    # Traffic sits under its spawn point in the USD, but WorldState names it by its namespace.
+    traffic = """    def Xform "spawn" {
+        def Xform "agents" (prepend apiSchemas = ["DimosFramesAPI"]) {
+            string dimos:namespace = "traffic"
+            def Xform "person" (prepend apiSchemas = ["PhysicsRigidBodyAPI"]) {
+                def Cube "shape" {
+                    double size = 0.5
+                }
+            }
+        }
+    }
+"""
+    scene = UsdModel.from_layer(
+        _STAGE.replace('    def Xform "post"', traffic + '    def Xform "post"', 1)
+    )
+    _, bodies, prims, _ = stage_usdcam_scene(scene, (POST,))
+    assert (
+        dict(zip(bodies, prims, strict=True))["traffic/agents/person"]
+        == "world/spawn/agents/person"
+    )
+
+
 def test_a_camera_on_no_moving_body_rides_the_world():
     scene = UsdModel.from_layer(
         _STAGE.replace('"post" (prepend apiSchemas = ["PhysicsRigidBodyAPI"])', '"post"')
     )
-    _, bodies, mounts = stage_usdcam_scene(scene, (POST,))
+    _, bodies, _, mounts = stage_usdcam_scene(scene, (POST,))
     assert bodies == ("world/box",) and mounts[0].body is None
     np.testing.assert_allclose(mounts[0].offset[:3, 3], (-3, 0, 0.25))
 

@@ -26,7 +26,8 @@ use crate::pose::{body_pose, eye_and_optical_axes, Mat4, Mount};
 /// Everything usdcam needs to load one camera's scene: its USD, every moving body and this camera's own housing to hide.
 pub struct CameraSetup {
     pub usd: String,
-    pub bodies: Vec<String>,
+    /// Each moving body's prim path in `usd` (without the leading '/'), in the order their poses come.
+    pub body_prims: Vec<String>,
     pub hidden: Vec<usize>,
     /// usdcam's cache cap, GB; 0 keeps usdcam's own default.
     pub cache_max_gb: f64,
@@ -35,12 +36,12 @@ pub struct CameraSetup {
 /// Loads `setup`'s scene and opens a [`Renderer`] for one camera at `lens`'s intrinsics, handing back frames as `format`.
 pub fn load(setup: &CameraSetup, lens: &Lens, format: Format) -> Result<Renderer, String> {
     let hidden: BTreeSet<usize> = setup.hidden.iter().copied().collect();
-    let moving: BTreeSet<usize> = (0..setup.bodies.len()).collect();
-    // usdcam's own prim paths are absolute (a leading '/'); `setup.bodies` is named as MuJoCo and WorldState name them (without it).
+    let moving: BTreeSet<usize> = (0..setup.body_prims.len()).collect();
+    // usdcam's own prim paths are absolute (a leading '/'); `setup.body_prims` are without it.
     let body_of = |path: &str| {
         let path = path.strip_prefix('/').unwrap_or(path);
         setup
-            .bodies
+            .body_prims
             .iter()
             .position(|known| known == path)
             .map(|index| (index, true))
@@ -53,7 +54,7 @@ pub fn load(setup: &CameraSetup, lens: &Lens, format: Format) -> Result<Renderer
     let scene = usdcam::cache::load(
         &setup.usd,
         &body_of,
-        &setup.bodies.join("\n"),
+        &setup.body_prims.join("\n"),
         look.textures,
         look.sun_strength,
         &style,
