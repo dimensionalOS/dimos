@@ -39,6 +39,7 @@ all_blueprints: dict[str, str] = {
 
 all_modules: dict[str, str] = {
     "aic-loop": "dimos.robot.deeprobotics.m20.sim2.scenes.modules.aic_loop.AicLoop",
+    "aic-loop-pim-upgraded": "dimos.robot.deeprobotics.m20.sim2.scenes.modules.aic_loop.AicLoopPimUpgraded",
     "aic-loop-v3966": "dimos.robot.deeprobotics.m20.sim2.scenes.modules.aic_loop.AicLoopV3966",
     "alfred-mount-tf": "dimos.robot.diy.alfred.mount_tf.AlfredMountTf",
     "echo": "dimos.robot.deeprobotics.m20.hosts_smoke.Echo",
