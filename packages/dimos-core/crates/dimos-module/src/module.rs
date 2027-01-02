@@ -1,4 +1,4 @@
-// Copyright 2026 Dimensional Inc.
+// Copyright 2026-2027 Dimensional Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -129,16 +129,27 @@ impl<T> Input<T> {
     }
 }
 
+// A publish_once_heard message: its topic and encoded bytes.
+type OnceHeard = (String, Vec<u8>);
+
 #[derive(Clone)]
 pub struct Output<T> {
     pub topic: String,
     encode: fn(&T) -> Vec<u8>,
     sender: mpsc::Sender<Vec<u8>>,
+    once_heard: mpsc::UnboundedSender<OnceHeard>,
 }
 
 impl<T> Output<T> {
     pub async fn publish(&self, msg: &T) -> io::Result<()> {
         publish_encoded(&self.sender, (self.encode)(msg)).await
+    }
+
+    /// Send `msg` once a subscriber can hear it, as a one-off announcement that must not be lost to a route still forming; returns before it is sent.
+    pub fn publish_once_heard(&self, msg: &T) -> io::Result<()> {
+        self.once_heard
+            .send((self.topic.clone(), (self.encode)(msg)))
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "background task gone"))
     }
 }
 
@@ -379,6 +390,11 @@ pub struct Builder {
     routes: HashMap<String, Vec<Box<dyn Route>>>,
     // One publish queue per output channel, drained by its own worker.
     outputs: Vec<(String, mpsc::Receiver<Vec<u8>>)>,
+    // Every output's publish_once_heard messages, sent one after another by one worker.
+    once_heard: (
+        mpsc::UnboundedSender<OnceHeard>,
+        mpsc::UnboundedReceiver<OnceHeard>,
+    ),
     tf: Option<crate::tf::Tf>,
     rpc_inbox: Option<mpsc::UnboundedSender<crate::rpc::RpcCall>>,
     // Only a tf or hardware module gets one.
@@ -392,6 +408,7 @@ impl Builder {
             requested: BTreeSet::new(),
             routes: HashMap::new(),
             outputs: Vec::new(),
+            once_heard: mpsc::unbounded_channel(),
             tf: None,
             rpc_inbox: None,
             tf_decl: None,
@@ -474,6 +491,7 @@ impl Builder {
             topic,
             encode,
             sender,
+            once_heard: self.once_heard.0.clone(),
         }
     }
 
@@ -604,6 +622,21 @@ pub(crate) fn spawn_publish_tasks<T: Transport>(
     tasks
 }
 
+/// Send each publish_once_heard message once a subscriber can hear it, in the order they came.
+pub(crate) fn spawn_once_heard_task<T: Transport>(
+    tasks: &mut tokio::task::JoinSet<()>,
+    transport: Arc<T>,
+    mut rx: mpsc::UnboundedReceiver<OnceHeard>,
+) {
+    tasks.spawn(async move {
+        while let Some((topic, data)) = rx.recv().await {
+            if let Err(e) = transport.publish_once_heard(&topic, data).await {
+                error!(topic = %topic, error = %e, "publish error");
+            }
+        }
+    });
+}
+
 fn propagate_task_failure(name: &str, res: Result<(), tokio::task::JoinError>) {
     match res {
         Ok(()) => error!(task = name, "task exited unexpectedly"),
@@ -677,6 +710,7 @@ where
     };
     // Kept alive until teardown so the subscriptions stay live.
     let mut pub_tasks = spawn_publish_tasks(Arc::clone(&transport), builder.outputs);
+    spawn_once_heard_task(&mut pub_tasks, Arc::clone(&transport), builder.once_heard.1);
 
     // The traits' work (a hardware module's static tf and files) runs from here until teardown.
     let mut traits_running = Vec::new();
@@ -1366,6 +1400,35 @@ mod tests {
             "expected dispatch to fire during the slow publish, not after it. \
              The receive path should be independent of publish latency."
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn publish_once_heard_reaches_the_transport_through_its_own_worker() {
+        let transport = ControllableMockTransport::new();
+        let publish_log = transport.publish_log.clone();
+        let mut builder = Builder::new(topics(&[("ready", "/ready")]));
+        let output = builder.output("ready", |b: &Vec<u8>| b.clone());
+        let transport = Arc::new(transport);
+        let mut tasks = spawn_publish_tasks(Arc::clone(&transport), builder.outputs);
+        spawn_once_heard_task(&mut tasks, Arc::clone(&transport), builder.once_heard.1);
+
+        output.publish_once_heard(&vec![1u8]).expect("queued");
+
+        wait_for("the once-heard publish", || {
+            publish_log.lock().unwrap().len() == 1
+        })
+        .await;
+    }
+
+    #[test]
+    fn publish_once_heard_errors_when_its_worker_is_gone() {
+        let mut builder = Builder::new(topics(&[("ready", "/ready")]));
+        let output = builder.output("ready", |b: &Vec<u8>| b.clone());
+        drop(builder);
+        let err = output
+            .publish_once_heard(&vec![1u8])
+            .expect_err("no worker to send it");
+        assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

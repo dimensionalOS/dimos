@@ -13,9 +13,12 @@
 # limitations under the License.
 
 from datetime import datetime
+import subprocess
+import sys
 import time
 
 from dimos.msgs.std_msgs.Header import Header
+from dimos.types.timestamped import Timestamped
 
 
 def test_header_initialization_methods() -> None:
@@ -96,3 +99,35 @@ def test_header_string_representation() -> None:
     assert "seq=10" in repr_str
     assert "Time(sec=100, nsec=500000000)" in repr_str
     assert "frame_id='map'" in repr_str
+
+
+def test_concurrent_first_headers_in_a_fresh_interpreter() -> None:
+    """TF publishers in the same worker can start at the same time."""
+    # The pytest process has already constructed headers during test collection.
+    script = """
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+import sys
+
+from dimos.msgs.std_msgs.Header import Header
+
+ready = Barrier(8)
+sys.setswitchinterval(1e-6)
+
+def publish(index):
+    ready.wait()
+    header = Header(17.25 + index, f"sensor/{index}")
+    return header.timestamp, header.frame_id, header.seq
+
+with ThreadPoolExecutor(max_workers=8) as pool:
+    actual = list(pool.map(publish, range(8)))
+    assert actual == [(17.25 + i, f"sensor/{i}", 1) for i in range(8)]
+"""
+    subprocess.run([sys.executable, "-c", script], check=True)
+
+
+def test_transform_headers_and_sensor_stamps_round_identically() -> None:
+    for stamp in (1.126, 1_750_000_000_123_456_789 / 1e9, 1.9999999999):
+        header = Header(stamp, "imu")
+        assert [header.stamp.sec, header.stamp.nsec] == Timestamped(stamp).ros_timestamp()
+    assert Timestamped(1.9999999999).ros_timestamp() == [2, 0]

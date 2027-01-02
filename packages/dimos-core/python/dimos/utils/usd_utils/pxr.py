@@ -18,8 +18,10 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import importlib.util
 import itertools
 from pathlib import Path
+import platform
 from threading import Lock
 from types import ModuleType
 from typing import Any, TypeAlias
@@ -44,6 +46,9 @@ def load_pxr() -> Pxr:
         return _PXR
     with _PXR_LOCK:
         if _PXR is None:
+            # On Linux, MuJoCo USD's RTLD_GLOBAL libraries crash Drake's URDF parser unless Drake loads first.
+            if platform.system() == "Linux" and importlib.util.find_spec("pydrake") is not None:
+                importlib.import_module("pydrake.multibody.parsing")
             # Let mujoco register its USD schemas first.
             try:
                 import mujoco._usd  # noqa: F401

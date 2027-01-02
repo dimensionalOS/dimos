@@ -1,4 +1,4 @@
-# Copyright 2025-2026 Dimensional Inc.
+# Copyright 2025-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 import asyncio
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Iterable
 from dataclasses import dataclass
 from functools import partial
 import inspect
@@ -328,6 +328,23 @@ class ModuleBase(Configurable, CompositeResource):
 
         def on_event(event: ModuleEvent) -> None:
             if event.event == "module_started" and event.name in waiting:
+                waiting.remove(event.name)
+                if not waiting:
+                    callback()
+
+        self.watch_modules(on_event)
+
+    def when_modules_ready(
+        self, callback: Callable[[], None], names: Iterable[str] | None = None
+    ) -> None:
+        """Call ``callback`` once every module in ``names`` (default: the whole deployment) is ready or crashed, at once with none to wait on."""
+        waiting = set(self.config.deployed_modules if names is None else names)
+        if not waiting:
+            callback()
+            return
+
+        def on_event(event: ModuleEvent) -> None:
+            if event.event in ("module_ready", "module_crashed") and event.name in waiting:
                 waiting.remove(event.name)
                 if not waiting:
                     callback()
