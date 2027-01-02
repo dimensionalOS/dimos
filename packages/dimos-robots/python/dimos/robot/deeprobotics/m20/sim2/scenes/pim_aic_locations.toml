@@ -3,7 +3,7 @@
 
 # robot_open, on the sidewalk, z its floor.
 [spawn]
-path = "/world/spawns/robot_open"
+path = "/pim_aic/spawns/robot_open"
 position = [54.37, -24.41, -3.508]
 yaw_deg = -108.8
 # The box (m, in the spawn's own frame) a robot spawned here must fit in: room for the M20.

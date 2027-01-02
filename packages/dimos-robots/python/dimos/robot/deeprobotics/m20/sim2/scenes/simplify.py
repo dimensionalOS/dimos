@@ -72,6 +72,8 @@ class Simplification:
     walk_spacing_m: float = 0.0
     # The colliders' simple shapes (see colliders.py); None keeps the scene's colliders as they are.
     colliders: ColliderPolicy | None = None
+    # The built scene's top prim, when the source's would collide with a frame the nav stack owns (Pim's AIC names its top "world"): the source's top is referenced under this name, so every frame moves under it; empty keeps the source's.
+    root_name: str = ""
     # False drops every visual mesh, material and light, keeping only SimColliders: MuJoCo and a lidar's raycaster need nothing else, and skipping materials and merging makes the file physics loads a fraction of the size.
     visuals: bool = True
     # How deep a scene's objects are (path elements: /scene/group/object is 3). A guide "collider" (an editor's proxy) collides only when its object has no collider of its own; set it to a scene's object level, or 0 to always collide guides.
@@ -628,6 +630,12 @@ def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, in
     flat.RemovePrim(how.spawns_root)
     counts["pruned_groups"] = _prune_empty_groups(flat, root.GetPath())
     out.mkdir(parents=True, exist_ok=True)
+    top_name = how.root_name or root.GetName()
+    if top_name in NAV_FRAMES:
+        raise ValueError(
+            f"the built scene's top prim would be {top_name!r}, a frame the nav stack owns: "
+            "set the Simplification's root_name so the scene's frames move under another name"
+        )
     counts["hull_meshes_moved"] = _move_collider_meshes(flat, out)
     flat.GetRootLayer().Export(str(out / GEOMETRY))
     _write_skeleton(out, root.GetPath(), how)
@@ -638,6 +646,8 @@ def simplify_scene(source: Path, out: Path, how: Simplification) -> dict[str, in
 # The heavy layer and the light one naming it (with the spawn points, which are read from it without composing).
 GEOMETRY = "geometry.usdc"
 SCENE = "scene.usda"
+# Frames the nav stack names itself (its world, odometry and map frames): a scene's top prim (its root frame) may not take one.
+NAV_FRAMES = frozenset({"world", "odom", "map"})
 # The collider meshes' geometry, which the geometry layer references.
 HULLS = "hulls.usdc"
 
@@ -677,7 +687,8 @@ def _write_skeleton(out: Path, root: Any, how: Simplification) -> None:
     stage = Usd.Stage.CreateNew(str(out / SCENE))
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
     UsdGeom.SetStageMetersPerUnit(stage, 1.0)
-    top = UsdGeom.Xform.Define(stage, root).GetPrim()
+    top_path = Sdf.Path(f"/{how.root_name}") if how.root_name else root
+    top = UsdGeom.Xform.Define(stage, top_path).GetPrim()
     top.GetReferences().AddReference(f"./{GEOMETRY}", root)
     stage.SetDefaultPrim(top)
     UsdPhysics.Scene.Define(stage, "/PhysicsScene")

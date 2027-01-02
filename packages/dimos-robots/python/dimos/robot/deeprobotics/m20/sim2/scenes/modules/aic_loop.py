@@ -96,6 +96,8 @@ class AicScene:
     colliders: ColliderPolicy
     # Prims (and everything under them) left out of the build.
     drop: tuple[str, ...] = ()
+    # The built scene's top prim name, when the source's collides with a nav frame (see Simplification.root_name).
+    root_name: str = ""
 
     @property
     def visual_dir(self) -> str:
@@ -128,6 +130,8 @@ PIM_AIC = AicScene(
     looks="05250c8b6750ed64ad2799e1b8f04d80/pim_aic_lit2",
     locations_file=AIC_LOCATIONS_FILE,
     colliders=_ground_policy((("/world/Pavement/*", "support"),)),
+    # Its own top prim is "world", the nav stack's world frame.
+    root_name="pim_aic",
 )
 
 # Our rebuild of the block, the recording's sim scene checkpoint at version 3966 (2026-12-30: Jeff's bench and planter edits, looks published alongside it), in the recording's own frame. Its street, lots and dock become the ground heightfield; every tree two boxes (trunk, canopy); every other thing or building one box each; the far skyline is left out.
@@ -165,6 +169,7 @@ def simplification(scene: AicScene, walk: NDArray[np.float64], spawn: Spawn) -> 
         spawns_root=spawn.path.rpartition("/")[0],
         drop=scene.drop,
         colliders=scene.colliders,
+        root_name=scene.root_name,
     )
 
 
