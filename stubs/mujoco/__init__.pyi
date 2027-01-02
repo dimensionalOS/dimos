@@ -24,6 +24,8 @@ class MjModel:
     def from_xml_path(cls, path: str) -> MjModel: ...
     @classmethod
     def from_xml_string(cls, xml: str, assets: dict[str, bytes] | None = ...) -> MjModel: ...
+    @classmethod
+    def from_binary_path(cls, path: str) -> MjModel: ...
 
 class MjData:
     qpos: NDArray[np.float64]
@@ -53,6 +55,7 @@ class MjvOption:
     def __init__(self) -> None: ...
 
 class MjvCamera:
+    type: int
     lookat: NDArray[np.float64]
     distance: float
     azimuth: float
@@ -83,7 +86,28 @@ class Renderer:
 
 # --- top-level functions ----------------------------------------------
 
+def mj_resetData(model: MjModel, data: MjData) -> None: ...
+def mj_copyData(dest: MjData, model: MjModel, src: MjData) -> None: ...
+def mj_contactForce(m: MjModel, d: MjData, id: int, result: NDArray[np.float64]) -> None: ...
+def mj_objectVelocity(
+    model: MjModel,
+    data: MjData,
+    objtype: int,
+    objid: int,
+    result: NDArray[np.float64],
+    flg_local: int,
+) -> None: ...
+def mj_objectAcceleration(
+    model: MjModel,
+    data: MjData,
+    objtype: int,
+    objid: int,
+    result: NDArray[np.float64],
+    flg_local: int,
+) -> None: ...
+def mj_rnePostConstraint(m: MjModel, d: MjData) -> None: ...
 def mj_forward(model: MjModel, data: MjData) -> None: ...
+def mj_kinematics(model: MjModel, data: MjData) -> None: ...
 def mjv_initGeom(
     geom: Any,
     type: int,
@@ -122,6 +146,7 @@ def get_mju_user_warning() -> Callable[[str], None] | None: ...
 class mjtObj:
     mjOBJ_ACTUATOR: int
     mjOBJ_BODY: int
+    mjOBJ_XBODY: int
     mjOBJ_CAMERA: int
     mjOBJ_GEOM: int
     mjOBJ_JOINT: int
@@ -141,9 +166,13 @@ class mjtGeom:
     mjGEOM_PLANE: int
     mjGEOM_SPHERE: int
     mjGEOM_CAPSULE: int
+    mjGEOM_ELLIPSOID: int
     mjGEOM_CYLINDER: int
     mjGEOM_BOX: int
     mjGEOM_MESH: int
+    mjGEOM_HFIELD: int
+    name: str
+    def __init__(self, value: int) -> None: ...
 
 class mjtTexture:
     mjTEXTURE_2D: int
@@ -157,8 +186,10 @@ class mjtTextureRole:
 class mjtLightType:
     mjLIGHT_DIRECTIONAL: int
     mjLIGHT_SPOT: int
+    mjLIGHT_POINT: int
 
 class mjtJoint:
+    mjJNT_FREE: int
     mjJNT_HINGE: int
     mjJNT_SLIDE: int
 
@@ -168,3 +199,14 @@ class mjtTrn:
 
 class mjtWrap:
     mjWRAP_JOINT: int
+    mjWRAP_PULLEY: int
+    mjWRAP_SITE: int
+    mjWRAP_SPHERE: int
+    mjWRAP_CYLINDER: int
+
+class mjtBias:
+    mjBIAS_NONE: int
+    mjBIAS_AFFINE: int
+
+mjNGAIN: int
+mjNBIAS: int

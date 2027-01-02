@@ -12,15 +12,20 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The scene loader: a scene USD and its spawn points (DimosSpawnAPI prims)."""
+"""The scene loader: a scene USD, its spawn points (DimosSpawnAPI prims), and the cached layer files the engine reads."""
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+import hashlib
 import importlib.util
 from pathlib import Path
+import tempfile
 from typing import Any
 
+from dimos.constants import CACHE_DIR
 from dimos.hardware.hardware_module import Mount, Mounts
 from dimos.robot.assets.model import UsdModel
+from dimos.sim2.constants import LAYER_FILE_HASH_DIGITS
+from dimos.utils.usd_utils.assets import resolve_usd_assets
 from dimos.utils.usd_utils.frames import SPAWN_API, applies_api
 from dimos.utils.usd_utils.lfs import pull_lfs_files, pull_usd_assets
 from dimos.utils.usd_utils.pxr import (
@@ -30,6 +35,43 @@ from dimos.utils.usd_utils.pxr import (
     layer_from,
     load_pxr,
 )
+
+# Under this user's cache, not the shared temp dir: these files are loaded as scene content.
+_CACHE = CACHE_DIR / "sim2-usd"
+
+
+def usd_layer(model: UsdModel, transform: Callable[[str], str] | None = None) -> Path:
+    """Write the model out as a layer file, optionally rewritten for whoever is about to read it."""
+    root = model.asset_root
+    layer = resolve_usd_assets(model.usd, str(root) if root is not None else "")
+    # Before the transform opens a stage of it, and as MuJoCo reads a Git LFS pointer as an empty mesh.
+    pull_usd_assets([layer])
+    if transform is not None:
+        layer = transform(layer)
+    return layer_file(layer, called=_name_of(model))
+
+
+def layer_file(layer: str, called: str = "layer") -> Path:
+    digest = hashlib.sha256(layer.encode()).hexdigest()[:LAYER_FILE_HASH_DIGITS]
+    out = _CACHE / f"{called}-{digest}.usda"
+    if not out.exists():
+        _write_whole(out, layer.encode())
+    return out
+
+
+def _write_whole(out: Path, data: bytes) -> None:
+    """Write ``out`` so a reader sees all of it or none; each writer, thread or process, has its own partial."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out.parent) as staging:
+        partial = Path(staging) / out.name
+        partial.write_bytes(data)
+        partial.replace(out)
+
+
+def _name_of(model: UsdModel) -> str:
+    source = model.source_path
+    return source.stem if source is not None else "layer"
+
 
 # Spawn points: a scene's ``DimosSpawnAPI`` prims (schema/generatedSchema.usda), each a pose plus the guide-purpose volume it accepts.
 
@@ -84,6 +126,20 @@ def spawn_frames_in_file(path: Path) -> list[str]:
     if layer is None:
         raise ValueError(f"{path} is not a USD layer")
     return sorted(str(spec.path)[1:] for spec in _prim_specs(layer) if _spec_is_spawn(spec))
+
+
+def spawn_volume_paths(layer: Path) -> set[str]:
+    """The prim paths of every spawn point's guide volume on the layer's composed stage, so referenced spawn points and inherited guide purpose count too; a renderer or physics engine leaves these out."""
+    pxr = load_pxr()
+    stage = pxr.Usd.Stage.Open(str(layer))
+    return {
+        str(child.GetPath())
+        for prim in stage.Traverse()
+        if is_spawn_point(prim)
+        for child in prim.GetChildren()
+        if child.IsA(pxr.UsdGeom.Gprim)
+        and pxr.UsdGeom.Imageable(child).ComputePurpose() == pxr.UsdGeom.Tokens.guide
+    }
 
 
 def _prim_specs(layer: Layer) -> Iterable[Any]:

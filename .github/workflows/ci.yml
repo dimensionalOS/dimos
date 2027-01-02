@@ -595,6 +595,7 @@ jobs:
       DIMOS_DATA_MAX_DOWNLOAD_BYTES: "1048576"
     permissions:
       contents: read  # For checkout
+      id-token: write  # For codecov-action's OIDC upload of the Sim2 run
 
     steps:
       - name: Checkout
@@ -631,6 +632,24 @@ jobs:
         # From the repository root, for the root pyproject.toml and conftest.py. --no-sync:
         # a sync would install the whole workspace.
         run: uv run --no-sync pytest "packages/$PACKAGE/python" --numprocesses=logical --no-cov
+      - name: Run Sim2 with the native MuJoCo USD reader
+        if: matrix.package == 'dimos-simulation'
+        # mujoco-usd has no wheel for the workspace's Python 3.14.
+        shell: bash
+        run: |
+          uv sync --frozen --package "$PACKAGE" --extra sim2 --python 3.12
+          uv export --frozen --only-group test-tools --no-emit-workspace --no-hashes | uv pip install -r -
+          .venv/bin/python -m pytest "packages/$PACKAGE/python/dimos/sim2" --cov="packages/$PACKAGE" --cov-report=xml --error-for-skips
+      - name: Upload Sim2 coverage
+        # The tests jobs run Python 3.14 and skip these tests, so this is their only coverage.
+        if: matrix.package == 'dimos-simulation'
+        uses: codecov/codecov-action@v7.1.1
+        with:
+          disable_search: true
+          fail_ci_if_error: true
+          files: ./coverage.xml
+          flags: Sim2-MuJoCo-USD
+          use_oidc: true
 
   isolated-python-tests:
     # Keep each published check name stable as more isolated projects are added.

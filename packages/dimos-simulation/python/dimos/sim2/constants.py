@@ -20,6 +20,10 @@ import numpy as np
 UNIT_QUATERNION_TOLERANCE = 16 * float(np.finfo(np.float32).eps)
 # Nanoseconds in a second, a unit.
 NS_PER_SECOND = 1_000_000_000
+# Bytes of a header or entity id: an int64.
+ID_BYTES = np.dtype(np.int64).itemsize
+# Hex digits of a layer's sha256 that name its cache file: an id's 64 bits (two digits a byte), so two different layers never share one.
+LAYER_FILE_HASH_DIGITS = 2 * ID_BYTES
 # A WorldState body row, the wire layout every producer and reader shares: position, xyzw orientation, then linear and angular velocity and acceleration in world axes.
 POSITION = slice(0, 3)
 ORIENTATION = slice(3, 7)
@@ -35,3 +39,9 @@ WORLD_PATH = "world"
 PATH = "path"
 # The world's CborObservation key for its hardware layout: a CBOR list with one [name, body row index, is robot] per body.
 LAYOUT = "hardware_layout"
+# Earth's standard gravity in world axes (z up), m/s².
+STANDARD_GRAVITY = (0.0, 0.0, -9.81)
+# MuJoCo's quaternions are wxyz; a WorldState row's are xyzw.
+XYZW_FROM_WXYZ = [1, 2, 3, 0]
+# mj_objectVelocity and mj_objectAcceleration give angular then linear; a WorldState row has linear then angular.
+LINEAR_THEN_ANGULAR = [3, 4, 5, 0, 1, 2]

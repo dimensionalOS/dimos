@@ -22,6 +22,8 @@ from dimos.core.stream import Transport
 from dimos.sim2.projection import DeviceState, Entity
 
 if TYPE_CHECKING:
+    from dimos.robot.assets.model import UsdModel
+    from dimos.sim2.devices import SimulatedRobot
     from dimos.sim2.modules.scene import SimScene
 
 
@@ -62,3 +64,41 @@ def start_scene(scene: "SimScene") -> tuple[Topic, Topic]:
     scene.world = Mock(snapshot=Mock(side_effect=AssertionError("no snapshot expected")))
     scene.start()
     return topics["observations"], topics["scene_object_poses"]
+
+
+def toy_robot() -> "UsdModel":
+    """The toy robot (a box base with a head on a motor-driven neck hinge), its base at its own origin."""
+    from pathlib import Path
+
+    from dimos.robot.assets.model import UsdModel
+
+    toy = Path(__file__).parent / "assets" / "toy.usda"
+    return UsdModel.from_layer(toy.read_text().replace("(9, 9, 9)", "(0, 0, 0)"), toy)
+
+
+def toy_world(
+    robot: "UsdModel", **spots: tuple[float, float, float]
+) -> tuple["UsdModel", list["SimulatedRobot"]]:
+    """The MuJoCo test room with ``robot`` mounted on a prim of each given name at its (x, y, z), and those robots."""
+    from pathlib import Path
+
+    from dimos.robot.assets.model import UsdModel
+    from dimos.sim2.devices import SimulatedRobot
+    from dimos.utils.usd_utils.layers import usd_under_namespace
+    from dimos.utils.usd_utils.pxr import layer_from, load_pxr
+
+    room = Path(__file__).parent / "mujoco" / "assets" / "scene.usda"
+    prims = "".join(
+        f'def Xform "{name}" {{\ndouble3 xformOp:translate = {xyz}\n'
+        f'uniform token[] xformOpOrder = ["xformOp:translate"]\n}}\n'
+        for name, xyz in spots.items()
+    )
+    pxr = load_pxr()
+    text = room.read_text().replace('def Scope "Geometry"', prims + 'def Scope "Geometry"', 1)
+    world = layer_from(pxr, text, "the room", None)
+    top = robot.top_frame
+    for name in spots:
+        mounted = layer_from(pxr, usd_under_namespace(robot.usd, f"scene/{name}"), name, None)
+        pxr.Sdf.CopySpec(mounted, f"/scene/{name}/{top}", world, f"/scene/{name}/{top}")
+    composed = UsdModel.from_layer(str(world.ExportToString()), room)
+    return composed, [SimulatedRobot(name, robot) for name in spots]
