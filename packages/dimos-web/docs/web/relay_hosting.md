@@ -5,7 +5,7 @@ The relay on your own server, under your own name: robots dial out to it with a 
 ## What you get, and what you do not
 
 - One relay process on one machine. The registry is in memory: after a restart every robot re-registers by itself within seconds and every open page reconnects.
-- No accounts. The auth file holds robot keys, each bound to one robot id, and viewer tokens. A viewer token does everything (view, teleop, publish) on every robot behind the relay, so hand tokens out like passwords.
+- No accounts. The auth file holds robot keys, each bound to one robot id, and viewer tokens. Treat viewer tokens like passwords: each grants access to every robot on the relay, including its controls. There is no view-only token. To give different groups access to different robots, use separate relays with different tokens.
 - The relay terminates TLS itself, on one port for HTTPS (TCP) and QUIC (UDP). No reverse proxy: an HTTP proxy cannot carry QUIC, and the relay advertises the WebTransport URL from the host the client dialed.
 - The certificate and the auth file are read at startup. Changing either means a restart, which costs a few seconds of reconnection.
 
@@ -74,6 +74,8 @@ RELAYBRIDGEMODULE__RELAY_KEY=<key> dimos run unitree-go2 --relay-url https://dim
 It dials out, so it works behind NAT with no open ports. A wrong key is logged once as `auth_failed` and the bridge gives up rather than retrying: fix the key and start again.
 
 ## Operator
+
+Only one viewer at a time can arm [keyboard teleop](/packages/dimos-web/docs/web/cockpit.md#keyboard-teleop) for a robot. That does not lock the other controls. A second viewer can still send a goal, cancel navigation or message the agent if the robot exposes those inputs.
 
 Open `https://dimos-relay.example.com/`. The [cockpit](/packages/dimos-web/docs/web/cockpit.md) asks for a viewer token, keeps it in the browser's local storage, and "Log out" in the status bar forgets it. With several robots registered the page lists them. "switch robot" reopens the list. `/api/stats` (per-robot, per-channel, and per-viewer counters, with viewer names) takes the same token as a bearer:
 

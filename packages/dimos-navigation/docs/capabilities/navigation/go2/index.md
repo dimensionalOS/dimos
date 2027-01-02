@@ -16,8 +16,10 @@ Loop closure corrects odometry drift, and simulators have none, so it is off und
 
 `dimos --robot-ip ... run unitree-go2-map`
 
-The map blueprint saves the map between runs, relocalizes against it, and updates it as the robot explores more or the environment changes. The map is kept in `map_go2.map.db`.
+Explore the area, then press Ctrl-C to stop. Look for `PGO premap: saved` in the log. It gives the path to the saved map (by default, `map_go2.map.db`). An empty run creates no map.
 
-To relocalize against a prerecorded map without updating it, give the default blueprint a map file:
+Run `unitree-go2-map` again to extend the map. To reuse it without saving changes, pass the map name to the default blueprint:
 
-`dimos --robot-ip ... run unitree-go2 --map-file=<map>` (loads `<map>.map.db`)
+`dimos --robot-ip ... run unitree-go2 --map-file=map_go2`
+
+`PGO premap loaded` means the mapper has opened the map, not that it knows where the robot is. Scan an area you mapped before and look for `PGO premap: settled`. If the mapper never settles, `unitree-go2-map` leaves the existing map unchanged.
