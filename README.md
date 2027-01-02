@@ -213,8 +213,8 @@ dimos run unitree-go2
 | `dimos --replay run unitree-go2` | Quadruped navigation replay — SLAM, costmap, A* planning |
 | `dimos --simulation run unitree-go2-agentic` | Quadruped agentic + MCP server in simulation |
 | `dimos --simulation run unitree-g1` | G1 in MuJoCo on `main` ([choose the blueprint for your version](docs/quickstart.md#simulation-mujoco)) |
-| `dimos --replay run drone-basic` | Drone video + telemetry replay |
-| `dimos --replay run drone-agentic` | Drone + LLM agent with flight skills (replay) |
+| `dimos --replay run drone-basic --connection-string=replay` | Drone video + telemetry replay |
+| `dimos --replay run drone-agentic --connection-string=replay` | Drone + LLM agent with flight skills (replay) |
 | `dimos run demo-camera` | Webcam demo — no hardware needed |
 | `dimos run keyboard-teleop-xarm7 --choice arm=mock` | Keyboard teleop with mock xArm7 |
 | `dimos --simulation run unitree-go2-agentic-ollama` | Quadruped agentic with local LLM (requires [Ollama](https://ollama.com) + `ollama serve`) |

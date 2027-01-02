@@ -1,6 +1,15 @@
 # Unitree G1
 
-To try the Unitree G1 without hardware, [choose the MuJoCo blueprint for your dimOS version](/docs/quickstart.md#simulation-mujoco). The steps below are for a physical G1 EDU.
+To try the Unitree G1 without hardware, [choose the MuJoCo blueprint for your dimOS version](/docs/quickstart.md#simulation-mujoco).
+With `--simulation`, use `unitree-g1` in this checkout or `unitree-g1-sim` in the `dimos` 0.0.16.post1 wheel.
+
+For a custom application, [connect your modules](/packages/dimos-core/docs/usage/blueprints.md#linking-blueprints) to one of the G1 blueprints in this checkout.
+
+- **Reconstruct a scene.** `unitree-g1-replay-mesh` builds a 3D mesh from recorded color and depth frames. The default [recording](/docs/installation/packages.md#datasets) is `g1_sf_office.db`.
+- **Navigate.** [`unitree-g1`](/packages/dimos-navigation/docs/capabilities/navigation/index.md#unitree-g1) uses the onboard LiDAR on hardware and the GR00T whole-body controller in MuJoCo.
+- **Record arm demonstrations.** `unitree-g1-teleop` records joint states and Quest controller poses. It uses a RealSense camera on hardware. The MuJoCo version has no color feed.
+
+The steps below are for a physical G1 EDU. Read [Robot Safety](/docs/platforms/safety/index.md) before starting.
 
 ## Requirements
 
@@ -95,6 +104,10 @@ connection's other settings.
 <a id="4-start-g1-teleoperation"></a>
 
 ## 4. Arm teleoperation with a Quest headset
+
+Quest controller poses drive only the 14 arm joints through local WebXR.
+GR00T controls the legs and waist separately. Releasing either grip disengages
+WebXR control of both arms. It does not disarm the robot.
 
 The robot must already be standing and balancing in sport mode. Use a clear,
 level work area, keep the Unitree remote and emergency stop reachable, and use
@@ -239,8 +252,7 @@ same dimOS transport configuration. Check the primary process with
 
 Do not bypass the planner. Confirm that the robot is stationary, both arm and
 waist joint states are arriving, no object starts in collision with the upper
-body, and `status` lists `g1_upper_body/left_arm` and
-`g1_upper_body/right_arm`.
+body, and `status` lists `left_arm` and `right_arm` under `manipulation`.
 
 #### Keyboard Controls Not Working
 

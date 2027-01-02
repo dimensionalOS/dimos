@@ -1,13 +1,30 @@
 # M20 deployment
 
+To try Deep Robotics Lynx M20 navigation without a robot, choose one simulation route.
+
+- **Source checkout.** From the repository root, run `uv sync`, then
+  `uv run dimos run m20 --choice M20Mode=sim`. This selects MuJoCo in the [`m20` blueprint](../blueprints/m20.py).
+- **`dimos` 0.0.16.post1 wheel.** We recommend Python 3.12.
+  In a separate environment, install `dimos[sim,cpu]==0.0.16.post1`
+  and run `dimos run m20-sim-nav`. The `sim` extra supplies MuJoCo and the MJCF converter.
+  The `cpu` extra supplies ONNX Runtime for the walking policy. The wheel already includes the Rerun viewer.
+
+Both routes need Git and network access to fetch the [MJCF model, meshes and walking policy](../model.py)
+from `DeepRoboticsLab/sdk_deploy` on the first blueprint import. Building missing
+[native navigation modules](../../../../../../../../docs/installation/packages.md#native-modules)
+requires Nix with `nix-command` and `flakes` enabled.
+
+> [!WARNING]
+> The wheel's `m20` targets real hardware. In a checkout, `m20` defaults to the vendor hardware stack.
+> Read [Robot Safety](../../../../../../../../docs/platforms/safety/index.md)
+> before starting the board setup below.
+
+Both hardware setups assume you have access to `m20tool`. In this checkout,
 `dimos run m20` runs the real M20 on one of two stacks, picked with `--choice M20Mode=...`:
 
 - `vendor` (default): the vendor's motion control and LIO. DimOS runs on GOS alone and reaches them through
   basic_server on AOS and the drdds-zenoh-bridge on NOS.
 - `rust`: our Rust stack alone (no DrDDS, rl_deploy or yesense_node), with modules on all three boards.
-
-`--choice M20Mode=sim` runs the same navigation on the simulated M20 (no robot needed). Each mode's modules are in
-`packages/dimos-robots/python/dimos/robot/deeprobotics/m20/blueprints/m20.py`.
 
 The boards are GOS (`10.21.31.104`, where `dimos run m20` starts and the navigation runs), AOS (`10.21.31.103`: the
 body IMU, the cameras and the motor bus) and NOS (`10.21.31.106`: the lidars' network). A laptop on the robot hotspot

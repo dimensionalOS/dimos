@@ -4,13 +4,42 @@ DJI drone integration via RosettaDrone MAVLink bridge, with visual servoing, aut
 
 ## Quick Start
 
+Start with `drone-basic` in [replay mode](#replay-mode) to view recorded video and odometry.
+Replay needs no drone or bridge. Commands cannot change the recording or simulate flight.
+The live DJI connection uses RosettaDrone to bridge MAVLink. These blueprints have no direct Tello driver.
+
+- **Source checkout.** `uv sync` includes `dimos-drone`, `dimos-web` and the Rerun viewer.
+- **`dimos` 0.0.16.post1 wheel.** We recommend Python 3.12 for both `drone-basic` and `drone-agentic`.
+  Install `dimos[drone,web]==0.0.16.post1` and Git LFS for the recording.
+  The `drone` extra supplies `pymavlink`. The WebSocket dashboard needs `web` even with `--viewer none`.
+  The wheel already includes the Rerun viewer. Displaying replay video also needs the native TurboJPEG
+  library, even with `PyTurboJPEG` installed. On Ubuntu, install the system package `libturbojpeg0-dev`.
+
+> [!WARNING]
+> `--replay` alone can still connect to a live drone. A connection string set in the config file or as
+> `DRONECONNECTIONMODULE__CONNECTION_STRING` overrides it. For replay, always add
+> `--connection-string=replay` after the blueprint name.
+
 ```bash
 # Replay mode (no hardware needed)
-dimos --replay run drone-basic
+dimos --replay run drone-basic --connection-string=replay
+```
 
+Agentic replay starts an LLM agent and needs [`OPENAI_API_KEY`](#environment).
+For the wheel, use `dimos[drone,web,agents,misc]==0.0.16.post1`. The `agents` extra supplies
+the LLM and speech libraries. The map skill imports `googlemaps` from `misc` even without a Maps key.
+
+```bash
 # Agentic mode with replay
-dimos --replay run drone-agentic
+dimos --replay run drone-agentic --connection-string=replay
+```
 
+> [!WARNING]
+> Stop here for replay. The next block omits both replay flags and targets live hardware.
+> Before connecting hardware, read [Robot Safety](../../../../../../docs/platforms/safety/index.md)
+> and the [Safety Notes](#safety-notes), then review [RosettaDrone setup](#rosettadrone-setup-critical).
+
+```bash
 # Real drone — indoor (velocity-based odometry)
 dimos run drone-basic
 
@@ -52,7 +81,7 @@ Composes on top of `drone-basic`, adding autonomous capabilities:
 
 ## Installation
 
-### Python (included with DimOS)
+### Python (source checkout)
 From the repository root:
 ```bash
 uv sync
@@ -232,21 +261,41 @@ Replay data includes:
 - **2,148 video frames** (640×360 RGB, ~71s at 30fps)
 - **4,098 MAVLink telemetry frames** (~136s)
 
-Stored as `TimedSensorStorage` pickle files in `data/drone/`. Downloaded automatically on first use.
+The [video](dji_video_stream.py) and [telemetry](mavlink_connection.py) readers share one recording.
+If it isn't cached, the checkout downloads the [dataset](../../../../../../docs/installation/packages.md#datasets)
+directly. The 0.0.16.post1 wheel uses Git and Git LFS to fetch `data/.lfs/drone.tar.gz`.
+
+Use both replay flags. `--connection-string=replay` stops a saved connection string from overriding
+`--replay` and selecting a live drone.
 
 ```bash
 # Basic replay
-dimos --replay run drone-basic
-
-# Agentic replay (requires OPENAI_API_KEY)
-dimos --replay run drone-agentic
+dimos --replay run drone-basic --connection-string=replay
 ```
+
+```bash
+# Agentic replay (requires OPENAI_API_KEY)
+dimos --replay run drone-agentic --connection-string=replay
+```
+
+The default viewer shows the video and odometry. Telemetry is published but not displayed. To read one
+telemetry message while the recording is playing, use the script in
+[Read replay data from Python](../../../../../../docs/quickstart.md#read-replay-data-from-python)
+with `app.peek_stream("telemetry", timeout=5.0)`. It returns a message whose `data` field is a JSON
+string, or `None` if nothing arrives in time.
 
 ## Visualization
 
 ### Rerun Viewer (Recommended)
+
+This example runs in [replay mode](#replay-mode), which is not a flight simulator. The recorded video
+and telemetry do not respond to flight commands.
+
+> [!WARNING]
+> Keep both `--replay` and `--connection-string=replay`, or this command can target live hardware.
+
 ```bash
-dimos --viewer rerun run drone-basic
+dimos --replay --viewer rerun run drone-basic --connection-string=replay
 ```
 Split layout with camera feed + 3D world view. Includes static drone body visualization and LCM transport integration.
 
@@ -260,7 +309,7 @@ Available at `http://localhost:7779` via `WebsocketVisModule` when Rerun opens i
 pytest -s packages/dimos-drone/python/dimos/robot/drone/
 
 # Replay integration test
-dimos --replay run drone-basic
+dimos --replay run drone-basic --connection-string=replay
 ```
 
 ## Troubleshooting
