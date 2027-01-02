@@ -50,7 +50,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for backwards compatibility when using relative exclude-newer values.
+exclude-newer = "2026-12-24T11:55:27.054896Z"
 exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
@@ -2729,10 +2729,6 @@ requires-dist = [
     { name = "dimos-web", editable = "packages/dimos-web/python" },
     { name = "fastapi", specifier = ">=0.115.6" },
     { name = "faster-whisper", marker = "extra == 'whisper'", specifier = ">=1.0.0" },
-    { name = "torch", marker = "platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'graph'", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'graph') or (sys_platform == 'win32' and extra == 'graph')", index = "https://download.pytorch.org/whl/cu128" },
-    { name = "torch", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux' and extra == 'graph') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'graph')" },
-    { name = "transformers", marker = "extra == 'graph'" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "langchain", specifier = ">=1.2.11,<2" },
     { name = "langchain-core" },
@@ -2755,6 +2751,10 @@ requires-dist = [
     { name = "terminaltexteffects", specifier = "==0.12.2" },
     { name = "textual" },
     { name = "textual-serve", specifier = ">=1.1.1,<2" },
+    { name = "torch", marker = "platform_machine == 'aarch64' and sys_platform == 'linux' and extra == 'graph'", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torch", marker = "(platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'graph') or (sys_platform == 'win32' and extra == 'graph')", index = "https://download.pytorch.org/whl/cu128" },
+    { name = "torch", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux' and extra == 'graph') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'graph')" },
+    { name = "transformers", marker = "extra == 'graph'" },
     { name = "typer" },
     { name = "typing-extensions" },
     { name = "uvicorn" },
@@ -3573,9 +3573,11 @@ name = "dimos-simulation"
 version = "0.1.0"
 source = { editable = "packages/dimos-simulation/python" }
 dependencies = [
+    { name = "cbor2" },
     { name = "dimos-contracts" },
     { name = "dimos-control" },
-    { name = "dimos-core" },
+    { name = "dimos-core", extra = ["usd"] },
+    { name = "dimos-hardware" },
     { name = "dimos-mapping" },
     { name = "eclipse-zenoh" },
     { name = "mjcf-to-urdf" },
@@ -3604,9 +3606,11 @@ tests = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cbor2" },
     { name = "dimos-contracts", editable = "packages/dimos-contracts/python" },
     { name = "dimos-control", editable = "packages/dimos-control/python" },
-    { name = "dimos-core", editable = "packages/dimos-core/python" },
+    { name = "dimos-core", extras = ["usd"], editable = "packages/dimos-core/python" },
+    { name = "dimos-hardware", editable = "packages/dimos-hardware/python" },
     { name = "dimos-mapping", editable = "packages/dimos-mapping/python" },
     { name = "eclipse-zenoh" },
     { name = "mjcf-to-urdf", specifier = ">=0.1.1" },

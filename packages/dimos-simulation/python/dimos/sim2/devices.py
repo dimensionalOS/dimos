@@ -1,0 +1,55 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+"""Simulated hardware discovery and shared stream names for mounted devices."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from typing import TypeVar, cast
+
+from dimos.core.coordination.blueprints import (
+    Blueprint,
+    BlueprintProtocol,
+    MetaBlueprint,
+)
+from dimos.hardware.hardware_module import Mount
+
+BlueprintT = TypeVar("BlueprintT", bound=BlueprintProtocol)
+
+# Every namespaced robot and sensor reaches the one simulated world on these.
+SIM_STREAMS = frozenset({"observations", "actions", "epoch", "tf_static"})
+
+
+def on_mount(blueprint: BlueprintT, mount: Mount, shared: Iterable[str] = ()) -> BlueprintT:
+    """``blueprint`` (a robot attached to ``mount`` and the hardware on it) under the mount's name, as attach() puts one module, with whichever SIM_STREAMS it has shared."""
+    if isinstance(blueprint, MetaBlueprint):
+        # Which SIM_STREAMS it has is known only once its choices are made.
+        return blueprint._defer(_on_mount, mount.name, frozenset(shared))
+    return cast(
+        "BlueprintT", _on_mount(cast("Blueprint", blueprint), mount.name, frozenset(shared))
+    )
+
+
+def _on_mount(blueprint: Blueprint, prefix: str, shared: frozenset[str]) -> Blueprint:
+    stream_names = {
+        name
+        for atom in blueprint.blueprints
+        for stream in atom.streams
+        if isinstance(
+            name := blueprint.remapping_map.get((atom.name, stream.name), stream.name), str
+        )
+    }
+    return blueprint.namespace(prefix, shared=SIM_STREAMS.intersection(stream_names) | shared)

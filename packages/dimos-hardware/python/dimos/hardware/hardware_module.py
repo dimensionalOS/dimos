@@ -600,6 +600,14 @@ class HardwareModule(TfModule):
             for edge in self._static_edges
         ]
 
+    def moving_transforms(
+        self, positions: Mapping[str, float] | None = None, ts: float | None = None
+    ) -> list[Transform]:
+        """The USD's edges that move, at ``positions`` (the USD's own names; one not named sits at zero)."""
+        return self._usd_edges_as_namespaced_transforms(
+            self.tf_usd.moving_transforms(positions), ts
+        )
+
     def _usd_edges_as_namespaced_transforms(
         self, edges: "list[TfEdge]", ts: float | None
     ) -> list[Transform]:
