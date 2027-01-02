@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -27,6 +27,7 @@ import pytest
 from dimos.constants import DIMOS_PROJECT_ROOT
 from dimos.hardware.hardware_module import Mount
 from dimos.msgs.raw.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.std_msgs.Bool import Bool
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.sim2.sensors.lidar.airy import AiryReturns, AiryScan
 from dimos.sim2.sensors.lidar.config import LidarConfig
@@ -127,6 +128,7 @@ def test_the_native_module_publishes_the_reference_sweep(tmp_path: Path) -> None
             "world": f"{world_topic}#world_msgs.WorldState",
             "lidar": f"{lidar_topic}#sensor_msgs.PointCloud2",
             "pointcloud": f"/{tmp_path.name}_truth#sensor_msgs.PointCloud2",
+            "lidar_loaded": f"/{tmp_path.name}_loaded#std_msgs.Bool",
         },
         "config": config.to_config_dict(),
     }
@@ -134,6 +136,11 @@ def test_the_native_module_publishes_the_reference_sweep(tmp_path: Path) -> None
     lc = lcm_module.LCM()
     subscription = lc.subscribe(
         f"{lidar_topic}#sensor_msgs.PointCloud2", lambda _ch, data: clouds.append(data)
+    )
+    loaded: list[bool] = []
+    loaded_subscription = lc.subscribe(
+        f"/{tmp_path.name}_loaded#std_msgs.Bool",
+        lambda _ch, data: loaded.append(Bool.lcm_decode(data).data),
     )
     stderr = tmp_path / "sim2_lidar.stderr"
     with stderr.open("wb") as log:
@@ -151,13 +158,15 @@ def test_the_native_module_publishes_the_reference_sweep(tmp_path: Path) -> None
         # A static world, stepped: packets sent before the binary subscribes are simply missed, and a later sweep of the same pose is the same cloud.
         end = time.monotonic() + DEADLINE_S
         sequence = 0
-        while not clouds:
+        while not (clouds and loaded):
             if process.poll() is not None:
                 pytest.fail(
                     f"sim2_lidar exited {process.returncode}:\n{stderr.read_text()[-3000:]}"
                 )
             if time.monotonic() > end:
-                pytest.fail(f"no cloud within {DEADLINE_S}s:\n{stderr.read_text()[-3000:]}")
+                pytest.fail(
+                    f"no cloud and loaded flag within {DEADLINE_S}s:\n{stderr.read_text()[-3000:]}"
+                )
             state = WorldState.lcm_decode(template.lcm_encode())
             state.sequence = sequence
             state.timestamp = unix_time(case["wall_start_ns"] + sequence * case["step_ns"])
@@ -166,9 +175,12 @@ def test_the_native_module_publishes_the_reference_sweep(tmp_path: Path) -> None
             lc.handle_timeout(1)
     finally:
         lc.unsubscribe(subscription)
+        lc.unsubscribe(loaded_subscription)
         process.terminate()
         process.wait()
 
+    # Sent once, when setup has loaded the scene cache, so the world can start.
+    assert loaded == [True]
     native = PointCloud2.lcm_decode(clouds[0])
     assert native.header.frame_id == reference.header.frame_id
     assert native.width == reference.width and native.point_step == reference.point_step

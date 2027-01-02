@@ -1,4 +1,4 @@
-// Copyright 2026 Dimensional Inc.
+// Copyright 2026-2027 Dimensional Inc.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -15,6 +15,7 @@
 //! sim2's lidar as a NativeModule: a WorldMirror kept from the changes stream, a sweep schedule and sampling per its scan pattern, cast on Embree with no PyO3.
 
 use dimos_module::lcm_msgs::sensor_msgs::PointCloud2;
+use dimos_module::lcm_msgs::std_msgs::Bool;
 use dimos_module::lcm_msgs::world_msgs::WorldState;
 use dimos_module::{native_config, run_with_transport, Input, Module, Output};
 use dimos_sim2_lidar::pattern::{AiryScan, Mid360Scan, ScanPattern, UniformScan};
@@ -136,6 +137,9 @@ struct Sim2Lidar {
     lidar: Output<PointCloud2>,
     #[output(encode = PointCloud2::encode)]
     pointcloud: Output<PointCloud2>,
+    /// Sent once, after setup: whether the scene cache loaded, so the world can start once every sensor can publish.
+    #[output(encode = Bool::encode)]
+    lidar_loaded: Output<Bool>,
     #[config]
     config: Config,
     mirror: WorldMirror,
@@ -147,6 +151,17 @@ struct Sim2Lidar {
 
 impl Sim2Lidar {
     async fn setup(&mut self) {
+        self.load();
+        let loaded = Bool {
+            data: self.scene.is_some() && self.sweep.is_some(),
+        };
+        if let Err(e) = self.lidar_loaded.publish_once_heard(&loaded) {
+            tracing::error!(error = %e, "could not say whether the lidar loaded its scene");
+        }
+    }
+
+    /// Loads the scene cache and builds the sweep; either is left None (with an error logged) when it cannot be.
+    fn load(&mut self) {
         let started = std::time::Instant::now();
         match scene_cache::load(&self.config.scene_cache) {
             Ok(scene) if scene.excluded_bodies != self.config.excluded_bodies => tracing::error!(

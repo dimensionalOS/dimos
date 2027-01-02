@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -14,7 +14,7 @@
 
 """sim2's lidar: dimos-sim2-lidar as a NativeModule, a Rust WorldMirror kept from the simulator's world stream, its scan pattern's sweeps cast on Embree with no PyO3."""
 
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 from pydantic import Field
@@ -26,10 +26,11 @@ from dimos.core.native_module import NativeModule, NativeModuleConfig
 from dimos.core.stream import In, Out
 from dimos.hardware.hardware_module import Mount
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
+from dimos.msgs.std_msgs.Bool import Bool
 from dimos.msgs.world_msgs.WorldState import WorldState
 from dimos.robot.assets.model import UsdModel
 from dimos.sim2.description import when_scene_modules_started
-from dimos.sim2.devices import meeting, on_mount
+from dimos.sim2.devices import meeting, on_mount, when_native_world_loaded
 from dimos.sim2.protocols.devices import SimulatedWorldSpec
 from dimos.sim2.sensors.lidar.airy import AiryScan
 from dimos.sim2.sensors.lidar.config import LidarConfig, UniformScan
@@ -139,12 +140,27 @@ class Sim2LidarNative(NativeModule):
     """Subscribes to the simulator's world stream and publishes each sweep on ``lidar`` (points in the lidar's frame) and, with publish_truth, its world-registered truth on ``pointcloud``."""
 
     config: Sim2LidarNativeConfig
+    # Ready once the process has loaded its scene cache: the world starts only then (SimulatedSensorSpec).
+    ready_when_started: ClassVar[bool] = False
     world: In[WorldState]
     lidar: Out[PointCloud2]
     pointcloud: Out[PointCloud2]
+    # The process's one message once it has tried to load its scene cache.
+    lidar_loaded: Out[Bool]
+    _loaded_world = False
+
+    @rpc
+    def has_loaded_world(self) -> bool:
+        return self._loaded_world
+
+    def _on_loaded_world(self) -> None:
+        self._loaded_world = True
+        self.announce_ready()
 
     @rpc
     def start(self) -> None:
+        # Heard before the process launches, so its one message cannot be missed.
+        when_native_world_loaded(self, self.lidar_loaded, self._on_loaded_world, self._fail)
         if self.config.scene_cache:
             super().start()
             return
