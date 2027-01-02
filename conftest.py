@@ -1,4 +1,4 @@
-# Copyright 2025-2026 Dimensional Inc.
+# Copyright 2025-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -17,6 +17,7 @@ from collections.abc import Generator
 from contextlib import suppress
 import faulthandler
 import hashlib
+import importlib.util
 import os
 import pathlib
 import platform
@@ -90,6 +91,13 @@ from _pytest.mark.expression import Expression
 from dotenv import dotenv_values
 import pytest
 import tqdm
+
+# MuJoCo 4's USD plugin loads native libraries with RTLD_GLOBAL. On Linux,
+# importing it before Drake 1.49 aborts URDF collision parsing (invalid free).
+# Load Drake's parser first in environments that install it, before collection
+# imports any simulation modules. This is a native-library test workaround.
+if platform.system() == "Linux" and importlib.util.find_spec("pydrake") is not None:
+    import pydrake.multibody.parsing  # noqa: F401
 
 from dimos.core import packages
 from dimos.core.coordination.module_coordinator import ModuleCoordinator

@@ -1,4 +1,4 @@
-# Copyright 2026 Dimensional Inc.
+# Copyright 2026-2027 Dimensional Inc.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -38,6 +38,7 @@ from dimos.msgs.raw.std_msgs.Time import Time
 from dimos.msgs.raw.world_msgs.BodyState import BodyState
 from dimos.msgs.raw.world_msgs.CborObservation import CborObservation
 from dimos.msgs.raw.world_msgs.JointState import JointState
+from dimos.msgs.raw.world_msgs.SimActions import SimActions
 from dimos.msgs.raw.world_msgs.WorldState import WorldState
 from dimos.sim2.utils.cbor import validate_cbor_entries
 
@@ -94,7 +95,7 @@ def timestamp(ns: int) -> Time:
     return Time(sec=sec, nsec=nsec)
 
 
-def wall_time_ns(sample: WorldState) -> int:
+def wall_time_ns(sample: WorldState | SimActions) -> int:
     return int(sample.timestamp.sec) * 1_000_000_000 + int(sample.timestamp.nsec)
 
 

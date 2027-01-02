@@ -604,12 +604,12 @@ jobs:
         with:
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/main' }}
-      - name: Extract Deno version for relay tests
-        if: matrix.package == 'dimos-web'
+      - name: Extract Deno version for relay and DimSim tests
+        if: matrix.package == 'dimos-web' || matrix.package == 'dimos-simulation'
         id: deno-version
         run: echo "version=$(grep -oP 'DENO_VERSION = "\K[^"]+' packages/dimos-core/python/dimos/utils/deno.py)" >> "$GITHUB_OUTPUT"
-      - name: Install Deno for relay tests
-        if: matrix.package == 'dimos-web'
+      - name: Install Deno for relay and DimSim tests
+        if: matrix.package == 'dimos-web' || matrix.package == 'dimos-simulation'
         uses: denoland/setup-deno@v2.0.5
         with:
           deno-version: ${{ steps.deno-version.outputs.version }}
@@ -631,6 +631,14 @@ jobs:
         # From the repository root, for the root pyproject.toml and conftest.py. --no-sync:
         # a sync would install the whole workspace.
         run: uv run --no-sync pytest "packages/$PACKAGE/python" --numprocesses=logical --no-cov
+      - name: Run Sim2 with the native MuJoCo USD reader
+        if: matrix.package == 'dimos-simulation'
+        # mujoco-usd has no wheel for the workspace's Python 3.14.
+        shell: bash
+        run: |
+          uv sync --frozen --package "$PACKAGE" --extra sim2 --python 3.12
+          uv export --frozen --only-group test-tools --no-emit-workspace --no-hashes | uv pip install -r -
+          .venv/bin/python -m pytest "packages/$PACKAGE/python/dimos/sim2" --no-cov --error-for-skips
 
   isolated-python-tests:
     # Keep each published check name stable as more isolated projects are added.
