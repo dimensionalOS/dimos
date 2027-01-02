@@ -2,11 +2,14 @@
 
 Use dimOS to map and navigate on a Unitree Go2 without ROS. The `unitree-go2-agentic` blueprint connects an LLM to Python skills over MCP.
 
+New to robotics on Apple Silicon? [Read a Go2 camera frame from a recording](/docs/installation/osx.md#read-a-go2-camera-frame) without a robot.
+
 [Try the agent in MuJoCo](/docs/quickstart.md#llm-agent) or [connect to a running stack from Python](/packages/dimos-core/docs/usage/python-api.md#remote-mode).
 
 - [Setup your Dog](/packages/dimos-unitree/docs/platforms/quadruped/go2/setup.md): requirements, install, connecting to your Go2, and agentic control
 - [Simulation](/packages/dimos-unitree/docs/platforms/quadruped/go2/simulation.md): try it with no hardware via replay or MuJoCo
 - [Mapping & Navigation](/packages/dimos-navigation/docs/capabilities/navigation/index.md): live nav, premap recording, and relocalization
+- [Walk a simulated Go2 with your own Python agent](/packages/dimos-unitree/docs/platforms/quadruped/go2/python-agent.md) and describe the camera view with Ollama
 
 ## Available Blueprints
 
@@ -26,6 +29,7 @@ Use dimOS to map and navigate on a Unitree Go2 without ROS. The `unitree-go2-age
 
 ## Deep Dive
 
+- [Give a coding agent a simulated Go2 camera over MCP](/packages/dimos-agents/docs/capabilities/agents/robot-camera.md) and test a Python vision skill
 - [Navigation overview](/packages/dimos-navigation/docs/capabilities/navigation/index.md): live mapping vs premap relocalization
 - [Navigation stack](/packages/dimos-navigation/docs/capabilities/navigation/deep_dive.md): column-carving voxel mapping, costmap generation, A* planning
 - [Mapping and relocalization](/packages/dimos-navigation/docs/capabilities/navigation/go2/index.md): permanent map, relocalizing on a saved map
