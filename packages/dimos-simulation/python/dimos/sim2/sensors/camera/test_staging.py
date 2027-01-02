@@ -278,7 +278,7 @@ def test_a_collider_that_touches_nothing_is_undrawn_beside_a_look_and_drawn_alon
     scene = _STAGE.replace('def Cube "shape" {', f'{proxy}\n        def Cube "shape" {{').replace(
         'def Xform "camera" {', f'{proxy}\n        def Xform "camera" {{'
     )
-    usd, _, _ = stage_usdcam_scene(UsdModel.from_layer(scene), (POST,))
+    usd, _, _, _ = stage_usdcam_scene(UsdModel.from_layer(scene), (POST,))
     stage = load_pxr().Usd.Stage.Open(str(usd))
     visibility = lambda path: stage.GetPrimAtPath(path).GetAttribute("visibility").Get()  # noqa: E731
     # The box has a look, so its proxy goes undrawn; the post has none, so its proxy is what is drawn.
